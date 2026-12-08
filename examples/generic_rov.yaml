@@ -1,0 +1,137 @@
+# Project-Agnostic Synthetic Reference ROV Manifest (for Environment CI/Unit Tests Only)
+project:
+  id: generic_rov_ref
+  name: "Reference 4-Thruster Subsea ROV"
+  domain: rov
+  version: "1.0"
+  root: "."
+  description: "Self-contained reference vehicle used to regression-test Environment solvers independently of any base project."
+
+requirements:
+  target_depth_m: 30.0
+  min_hull_depth_sf: 2.0
+  min_bg_z_mm: 12.0
+  min_cruise_speed_mps: 1.5
+  min_mission_endurance_min: 30.0
+  min_tolerance_yield_pct: 95.0
+
+software:
+  controller: tbs_lucid_h7
+  controller_supply_v: 12.0
+  companion: raspberry_pi_5
+  firmware: ardusub
+  firmware_version: "4.6.1"
+  frame_type: axial_quad_torpedo
+  sim_fidelity: PYTHON_SURROGATE
+  fixed_wet_penetrators: 5
+  available_wet_penetrators: 8
+  peripherals:
+    - {id: ms5837_bar30, i2c_bus: 1, i2c_addr: "0x76"}
+    - {id: external_compass_ist8310, i2c_bus: 1, i2c_addr: "0x0E"}
+    - {id: ina238, i2c_bus: 1, i2c_addr: "0x45"}
+    - {id: lm393_bilge_leak}
+    - {id: am32_esc_pwm}
+    - {id: fathom_x_plc}
+    - {id: lumen_r2_pwm}
+  required_modes:
+    - attitude_stabilize
+    - heading_hold
+    - depth_hold
+    - thruster_fault_reallocation
+    - bilge_leak_failsafe
+    - battery_health_monitor
+
+harness:
+  copper_temp_c: 60.0
+  pack_internal_resistance_ohm: 0.055
+  branches:
+    - name: "12S Main Traction Bus"
+      nominal_v: 44.4
+      min_load_v: 38.0
+      cruise_a: 20.0
+      peak_a: 80.0
+      upstream_fuse_a: 100.0
+      include_pack_esr: true
+      segments:
+        - {awg: 10AWG, length_mm: 900.0}
+      connectors: [xt90, midi_fuse]
+
+thermal:
+  inner_radius_mm: 50.8
+  outer_radius_mm: 57.15
+  length_mm: 400.0
+  wall_k_w_mk: 0.19
+  endcap_k_w_mk: 167.0
+  endcap_thickness_mm: 14.0
+  h_internal_w_m2k: 7.5
+  direct_endcap_coupling_frac: 0.15
+  water_ambient_c: 20.0
+  bench_air_ambient_c: 25.0
+  max_internal_air_c: 60.0
+  max_hotspot_ic_c: 80.0
+  sled_hdt_c: 95.0
+  hottest_ic_delta_above_air_c: 20.0
+  heat_loads:
+    - {name: "Companion Computer", power_w: 8.0}
+    - {name: "FC + Comms + ESC Cruise", power_w: 14.0}
+
+fluids:
+  water_density_kg_m3: 1025.0
+  mass_kg: 16.0
+  displaced_volume_L: 16.22
+  cg_mm: [-120.0, 0.0, -5.0]
+  cb_mm: [-120.0, 0.0, +11.0]
+  inertia_kg_m2: [0.22, 0.90, 0.90]
+  hull_dims_m:
+    length: 0.85
+    width: 0.32
+    height: 0.32
+    frontal_area_m2: 0.045
+    side_area_m2: 0.18
+    plan_area_m2: 0.17
+    cd_surge: 0.38
+    cd_sway: 1.15
+    cd_heave: 1.15
+  propulsion:
+    propulsive_eff: 0.52
+    bollard_induced_vel_mps: 2.1
+  battery:
+    nominal_v: 44.4
+    capacity_ah: 10.0
+    esr_ohm: 0.055
+    avionics_power_w: 25.0
+    bus_current_limit_a: 95.0
+  thrusters:
+    - {id: "T1_UR", pos_mm: [-200.0,  90.0,  90.0], dir: [1.0, 0.0, 0.0], spin: +1, max_fwd_N: 190.0, max_rev_N: 130.0, k_torque_m: 0.020, max_a: 50.0, kv: 140.0, prop_dia_m: 0.120, prop_pitch_ratio: 1.05}
+    - {id: "T2_UL", pos_mm: [-200.0, -90.0,  90.0], dir: [1.0, 0.0, 0.0], spin: -1, max_fwd_N: 190.0, max_rev_N: 130.0, k_torque_m: 0.020, max_a: 50.0, kv: 140.0, prop_dia_m: 0.120, prop_pitch_ratio: 1.05}
+    - {id: "T3_LL", pos_mm: [-200.0, -90.0, -90.0], dir: [1.0, 0.0, 0.0], spin: +1, max_fwd_N: 190.0, max_rev_N: 130.0, k_torque_m: 0.020, max_a: 50.0, kv: 140.0, prop_dia_m: 0.120, prop_pitch_ratio: 1.05}
+    - {id: "T4_LR", pos_mm: [-200.0,  90.0, -90.0], dir: [1.0, 0.0, 0.0], spin: -1, max_fwd_N: 190.0, max_rev_N: 130.0, k_torque_m: 0.020, max_a: 50.0, kv: 140.0, prop_dia_m: 0.120, prop_pitch_ratio: 1.05}
+  pressure_hull:
+    tube_od_mm: 114.3
+    tube_id_mm: 101.6
+    unsupported_length_mm: 400.0
+    E_MPa: 3100.0
+    nu: 0.37
+    compressive_yield_MPa: 90.0
+    cyl_knockdown: 0.75
+    dome_outer_radius_mm: 57.15
+    dome_thickness_mm: 4.75
+    foam_compressive_MPa: 2.2
+
+tolerance:
+  n_samples: 64
+  seed: 42
+  target_yield_pct: 95.0
+  interfaces:
+    - id: "motor_mount_m4"
+      title: "Motor M4 Bolt Circle vs Printed Shroud"
+      kind: "bolt_pattern"
+      part_a: "Motor_Base"
+      process_a: "cnc_iso2768m"
+      part_b: "Shroud"
+      process_b: "bambu_asa"
+      fastener_dia_mm: 4.0
+      clearance_hole_dia_mm: 4.60
+      pattern_radius_mm: 17.5
+      n_bolts: 4
+      stiffness_n_per_mm: 400.0

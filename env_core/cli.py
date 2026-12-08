@@ -1,0 +1,315 @@
+"""Unified CLI entrypoints for Antigravity Hardware Verification Environment."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+import webbrowser
+
+from env_core.backends import probe_backends
+from env_core.coverage import evaluate_coverage, expand_disciplines, load_design_blueprint
+from env_core.dossier import generate_dossier
+from env_core.registry import REGISTRY
+from env_core.schema import DesignIR
+from solvers import load_all_solvers
+
+
+def _default_out_dir(design: DesignIR, cli_out: str | None) -> Path:
+    if cli_out:
+        return Path(cli_out).resolve()
+    return (design.project_root / "reports" / "env_dossier").resolve()
+
+
+def cmd_backends(argv: list[str] | None = None) -> int:
+    probes = probe_backends()
+    print("\n=== Environment Execution Backends ===")
+    for _, b in probes.items():
+        tag = "[READY]" if b.available else "[  -  ]"
+        print(f"  {tag} {b.name:28s} | {b.detail}")
+    return 0
+
+
+def cmd_grade(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Run verification solvers and generate Go/No-Go Readiness Dossier.")
+    ap.add_argument("manifest", help="Path to project system.yaml (or project directory)")
+    ap.add_argument("--out", help="Output directory for reports, plots, and readiness_dossier.html")
+    ap.add_argument("--max-tier", type=int, default=2, help="Maximum solver tier to execute (0, 1, or 2)")
+    ap.add_argument("--only", nargs="*", help="Optional subset of solver IDs to run")
+    ap.add_argument(
+        "--discipline",
+        nargs="*",
+        help="Run subsystem-scoped loop for one or more disciplines (e.g. mechanical, electronics, thermal, software, fluids)",
+    )
+    ap.add_argument("--force", action="store_true", help="Bypass cache and recompute all solvers")
+    ap.add_argument("--live-cad", action="store_true", help="Re-run live SolidCraft B-Rep checks (sketch/retention)")
+    ap.add_argument("--open", action="store_true", help="Open readiness_dossier.html in browser when done")
+    args = ap.parse_args(argv)
+
+    load_all_solvers()
+    design = DesignIR.load(args.manifest)
+    if args.live_cad:
+        design.mechanical["run_live_cad"] = True
+    out_dir = _default_out_dir(design, args.out)
+
+    disc_set = expand_disciplines(args.discipline)
+    only_solvers = list(args.only) if args.only else None
+    cards_filename = "grade_cards.json"
+    html_filename = "readiness_dossier.html"
+    cov_filename = "coverage_report.json"
+    scope_tag = ""
+
+    if disc_set:
+        bp = load_design_blueprint(design)
+        target_checks = [
+            spec["id"]
+            for spec in bp
+            if spec.get("discipline", "general") in disc_set or spec["id"] == "sys.requirements_integrity"
+        ]
+        disc_solvers = REGISTRY.solvers_for_checks(target_checks)
+        only_solvers = [s for s in disc_solvers if (only_solvers is None or s in only_solvers)]
+        slug = "_".join(str(x).strip().lower() for x in args.discipline if str(x).strip())
+        scope_tag = f" | scope={','.join(args.discipline)}"
+        cards_filename = f"subsystem_{slug}_cards.json"
+        html_filename = f"subsystem_{slug}.html"
+        cov_filename = f"subsystem_{slug}_coverage.json"
+
+    print(f"\n=== Grading {design.name} ({design.project_id} | domain={design.domain}{scope_tag}) ===")
+    cards = REGISTRY.run_all(
+        design,
+        out_dir,
+        max_tier=args.max_tier,
+        only_solvers=only_solvers,
+        force=args.force,
+        cards_filename=cards_filename,
+    )
+    cov = evaluate_coverage(design, cards, REGISTRY, disciplines=disc_set)
+    html_path = generate_dossier(
+        design,
+        cards,
+        cov,
+        out_dir,
+        filename=html_filename,
+        coverage_filename=cov_filename,
+    )
+
+    print(f"\nVERDICT: {cov.verdict}  (CDR coverage: {cov.coverage_pct:.1f}% | "
+          f"PASS={cov.gate1_pass_count}, WARN/MARG={cov.gate1_marginal_count}, "
+          f"FAIL={cov.gate1_fail_count}, UNVERIFIED={cov.gate1_unverified_count})")
+    print(f"Reason : {cov.verdict_reason}")
+    print("-" * 82)
+    for item in cov.items:
+        if item.gate != "gate1_cdr":
+            continue
+        c_sum = item.card.summary if item.card else f"[UNVERIFIED] {item.rationale}"
+        print(f"  [{item.status.value:10s}] T{item.tier} {item.check_id:28s} | {c_sum[:96]}")
+    print("-" * 82)
+    print(f"Readiness Dossier -> {html_path}")
+
+    if args.open:
+        webbrowser.open(html_path.as_uri())
+    return 1 if cov.verdict == "NO_GO" else 0
+
+
+def cmd_dossier(argv: list[str] | None = None) -> int:
+    return cmd_grade(argv)
+
+
+def cmd_tolerance(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Run Monte Carlo feature-correlated tolerance-perturbed assembly simulator.")
+    ap.add_argument("manifest", help="Path to project system.yaml")
+    ap.add_argument("--out", help="Output directory")
+    ap.add_argument("--samples", type=int, default=128, help="Number of LHS/Sobol Monte Carlo trials")
+    args = ap.parse_args(argv)
+
+    from solvers.tolerance_sim import run_tolerance_sim
+
+    design = DesignIR.load(args.manifest)
+    design.tolerance["n_samples"] = args.samples
+    out_dir = _default_out_dir(design, args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cards = run_tolerance_sim(design, out_dir)
+    for c in cards:
+        print(f"[{c.status.value}] {c.title}: {c.summary}")
+        for culp in c.culprits:
+            print(f"   - ({culp.severity.value}) {culp.entity}: {culp.message}")
+            if culp.suggested_fix:
+                print(f"     Fix: {culp.suggested_fix}")
+    return 0 if all(c.status.value != "FAIL" for c in cards) else 1
+
+
+def cmd_pilot(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Launch live interactive 3D PC Pilot Simulator (+ ArduPilot UDP SITL/HITL bridge).")
+    ap.add_argument("manifest", help="Path to ROV system.yaml")
+    ap.add_argument("--port", type=int, default=8765, help="Local HTTP/WebSocket cockpit port")
+    ap.add_argument("--ardupilot-udp", type=int, default=0, help="Optional ArduPilot JSON physics UDP port (e.g. 9002) for ArduSub SITL/HITL")
+    ap.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window")
+    args = ap.parse_args(argv)
+
+    from solvers.rov_control_sim import launch_live_pilot
+
+    design = DesignIR.load(args.manifest)
+    out_dir = _default_out_dir(design, None)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    launch_live_pilot(
+        design,
+        out_dir,
+        port=args.port,
+        ardupilot_udp_port=args.ardupilot_udp,
+        open_browser=not args.no_browser,
+    )
+    return 0
+
+
+def cmd_cfd(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Run OpenFOAM RANS external drag & wake diagnostics in Docker (Tier 2).")
+    ap.add_argument("manifest", help="Path to project system.yaml (or standalone .stl file)")
+    ap.add_argument("--out", help="Output directory")
+    ap.add_argument("--speed", type=float, default=None, help="Freestream water speed (m/s)")
+    ap.add_argument("--mesh", choices=["fast", "standard", "fine"], default="fast", help="Mesh resolution preset")
+    ap.add_argument("--procs", type=int, default=16, help="MPI parallel cores inside Docker")
+    ap.add_argument("--iters", type=int, default=None, help="Override max SIMPLE iterations")
+    args = ap.parse_args(argv)
+
+    import trimesh
+    from solvers.openfoam_drag import build_cfd_grade_card, run_openfoam_cfd, _load_design_cfd_components
+
+    mp = Path(args.manifest).resolve()
+    if mp.suffix.lower() == ".stl":
+        m = trimesh.load(mp, force="mesh")
+        if isinstance(m, trimesh.Scene):
+            m = trimesh.util.concatenate(list(m.geometry.values()))
+        out_dir = Path(args.out).resolve() if args.out else mp.parent / "cfd_out"
+        res = run_openfoam_cfd(
+            {mp.stem: m},
+            out_dir,
+            name=mp.stem,
+            speed_mps=args.speed or 2.0,
+            mesh_level=args.mesh,
+            n_procs=args.procs,
+            end_time=args.iters,
+        )
+        print(f"OpenFOAM CFD -> Fd={res['drag_total_N']:.2f} N | Cd={res['cd_stl']:.3f} | A={res['frontal_area_stl_m2']*1e4:.1f} cm2 | plot={res['plot_path']}")
+        return 0 if res["converged"] else 1
+
+    design = DesignIR.load(mp)
+    out_dir = _default_out_dir(design, args.out)
+    cfd_cfg = dict((design.fluids or {}).get("cfd", {}))
+    components = _load_design_cfd_components(design, cfd_cfg, out_dir)
+    if not components:
+        print("Error: No hull_stl, component_stls, or body_groups configured under `fluids.cfd` in system.yaml.")
+        return 1
+    dims = (design.fluids or {}).get("hull_dims_m", {})
+    res = run_openfoam_cfd(
+        components,
+        out_dir,
+        name=design.name,
+        speed_mps=args.speed or float(cfd_cfg.get("speed_mps", design.requirements.get("min_cruise_speed_mps", 2.0))),
+        rho=float((design.fluids or {}).get("water_density_kg_m3", 1025.0)),
+        flow_sign_x=int(cfd_cfg.get("flow_sign_x", -1)),
+        mesh_level=args.mesh,
+        n_procs=args.procs,
+        end_time=args.iters,
+        analytical_cd=float(dims["cd_surge"]) if "cd_surge" in dims else None,
+        analytical_frontal_area_m2=float(dims["frontal_area_m2"]) if "frontal_area_m2" in dims else None,
+    )
+    card = build_cfd_grade_card(design, res)
+    print(f"[{card.status.value}] {card.title}\n  {card.summary}")
+    for c in card.culprits:
+        print(f"  - ({c.severity.value}) {c.entity}: {c.message}")
+        if c.suggested_fix:
+            print(f"    Fix: {c.suggested_fix}")
+    print(f"  Plot  -> {res['plot_path']}")
+    print(f"  JSON  -> {res['report_path']}")
+    return 0 if card.status.value != "FAIL" else 1
+
+
+def cmd_fea(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Run CalculiX heavy continuum static & modal FEA in Docker (Tier 2).")
+    ap.add_argument("manifest", help="Path to project system.yaml")
+    ap.add_argument("--out", help="Output directory")
+    ap.add_argument("--mesh-mm", type=float, default=None, help="Target Gmsh tetrahedral edge length (mm)")
+    ap.add_argument("--modes", type=int, default=6, help="Number of modal eigenfrequencies to extract")
+    args = ap.parse_args(argv)
+
+    from solvers.calculix_fea import run_calculix_fea_solver
+
+    design = DesignIR.load(args.manifest)
+    design.mechanical.setdefault("calculix", {})["enabled"] = True
+    if args.mesh_mm:
+        design.mechanical["calculix"]["mesh_size_mm"] = args.mesh_mm
+    design.mechanical["calculix"]["n_modes"] = args.modes
+    out_dir = _default_out_dir(design, args.out)
+    cards = run_calculix_fea_solver(design, out_dir)
+    for c in cards:
+        print(f"[{c.status.value}] {c.title}\n  {c.summary}")
+        for culp in c.culprits:
+            print(f"  - ({culp.severity.value}) {culp.entity}: {culp.message}")
+    return 0 if cards and all(c.status.value != "FAIL" for c in cards) else 1
+
+
+def cmd_sitl(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Run compiled ArduSub SITL firmware-in-the-loop lockstep verification (Tier 2).")
+    ap.add_argument("manifest", help="Path to ROV system.yaml")
+    ap.add_argument("--out", help="Output directory")
+    args = ap.parse_args(argv)
+
+    from solvers.ardusub_sitl import build_sitl_grade_card, run_ardusub_sitl
+
+    design = DesignIR.load(args.manifest)
+    out_dir = _default_out_dir(design, args.out)
+    res = run_ardusub_sitl(design, out_dir)
+    card = build_sitl_grade_card(design, res)
+    print(f"[{card.status.value}] {card.title}\n  {card.summary}")
+    for culp in card.culprits:
+        print(f"  - ({culp.severity.value}) {culp.entity}: {culp.message}")
+    print(f"  Plot  -> {res['plot_path']}")
+    print(f"  JSON  -> {res['report_path']}")
+    return 0 if card.status.value != "FAIL" else 1
+
+
+def cmd_lock(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Create or verify cryptographic `requirements.lock.json` to prevent silent spec loosening.")
+    ap.add_argument("manifest", help="Path to project system.yaml")
+    ap.add_argument("--verify", action="store_true", help="Verify existing requirements.lock.json without writing")
+    args = ap.parse_args(argv)
+
+    from env_core.requirements_lock import evaluate_requirements_integrity, write_requirements_lock
+
+    design = DesignIR.load(args.manifest)
+    if args.verify:
+        status, _, culprits, raw = evaluate_requirements_integrity(design)
+        print(f"[{status.value}] Requirements lockfile check ({raw['lock_state']} | sha256={raw['current_sha256'][:12]})")
+        for c in culprits:
+            print(f"  - ({c.severity.value}) {c.entity}: {c.message}")
+        return 0 if status.value != "FAIL" else 1
+
+    lp = write_requirements_lock(design)
+    status, _, culprits, raw = evaluate_requirements_integrity(design, lock_path=lp)
+    print(f"Locked requirements -> {lp} (sha256={raw['current_sha256'][:12]} | status={status.value})")
+    for c in culprits:
+        print(f"  - ({c.severity.value}) {c.entity}: {c.message}")
+    return 0 if status.value != "FAIL" else 1
+
+
+def cmd_reqs(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Open the Interactive Requirements & Optimization Targets Studio (or print CLI summary).")
+    ap.add_argument("manifest", help="Path to project system.yaml (or project directory)")
+    ap.add_argument("--port", type=int, default=8775, help="Local HTTP port for the Requirements Studio web UI")
+    ap.add_argument("--cli", action="store_true", help="Print a clean formatted summary table in the terminal instead of launching the web UI")
+    ap.add_argument("--no-browser", action="store_true", help="Start the local web server without auto-opening a browser window")
+    args = ap.parse_args(argv)
+
+    from env_core.reqs_studio import launch_requirements_studio, print_requirements_cli
+
+    mp = Path(args.manifest).resolve()
+    if mp.is_dir():
+        mp = mp / "system.yaml"
+    if args.cli:
+        return print_requirements_cli(mp)
+    launch_requirements_studio(mp, port=args.port, open_browser=not args.no_browser)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(cmd_grade())

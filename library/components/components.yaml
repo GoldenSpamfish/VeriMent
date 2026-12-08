@@ -1,0 +1,78 @@
+# Reusable COTS behavioral component models shared across projects
+components:
+  f5085_shrouded_120mm:
+    name: Flipsky F5085 140KV Waterproof Outrunner + 120mm Kort Shroud Prop (12S)
+    mass_kg: 0.940           # Motor + cable + prop/spinner
+    kv_rpm_per_v: 140.0
+    nominal_voltage_v: 44.4
+    prop_dia_m: 0.120
+    prop_pitch_ratio: 1.05   # Pitch/Diameter ratio (~126mm pitch)
+    max_thrust_fwd_N: 195.0  # Flipsky 19.9 kgf static bollard thrust @ 12S/48V
+    max_thrust_rev_N: 135.0
+    rated_current_A: 30.0    # 1500W rated continuous
+    max_current_A: 50.0      # 2500W peak burst
+    propulsive_eff: 0.52     # Combined ESC * motor * shrouded prop efficiency at speed
+    torque_per_thrust_m: 0.020
+    time_constant_s: 0.12
+    idle_power_W: 1.5
+
+  zeee_6s_10000mah_2x_12s:
+    name: 2x Zeee 6S 10000mAh LiPo in Series (12S 44.4V Nominal)
+    mass_kg: 1.936
+    cells_series: 12
+    nominal_voltage_v: 44.4
+    full_voltage_v: 50.4
+    empty_voltage_v: 39.6
+    capacity_Ah: 10.0
+    internal_resistance_ohm: 0.036   # ~3 mOhm/cell x 12
+    max_cont_current_A: 120.0
+
+  raspberry_pi_5:
+    name: Raspberry Pi 5 (Companion Computer / BlueOS)
+    supply_v: 5.0
+    min_voltage_v: 4.75
+    idle_power_W: 4.5
+    cruise_power_W: 8.5
+    peak_power_W: 14.0
+    max_temp_c: 80.0                 # Thermal throttling onset
+
+  tbs_lucid_h7:
+    name: TBS Lucid H7 Flight Controller (ArduSub)
+    supply_v: 12.0
+    min_voltage_v: 7.0
+    cruise_power_W: 1.5
+    max_temp_c: 85.0
+
+  fathom_x_plc:
+    name: Blue Robotics Fathom-X HomePlug AV Tether Interface
+    supply_v: 12.0
+    cruise_power_W: 2.2
+    plc_band_mhz: [2.0, 28.0]
+    max_temp_c: 75.0
+
+  am32_4in1_esc_12s:
+    name: AM32 12S 4-in-1 High-Voltage ESC
+    supply_v: 44.4
+    efficiency: 0.96
+    idle_power_W: 1.2
+    max_temp_c: 95.0
+
+  recom_rp50_4812:
+    name: RECOM RP50-4812SAW / Traco THL 40-4812WI (12S -> 12V Isolated)
+    vin_min_v: 18.0
+    vin_max_v: 75.0
+    vout_v: 12.0
+    efficiency: 0.89
+    max_power_W: 40.0
+    switching_freq_khz: 300.0
+    max_case_temp_c: 100.0
+
+  pololu_d36v50f5:
+    name: Pololu D36V50F5 / RECOM RPM5.0-6.0 (12V -> 5V Sync Buck)
+    vin_min_v: 6.0
+    vin_max_v: 36.0
+    vout_v: 5.0
+    efficiency: 0.91
+    max_current_A: 5.5
+    switching_freq_khz: 500.0
+    max_case_temp_c: 95.0

@@ -1,0 +1,106 @@
+domain: common_mechanical
+description: Universal mechanical design verification gates shared across robotics, vehicles, printers, and engines.
+checks:
+  - id: sys.requirements_integrity
+    title: Requirements Lockfile & Hard Safety-Floor Anti-Tamper Gate
+    discipline: software
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Enforces absolute engineering safety floors and blocks silent loosening of locked requirements or control modes.
+
+  - id: sys.artifact_provenance_and_consistency
+    title: Artifact Provenance, Freshness & CAD/KiCad Cross-Verification
+    discipline: assembly
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Rejects stale CAD/KiCad JSON reports predating source edits and cross-checks system.yaml against real CAD bodies, KiCad schematics, and cross-domain conservation laws.
+
+  - id: sys.adversarial_stress_suite
+    title: Adversarial Off-Nominal Stress-Test Holdout Suite
+    discipline: dynamics
+    tier: 2
+    gate: gate1_cdr
+    required: true
+    rationale: Subjects the design to immutable stacked off-nominal perturbations (+10C thermal, aged 20% SoC brownout, 115% depth/ovality, 1024-sample lot-drift tolerances, compound emergency fault).
+
+  - id: mech.sketch_hygiene
+    title: Sketch Hygiene (0 Fix / 0 DOF / 0 Custom Planes)
+    discipline: dfm
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Eliminates brittle CAD rebuilds and silent parametric drift.
+
+  - id: mech.dfm_lint
+    title: B-Rep DFM & Printability Audit
+    discipline: dfm
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Catches bad overhangs, build-plate fit, and print orientation defects before fabrication.
+
+  - id: mech.thin_wall_sharp_edges
+    title: 3D Thin-Wall, Knife-Edge & Sharp-Corner Audit
+    discipline: dfm
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Ray-casts 3D meshes to catch sub-1.5mm thin walls, grazing Z-fighting slivers, acute <55-deg razor knife-edges, and sharp unfilleted exterior corners before fabrication.
+
+  - id: mech.mate_continuity
+    title: Fastener Mate Continuity & Actuator Orientation
+    discipline: assembly
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Prevents floating fastener gaps and blind/backwards mounting faces.
+
+  - id: mech.retention_graph
+    title: 6-DOF Structural Retention & Load-Path Graph
+    discipline: assembly
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Guarantees every structural body has a verified multi-DOF load path to ground with sufficient bolt engagement.
+
+  - id: mech.assembly_sequence
+    title: Autonomous Disassembly & Tool-Clearance Plan
+    discipline: assembly
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Proves parts can be physically assembled without blocking one another or losing hex-driver reach.
+
+  - id: mech.parametric_adapt
+    title: Parametric Adaptation Stress-Test
+    discipline: dfm
+    tier: 1
+    gate: gate1_cdr
+    required: false
+    rationale: Ensures CAD regenerates cleanly when host dimensions or vendor stock tolerances vary.
+
+  - id: mech.tolerance_stackup
+    title: Monte Carlo Tolerance-Perturbed Assembly & Motion
+    discipline: assembly
+    tier: 2
+    gate: gate1_cdr
+    required: true
+    rationale: Perturbs CAD geometry with published Bambu/SendCutSend/CNC process errors to catch real-world jamming and binding.
+
+  - id: mech.fea_static_contact
+    title: Static Contact & Bolted-Joint FEA
+    discipline: structure
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Verifies stress, interlayer Z-peel, deflection, and bolt friction/slip safety factors under peak loads.
+
+  - id: mech.fea_heavy_modal
+    title: Heavy Continuum / Modal FEA (CalculiX)
+    discipline: structure
+    tier: 2
+    gate: gate1_cdr
+    required: false
+    rationale: High-fidelity tet/hex contact, bolt pretension, and structural eigenfrequencies (requires CalculiX backend).

@@ -1,0 +1,343 @@
+# Verified Multi-Domain Hardware <-> Firmware <-> Sensor Observability Compatibility Database
+# Every claim grounded in official board pinouts, ArduPilot/PX4/Klipper/Zephyr docs, and datasheets.
+
+controllers:
+  tbs_lucid_h7:
+    name: "TBS Lucid H7 Flight Controller (STM32H743)"
+    vin_min_v: 6.0
+    vin_max_v: 33.6          # 8S LiPo max direct VBAT! 12S (50.4V) MUST NOT touch VBAT pad!
+    buses: [i2c, uart, spi, dshot, pwm, usb, gpio]
+    i2c_buses: 2
+    onboard_sensors: [imu_icm42688p, internal_baro_dps310]
+    has_onboard_compass: false
+    firmware_targets:
+      ardusub:
+        supported: true
+        target_name: "TBS_LUCID_H7"
+        min_version: "4.6.1"
+        note: "Official ArduPilot 4.6.1+ target (fixes early pre-Aug-2025 power-seq errata)."
+      ardupilot_copter:
+        supported: true
+        target_name: "TBS_LUCID_H7"
+        min_version: "4.6.1"
+      px4:
+        supported: false
+        note: "No official upstream PX4 board target exists for TBS Lucid H7."
+      klipper:
+        supported: false
+        note: "Flight controller board; not a 3D printer stepper mainboard."
+
+  bluerobotics_navigator:
+    name: "Blue Robotics Navigator Flight Controller (Pi 4/5 HAT)"
+    vin_min_v: 4.8
+    vin_max_v: 5.5
+    buses: [i2c, uart, spi, pwm, gpio]
+    i2c_buses: 2
+    onboard_sensors: [imu_icm42688p, external_compass_ist8310, internal_baro_dps310]
+    has_onboard_compass: true
+    firmware_targets:
+      ardusub:
+        supported: true
+        target_name: "navigator"
+        min_version: "4.5.0"
+        note: "Native BlueOS + ArduSub reference controller (16x PWM only; no hardware DShot)."
+      px4:
+        supported: false
+        note: "Not natively supported by upstream PX4."
+
+  pixhawk_6c:
+    name: "Holybro Pixhawk 6C (STM32H743)"
+    vin_min_v: 4.75
+    vin_max_v: 5.5
+    buses: [i2c, uart, can, spi, dshot, pwm, usb, gpio]
+    i2c_buses: 2
+    onboard_sensors: [imu_icm42688p, external_compass_ist8310, internal_baro_dps310]
+    has_onboard_compass: true
+    firmware_targets:
+      ardusub:
+        supported: true
+        target_name: "Pixhawk6C"
+        min_version: "4.5.0"
+      ardupilot_copter:
+        supported: true
+        target_name: "Pixhawk6C"
+        min_version: "4.5.0"
+      px4:
+        supported: true
+        target_name: "px4_fmu-v6c"
+        min_version: "1.14.0"
+
+  btt_octopus_pro_h723:
+    name: "BIGTREETECH Octopus Pro v1.1 (STM32H723, 8-Stepper)"
+    vin_min_v: 12.0
+    vin_max_v: 28.0
+    buses: [spi, uart, can, i2c, pwm, gpio, usb, stepper_tmc]
+    i2c_buses: 1
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      klipper:
+        supported: true
+        target_name: "stm32h723xx"
+        min_version: "0.12.0"
+      marlin:
+        supported: true
+        target_name: "BOARD_BTT_OCTOPUS_PRO_V1_1"
+        min_version: "2.1.2"
+      ardusub:
+        supported: false
+
+  teensy_4_1:
+    name: "PJRC Teensy 4.1 (i.MX RT1062 — Custom Rocket/Test-Stand Controller)"
+    vin_min_v: 3.6
+    vin_max_v: 5.5
+    buses: [i2c, uart, spi, can, pwm, gpio, adc, usb, ethernet]
+    i2c_buses: 3
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      custom_rtos:
+        supported: true
+        target_name: "teensy41"
+        min_version: "1.0"
+      zephyr:
+        supported: true
+        target_name: "teensy41"
+        min_version: "3.7"
+
+firmwares:
+  ardusub:
+    name: "ArduSub (ArduPilot Subsea Firmware)"
+    sitl_engine: "ardusub_sitl"
+    stock_frames:
+      - bluerov1
+      - vectored_6dof
+      - vectored_heavy
+      - simplerov_4_vertical
+    # Frames NOT in stock_frames require CUSTOM_MIXER or CUSTOM_FLIGHT_MODE!
+    stock_pitch_to_dive_mode: false
+    note: "Stock ArduSub assumes vertical heave thrusters for Depth Hold (ALT_HOLD). Underactuated axial-quad torpedo ROVs require a custom mixer + custom pitch-to-dive control mode (Lua or C++)."
+
+  px4:
+    name: "PX4 Autopilot"
+    sitl_engine: "px4_sitl"
+    stock_frames: [vectored_6dof, quad_x, hex_x]
+    stock_pitch_to_dive_mode: false
+
+  klipper:
+    name: "Klipper 3D Printer Firmware"
+    sitl_engine: "klipper_host_mcu"
+    stock_frames: [cartesian, corexy, delta, corexz]
+    stock_multiaxis_5dof: false
+    note: "Stock Klipper supports 3-axis + independent multi-Z; true 5-axis simultaneous kinematics require custom kinematics module."
+
+  custom_rtos:
+    name: "Custom Embedded C++/FreeRTOS/Zephyr Firmware"
+    sitl_engine: "renode_sitl"
+    stock_frames: [pressure_fed_stand, custom]
+
+peripherals:
+  imu_icm42688p:
+    name: "6-Axis IMU (ICM-42688-P / BMI270)"
+    bus: spi
+    observes: [imu_attitude, angular_rates, linear_accel]
+    requires_wet_penetrator: false
+    drivers:
+      ardusub: {status: supported, note: "Native AP_InertialSensor"}
+      px4: {status: supported}
+      custom_rtos: {status: supported}
+
+  internal_baro_dps310:
+    name: "Onboard Internal Barometer (DPS310 inside Sealed WTE)"
+    bus: spi
+    observes: [enclosure_internal_pressure]   # CANNOT observe external water depth inside a rigid sealed WTE!
+    requires_wet_penetrator: false
+    drivers:
+      ardusub: {status: supported, note: "Measures sealed hull internal air pressure ONLY — NOT external water depth!"}
+      px4: {status: supported}
+
+  ms5837_bar30:
+    name: "Blue Robotics Bar30 Wet Depth Sensor (MS5837-30BA)"
+    bus: i2c
+    i2c_addr: "0x76"
+    observes: [water_depth_m, water_temp_c]
+    requires_wet_penetrator: true
+    drivers:
+      ardusub: {status: supported, note: "Native auto-probe I2C MS5837; required for ArduSub ALT_HOLD / Depth Hold."}
+      px4: {status: supported}
+      custom_rtos: {status: supported}
+
+  external_compass_ist8310:
+    name: "External I2C Magnetometer / Compass (IST8310 / RM3100)"
+    bus: i2c
+    i2c_addr: "0x0E"
+    observes: [magnetic_heading]
+    requires_wet_penetrator: false
+    drivers:
+      ardusub: {status: supported, note: "Required for magnetic heading hold on compassless FCs like TBS Lucid H7."}
+      px4: {status: supported}
+
+  ina238:
+    name: "TI INA238 85V I2C Voltage & Current Monitor"
+    bus: i2c
+    i2c_addr: "0x45"
+    observes: [battery_voltage_v, aux_current_a]
+    requires_wet_penetrator: false
+    drivers:
+      ardusub: {status: supported, note: "ArduPilot BATT_MONITOR=21 (INA2XX); configure BATT_I2C_BUS, BATT_I2C_ADDR, BATT_SHUNT."}
+      px4: {status: supported}
+      custom_rtos: {status: supported}
+
+  lm393_bilge_leak:
+    name: "LM393 Bilge Sump Leak Comparator (Digital GPIO)"
+    bus: gpio
+    observes: [bilge_leak_flag]
+    requires_wet_penetrator: false
+    drivers:
+      ardusub: {status: supported, note: "Native ArduSub LEAK1_PIN digital input + failsafe trigger."}
+      px4: {status: warn, note: "Requires custom GPIO leak monitor module in PX4."}
+      custom_rtos: {status: supported}
+
+  am32_esc_dshot3d:
+    name: "AM32 12S 4-in-1 ESC (DShot3D Reversible + Serial ESC_TELEM)"
+    bus: dshot
+    observes: [motor_rpm_telem, traction_current_a, esc_temp_c]
+    requires_wet_penetrator: false
+    drivers:
+      ardusub:
+        status: warn
+        note: "Lucid H7 timers support DShot3D + KISS/AM32 ESC_TELEM, but ArduSub stock AP_Motors6DOF primarily tests bidirectional PWM (1100-1900us). Verify reversible DShot3D neutral/zero-deadband & AM32 current cap on Gate-2 Bench HITL!"
+      px4: {status: warn, note: "Verify reversible 3D DShot scaling in PX4."}
+      custom_rtos: {status: supported}
+
+  am32_esc_pwm:
+    name: "AM32 12S 4-in-1 ESC (Bidirectional PWM 1100-1900us + Serial ESC_TELEM)"
+    bus: pwm
+    observes: [motor_rpm_telem, traction_current_a, esc_temp_c]
+    requires_wet_penetrator: false
+    drivers:
+      ardusub: {status: supported, note: "Standard ArduSub bidirectional thruster interface (1500us neutral) + UART ESC_TELEM."}
+      px4: {status: supported}
+
+  fathom_x_plc:
+    name: "Blue Robotics Fathom-X HomePlug AV Tether Interface"
+    bus: ethernet
+    observes: [tether_link_up]
+    requires_wet_penetrator: true
+    drivers:
+      ardusub: {status: supported, note: "Transparent Ethernet bridge to Raspberry Pi 5 running BlueOS."}
+      px4: {status: supported}
+
+  lumen_r2_pwm:
+    name: "Blue Robotics Lumen R2 Subsea Light (PWM Dimming)"
+    bus: pwm
+    observes: []
+    requires_wet_penetrator: true
+    drivers:
+      ardusub: {status: supported, note: "Native ArduSub LIGHTS1 servo PWM channel."}
+      px4: {status: supported}
+
+  dvl_a50:
+    name: "Water Linked DVL-A50 Doppler Velocity Log"
+    bus: ethernet
+    observes: [velocity_xy_body, position_xy_ned, altitude_above_seabed]
+    requires_wet_penetrator: true
+    drivers:
+      ardusub: {status: supported, note: "Native BlueOS DVL extension feeding EKF3 vision/odometry."}
+      px4: {status: supported}
+
+  usb_camera_uvc:
+    name: "Low-Light USB UVC Subsea Camera (to Companion Pi 5)"
+    bus: usb
+    observes: [pilot_video_feed]
+    requires_wet_penetrator: false
+    drivers:
+      ardusub: {status: supported, note: "Native BlueOS video stream over Fathom-X Ethernet."}
+
+  bltouch_z_probe:
+    name: "Bed-Leveling Z Probe (BLTouch / Inductive / Eddy)"
+    bus: gpio
+    observes: [bed_z_height]
+    requires_wet_penetrator: false
+    drivers:
+      klipper: {status: supported}
+      marlin: {status: supported}
+
+  adxl345_imu:
+    name: "ADXL345 / LIS2DW Resonance Accelerometer"
+    bus: spi
+    observes: [gantry_vibration_fft]
+    requires_wet_penetrator: false
+    drivers:
+      klipper: {status: supported}
+
+  pt_chamber_analog:
+    name: "High-Speed Chamber Pressure Transducer (0-1000 psi, 4-20mA/0-5V)"
+    bus: adc
+    observes: [chamber_pressure_pa]
+    requires_wet_penetrator: false
+    drivers:
+      custom_rtos: {status: supported}
+
+# Required physical observable states per closed-loop control / safety mode!
+# Used BOTH by the Tier-0 compatibility gate AND by physics simulators to forbid "god-mode" cheating.
+control_mode_observability:
+  attitude_stabilize:
+    title: "Attitude Stabilization (Roll / Pitch Rate & Angle Hold)"
+    domains: [rov, drone, general]
+    required_states: [imu_attitude, angular_rates]
+    failure_hint: "Add a supported 6-axis IMU on the controller."
+
+  heading_hold:
+    title: "Magnetic Heading Hold (Closed-Loop Yaw Reference)"
+    domains: [rov, drone]
+    required_states: [magnetic_heading]
+    failure_hint: "Add an external I2C compass (e.g. IST8310/RM3100) — TBS Lucid H7 has no onboard magnetometer (gyro-only yaw will drift over time)."
+
+  depth_hold:
+    title: "Autonomous Depth Hold / Closed-Loop Dive (ALT_HOLD)"
+    domains: [rov]
+    required_states: [water_depth_m]
+    failure_hint: "Add a wet external pressure/depth sensor (e.g. Blue Robotics Bar30 / MS5837) + dedicated wet penetrator. An internal barometer inside a sealed rigid WTE CANNOT measure water depth!"
+
+  position_hold_underwater:
+    title: "Underwater Lateral Position / Cross-Current Station-Keeping"
+    domains: [rov]
+    required_states: [velocity_xy_body]
+    failure_hint: "Add a DVL (e.g. Water Linked DVL-A50) or USBL, OR downgrade cross-current tracking to pilot-visual / open-loop heading crabbing."
+
+  thruster_fault_reallocation:
+    title: "Automatic Single-Thruster-Out Detection & Reallocation"
+    domains: [rov]
+    required_states: [motor_rpm_telem]
+    failure_hint: "Wire ESC telemetry (AM32 serial ESC_TELEM or bidirectional DShot RPM) to the FC so firmware can detect a dead thruster."
+
+  bilge_leak_failsafe:
+    title: "Automatic Bilge-Leak Cutoff & Surface Failsafe"
+    domains: [rov]
+    required_states: [bilge_leak_flag]
+    failure_hint: "Add a bilge leak probe/comparator (e.g. LM393) wired to an FC leak GPIO pin."
+
+  battery_health_monitor:
+    title: "Pack Voltage & Current Failsafe Monitoring"
+    domains: [rov, drone, multi_axis_printer, pressure_fed_rocket, general]
+    required_states: [battery_voltage_v]
+    failure_hint: "Add a supported voltage/current monitor (e.g. INA238 I2C or analog divider)."
+
+  bed_mesh_leveling:
+    title: "Automated 3D Printer Bed Mesh Leveling"
+    domains: [multi_axis_printer]
+    required_states: [bed_z_height]
+    failure_hint: "Add a supported Z-probe (BLTouch / Beacon / Eddy)."
+
+  input_shaping_calibration:
+    title: "Automated Input Shaper Resonance Measurement"
+    domains: [multi_axis_printer]
+    required_states: [gantry_vibration_fft]
+    failure_hint: "Add an ADXL345 / LIS2DW accelerometer."
+
+  rocket_redline_abort:
+    title: "Rocket Chamber Over-Pressure / Hard-Start Redline Abort"
+    domains: [pressure_fed_rocket]
+    required_states: [chamber_pressure_pa]
+    failure_hint: "Add a high-speed chamber pressure transducer wired to controller ADC."

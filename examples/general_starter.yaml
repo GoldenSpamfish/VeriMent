@@ -1,0 +1,29 @@
+# Minimal Composable Project Manifest (`domain: general`)
+# Subsystems activate organically as you populate sections or list `modules:`.
+project:
+  id: my_hardware_project
+  name: "My Hardware Project"
+  domain: general          # Composable base — no rigid vehicle/printer template forced upfront
+  version: "0.1"
+  description: "Short one-line description of what this machine does."
+  modules: []              # Optional explicit capabilities: mechanical, electronics, thermal, software, subsea, motion, rocket
+
+# Researched core component specs (populated from real datasheets during Phase 1)
+bom_specs: []
+
+# Hard gate requirements & open-ended optimization targets (edit & lock via `env-reqs system.yaml`)
+requirements:
+  min_tolerance_yield_pct: 95.0
+  sources:
+    "requirements.min_tolerance_yield_pct": ai_inferred
+  custom_requirements: []
+  optimization_targets: []
+
+# Populate subsystem blocks organically as you design them:
+# mechanical: {}
+# electronics: {}
+# harness: {}
+# thermal: {}
+# software: {}
+# tolerance: {}
+# fluids: {}

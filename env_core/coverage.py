@@ -1,0 +1,246 @@
+"""Domain Verification Blueprint Loader & Blind-Spot Coverage Evaluator.
+
+Compares executed `GradeCard` results against the authoritative domain checklist (`domains/*.yaml`)
+so that every Go/No-Go Readiness Dossier explicitly exposes:
+  - What PASSED (with margin)
+  - What is MARGINAL / WARN
+  - What FAILED (hard blocker)
+  - What is UNVERIFIED / NOT YET MODELED (blind spots before spending money!)
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+import yaml
+
+from env_core.registry import SolverRegistry
+from env_core.schema import CoverageItem, CoverageReport, DesignIR, GradeCard, Status
+
+
+ENV_ROOT = Path(__file__).resolve().parent.parent
+DOMAINS_DIR = ENV_ROOT / "domains"
+
+# Friendly discipline aliases for subsystem-scoped verification (`env-grade --discipline ...`)
+DISCIPLINE_ALIASES: Dict[str, List[str]] = {
+    "mechanical": ["structure", "dfm", "assembly"],
+    "mech": ["structure", "dfm", "assembly"],
+    "cad": ["dfm", "assembly"],
+    "structure": ["structure"],
+    "fea": ["structure"],
+    "dfm": ["dfm"],
+    "assembly": ["assembly"],
+    "tolerance": ["assembly"],
+    "electronics": ["power", "emi"],
+    "elec": ["power", "emi"],
+    "pcb": ["power", "emi"],
+    "power": ["power"],
+    "harness": ["power"],
+    "emi": ["emi"],
+    "thermal": ["thermal"],
+    "software": ["software"],
+    "firmware": ["software"],
+    "sw": ["software"],
+    "fluids": ["fluids", "dynamics"],
+    "hydro": ["fluids", "dynamics"],
+    "aero": ["fluids", "dynamics"],
+    "dynamics": ["dynamics"],
+    "control": ["dynamics"],
+}
+
+# Composable capability modules -> underlying blueprint files (or filtered check IDs)
+MODULE_BLUEPRINTS: Dict[str, str] = {
+    "mechanical": "common_mechanical",
+    "electronics": "common_electronics",
+    "subsea": "rov",
+    "rov": "rov",
+    "motion": "multi_axis_printer",
+    "printer": "multi_axis_printer",
+    "multi_axis_printer": "multi_axis_printer",
+    "rocket": "pressure_fed_rocket",
+    "pressure_fed_rocket": "pressure_fed_rocket",
+}
+
+
+def expand_disciplines(names: Optional[List[str]]) -> Optional[set[str]]:
+    """Expand friendly subsystem names (e.g. 'electronics', 'mechanical') into canonical check disciplines."""
+    if not names:
+        return None
+    out: set[str] = set()
+    for raw in names:
+        k = str(raw).strip().lower()
+        if not k:
+            continue
+        if k in DISCIPLINE_ALIASES:
+            out.update(DISCIPLINE_ALIASES[k])
+        else:
+            out.add(k)
+    return out or None
+
+
+def load_domain_blueprint(domain: str) -> List[Dict[str, Any]]:
+    """Load domain checklist, recursively resolving `inherits` blueprints."""
+    norm = "general" if str(domain).strip().lower() in ("general", "generic", "") else str(domain).strip()
+    fp = DOMAINS_DIR / f"{norm}.yaml"
+    if not fp.exists():
+        raise FileNotFoundError(f"Unknown domain blueprint: {domain!r} (expected {fp})")
+    data = yaml.safe_load(fp.read_text(encoding="utf-8")) or {}
+    checks: Dict[str, Dict[str, Any]] = {}
+    for parent in data.get("inherits", []):
+        for item in load_domain_blueprint(parent):
+            checks[item["id"]] = item
+    for item in data.get("checks", []):
+        checks[item["id"]] = item
+    return list(checks.values())
+
+
+def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
+    """Load a project's verification checklist, composing explicit `modules` and organic subsystems for `general`."""
+    checks: Dict[str, Dict[str, Any]] = {}
+    base_dom = "general" if str(design.domain).strip().lower() in ("general", "generic", "") else design.domain
+
+    def _merge(items: List[Dict[str, Any]]) -> None:
+        for item in items:
+            checks[item["id"]] = item
+
+    _merge(load_domain_blueprint(base_dom))
+
+    # Merge any explicitly declared composable capability modules
+    mods = [str(m).strip().lower() for m in (design.modules or []) if str(m).strip()]
+    elec_all = {c["id"]: c for c in load_domain_blueprint("common_electronics")}
+    mech_all = {c["id"]: c for c in load_domain_blueprint("common_mechanical")}
+
+    for mod in mods:
+        if mod in MODULE_BLUEPRINTS:
+            _merge(load_domain_blueprint(MODULE_BLUEPRINTS[mod]))
+        elif mod == "thermal" and "elec.thermal_enclosure" in elec_all:
+            _merge([elec_all["elec.thermal_enclosure"]])
+        elif mod in ("software", "firmware") and "sw.stack_compatibility_and_observability" in elec_all:
+            _merge([elec_all["sw.stack_compatibility_and_observability"]])
+        elif mod == "tolerance" and "mech.tolerance_stackup" in mech_all:
+            _merge([mech_all["mech.tolerance_stackup"]])
+        elif mod == "fea":
+            _merge([c for cid, c in mech_all.items() if cid in ("mech.fea_static_contact", "mech.fea_heavy_modal")])
+
+    # For `general` projects, organically activate relevant subsystem checks as sections appear in system.yaml
+    if base_dom == "general":
+        if design.mechanical:
+            _merge(load_domain_blueprint("common_mechanical"))
+        elif design.tolerance:
+            _merge([mech_all["mech.tolerance_stackup"]])
+        if design.electronics:
+            _merge([c for cid, c in elec_all.items() if cid in ("elec.kicad_erc_drc", "elec.conducted_emi_spice", "elec.pcb_3d_em_si", "elec.bench_hitl")])
+        if design.harness:
+            _merge([elec_all["elec.harness_power_flow"]])
+        if design.thermal:
+            _merge([elec_all["elec.thermal_enclosure"]])
+        if design.software:
+            _merge([elec_all["sw.stack_compatibility_and_observability"]])
+        if (design.fluids or {}).get("pressure_hull") or (design.fluids or {}).get("thrusters"):
+            _merge(load_domain_blueprint("rov"))
+
+    return list(checks.values())
+
+
+def evaluate_coverage(
+    design: DesignIR,
+    cards: List[GradeCard],
+    registry: SolverRegistry,
+    *,
+    disciplines: Optional[set[str]] = None,
+) -> CoverageReport:
+    blueprint = load_design_blueprint(design)
+    if disciplines:
+        blueprint = [
+            spec for spec in blueprint
+            if spec.get("discipline", "general") in disciplines or spec["id"] == "sys.requirements_integrity"
+        ]
+    card_by_id: Dict[str, GradeCard] = {c.check_id: c for c in cards}
+
+    items: List[CoverageItem] = []
+    g1_pass = g1_marg = g1_fail = g1_unv = g1_req_tot = 0
+
+    for spec in blueprint:
+        cid = spec["id"]
+        card = card_by_id.get(cid)
+        required = bool(spec.get("required", True))
+        gate = spec.get("gate", "gate1_cdr")
+        status = card.status if card is not None else Status.UNVERIFIED
+
+        items.append(
+            CoverageItem(
+                check_id=cid,
+                title=spec["title"],
+                discipline=spec.get("discipline", "general"),
+                tier=int(spec.get("tier", 1)),
+                gate=gate,
+                required=required,
+                status=status,
+                solver_available=registry.has_solver_for(cid),
+                rationale=spec.get("rationale", ""),
+                card=card,
+            )
+        )
+
+        if gate == "gate1_cdr" and required:
+            g1_req_tot += 1
+            if status == Status.PASS:
+                g1_pass += 1
+            elif status in (Status.MARGINAL, Status.WARN):
+                g1_marg += 1
+            elif status in (Status.FAIL, Status.ERROR):
+                g1_fail += 1
+            else:
+                g1_unv += 1
+
+    # Also surface any extra cards not listed in the blueprint
+    known_ids = {s["id"] for s in blueprint}
+    for card in cards:
+        if card.check_id not in known_ids:
+            items.append(
+                CoverageItem(
+                    check_id=card.check_id,
+                    title=card.title,
+                    discipline=card.discipline,
+                    tier=int(card.tier),
+                    gate="gate1_cdr",
+                    required=False,
+                    status=card.status,
+                    solver_available=True,
+                    rationale="Project-specific extra check",
+                    card=card,
+                )
+            )
+
+    verified_count = g1_pass + g1_marg + g1_fail
+    cov_pct = (100.0 * verified_count / g1_req_tot) if g1_req_tot > 0 else 100.0
+
+    if g1_fail > 0:
+        verdict = "NO_GO"
+        reason = f"{g1_fail} required Gate-1 CDR check(s) FAILED — resolve blockers before ordering hardware."
+    elif g1_unv > 0:
+        verdict = "CONDITIONAL_GO"
+        reason = (
+            f"0 blockers, {g1_pass} PASS / {g1_marg} WARN, but {g1_unv} required Gate-1 check(s) "
+            f"remain UNVERIFIED. Safe for Gate-2 Bench HITL electronics if blind spots are accepted."
+        )
+    elif g1_marg > 0:
+        verdict = "CONDITIONAL_GO"
+        reason = f"100% Gate-1 checklist covered with 0 FAILs and {g1_marg} MARGINAL/WARN item(s) to review."
+    else:
+        verdict = "GO"
+        reason = f"All {g1_req_tot} required Gate-1 CDR checks PASSED with margin."
+
+    return CoverageReport(
+        project_id=design.project_id,
+        domain=design.domain,
+        verdict=verdict,
+        verdict_reason=reason,
+        gate1_pass_count=g1_pass,
+        gate1_marginal_count=g1_marg,
+        gate1_fail_count=g1_fail,
+        gate1_unverified_count=g1_unv,
+        gate1_total_required=g1_req_tot,
+        coverage_pct=cov_pct,
+        items=items,
+    )

@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live 3D ROV Pilot Cockpit — __ROV_NAME__</title>
+  <style>
+    :root {
+      --bg: #121212;
+      --panel: rgba(30, 30, 30, 0.92);
+      --border: #3a3a3a;
+      --text: #e6e6e6;
+      --muted: #9a9a9a;
+      --cyan: #f26c1d;
+      --accent-bar: #b84a0c;
+      --green: #4ec968;
+      --amber: #e5b53a;
+      --red: #f15b5b;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; }
+    canvas#view3d { display: block; width: 100vw; height: 100vh; cursor: grab; }
+    canvas#view3d:active { cursor: grabbing; }
+    .hud-top {
+      position: fixed; top: 10px; left: 10px; right: 10px;
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; pointer-events: none;
+    }
+    .card {
+      pointer-events: auto; background: var(--panel); border: 1px solid var(--border);
+      border-top: 2px solid var(--cyan);
+      border-radius: 2px; padding: 9px 12px;
+    }
+    .title { font-weight: 700; font-size: 13px; letter-spacing: 0.02em; text-transform: uppercase; }
+    .sub { color: var(--muted); font-size: 11px; font-family: Consolas, monospace; margin-top: 2px; }
+    .telemetry-strip { display: flex; gap: 14px; font-variant-numeric: tabular-nums; }
+    .tstat { text-align: center; min-width: 68px; }
+    .tstat .v { font-size: 1.15rem; font-weight: 700; font-family: Consolas, monospace; color: var(--cyan); display: block; }
+    .tstat .k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .hud-left { position: fixed; left: 10px; bottom: 10px; width: 292px; display: flex; flex-direction: column; gap: 8px; }
+    .hud-right { position: fixed; right: 10px; bottom: 10px; width: 266px; display: flex; flex-direction: column; gap: 8px; }
+    .btn-row { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+    button {
+      cursor: pointer; background: #262626; color: var(--text);
+      border: 1px solid #444444; border-radius: 2px; padding: 4px 8px; font-size: 11.5px; font-weight: 600;
+    }
+    button:hover { border-color: var(--cyan); background: #303030; }
+    button.active { background: rgba(242, 108, 29, 0.22); border-color: var(--cyan); color: #ffb380; }
+    button.danger { background: rgba(241, 91, 91, 0.22); border-color: var(--red); color: #ffcccc; }
+    .thr-bar-row { display: grid; grid-template-columns: 46px 1fr 48px; align-items: center; gap: 8px; margin-top: 5px; font-size: 11.5px; font-family: Consolas, monospace; }
+    .bar-bg { height: 9px; background: #141414; border-radius: 1px; overflow: hidden; border: 1px solid #3c3c3c; position: relative; }
+    .bar-fill { height: 100%; background: var(--cyan); transition: width 0.04s linear; }
+    .bar-mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,0.35); }
+    .keys { font-size: 11px; color: var(--muted); line-height: 1.5; }
+    .keys kbd { background: #141414; border: 1px solid #444; padding: 1px 5px; border-radius: 2px; color: var(--text); font-family: Consolas, monospace; }
+    .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 6px; }
+    canvas#horizon { display: block; margin: 0 auto; border-radius: 50%; border: 1px solid var(--border); background: #101010; }
+    input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  </style>
+</head>
+<body>
+<canvas id="view3d"></canvas>
+
+<div class="hud-top">
+  <div class="card">
+    <div class="title"><span class="status-dot" id="conn-dot"></span>__ROV_NAME__</div>
+    <div class="sub" id="status-line">Connecting to 6-DOF Fossen Physics Engine...</div>
+  </div>
+  <div class="card telemetry-strip">
+    <div class="tstat"><span class="v" id="v-depth">3.0 m</span><span class="k">Depth</span></div>
+    <div class="tstat"><span class="v" id="v-speed">0.00</span><span class="k">Speed m/s</span></div>
+    <div class="tstat"><span class="v" id="v-hdg">000°</span><span class="k">Heading</span></div>
+    <div class="tstat"><span class="v" id="v-pitch">+0.0°</span><span class="k">Pitch</span></div>
+    <div class="tstat"><span class="v" id="v-batt">48.0 V</span><span class="k">12S Pack</span></div>
+    <div class="tstat"><span class="v" id="v-amps">0.7 A</span><span class="k">Draw (W)</span></div>
+  </div>
+</div>
+
+<div class="hud-left">
+  <div class="card">
+    <div class="title" style="font-size:0.84rem">Flight Mode &amp; Camera</div>
+    <div class="btn-row">
+      <button id="m-STABILIZE" class="active" onclick="setMode('STABILIZE')">1: Stabilize</button>
+      <button id="m-DEPTH_CRUISE" onclick="setMode('DEPTH_CRUISE')">2: Depth Hold</button>
+      <button id="m-MANUAL" onclick="setMode('MANUAL')">3: Raw Manual</button>
+    </div>
+    <div class="btn-row">
+      <button id="c-chase" class="active" onclick="setCam('chase')">Chase Cam</button>
+      <button id="c-orbit" onclick="setCam('orbit')">Orbit Cam</button>
+      <button id="c-fpv" onclick="setCam('fpv')">Nose-Dome FPV</button>
+      <button onclick="resetSim()">Reset</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="title" style="font-size:0.84rem">Fault Injection &amp; Ocean Current</div>
+    <div class="btn-row">
+      <button id="ft-0" onclick="toggleThruster(0)">T1 UR: OK</button>
+      <button id="ft-1" onclick="toggleThruster(1)">T2 UL: OK</button>
+      <button id="ft-2" onclick="toggleThruster(2)">T3 LL: OK</button>
+      <button id="ft-3" onclick="toggleThruster(3)">T4 LR: OK</button>
+    </div>
+    <div class="btn-row">
+      <button id="btn-leak" onclick="toggleLeak()">Bilge Leak: DRY</button>
+    </div>
+    <div style="margin-top:8px;font-size:0.75rem;color:var(--muted)">
+      Cross-Current: <strong id="curr-lbl" style="color:var(--text)">0.00 m/s</strong>
+      <input type="range" min="0" max="1.5" step="0.05" value="0" oninput="setCurrent(this.value)">
+    </div>
+  </div>
+
+  <div class="card keys">
+    <kbd>W</kbd>/<kbd>S</kbd> Surge &nbsp; <kbd>A</kbd>/<kbd>D</kbd> Yaw &nbsp; <kbd>↑</kbd>/<kbd>↓</kbd> Pitch &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> Roll<br>
+    <kbd>Space</kbd>/<kbd>Shift</kbd> Depth Target &nbsp; <kbd>C</kbd> Camera · <strong>Xbox/PS Gamepad Supported!</strong>
+  </div>
+</div>
+
+<div class="hud-right">
+  <div class="card" style="text-align:center">
+    <div class="title" style="font-size:0.82rem;margin-bottom:6px">Artificial Horizon</div>
+    <canvas id="horizon" width="132" height="132"></canvas>
+  </div>
+  <div class="card">
+    <div class="title" style="font-size:0.84rem">4x F5085 Shrouded Thrusters</div>
+    <div id="thr-bars"></div>
+  </div>
+</div>
+
+<script>
+const WS_URL = `ws://127.0.0.1:__WS_PORT__`;
+const MAX_THRUST_N = __MAX_THRUST_N__;
+let ws = null;
+let mode = "STABILIZE";
+let camMode = "chase";
+let targetDepth = 3.0;
+let leakState = false;
+let orbitYaw = -0.7, orbitPitch = 0.25, orbitDist = 3.6;
+let dragging = false, lastMX = 0, lastMY = 0;
+
+let state = {
+  t: 0, pos_ned: [0, 0, 3], quat: [1, 0, 0, 0], euler_deg: [0, 0, 0],
+  vel_body: [0, 0, 0], speed_mps: 0, depth_m: 3.0,
+  thrusters_N: [0, 0, 0, 0], thruster_health: [1, 1, 1, 1],
+  bilge_leak: false, pack_v: 48.0, pack_a: 0.7, pack_w: 30, soc_pct: 100,
+  current_ned: [0, 0, 0], ardupilot_active: false
+};
+const trail = [];
+
+// Build thruster bars UI
+const thrNames = ["T1 UR", "T2 UL", "T3 LL", "T4 LR"];
+const thrContainer = document.getElementById("thr-bars");
+thrNames.forEach((nm, i) => {
+  thrContainer.innerHTML += `<div class="thr-bar-row">
+    <span id="tl-${i}">${nm}</span>
+    <div class="bar-bg"><div class="bar-mid"></div><div class="bar-fill" id="tb-${i}" style="width:50%"></div></div>
+    <span id="tv-${i}">0 N</span>
+  </div>`;
+});
+
+// Keyboard state
+const keys = {};
+window.addEventListener("keydown", e => {
+  keys[e.code] = true;
+  if (e.code === "Digit1") setMode("STABILIZE");
+  if (e.code === "Digit2") setMode("DEPTH_CRUISE");
+  if (e.code === "Digit3") setMode("MANUAL");
+  if (e.code === "KeyC") setCam(camMode === "chase" ? "orbit" : (camMode === "orbit" ? "fpv" : "chase"));
+});
+window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+const canvas = document.getElementById("view3d");
+const ctx = canvas.getContext("2d");
+canvas.addEventListener("mousedown", e => { dragging = true; lastMX = e.clientX; lastMY = e.clientY; });
+window.addEventListener("mouseup", () => { dragging = false; });
+window.addEventListener("mousemove", e => {
+  if (!dragging) return;
+  orbitYaw += (e.clientX - lastMX) * 0.007;
+  orbitPitch = Math.max(-1.2, Math.min(1.2, orbitPitch + (e.clientY - lastMY) * 0.007));
+  lastMX = e.clientX; lastMY = e.clientY;
+});
+canvas.addEventListener("wheel", e => {
+  orbitDist = Math.max(1.5, Math.min(14.0, orbitDist + e.deltaY * 0.003));
+});
+
+function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.addEventListener("resize", resize); resize();
+
+function connectWS() {
+  ws = new WebSocket(WS_URL);
+  ws.onopen = () => {
+    document.getElementById("conn-dot").style.background = "#22c55e";
+    document.getElementById("status-line").textContent = "Live 50 Hz 6-DOF Fossen Physics Connected";
+  };
+  ws.onmessage = ev => {
+    state = JSON.parse(ev.data);
+    if (trail.length === 0 || Math.hypot(
+      state.pos_ned[0] - trail[trail.length-1][0],
+      state.pos_ned[1] - trail[trail.length-1][1],
+      state.pos_ned[2] - trail[trail.length-1][2]) > 0.25) {
+      trail.push([...state.pos_ned]);
+      if (trail.length > 260) trail.shift();
+    }
+    updateHUD();
+  };
+  ws.onclose = () => {
+    document.getElementById("conn-dot").style.background = "#ef4444";
+    document.getElementById("status-line").textContent = "Disconnected — retrying...";
+    setTimeout(connectWS, 1200);
+  };
+}
+connectWS();
+
+function sendMsg(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+function setMode(m) {
+  mode = m;
+  ["STABILIZE", "DEPTH_CRUISE", "MANUAL"].forEach(k => document.getElementById("m-"+k).classList.toggle("active", k === m));
+  sendMsg({type: "controls", mode});
+}
+function setCam(c) {
+  camMode = c;
+  ["chase", "orbit", "fpv"].forEach(k => document.getElementById("c-"+k).classList.toggle("active", k === c));
+}
+function toggleThruster(i) { sendMsg({type: "fault", toggle_thruster: i}); }
+function toggleLeak() { leakState = !leakState; sendMsg({type: "fault", bilge_leak: leakState}); }
+function setCurrent(v) {
+  document.getElementById("curr-lbl").textContent = `${parseFloat(v).toFixed(2)} m/s`;
+  sendMsg({type: "fault", current_mps: parseFloat(v)});
+}
+function resetSim() { trail.length = 0; targetDepth = 3.0; leakState = false; sendMsg({type: "fault", reset: true}); }
+
+// Poll Keyboard + Gamepad @ 30 Hz
+setInterval(() => {
+  let surge = (keys["KeyW"] ? 1 : 0) - (keys["KeyS"] ? 1 : 0);
+  let yaw   = (keys["KeyD"] ? 1 : 0) - (keys["KeyA"] ? 1 : 0);
+  let pitch = (keys["ArrowDown"] ? 1 : 0) - (keys["ArrowUp"] ? 1 : 0); // Up=nose down/dive, Down=nose up/climb
+  let roll  = (keys["KeyE"] ? 1 : 0) - (keys["KeyQ"] ? 1 : 0);
+  if (keys["Space"]) targetDepth = Math.max(0.2, targetDepth - 0.08);
+  if (keys["ShiftLeft"] || keys["ShiftRight"]) targetDepth = Math.min(35.0, targetDepth + 0.08);
+
+  const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of gps) {
+    if (!gp) continue;
+    const dz = v => Math.abs(v) < 0.08 ? 0 : v;
+    if (Math.abs(gp.axes[1]) > 0.08) surge = -dz(gp.axes[1]);
+    if (Math.abs(gp.axes[0]) > 0.08) yaw   = dz(gp.axes[0]);
+    if (Math.abs(gp.axes[3]) > 0.08) pitch = dz(gp.axes[3]);
+    if (Math.abs(gp.axes[2]) > 0.08) roll  = dz(gp.axes[2]);
+    break;
+  }
+  sendMsg({type: "controls", mode, surge, pitch, yaw, roll, target_depth: targetDepth});
+}, 33);
+
+function updateHUD() {
+  const [rl, pit, yw] = state.euler_deg;
+  const hdg = ((yw % 360) + 360) % 360;
+  document.getElementById("v-depth").textContent = `${state.depth_m.toFixed(2)} m`;
+  document.getElementById("v-speed").textContent = state.speed_mps.toFixed(2);
+  document.getElementById("v-hdg").textContent = `${String(Math.round(hdg)).padStart(3, "0")}°`;
+  document.getElementById("v-pitch").textContent = `${pit >= 0 ? "+" : ""}${pit.toFixed(1)}°`;
+  document.getElementById("v-batt").textContent = `${state.pack_v.toFixed(1)} V`;
+  document.getElementById("v-amps").textContent = `${state.pack_a.toFixed(1)} A (${state.pack_w.toFixed(0)}W)`;
+
+  const apTxt = state.ardupilot_active ? " · ARDUPILOT SITL/HITL ACTIVE" : "";
+  document.getElementById("status-line").textContent = `Mode: ${state.mode} · Target Depth: ${targetDepth.toFixed(1)}m · SoC ${state.soc_pct.toFixed(0)}%${apTxt}`;
+
+  state.thrusters_N.forEach((f, i) => {
+    const ok = state.thruster_health[i] === 1;
+    const pct = Math.max(0, Math.min(100, 50 + (f / MAX_THRUST_N) * 50));
+    const fill = document.getElementById("tb-"+i);
+    fill.style.width = `${pct}%`;
+    fill.style.background = !ok ? "#ef4444" : (f >= 0 ? "#38bdf8" : "#f59e0b");
+    document.getElementById("tv-"+i).textContent = ok ? `${f.toFixed(0)} N` : "DEAD";
+    const fb = document.getElementById("ft-"+i);
+    fb.textContent = `${thrNames[i]}: ${ok ? "OK" : "KILLED"}`;
+    fb.classList.toggle("danger", !ok);
+  });
+  const lb = document.getElementById("btn-leak");
+  lb.textContent = state.bilge_leak ? "Bilge Leak: FLOODED (CUTOFF)" : "Bilge Leak: DRY";
+  lb.classList.toggle("danger", state.bilge_leak);
+  drawHorizon(rl, pit);
+}
+
+function drawHorizon(rollDeg, pitchDeg) {
+  const hc = document.getElementById("horizon");
+  const g = hc.getContext("2d");
+  const cx = 66, cy = 66;
+  g.clearRect(0, 0, 132, 132);
+  g.save();
+  g.beginPath(); g.arc(cx, cy, 64, 0, Math.PI * 2); g.clip();
+  g.translate(cx, cy);
+  g.rotate(-rollDeg * Math.PI / 180);
+  const dy = pitchDeg * 1.1;
+  g.fillStyle = "#0ea5e9"; g.fillRect(-100, -120 + dy, 200, 120);
+  g.fillStyle = "#0c4a6e"; g.fillRect(-100, dy, 200, 120);
+  g.strokeStyle = "#f8fafc"; g.lineWidth = 1.6;
+  g.beginPath(); g.moveTo(-80, dy); g.lineTo(80, dy); g.stroke();
+  for (let p = -30; p <= 30; p += 15) {
+    if (p === 0) continue;
+    g.strokeStyle = "rgba(255,255,255,0.5)"; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(-18, dy - p * 1.1); g.lineTo(18, dy - p * 1.1); g.stroke();
+  }
+  g.restore();
+  g.strokeStyle = "#f59e0b"; g.lineWidth = 2.2;
+  g.beginPath(); g.moveTo(cx - 22, cy); g.lineTo(cx - 7, cy); g.moveTo(cx + 7, cy); g.lineTo(cx + 22, cy); g.stroke();
+}
+
+// ---------------- Lightweight 3D Perspective Renderer ----------------
+function quatToMat(q) {
+  const [w, x, y, z] = q;
+  return [
+    [1-2*(y*y+z*z), 2*(x*y-w*z),   2*(x*z+w*y)],
+    [2*(x*y+w*z),   1-2*(x*x+z*z), 2*(y*z-w*x)],
+    [2*(x*z-w*y),   2*(y*z+w*x),   1-2*(x*x+y*y)]
+  ];
+}
+function mulMV(M, v) {
+  return [M[0][0]*v[0]+M[0][1]*v[1]+M[0][2]*v[2], M[1][0]*v[0]+M[1][1]*v[1]+M[1][2]*v[2], M[2][0]*v[0]+M[2][1]*v[1]+M[2][2]*v[2]];
+}
+function addV(a, b) { return [a[0]+b[0], a[1]+b[1], a[2]+b[2]]; }
+function subV(a, b) { return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+function crossV(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+function normV(a) { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; }
+function dotV(a, b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+
+// Dive arena target rings (NED coordinates: [N, E, Depth])
+const hoops = [
+  {pos: [6, 0, 4], r: 1.3, col: "#22c55e"},
+  {pos: [14, 3, 8], r: 1.4, col: "#38bdf8"},
+  {pos: [22, -2, 12], r: 1.5, col: "#f59e0b"},
+  {pos: [12, -10, 6], r: 1.4, col: "#a78bfa"}
+];
+
+// Build Squid 3D wireframe/solid primitives in Body FRD (meters)
+function getSquidGeometry() {
+  const segs = [];
+  const addCyl = (x0, x1, yc, zc, r, n, col, lw=1.4) => {
+    for (let i = 0; i < n; i++) {
+      const a0 = 2*Math.PI*i/n, a1 = 2*Math.PI*(i+1)/n;
+      const p00 = [x0, yc + r*Math.cos(a0), zc + r*Math.sin(a0)];
+      const p01 = [x0, yc + r*Math.cos(a1), zc + r*Math.sin(a1)];
+      const p10 = [x1, yc + r*Math.cos(a0), zc + r*Math.sin(a0)];
+      const p11 = [x1, yc + r*Math.cos(a1), zc + r*Math.sin(a1)];
+      segs.push([p00, p01, col, lw], [p10, p11, col, lw], [p00, p10, col, lw*0.7]);
+    }
+  };
+  // Main 4" WTE Acrylic Hull + Nose Dome + Tailboom
+  addCyl(-0.22, +0.24, 0, 0, 0.062, 12, "#94a3b8", 1.5);
+  addCyl(+0.24, +0.34, 0, 0, 0.042, 10, "#38bdf8", 1.6); // Front glass dome
+  addCyl(-0.56, -0.22, 0, 0, 0.032, 8,  "#64748b", 1.2); // Needle tailboom
+  // 4x Kort-Shroud Quad Thrusters at (±0.093, ±0.093) in FRD
+  const tPos = [[-0.205, -0.093, -0.093], [-0.205, 0.093, -0.093], [-0.205, 0.093, 0.093], [-0.205, -0.093, 0.093]];
+  tPos.forEach((tp, idx) => {
+    const ok = state.thruster_health[idx] === 1;
+    addCyl(tp[0]-0.065, tp[0]+0.065, tp[1], tp[2], 0.066, 10, ok ? "#e2e8f0" : "#ef4444", 1.7);
+  });
+  // Dorsal light cowl & ventral keel fin
+  segs.push([[+0.12, 0, -0.06], [-0.15, 0, -0.13], "#38bdf8", 2.0]);
+  segs.push([[+0.12, 0, -0.06], [+0.16, 0, -0.10], "#fde047", 2.6]); // Lumen R2 headlight
+  segs.push([[+0.02, 0, +0.06], [-0.30, 0, +0.14], "#94a3b8", 2.2]); // Ventral keel ballast
+  return {segs, tPos};
+}
+
+function render3D() {
+  const W = canvas.width, H = canvas.height;
+  // Ocean depth-dependent gradient background
+  const depthFrac = Math.min(1, state.depth_m / 25.0);
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, `rgb(${Math.round(12*(1-depthFrac)+2)}, ${Math.round(62*(1-depthFrac)+14)}, ${Math.round(108*(1-depthFrac)+32)})`);
+  grad.addColorStop(1, "#020b16");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  const R = quatToMat(state.quat);
+  const rovPos = state.pos_ned;
+
+  // Camera basis in World NED (camFwd points from cam to target; camRight; camDown)
+  let camPos, camTarget;
+  if (camMode === "fpv") {
+    camPos = addV(rovPos, mulMV(R, [0.36, 0, 0]));
+    camTarget = addV(camPos, mulMV(R, [5.0, 0, 0]));
+  } else if (camMode === "chase") {
+    const back = mulMV(R, [-2.4, 0, -0.75]);
+    camPos = addV(rovPos, back);
+    camTarget = addV(rovPos, mulMV(R, [1.5, 0, 0]));
+  } else {
+    camPos = [
+      rovPos[0] + orbitDist * Math.cos(orbitPitch) * Math.cos(orbitYaw),
+      rovPos[1] + orbitDist * Math.cos(orbitPitch) * Math.sin(orbitYaw),
+      rovPos[2] - orbitDist * Math.sin(orbitPitch)
+    ];
+    camTarget = rovPos;
+  }
+
+  const cFwd = normV(subV(camTarget, camPos));
+  const worldUp = camMode === "fpv" ? mulMV(R, [0, 0, -1]) : [0, 0, -1];
+  const cRight = normV(crossV(cFwd, worldUp));
+  const cUp = crossV(cRight, cFwd);
+  const fov = Math.min(W, H) * 0.92;
+
+  function project(pNed) {
+    const rel = subV(pNed, camPos);
+    const z = dotV(rel, cFwd);
+    if (z < 0.08) return null;
+    const x = dotV(rel, cRight);
+    const y = dotV(rel, cUp);
+    return [W * 0.5 + (x / z) * fov, H * 0.5 - (y / z) * fov, z];
+  }
+
+  function drawLine(p1, p2, col, lw=1) {
+    const a = project(p1), b = project(p2);
+    if (!a || !b) return;
+    ctx.strokeStyle = col; ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+
+  // Water Surface Grid (z=0) & Seabed Grid (z=18m)
+  const gx0 = Math.floor(rovPos[0] / 4) * 4;
+  const gy0 = Math.floor(rovPos[1] / 4) * 4;
+  for (let i = -24; i <= 24; i += 4) {
+    drawLine([gx0 + i, gy0 - 24, 0], [gx0 + i, gy0 + 24, 0], "rgba(125,211,252,0.16)", 1);
+    drawLine([gx0 - 24, gy0 + i, 0], [gx0 + 24, gy0 + i, 0], "rgba(125,211,252,0.16)", 1);
+    drawLine([gx0 + i, gy0 - 24, 18], [gx0 + i, gy0 + 24, 18], "rgba(56,189,248,0.11)", 1);
+    drawLine([gx0 - 24, gy0 + i, 18], [gx0 + 24, gy0 + i, 18], "rgba(56,189,248,0.11)", 1);
+  }
+
+  // Dive hoops to pilot through
+  hoops.forEach(hp => {
+    const n = 24;
+    for (let i = 0; i < n; i++) {
+      const a0 = 2*Math.PI*i/n, a1 = 2*Math.PI*(i+1)/n;
+      drawLine(
+        [hp.pos[0], hp.pos[1] + hp.r*Math.cos(a0), hp.pos[2] + hp.r*Math.sin(a0)],
+        [hp.pos[0], hp.pos[1] + hp.r*Math.cos(a1), hp.pos[2] + hp.r*Math.sin(a1)],
+        hp.col, 2.2
+      );
+    }
+  });
+
+  // Swim trail
+  for (let i = 1; i < trail.length; i++) {
+    const alpha = (i / trail.length) * 0.65;
+    drawLine(trail[i-1], trail[i], `rgba(56,189,248,${alpha.toFixed(2)})`, 2.0);
+  }
+
+  // Tether line (rendered only when a project force plugin declares a tether!)
+  if (state.has_tether) {
+    const tethAttach = addV(rovPos, mulMV(R, [-0.32, 0, -0.11]));
+    const tethMid = [tethAttach[0]*0.5, tethAttach[1]*0.5, Math.min(17.5, tethAttach[2]*0.65 + 1.8)];
+    drawLine([0, 0, 0], tethMid, "rgba(250,204,21,0.55)", 1.8);
+    drawLine(tethMid, tethAttach, "rgba(250,204,21,0.75)", 1.8);
+  }
+
+  // Draw Squid 3D vehicle + live thrust plumes (skip in FPV)
+  if (camMode !== "fpv") {
+    const {segs, tPos} = getSquidGeometry();
+    segs.forEach(([p0, p1, col, lw]) => {
+      drawLine(addV(rovPos, mulMV(R, p0)), addV(rovPos, mulMV(R, p1)), col, lw);
+    });
+    // Live animated thruster plumes
+    tPos.forEach((tp, idx) => {
+      const f = state.thrusters_N[idx] || 0;
+      if (Math.abs(f) < 1.0) return;
+      const len = (f / MAX_THRUST_N) * 0.95;
+      const start = addV(rovPos, mulMV(R, [tp[0] - (len > 0 ? 0.07 : -0.07), tp[1], tp[2]]));
+      const end   = addV(rovPos, mulMV(R, [tp[0] - (len > 0 ? 0.07 + len : -0.07 + len), tp[1], tp[2]]));
+      drawLine(start, end, f > 0 ? "#fb923c" : "#facc15", 4.5);
+    });
+  } else {
+    // FPV center reticle
+    ctx.strokeStyle = "rgba(56,189,248,0.6)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(W/2, H/2, 24, 0, Math.PI*2); ctx.stroke();
+  }
+
+  requestAnimationFrame(render3D);
+}
+render3D();
+</script>
+</body>
+</html>

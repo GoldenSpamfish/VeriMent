@@ -1,0 +1,13 @@
+# Python & Environment caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.cache/
+.reqs_backups/
+runs/
+*.log
+.env
+.DS_Store
+Thumbs.db

@@ -1,0 +1,58 @@
+domain: common_electronics
+description: Universal electrical, PCB, harness, thermal, and embedded software verification gates.
+checks:
+  - id: sw.stack_compatibility_and_observability
+    title: Electronics, Firmware & Sensor Observability Compatibility Gate
+    discipline: software
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Verifies MCU/firmware target support, electrical/bus/penetrator/driver compatibility, sensor observability for every closed-loop mode (preventing simulator cheating), and custom firmware dev burden before ordering parts.
+
+  - id: elec.kicad_erc_drc
+    title: KiCad Schematic ERC & PCB Layout DRC
+    discipline: power
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Zero electrical rule violations, unconnected nets, clearance faults, or silkscreen/copper errors before fab.
+
+  - id: elec.harness_power_flow
+    title: Harness Power Flow, Voltage Drop & Fuse Coordination
+    discipline: power
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Uses exact CAD wire lengths and AWG ratings to verify cruise/burst voltage drops, wire heating, and fuse protection.
+
+  - id: elec.conducted_emi_spice
+    title: Conducted EMI, Middlebrook Stability & Surge Transients (ngspice)
+    discipline: emi
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Verifies CISPR 32 Class B conducted noise margin, LC filter stability, hot-plug/regen TVS clamping, and load steps.
+
+  - id: elec.thermal_enclosure
+    title: Sealed / Enclosed Avionics Thermal Soak
+    discipline: thermal
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Prevents compute throttling, regulator shutdown, and FDM sled softening during bench air soak and operating missions.
+
+  - id: elec.pcb_3d_em_si
+    title: Full-Wave 3D PCB SI / PI / Radiated EMI (openEMS / Palace)
+    discipline: emi
+    tier: 2
+    gate: gate1_cdr
+    required: false
+    rationale: Full-wave verification for high-speed differential pairs, RF/PLC coupling, and radiated emissions.
+
+  - id: elec.bench_hitl
+    title: Bench Electronics & Firmware Hardware-in-the-Loop (Gate 2)
+    discipline: software
+    tier: 3
+    gate: gate2_hitl
+    required: true
+    rationale: Tests real MCU, custom PCB, power rails, and comms wired into the live simulator before ordering full mechanical BOM.

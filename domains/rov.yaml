@@ -1,0 +1,77 @@
+domain: rov
+description: Subsea Remotely Operated Vehicle / AUV Critical Design Review checklist.
+inherits:
+  - common_mechanical
+  - common_electronics
+checks:
+  - id: rov.hydrostatics_trim
+    title: Hydrostatics, Weight/Buoyancy & BG Metacentric Righting
+    discipline: fluids
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Verifies neutral/slight positive buoyancy, level pitch trim, and adequate BG righting moment.
+
+  - id: rov.pour_cavity_leaks
+    title: 3D Voxel Pour-Foam Cavity Watertightness Audit
+    discipline: dfm
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Ensures 2-part urethane buoyancy foam cannot leak into fastener bores or cable channels during pouring.
+
+  - id: rov.pressure_hull_buckling
+    title: Pressure Hull External Buckling, Hoop Stress & Foam Crush
+    discipline: structure
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Verifies cylindrical tube collapse pressure, dome buckling, and foam crush rating with >=2.0x depth safety factor.
+
+  - id: rov.thruster_controllability
+    title: Thruster Allocation Matrix, Wrench Rank & Control Authority
+    discipline: dynamics
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Quantifies controllable DOFs, pitch/yaw/roll torque vs hydrostatic righting moment, and saturation margins.
+
+  - id: rov.hydrodynamics_drag
+    title: 6-DOF Hydrodynamic Drag & Added-Mass Model
+    discipline: fluids
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Extracts Fossen drag/added-mass matrices from CAD geometry (analytical Tier 1; OpenFOAM RANS Tier 2).
+
+  - id: rov.closed_loop_missions
+    title: 6-DOF Closed-Loop Mission Suite (Dive, Current, Faults, Battery)
+    discipline: dynamics
+    tier: 2
+    gate: gate1_cdr
+    required: true
+    rationale: Proves dive/turn tracking, cross-current handling, single-thruster-out recovery, bilge-leak surfacing, and runtime.
+
+  - id: rov.cfd_rans_drag
+    title: High-Fidelity OpenFOAM RANS Drag & Shroud Flow Sweep
+    discipline: fluids
+    tier: 2
+    gate: gate1_cdr
+    required: false
+    rationale: Refines analytical drag & Kort-nozzle inflow estimates via automated OpenFOAM sweep (WSL2/Docker).
+
+  - id: rov.firmware_sitl
+    title: ArduSub Firmware-in-the-Loop (SITL) Lockstep Verification
+    discipline: software
+    tier: 2
+    gate: gate1_cdr
+    required: false
+    rationale: Runs compiled ArduSub firmware ELF over native UDP JSON physics lockstep + MAVLink arming/PWM/EKF3 verification (upgrades sim fidelity from PYTHON_SURROGATE to FIRMWARE_SITL).
+
+  - id: rov.pool_calibration
+    title: Physical Pool Trim, Bollard Thrust & Coast-Down Calibration (Gate 3)
+    discipline: fluids
+    tier: 3
+    gate: gate3_build
+    required: true
+    rationale: Records measured vs simulated mass, CG/BG, bollard thrust, and drag back into Environment/calibration/.

@@ -1,0 +1,61 @@
+domain: multi_axis_printer
+description: Multi-axis 3D printer & precision gantry machine Critical Design Review checklist.
+inherits:
+  - common_mechanical
+  - common_electronics
+checks:
+  - id: printer.sheetmetal_dfm
+    title: SendCutSend Sheet-Metal Bend, Die-Width & DXF Audit
+    discipline: dfm
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Verifies bend radii, flange ratios, press-brake die distortion windows, and flat-pattern DXF integrity.
+
+  - id: printer.cnc_machinability
+    title: CNC Machinability, Undercut & Setup Analysis (Analysis Situs)
+    discipline: dfm
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Catches unmachinable pockets, deep small-radius corners, and excessive setups prior to quoting.
+
+  - id: printer.rail_binding_tolerance
+    title: Twin-Rail & Gantry Tolerance Binding Simulation
+    discipline: assembly
+    tier: 2
+    gate: gate1_cdr
+    required: true
+    rationale: Proves published SendCutSend/Bambu tolerances will not bind linear rails or jam drive gears over full stroke.
+
+  - id: printer.gantry_modal_stiffness
+    title: Frame Stiffness & First Structural Eigenfrequency (CalculiX)
+    discipline: structure
+    tier: 2
+    gate: gate1_cdr
+    required: true
+    rationale: Ensures first resonant mode supports target acceleration and input-shaper bandwidth without ringing.
+
+  - id: printer.inverse_dynamics_loads
+    title: Trajectory Peak Inertial & Reaction Wrench Extraction (MuJoCo)
+    discipline: dynamics
+    tier: 2
+    gate: gate1_cdr
+    required: true
+    rationale: Feeds true worst-case rapid jerk and crash forces from kinematics directly into FEA loadcases.
+
+  - id: printer.multiaxis_collision
+    title: 5-Axis Sliced Toolpath Swept-Volume Collision & IK Singularity Check
+    discipline: software
+    tier: 2
+    gate: gate1_cdr
+    required: true
+    rationale: Verifies nozzle, carriage, and gantry never collide with bed or deposited print geometry during multi-axis moves.
+
+  - id: printer.klipper_sitl
+    title: Motion Firmware & Harness SITL (Klipper / Renode + ngspice)
+    discipline: software
+    tier: 2
+    gate: gate1_cdr
+    required: true
+    rationale: Verifies endstops, kinematics, heater PID, and stepper driver supply stability under live G-code.

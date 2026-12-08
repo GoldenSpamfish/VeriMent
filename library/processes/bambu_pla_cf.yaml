@@ -1,0 +1,23 @@
+process_id: bambu_pla_cf
+name: Bambu Lab FDM — PLA-CF / PETG-CF (0.4mm hardened nozzle)
+category: fdm
+source: Published Bambu Lab CF-filled dimensional stability benchmarks
+confidence: published_baseline
+
+errors:
+  xy_scale_mean_pct: -0.05
+  xy_scale_std_pct: 0.05
+  z_scale_mean_pct: -0.03
+  z_scale_std_pct: 0.04
+  xy_profile_std_mm: 0.035
+  z_height_std_mm: 0.035
+  hole_dia_bias_mm: -0.08
+  hole_dia_std_mm: 0.030
+  hole_pos_std_mm: 0.032
+  boss_dia_bias_mm: 0.01
+  boss_dia_std_mm: 0.032
+  elephant_foot_mean_mm: 0.08
+  elephant_foot_std_mm: 0.025
+  elephant_foot_height_mm: 0.45
+  warp_bow_std_mm_per_100mm: 0.03
+  overhang_droop_std_mm: 0.05

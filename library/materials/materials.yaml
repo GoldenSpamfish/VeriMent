@@ -1,0 +1,64 @@
+# Reusable calibrated materials library (updated as physical bench calibration records are added)
+materials:
+  asa_fdm_bambu:
+    name: ASA (Bambu FDM, 4+ perimeters / 100% flooded shell)
+    density_kg_m3: 1070.0
+    E_xy_MPa: 2100.0
+    E_z_MPa: 1470.0
+    nu_xy: 0.35
+    yield_MPa: 45.0
+    interlayer_yield_MPa: 28.0
+    hdt_c: 95.0
+    k_thermal_W_mK: 0.18
+    mu_friction_dry: 0.25
+    source: Bambu ASA TDS + 0.70 FDM Z knockdown (awaiting Coupon-2 calibration)
+
+  petg_fdm_bambu:
+    name: PETG (Bambu FDM)
+    density_kg_m3: 1270.0
+    E_xy_MPa: 2050.0
+    E_z_MPa: 1435.0
+    nu_xy: 0.35
+    yield_MPa: 48.0
+    interlayer_yield_MPa: 29.0
+    hdt_c: 69.0
+    k_thermal_W_mK: 0.20
+    mu_friction_dry: 0.24
+    source: Bambu PETG HF TDS
+
+  acrylic_cast_wte:
+    name: Cast Acrylic (PMMA — Blue Robotics 4in WTE)
+    density_kg_m3: 1180.0
+    E_MPa: 3100.0
+    nu: 0.37
+    compressive_yield_MPa: 90.0
+    tensile_yield_MPa: 65.0
+    hdt_c: 90.0
+    k_thermal_W_mK: 0.19
+    source: Blue Robotics WTE / MatWeb Cast PMMA
+
+  aluminum_6061_t6:
+    name: 6061-T6 Aluminum (Endcaps / CNC)
+    density_kg_m3: 2700.0
+    E_MPa: 68900.0
+    nu: 0.33
+    yield_MPa: 276.0
+    k_thermal_W_mK: 167.0
+    source: ASM MatWeb 6061-T6
+
+  aluminum_5052_h32:
+    name: 5052-H32 Aluminum (SendCutSend Sheet Metal)
+    density_kg_m3: 2680.0
+    E_MPa: 70300.0
+    nu: 0.33
+    yield_MPa: 193.0
+    k_thermal_W_mK: 138.0
+    source: SendCutSend / ASM 5052-H32
+
+  marine_pour_foam_12lb:
+    name: 12 lb/ft3 Closed-Cell Marine Urethane Pour Foam
+    density_kg_m3: 192.0
+    compressive_strength_kPa: 2200.0   # ~320 psi typical 12 lb/ft3 marine foam
+    recommended_max_depth_m: 40.0
+    k_thermal_W_mK: 0.035
+    source: US Composites / Smooth-On 12 lb structural marine foam TDS

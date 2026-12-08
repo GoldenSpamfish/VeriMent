@@ -1,0 +1,18 @@
+domain: general
+description: Lightweight composable base blueprint for new hardware projects. Attaches mechanical, electrical, thermal, software, or domain-specific modules organically as subsystems are defined.
+checks:
+  - id: sys.requirements_integrity
+    title: Requirements Lockfile & Hard Safety-Floor Anti-Tamper Gate
+    discipline: software
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Enforces absolute engineering safety floors and blocks silent loosening of locked requirements or control modes.
+
+  - id: sys.artifact_provenance_and_consistency
+    title: Artifact Provenance, Freshness & Cross-Domain Consistency
+    discipline: assembly
+    tier: 1
+    gate: gate1_cdr
+    required: false
+    rationale: Rejects stale CAD/KiCad JSON reports predating source edits and cross-checks system.yaml against real artifacts.

@@ -1,0 +1,1715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Requirements &amp; Targets — Antigravity</title>
+<style>
+  :root {
+    --bg: #121212;
+    --surface: #1a1a1a;
+    --surface-2: #222222;
+    --row-alt: #161616;
+    --row-hover: #212121;
+    --border: #333333;
+    --border-sub: #262626;
+    --text: #e6e6e6;
+    --text-dim: #9a9a9a;
+    --text-muted: #6c6c6c;
+    --accent: #d95a11;
+    --accent-bright: #f26c1d;
+    --accent-tint: rgba(242, 108, 29, 0.14);
+    --pass: #4ec968;
+    --warn: #e5b53a;
+    --fail: #f15b5b;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  /* Minimal Top Header Bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: #1b1b1b;
+    border-top: 2px solid var(--accent);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .title-block {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .title-block h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: #f3f3f3;
+    letter-spacing: -0.01em;
+  }
+  .meta-muted {
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    border-radius: 2px;
+    cursor: pointer;
+    transition: background 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+  }
+  .btn {
+    background: var(--surface-2);
+    border: 1px solid #404040;
+    color: var(--text);
+    padding: 5px 12px;
+    font-weight: 500;
+  }
+  .btn:hover { background: #2c2c2c; border-color: #555; }
+  .btn-primary {
+    background: var(--accent);
+    border: 1px solid var(--accent-bright);
+    color: #ffffff;
+    padding: 5px 14px;
+    font-weight: 600;
+  }
+  .btn-primary:hover { background: var(--accent-bright); }
+  .btn-sm {
+    background: var(--surface-2);
+    border: 1px solid #3c3c3c;
+    color: var(--text-dim);
+    padding: 3px 9px;
+    font-size: 11.5px;
+  }
+  .btn-sm:hover { color: var(--text); border-color: #555; }
+  .btn-sm.on {
+    background: var(--accent-tint);
+    border-color: var(--accent-bright);
+    color: #ffffff;
+  }
+  .btn-sm.accent {
+    border-color: var(--accent);
+    color: #ffb880;
+  }
+  .btn-sm.accent:hover { background: var(--accent); color: #ffffff; }
+
+  /* Single Minimal Navigation Tabs */
+  .tabs-bar {
+    background: #161616;
+    border-bottom: 1px solid var(--border);
+  }
+  .tabs-inner {
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    overflow-x: auto;
+  }
+  .tab {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-dim);
+    padding: 8px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    border-radius: 0;
+  }
+  .tab:hover { color: var(--text); background: #1e1e1e; }
+  .tab.active {
+    color: #ffffff;
+    border-bottom-color: var(--accent-bright);
+    font-weight: 600;
+  }
+  .tab .cnt {
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .tab.active .cnt { color: #ffaa66; }
+
+  /* Main Content Container */
+  .container {
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 18px 20px 56px;
+  }
+
+  /* Conditional Inline Alerts / Toast */
+  .notice-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+  .notice-stack:empty { display: none; }
+  .notice {
+    padding: 8px 12px;
+    font-size: 12px;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .notice.fail { border-left-color: var(--fail); background: rgba(241, 91, 91, 0.08); color: #ffcccc; }
+  .notice.warn { border-left-color: var(--warn); background: rgba(229, 181, 58, 0.08); color: #f6df9d; }
+  .notice.ok   { border-left-color: var(--pass); background: rgba(78, 201, 104, 0.08); color: #bdf2c8; }
+
+  /* Clean Flat Sections */
+  .section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    margin-bottom: 18px;
+  }
+  .sec-head {
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .sec-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .sec-title h2 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: #f0f0f0;
+  }
+  .sec-sub {
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  .sec-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .sep-v {
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+    margin: 0 2px;
+  }
+
+  .sub-bar {
+    padding: 7px 12px;
+    background: #171717;
+    border-bottom: 1px solid var(--border-sub);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+
+  /* Clean Dense Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  th {
+    background: #1e1e1e;
+    color: var(--text-dim);
+    text-align: left;
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  td {
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border-sub);
+    vertical-align: middle;
+  }
+  tr:nth-child(even) td { background: var(--row-alt); }
+  tr:hover td { background: var(--row-hover); }
+  tr:last-child td { border-bottom: none; }
+  tr.custom-row td { background: #1d1916; }
+  tr.custom-row:hover td { background: #25201c; }
+
+  /* Category Divider Row */
+  tr.cat-row td {
+    background: #1e1e1e !important;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    padding: 5px 10px;
+  }
+  .cat-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .cat-name {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #c8c8c8;
+  }
+  .cat-name .ccnt {
+    color: var(--text-muted);
+    font-family: Consolas, monospace;
+    font-weight: 400;
+    margin-left: 4px;
+  }
+
+  /* Tree Nesting Cell */
+  .tree-cell {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+  }
+  .tree-branch {
+    color: var(--accent-bright);
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    line-height: 22px;
+    opacity: 0.8;
+    user-select: none;
+    flex-shrink: 0;
+  }
+  .caret-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    width: 16px;
+    height: 22px;
+    padding: 0;
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+  .caret-btn:hover { color: var(--accent-bright); }
+  .tree-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* Seamless Inline-Editable Title & Notes (borderless until hover/focus!) */
+  .inline-title {
+    width: 100%;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text);
+    font-family: "Segoe UI", sans-serif;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 2px 5px;
+    margin: -2px -5px 1px;
+    height: 24px;
+    border-radius: 2px;
+  }
+  .inline-title:hover { border-color: #363636; background: #141414; }
+  .inline-title:focus { outline: none; border-color: var(--accent-bright); background: #101010; color: #ffffff; }
+
+  .inline-note {
+    width: 100%;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-dim);
+    font-family: "Segoe UI", sans-serif;
+    font-size: 11px;
+    padding: 1px 5px;
+    margin: 0 -5px;
+    height: 20px;
+    border-radius: 2px;
+  }
+  .inline-note:hover { border-color: #303030; background: #141414; color: #cccccc; }
+  .inline-note:focus { outline: none; border-color: var(--accent-bright); background: #101010; color: #f0f0f0; }
+
+  /* Nesting / Category Drawer Row (hidden unless opened) */
+  tr.meta-drawer td {
+    background: #141414 !important;
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+  }
+  .drawer-flex {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  .drawer-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .lbl { font-weight: 600; color: var(--text); }
+  .sub { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+  .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 11.5px; }
+
+  /* Minimal Crisp Inputs */
+  input[type="number"], input[type="text"]:not(.inline-title):not(.inline-note), select {
+    background: #101010;
+    border: 1px solid #3c3c3c;
+    color: #f4f4f4;
+    padding: 3px 7px;
+    height: 25px;
+    font-size: 12px;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    border-radius: 2px;
+  }
+  input[type="text"].wide {
+    font-family: "Segoe UI", sans-serif;
+    width: 100%;
+  }
+  input[type="number"] { width: 80px; }
+  input:focus, select:focus {
+    outline: none;
+    border-color: var(--accent-bright);
+    box-shadow: 0 0 0 1px var(--accent-bright);
+  }
+  input.invalid {
+    border-color: var(--fail);
+    background: rgba(241, 91, 91, 0.14);
+    color: #ffcccc;
+  }
+
+  /* Flat Status & Provenance Tags */
+  .tag {
+    display: inline-block;
+    padding: 1px 6px;
+    font-size: 10.5px;
+    font-weight: 700;
+    font-family: Consolas, monospace;
+    letter-spacing: 0.03em;
+    border-radius: 2px;
+    text-transform: uppercase;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .t-pass, .t-match, .t-beating_ref, .t-observed { color: var(--pass); background: rgba(78, 201, 104, 0.12); border-color: rgba(78, 201, 104, 0.35); }
+  .t-warn, .t-unlocked, .t-below_ref, .t-marginal { color: var(--warn); background: rgba(229, 181, 58, 0.12); border-color: rgba(229, 181, 58, 0.35); }
+  .t-fail, .t-loosened, .t-corrupt_tampered, .t-missing { color: var(--fail); background: rgba(241, 91, 91, 0.14); border-color: rgba(241, 91, 91, 0.4); }
+  .t-tightened, .t-open_push, .t-tracking, .t-untracked, .t-unverified, .t-open_loop { color: #ffaa66; background: var(--accent-tint); border-color: rgba(242, 108, 29, 0.4); }
+  .t-dirty { color: #ffffff; background: var(--accent); border-color: var(--accent-bright); }
+
+  .src-btn {
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-weight: 700;
+    font-family: Consolas, monospace;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .src-btn.primary {
+    background: rgba(242, 108, 29, 0.18);
+    border: 1px solid var(--accent-bright);
+    color: #ffb880;
+  }
+  .src-btn.primary:hover { background: var(--accent); color: #ffffff; }
+  .src-btn.ai {
+    background: #212121;
+    border: 1px dashed #7a6b4e;
+    color: #bfb08c;
+  }
+  .src-btn.ai:hover { border-style: solid; border-color: var(--accent-bright); color: #ffffff; }
+
+  .row-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .ibtn {
+    background: transparent;
+    border: 1px solid #343434;
+    color: var(--text-dim);
+    min-width: 22px;
+    height: 22px;
+    padding: 0 5px;
+    font-size: 11px;
+    font-family: Consolas, monospace;
+    line-height: 20px;
+  }
+  .ibtn:hover { color: #ffffff; border-color: var(--accent-bright); background: var(--accent-tint); }
+  .ibtn.active { color: #ffffff; border-color: var(--accent-bright); background: var(--accent); }
+  .ibtn.del:hover { color: var(--fail); border-color: var(--fail); background: rgba(241, 91, 91, 0.14); }
+
+  /* Sensor State Chips in Control Modes */
+  .chip-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+  }
+  .schip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    border-radius: 2px;
+    border: 1px solid #383838;
+    background: #171717;
+    color: var(--text-dim);
+  }
+  .schip.ok { border-color: rgba(78, 201, 104, 0.45); color: #9be8ab; background: rgba(78, 201, 104, 0.08); }
+  .schip.miss { border-color: rgba(241, 91, 91, 0.5); color: #ffaaaa; background: rgba(241, 91, 91, 0.10); }
+  .schip button {
+    background: none;
+    border: none;
+    color: inherit;
+    padding: 0;
+    font-size: 11px;
+    line-height: 1;
+    opacity: 0.7;
+  }
+  .schip button:hover { opacity: 1; }
+
+  .empty-state {
+    padding: 16px 12px;
+    color: var(--text-dim);
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+
+<!-- Minimal Top Bar -->
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="title-block">
+      <h1 id="projName">Loading...</h1>
+      <span class="meta-muted" id="projMeta"></span>
+      <span id="lockBadge" class="tag t-unlocked">LOCK</span>
+      <span id="dirtyBadge" class="tag t-dirty" style="display:none;">UNSAVED</span>
+    </div>
+    <div class="actions">
+      <button class="btn" onclick="reloadState()" title="Discard unsaved changes">Revert</button>
+      <button class="btn" onclick="saveEdits(false)" title="Save to system.yaml (comment-preserving + backup)">Save</button>
+      <button class="btn-primary" onclick="saveEdits(true)" title="Save system.yaml and freeze SHA-256 requirements.lock.json">Save &amp; Lock</button>
+    </div>
+  </div>
+</header>
+
+<!-- Single Clean Tab Row -->
+<nav class="tabs-bar">
+  <div class="tabs-inner">
+    <button class="tab active" data-tab="specs" onclick="switchTab('specs')">Specs &amp; Targets <span class="cnt" id="cnt-specs"></span></button>
+    <button class="tab" data-tab="modes" onclick="switchTab('modes')">Control Modes <span class="cnt" id="cnt-modes"></span></button>
+    <button class="tab" data-tab="harness" onclick="switchTab('harness')" id="tab-harness">Power Rails <span class="cnt" id="cnt-harness"></span></button>
+    <button class="tab" data-tab="checklist" onclick="switchTab('checklist')">CDR Checklist <span class="cnt" id="cnt-checklist"></span></button>
+  </div>
+</nav>
+
+<!-- Focused Content Area -->
+<main class="container">
+  <div class="notice-stack" id="noticeStack"></div>
+
+  <!-- TAB 1: Specs & Optimization Targets -->
+  <div id="panel-specs">
+    <!-- Optimization Targets -->
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">
+          <h2>Optimization Targets</h2>
+          <span class="sec-sub">Push as far as possible — optional reference value to beat</span>
+        </div>
+        <div class="sec-controls">
+          <select id="presetSelect" onchange="addSelectedPreset(this)" style="height:24px; font-family:'Segoe UI',sans-serif; font-size:11.5px;">
+            <option value="">+ Add preset target...</option>
+          </select>
+          <button class="btn-sm accent" onclick="addCustomTarget()">+ Custom Target</button>
+        </div>
+      </div>
+      <div id="optTableWrap"></div>
+    </section>
+
+    <!-- Hard Requirements (Hierarchical + Categorized + Fully Editable) -->
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">
+          <h2>Hard Requirements</h2>
+          <span class="meta-muted" id="provCounts"></span>
+        </div>
+        <div class="sec-controls">
+          <button class="btn-sm on" id="src-all" onclick="setSourceFilter('all')">All</button>
+          <button class="btn-sm" id="src-primary" onclick="setSourceFilter('user_primary')">★ Primary</button>
+          <button class="btn-sm" id="src-ai" onclick="setSourceFilter('ai_inferred')">AI-Inferred</button>
+          <span class="sep-v"></span>
+          <select id="groupSelect" onchange="setGroupFilter(this.value)" style="height:24px; font-family:'Segoe UI',sans-serif; font-size:11.5px;">
+            <option value="all">All Categories</option>
+          </select>
+          <button class="btn-sm on" id="view-tree" onclick="setViewMode('tree')" title="Group by category and nest follow-on requirements">Tree</button>
+          <button class="btn-sm" id="view-flat" onclick="setViewMode('flat')" title="Show flat list">Flat</button>
+          <span class="sep-v"></span>
+          <button class="btn-sm" onclick="approveAllVisible()" title="Promote visible AI-inferred items to ★ PRIMARY">✓ Approve All</button>
+          <button class="btn-sm accent" onclick="addCustomRequirement(null, null)">+ Add Requirement</button>
+        </div>
+      </div>
+      <div class="sub-bar" id="restoreReqBar" style="display:none;"></div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:11%;">Origin</th>
+            <th style="width:33%;">Requirement (click text to edit)</th>
+            <th style="width:18%;">Limit</th>
+            <th style="width:11%;">Floor / Link</th>
+            <th style="width:9%;">Lock</th>
+            <th style="width:11%;">Latest Sim</th>
+            <th style="width:7%; text-align:right;">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="reqTableBody"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <!-- TAB 2: Control Modes (Domain-Scoped + Add/Edit/Remove + Live BOM Sensor Check) -->
+  <div id="panel-modes" style="display:none;">
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">
+          <h2>Control &amp; Safety Modes</h2>
+          <span class="sec-sub">Active closed-loop modes &amp; required physical BOM sensors for this vehicle</span>
+        </div>
+        <div class="sec-controls">
+          <select id="modePresetSelect" onchange="addPresetMode(this)" style="height:24px; font-family:'Segoe UI',sans-serif; font-size:11.5px;">
+            <option value="">+ Add domain mode...</option>
+          </select>
+          <button class="btn-sm accent" onclick="addCustomMode()">+ Custom Mode</button>
+        </div>
+      </div>
+      <div class="sub-bar" id="droppedModesBar" style="display:none;"></div>
+      <div id="modesTableWrap"></div>
+    </section>
+  </div>
+
+  <!-- TAB 3: Power Harness Rails -->
+  <div id="panel-harness" style="display:none;">
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">
+          <h2>Power Harness Rails</h2>
+          <span class="sec-sub">Verified at 60 °C nominal &amp; 80 °C / 20% SoC aged stress holdout</span>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Branch</th>
+            <th>Nominal</th>
+            <th>Min Load V</th>
+            <th>Cruise A</th>
+            <th>Peak A</th>
+            <th>Fuse A</th>
+          </tr>
+        </thead>
+        <tbody id="harnessBody"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <!-- TAB 4: Domain CDR Checklist -->
+  <div id="panel-checklist" style="display:none;">
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">
+          <h2>Domain CDR Checklist</h2>
+          <span class="sec-sub">Authoritative verification gates from Environment/domains/*.yaml</span>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:30%;">Check</th>
+            <th style="width:16%;">Gate / Tier</th>
+            <th style="width:11%;">Status</th>
+            <th style="width:43%;">Summary</th>
+          </tr>
+        </thead>
+        <tbody id="checklistBody"></tbody>
+      </table>
+    </section>
+  </div>
+</main>
+
+<script>
+let STATE = null;
+let EDITS_SCALAR = {};
+let EDITS_SOURCES = {};
+let EDITS_META = {};         // path -> {label, notes, group, parent}
+let REMOVED_PATHS = [];
+let EDITS_CUSTOM_REQS = [];
+let EDITS_MODES = [];        // active mode ids
+let EDITS_CUSTOM_MODES = []; // user-defined custom mode objects
+let EDITS_OPTS = [];
+let EDITS_HARNESS = [];
+let GROUP_FILTER = "all";
+let SOURCE_FILTER = "all";
+let VIEW_MODE = "tree";      // "tree" | "flat"
+let COLLAPSED_IDS = new Set();
+let OPEN_DRAWER_ID = null;
+let ACTIVE_TAB = "specs";
+let TOAST = null;
+
+const METRIC_OPTIONS = [
+  ["", "(Manual / Unlinked)"],
+  ["cfd_cda_cm2", "cfd_cda_cm2  [OpenFOAM Cd·A cm²]"],
+  ["top_speed_tethered_mps", "top_speed_tethered_mps  [m/s]"],
+  ["cruise_endurance_min", "cruise_endurance_min  [min]"],
+  ["dry_mass_kg", "dry_mass_kg  [kg]"],
+  ["fea_first_mode_hz", "fea_first_mode_hz  [CalculiX f₁ Hz]"],
+  ["bom_total_usd", "bom_total_usd  [USD]"],
+  ["thermal_sub_ic_c", "thermal_sub_ic_c  [°C]"],
+];
+
+function esc(s) {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function tagCls(st) { return "tag t-" + String(st || "tracking").toLowerCase(); }
+function showToast(msg, cls = "ok") { TOAST = { msg, cls }; renderNotices(); }
+function clearToast() { TOAST = null; renderNotices(); }
+function markDirty() { document.getElementById("dirtyBadge").style.display = "inline-block"; }
+
+function switchTab(tab) {
+  ACTIVE_TAB = tab;
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+  ["specs", "modes", "harness", "checklist"].forEach(p => {
+    const el = document.getElementById("panel-" + p);
+    if (el) el.style.display = (p === tab) ? "block" : "none";
+  });
+}
+
+function setGroupFilter(grp) {
+  GROUP_FILTER = grp;
+  document.getElementById("groupSelect").value = grp;
+  renderFields();
+}
+
+function setSourceFilter(src) {
+  SOURCE_FILTER = src;
+  document.getElementById("src-all").classList.toggle("on", src === "all");
+  document.getElementById("src-primary").classList.toggle("on", src === "user_primary");
+  document.getElementById("src-ai").classList.toggle("on", src === "ai_inferred");
+  renderFields();
+  renderOptimizationTargets();
+}
+
+function setViewMode(mode) {
+  VIEW_MODE = mode;
+  document.getElementById("view-tree").classList.toggle("on", mode === "tree");
+  document.getElementById("view-flat").classList.toggle("on", mode === "flat");
+  renderFields();
+}
+
+function approveAllVisible() {
+  let count = 0;
+  for (const f of STATE.fields) {
+    if (REMOVED_PATHS.includes(f.path)) continue;
+    const grp = getFieldGroup(f);
+    if (GROUP_FILTER !== "all" && grp !== GROUP_FILTER) continue;
+    if ((EDITS_SOURCES[f.path] || "ai_inferred") !== "user_primary") {
+      EDITS_SOURCES[f.path] = "user_primary";
+      count++;
+    }
+  }
+  for (const r of EDITS_CUSTOM_REQS) {
+    if ((r.source || "ai_inferred") !== "user_primary") { r.source = "user_primary"; count++; }
+  }
+  for (const o of EDITS_OPTS) {
+    if ((o.source || "ai_inferred") !== "user_primary") { o.source = "user_primary"; count++; }
+  }
+  if (count > 0) {
+    markDirty();
+    showToast(`Promoted ${count} AI-inferred item(s) to ★ PRIMARY. Click Save or Save & Lock to persist.`, "ok");
+    renderFields();
+    renderOptimizationTargets();
+  }
+}
+
+function syncEditsFromState() {
+  EDITS_SCALAR = {};
+  EDITS_SOURCES = {};
+  EDITS_META = {};
+  REMOVED_PATHS = [];
+  OPEN_DRAWER_ID = null;
+  for (const f of STATE.fields) {
+    if (f.value !== null && f.value !== undefined) EDITS_SCALAR[f.path] = f.value;
+    EDITS_SOURCES[f.path] = f.source || "ai_inferred";
+    const ov = {};
+    if (f.label !== f.default_label) ov.label = f.label;
+    if (f.help !== f.default_help) ov.notes = f.help;
+    if (f.group !== f.default_group) ov.group = f.group;
+    if ((f.parent || "") !== (f.default_parent || "")) ov.parent = f.parent || "";
+    if (Object.keys(ov).length) EDITS_META[f.path] = ov;
+  }
+  EDITS_CUSTOM_REQS = JSON.parse(JSON.stringify(STATE.custom_requirements || []));
+  EDITS_MODES = STATE.modes.filter(m => m.enabled).map(m => m.id);
+  EDITS_CUSTOM_MODES = JSON.parse(JSON.stringify(STATE.modes.filter(m => m.is_custom)));
+  for (const m of STATE.modes) {
+    if (!m.is_custom && m.source === "user_primary") EDITS_SOURCES["mode:" + m.id] = "user_primary";
+  }
+  EDITS_OPTS = JSON.parse(JSON.stringify(STATE.optimization_targets || []));
+  EDITS_HARNESS = JSON.parse(JSON.stringify(STATE.harness_rails || []));
+}
+
+async function reloadState() {
+  const r = await fetch("/api/state");
+  STATE = await r.json();
+  syncEditsFromState();
+  TOAST = null;
+  document.getElementById("dirtyBadge").style.display = "none";
+  renderAll();
+}
+
+function updateCounts() {
+  const activeReqs = STATE.fields.filter(f => !REMOVED_PATHS.includes(f.path)).length + EDITS_CUSTOM_REQS.length;
+  document.getElementById("cnt-specs").textContent = `${activeReqs + EDITS_OPTS.length}`;
+  document.getElementById("cnt-modes").textContent = `${EDITS_MODES.length}`;
+  document.getElementById("cnt-harness").textContent = `${EDITS_HARNESS.length}`;
+  document.getElementById("cnt-checklist").textContent = `${(STATE.checklist || []).length}`;
+  document.getElementById("tab-harness").style.display = EDITS_HARNESS.length ? "inline-flex" : "none";
+}
+
+function renderCategorySelect() {
+  const sel = document.getElementById("groupSelect");
+  const cats = STATE.categories || [];
+  sel.innerHTML = `<option value="all">All Categories</option>` +
+    cats.map(c => `<option value="${esc(c.id)}" ${GROUP_FILTER === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("");
+}
+
+function renderAll() {
+  const p = STATE.project;
+  const ig = STATE.integrity;
+  document.getElementById("projName").textContent = p.name;
+  document.getElementById("projMeta").textContent = `${p.domain} v${p.version} · sha ${ig.sha256}`;
+
+  const lb = document.getElementById("lockBadge");
+  lb.textContent = ig.lock_state === "MATCH" ? "LOCKED" : `LOCK: ${ig.lock_state}`;
+  lb.className = tagCls(ig.lock_state === "MATCH" ? "pass" : (ig.lock_state === "ABSENT" ? "warn" : "fail"));
+
+  updateCounts();
+  renderCategorySelect();
+  renderPresetSelect();
+  renderOptimizationTargets();
+  renderFields();
+  renderModes();
+  renderHarness();
+  renderChecklist();
+  renderNotices();
+  switchTab(ACTIVE_TAB);
+}
+
+function renderNotices() {
+  const items = [];
+  if (STATE) {
+    for (const f of STATE.fields) {
+      if (REMOVED_PATHS.includes(f.path)) continue;
+      const v = parseFloat(EDITS_SCALAR[f.path]);
+      if (isNaN(v)) continue;
+      if (f.min_floor !== null && v < f.min_floor) {
+        items.push(`<div class="notice fail"><span><strong>Safety Floor:</strong> ${esc(getFieldLabel(f))} (${v}) is below hard minimum ${f.min_floor} ${esc(f.unit)}.</span></div>`);
+      }
+      if (f.max_ceil !== null && v > f.max_ceil) {
+        items.push(`<div class="notice fail"><span><strong>Safety Cap:</strong> ${esc(getFieldLabel(f))} (${v}) exceeds hard maximum ${f.max_ceil} ${esc(f.unit)}.</span></div>`);
+      }
+    }
+    for (const c of (STATE.integrity.culprits || [])) {
+      const cls = c.severity === "FAIL" ? "fail" : "warn";
+      items.push(`<div class="notice ${cls}"><span><strong>${esc(c.entity)}:</strong> ${esc(c.message)}</span></div>`);
+    }
+  }
+  if (TOAST) {
+    items.push(`<div class="notice ${TOAST.cls}"><span>${esc(TOAST.msg)}</span><button class="ibtn del" onclick="clearToast()" title="Dismiss">×</button></div>`);
+  }
+  document.getElementById("noticeStack").innerHTML = items.join("");
+}
+
+/* ---------------- OPTIMIZATION TARGETS ---------------- */
+function renderPresetSelect() {
+  const sel = document.getElementById("presetSelect");
+  const existing = new Set(EDITS_OPTS.map(t => t.id));
+  const opts = [`<option value="">+ Add preset target...</option>`];
+  for (const pr of (STATE.optimization_presets || [])) {
+    if (existing.has(pr.id)) continue;
+    const arr = pr.direction === "maximize" ? "↑" : "↓";
+    opts.push(`<option value="${esc(pr.id)}">${arr} ${esc(pr.name)}</option>`);
+  }
+  sel.innerHTML = opts.join("");
+}
+
+function addSelectedPreset(sel) {
+  const pid = sel.value;
+  if (!pid) return;
+  sel.value = "";
+  const pr = (STATE.optimization_presets || []).find(x => x.id === pid);
+  if (!pr || EDITS_OPTS.some(x => x.id === pid)) return;
+  const copy = JSON.parse(JSON.stringify(pr));
+  copy.source = "user_primary";
+  const cur = (STATE.available_telemetry || {})[copy.metric_key];
+  copy.current_value = cur !== undefined ? cur : null;
+  EDITS_OPTS.push(copy);
+  if (SOURCE_FILTER === "ai_inferred") setSourceFilter("all");
+  markDirty();
+  renderPresetSelect();
+  renderOptimizationTargets();
+  updateCounts();
+}
+
+function addCustomTarget() {
+  if (SOURCE_FILTER === "ai_inferred") setSourceFilter("all");
+  EDITS_OPTS.push({
+    id: "custom_target_" + (EDITS_OPTS.length + 1),
+    name: "New Optimization Target",
+    direction: "minimize",
+    unit: "",
+    reference: null,
+    priority: "medium",
+    source: "user_primary",
+    metric_key: "",
+    notes: "",
+    current_value: null,
+  });
+  markDirty();
+  renderOptimizationTargets();
+  updateCounts();
+}
+
+function toggleOptSource(idx) {
+  EDITS_OPTS[idx].source = (EDITS_OPTS[idx].source === "user_primary") ? "ai_inferred" : "user_primary";
+  markDirty();
+  renderOptimizationTargets();
+}
+
+function removeOpt(idx) {
+  EDITS_OPTS.splice(idx, 1);
+  markDirty();
+  renderPresetSelect();
+  renderOptimizationTargets();
+  updateCounts();
+}
+
+function updateOpt(idx, key, val) {
+  EDITS_OPTS[idx][key] = (key === "reference") ? ((val === "" || val === null) ? null : parseFloat(val)) : val;
+  EDITS_OPTS[idx].source = "user_primary";
+  if (key === "metric_key") {
+    const cur = (STATE.available_telemetry || {})[val];
+    EDITS_OPTS[idx].current_value = cur !== undefined ? cur : null;
+  }
+  if (key === "name" && EDITS_OPTS[idx].id.startsWith("custom_target_")) {
+    EDITS_OPTS[idx].id = val.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || EDITS_OPTS[idx].id;
+  }
+  markDirty();
+  renderOptimizationTargets();
+}
+
+function renderOptimizationTargets() {
+  const wrap = document.getElementById("optTableWrap");
+  const visible = EDITS_OPTS.map((t, idx) => ({ t, idx })).filter(({ t }) => SOURCE_FILTER === "all" || (t.source || "user_primary") === SOURCE_FILTER);
+  if (!visible.length) {
+    wrap.innerHTML = `<div class="empty-state">No optimization targets yet. Add a preset or custom target to define open-ended goals (with optional expected reference baselines).</div>`;
+    return;
+  }
+  const rows = visible.map(({ t, idx }) => {
+    const isPrim = (t.source || "user_primary") === "user_primary";
+    const cur = t.metric_key ? (STATE.available_telemetry || {})[t.metric_key] : t.current_value;
+    const hasCur = cur !== null && cur !== undefined;
+    const hasRef = t.reference !== null && t.reference !== undefined && !isNaN(t.reference);
+    let badge = `<span class="tag t-open_push">OPEN PUSH</span>`;
+    let curTxt = hasCur ? `${cur} ${t.unit || ""}` : "—";
+    if (hasCur && hasRef) {
+      const beats = t.direction === "maximize" ? (cur >= t.reference) : (cur <= t.reference);
+      const pct = ((cur - t.reference) / Math.max(Math.abs(t.reference), 1e-6) * 100).toFixed(1);
+      badge = beats
+        ? `<span class="tag t-beating_ref">BEATING (${pct > 0 ? "+" : ""}${pct}%)</span>`
+        : `<span class="tag t-below_ref">PUSHING (${pct > 0 ? "+" : ""}${pct}%)</span>`;
+    }
+    const mOpts = METRIC_OPTIONS.map(([k, lbl]) => `<option value="${esc(k)}" ${t.metric_key === k ? "selected" : ""}>${esc(lbl)}</option>`).join("");
+    return `<tr>
+      <td style="width:11%;"><button class="src-btn ${isPrim ? 'primary' : 'ai'}" onclick="toggleOptSource(${idx})">${isPrim ? "★ PRIMARY" : "AI-INFERRED"}</button></td>
+      <td style="width:26%;">
+        <input type="text" class="inline-title" value="${esc(t.name)}" onchange="updateOpt(${idx}, 'name', this.value)" />
+        <input type="text" class="inline-note" value="${esc(t.notes || '')}" placeholder="Notes / trade-off guidance..." onchange="updateOpt(${idx}, 'notes', this.value)" />
+      </td>
+      <td style="width:11%;">
+        <select onchange="updateOpt(${idx}, 'direction', this.value)">
+          <option value="minimize" ${t.direction === "minimize" ? "selected" : ""}>Minimize ↓</option>
+          <option value="maximize" ${t.direction === "maximize" ? "selected" : ""}>Maximize ↑</option>
+        </select>
+      </td>
+      <td style="width:16%;">
+        <div style="display:flex; gap:4px;">
+          <input type="number" step="any" placeholder="Open" value="${hasRef ? t.reference : ''}" onchange="updateOpt(${idx}, 'reference', this.value)" />
+          <input type="text" value="${esc(t.unit || '')}" placeholder="unit" style="width:52px;" onchange="updateOpt(${idx}, 'unit', this.value)" />
+        </div>
+      </td>
+      <td style="width:9%;">
+        <select onchange="updateOpt(${idx}, 'priority', this.value)">
+          <option value="critical" ${t.priority === "critical" ? "selected" : ""}>Critical</option>
+          <option value="high" ${t.priority === "high" ? "selected" : ""}>High</option>
+          <option value="medium" ${t.priority === "medium" ? "selected" : ""}>Medium</option>
+          <option value="low" ${t.priority === "low" ? "selected" : ""}>Low</option>
+        </select>
+      </td>
+      <td style="width:13%;">
+        <select onchange="updateOpt(${idx}, 'metric_key', this.value)" style="width:100%; font-size:11px;">${mOpts}</select>
+      </td>
+      <td style="width:11%;">
+        <div class="mono" style="margin-bottom:2px;">${esc(curTxt)}</div>
+        ${badge}
+      </td>
+      <td style="width:3%; text-align:right;"><button class="ibtn del" onclick="removeOpt(${idx})" title="Remove">×</button></td>
+    </tr>`;
+  }).join("");
+  wrap.innerHTML = `<table>
+    <thead><tr><th>Origin</th><th>Target</th><th>Direction</th><th>Reference (Opt.)</th><th>Priority</th><th>Telemetry</th><th>Current</th><th></th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+/* ---------------- HARD REQUIREMENTS TREE + INLINE EDITING ---------------- */
+function getFieldLabel(f) {
+  return (EDITS_META[f.path] && EDITS_META[f.path].label !== undefined) ? EDITS_META[f.path].label : f.label;
+}
+function getFieldNotes(f) {
+  return (EDITS_META[f.path] && EDITS_META[f.path].notes !== undefined) ? EDITS_META[f.path].notes : f.help;
+}
+function getFieldGroup(f) {
+  return (EDITS_META[f.path] && EDITS_META[f.path].group !== undefined) ? EDITS_META[f.path].group : f.group;
+}
+function getFieldParent(f) {
+  if (EDITS_META[f.path] && EDITS_META[f.path].parent !== undefined) {
+    return EDITS_META[f.path].parent || null;
+  }
+  return f.parent || null;
+}
+
+function updateBuiltinMeta(path, key, val) {
+  if (!EDITS_META[path]) EDITS_META[path] = {};
+  EDITS_META[path][key] = val;
+  EDITS_SOURCES[path] = "user_primary";
+  markDirty();
+  renderFields();
+}
+
+function resetBuiltinMeta(path) {
+  delete EDITS_META[path];
+  markDirty();
+  renderFields();
+}
+
+function getAllActiveNodes() {
+  const nodes = [];
+  for (const f of STATE.fields) {
+    if (REMOVED_PATHS.includes(f.path)) continue;
+    nodes.push({
+      id: f.path,
+      kind: "builtin",
+      field: f,
+      label: getFieldLabel(f),
+      notes: getFieldNotes(f),
+      group: getFieldGroup(f) || "other",
+      parent: getFieldParent(f),
+      source: EDITS_SOURCES[f.path] || f.source || "ai_inferred",
+    });
+  }
+  EDITS_CUSTOM_REQS.forEach((r, idx) => {
+    nodes.push({
+      id: "custom:" + r.id,
+      kind: "custom",
+      idx,
+      req: r,
+      label: r.name || r.id,
+      notes: r.notes || "",
+      group: r.group || "other",
+      parent: r.parent || null,
+      source: r.source || "user_primary",
+    });
+  });
+  // Guard against broken/cyclic parent pointers
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  for (const n of nodes) {
+    if (n.parent && (!byId.has(n.parent) || n.parent === n.id)) {
+      n.parent = null;
+    } else if (n.parent) {
+      const seen = new Set([n.id]);
+      let cur = n.parent;
+      while (cur && byId.has(cur)) {
+        if (seen.has(cur)) { n.parent = null; break; }
+        seen.add(cur);
+        cur = byId.get(cur).parent;
+      }
+    }
+  }
+  return nodes;
+}
+
+function getDescendants(rootId, nodes) {
+  const desc = new Set([rootId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const n of nodes) {
+      if (n.parent && desc.has(n.parent) && !desc.has(n.id)) {
+        desc.add(n.id);
+        changed = true;
+      }
+    }
+  }
+  return desc;
+}
+
+function addCustomRequirement(parentId, groupId) {
+  if (SOURCE_FILTER === "ai_inferred") setSourceFilter("all");
+  const all = getAllActiveNodes();
+  const parentNode = parentId ? all.find(n => n.id === parentId) : null;
+  const effGroup = groupId || (parentNode ? parentNode.group : (GROUP_FILTER !== "all" ? GROUP_FILTER : "mission"));
+  if (GROUP_FILTER !== "all" && GROUP_FILTER !== effGroup) setGroupFilter("all");
+  const uid = "req_" + Date.now().toString(36).slice(-4) + "_" + (EDITS_CUSTOM_REQS.length + 1);
+  EDITS_CUSTOM_REQS.push({
+    id: uid,
+    name: parentNode ? "New Follow-On Requirement" : "New Requirement",
+    operator: "<=",
+    value: 10.0,
+    unit: "",
+    group: effGroup,
+    parent: parentNode ? parentNode.id : null,
+    source: "user_primary",
+    metric_key: "",
+    notes: "",
+  });
+  if (parentNode) COLLAPSED_IDS.delete(parentNode.id);
+  markDirty();
+  renderFields();
+  updateCounts();
+}
+
+function updateCustomReq(idx, key, val) {
+  const oldId = "custom:" + EDITS_CUSTOM_REQS[idx].id;
+  EDITS_CUSTOM_REQS[idx][key] = key === "value" ? parseFloat(val) : (key === "parent" ? (val || null) : val);
+  EDITS_CUSTOM_REQS[idx].source = "user_primary";
+  if (key === "name" && EDITS_CUSTOM_REQS[idx].id.startsWith("req_")) {
+    const slug = val.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    if (slug && !EDITS_CUSTOM_REQS.some((r, i) => i !== idx && r.id === slug)) {
+      EDITS_CUSTOM_REQS[idx].id = slug;
+      const newId = "custom:" + slug;
+      // Keep any children pointing to this custom req updated!
+      for (const r of EDITS_CUSTOM_REQS) { if (r.parent === oldId) r.parent = newId; }
+      for (const k of Object.keys(EDITS_META)) { if (EDITS_META[k].parent === oldId) EDITS_META[k].parent = newId; }
+    }
+  }
+  markDirty();
+  renderFields();
+}
+
+function toggleCustomReqSource(idx) {
+  EDITS_CUSTOM_REQS[idx].source = (EDITS_CUSTOM_REQS[idx].source === "user_primary") ? "ai_inferred" : "user_primary";
+  markDirty();
+  renderFields();
+}
+
+function removeCustomReq(idx) {
+  const remId = "custom:" + EDITS_CUSTOM_REQS[idx].id;
+  const remParent = EDITS_CUSTOM_REQS[idx].parent || null;
+  EDITS_CUSTOM_REQS.splice(idx, 1);
+  // Reparent orphaned children cleanly up one level
+  for (const r of EDITS_CUSTOM_REQS) { if (r.parent === remId) r.parent = remParent; }
+  for (const k of Object.keys(EDITS_META)) { if (EDITS_META[k].parent === remId) EDITS_META[k].parent = remParent || ""; }
+  if (OPEN_DRAWER_ID === remId) OPEN_DRAWER_ID = null;
+  markDirty();
+  renderFields();
+  updateCounts();
+}
+
+function toggleFieldSource(path) {
+  EDITS_SOURCES[path] = (EDITS_SOURCES[path] === "user_primary") ? "ai_inferred" : "user_primary";
+  markDirty();
+  renderFields();
+}
+
+function removeBuiltinField(path) {
+  if (!REMOVED_PATHS.includes(path)) REMOVED_PATHS.push(path);
+  delete EDITS_SCALAR[path];
+  delete EDITS_SOURCES[path];
+  delete EDITS_META[path];
+  if (OPEN_DRAWER_ID === path) OPEN_DRAWER_ID = null;
+  markDirty();
+  renderFields();
+  renderNotices();
+  updateCounts();
+}
+
+function restoreBuiltinField(path, defaultVal) {
+  REMOVED_PATHS = REMOVED_PATHS.filter(p => p !== path);
+  if (!STATE.fields.some(f => f.path === path)) {
+    const meta = (STATE.available_builtin_reqs || []).find(a => a.path === path);
+    if (meta) {
+      STATE.fields.push({
+        path: meta.path,
+        group: meta.group || "other",
+        default_group: meta.group || "other",
+        parent: meta.default_parent || null,
+        default_parent: meta.default_parent || null,
+        label: meta.label || meta.path,
+        default_label: meta.label || meta.path,
+        unit: meta.unit || "",
+        step: meta.step || 0.1,
+        is_int: !!meta.is_int,
+        value: defaultVal,
+        present: true,
+        removable: true,
+        source: "user_primary",
+        min_floor: meta.min_floor ?? null,
+        max_ceil: meta.max_ceil ?? null,
+        direction: meta.direction || "exact",
+        locked_value: null,
+        drift_state: "UNTRACKED",
+        measured: "—",
+        help: meta.help || "",
+        default_help: meta.help || "",
+      });
+    }
+  }
+  EDITS_SCALAR[path] = defaultVal;
+  EDITS_SOURCES[path] = "user_primary";
+  markDirty();
+  renderFields();
+  updateCounts();
+}
+
+function liveCheckScalar(path, inputEl) {
+  const raw = inputEl.value;
+  EDITS_SCALAR[path] = raw === "" ? "" : parseFloat(raw);
+  const f = STATE.fields.find(x => x.path === path);
+  if (f) {
+    const numV = parseFloat(raw);
+    const bad = !isNaN(numV) && ((f.min_floor !== null && numV < f.min_floor) || (f.max_ceil !== null && numV > f.max_ceil));
+    inputEl.classList.toggle("invalid", bad);
+  }
+  markDirty();
+  renderNotices();
+}
+
+function updateScalar(path, val) {
+  EDITS_SCALAR[path] = val === "" ? "" : parseFloat(val);
+  EDITS_SOURCES[path] = "user_primary";
+  markDirty();
+  renderFields();
+  renderNotices();
+}
+
+function toggleCollapse(id) {
+  if (COLLAPSED_IDS.has(id)) COLLAPSED_IDS.delete(id); else COLLAPSED_IDS.add(id);
+  renderFields();
+}
+
+function toggleDrawer(id) {
+  OPEN_DRAWER_ID = (OPEN_DRAWER_ID === id) ? null : id;
+  renderFields();
+}
+
+function renderReqRow(node, depth, hasKids, allNodes) {
+  const isPrim = node.source === "user_primary";
+  const indentPx = VIEW_MODE === "tree" ? depth * 22 : 0;
+  const branchHtml = (VIEW_MODE === "tree" && depth > 0) ? `<span class="tree-branch">↳</span>` : "";
+  const caretHtml = (VIEW_MODE === "tree" && hasKids)
+    ? `<button class="caret-btn" onclick="toggleCollapse('${esc(node.id)}')" title="Collapse / expand follow-on requirements">${COLLAPSED_IDS.has(node.id) ? "▸" : "▾"}</button>`
+    : (VIEW_MODE === "tree" && depth === 0 ? `<span style="width:16px;flex-shrink:0;"></span>` : "");
+  const drawerOpen = OPEN_DRAWER_ID === node.id;
+
+  let rowHtml = "";
+  if (node.kind === "builtin") {
+    const f = node.field;
+    const curVal = EDITS_SCALAR[f.path] !== undefined ? EDITS_SCALAR[f.path] : (f.value ?? "");
+    const numV = parseFloat(curVal);
+    const bad = !isNaN(numV) && ((f.min_floor !== null && numV < f.min_floor) || (f.max_ceil !== null && numV > f.max_ceil));
+    const bounds = [];
+    if (f.min_floor !== null) bounds.push(`≥ ${f.min_floor}`);
+    if (f.max_ceil !== null) bounds.push(`≤ ${f.max_ceil}`);
+    const boundTxt = bounds.length ? `${bounds.join(", ")} ${f.unit}` : "—";
+
+    let lockTxt = f.drift_state;
+    if (f.locked_value !== null && f.locked_value !== undefined && !isNaN(numV)) {
+      if (Math.abs(numV - f.locked_value) <= 1e-9) lockTxt = "MATCH";
+      else {
+        const looser = (f.direction === "higher_is_stricter" && numV < f.locked_value) || (f.direction === "lower_is_stricter" && numV > f.locked_value);
+        lockTxt = looser ? "LOOSENED" : "TIGHTENED";
+      }
+    }
+    rowHtml = `<tr>
+      <td><button class="src-btn ${isPrim ? 'primary' : 'ai'}" onclick="toggleFieldSource('${esc(f.path)}')" title="Toggle ★ PRIMARY vs AI-INFERRED">${isPrim ? "★ PRIMARY" : "AI-INFERRED"}</button></td>
+      <td>
+        <div class="tree-cell" style="padding-left:${indentPx}px;">
+          ${branchHtml}${caretHtml}
+          <div class="tree-text">
+            <input type="text" class="inline-title" value="${esc(node.label)}" onchange="updateBuiltinMeta('${esc(f.path)}', 'label', this.value)" title="Click to rename requirement" />
+            <input type="text" class="inline-note" value="${esc(node.notes)}" placeholder="Add rationale or notes..." onchange="updateBuiltinMeta('${esc(f.path)}', 'notes', this.value)" title="Click to edit rationale/notes" />
+          </div>
+        </div>
+      </td>
+      <td>
+        <input type="number" step="${f.step || 'any'}" class="${bad ? 'invalid' : ''}" value="${esc(curVal)}" oninput="liveCheckScalar('${esc(f.path)}', this)" onchange="updateScalar('${esc(f.path)}', this.value)" />
+        <span class="mono" style="color:var(--text-dim); margin-left:4px;">${esc(f.unit)}</span>
+      </td>
+      <td class="mono" style="color:${bad ? 'var(--fail)' : 'var(--text-dim)'};">${esc(boundTxt)}</td>
+      <td><span class="${tagCls(lockTxt)}">${esc(lockTxt)}</span></td>
+      <td class="mono" style="color:#ffbe85;">${esc(f.measured)}</td>
+      <td style="text-align:right;">
+        <div class="row-acts">
+          <button class="ibtn" onclick="addCustomRequirement('${esc(node.id)}', '${esc(node.group)}')" title="Add nested follow-on requirement">+</button>
+          <button class="ibtn ${drawerOpen ? 'active' : ''}" onclick="toggleDrawer('${esc(node.id)}')" title="Categorize &amp; nest under a parent">↳</button>
+          <button class="ibtn del" onclick="removeBuiltinField('${esc(f.path)}')" title="Remove requirement">×</button>
+        </div>
+      </td>
+    </tr>`;
+  } else {
+    const r = node.req;
+    const idx = node.idx;
+    const cur = r.metric_key ? (STATE.available_telemetry || {})[r.metric_key] : null;
+    let simTxt = "—";
+    let simTag = `<span class="tag t-tracking">MANUAL</span>`;
+    if (cur !== null && cur !== undefined) {
+      const ok = r.operator === ">=" ? (cur >= r.value) : (r.operator === "<=" ? (cur <= r.value) : Math.abs(cur - r.value) < 1e-6);
+      simTxt = `${cur} ${r.unit || ""}`;
+      simTag = `<span class="tag ${ok ? 't-pass' : 't-fail'}">${ok ? 'PASS' : 'FAIL'}</span>`;
+    }
+    const mOpts = METRIC_OPTIONS.map(([k, lbl]) => `<option value="${esc(k)}" ${r.metric_key === k ? "selected" : ""}>${esc(lbl)}</option>`).join("");
+    rowHtml = `<tr class="custom-row">
+      <td><button class="src-btn ${isPrim ? 'primary' : 'ai'}" onclick="toggleCustomReqSource(${idx})">${isPrim ? "★ PRIMARY" : "AI-INFERRED"}</button></td>
+      <td>
+        <div class="tree-cell" style="padding-left:${indentPx}px;">
+          ${branchHtml}${caretHtml}
+          <div class="tree-text">
+            <input type="text" class="inline-title" value="${esc(r.name)}" onchange="updateCustomReq(${idx}, 'name', this.value)" />
+            <input type="text" class="inline-note" value="${esc(r.notes || '')}" placeholder="Add rationale or notes..." onchange="updateCustomReq(${idx}, 'notes', this.value)" />
+          </div>
+        </div>
+      </td>
+      <td>
+        <div style="display:flex; gap:4px; align-items:center;">
+          <select onchange="updateCustomReq(${idx}, 'operator', this.value)" style="width:44px; padding:2px 4px;">
+            <option value=">=" ${r.operator === ">=" ? "selected" : ""}>≥</option>
+            <option value="<=" ${r.operator === "<=" ? "selected" : ""}>≤</option>
+            <option value="==" ${r.operator === "==" ? "selected" : ""}>=</option>
+          </select>
+          <input type="number" step="any" value="${esc(r.value)}" style="width:68px;" onchange="updateCustomReq(${idx}, 'value', this.value)" />
+          <input type="text" value="${esc(r.unit || '')}" placeholder="unit" style="width:44px;" onchange="updateCustomReq(${idx}, 'unit', this.value)" />
+        </div>
+      </td>
+      <td><select onchange="updateCustomReq(${idx}, 'metric_key', this.value)" style="width:100%; font-size:10.5px;">${mOpts}</select></td>
+      <td>${simTag}</td>
+      <td class="mono" style="color:#ffbe85;">${esc(simTxt)}</td>
+      <td style="text-align:right;">
+        <div class="row-acts">
+          <button class="ibtn" onclick="addCustomRequirement('${esc(node.id)}', '${esc(node.group)}')" title="Add nested follow-on requirement">+</button>
+          <button class="ibtn ${drawerOpen ? 'active' : ''}" onclick="toggleDrawer('${esc(node.id)}')" title="Categorize &amp; nest under a parent">↳</button>
+          <button class="ibtn del" onclick="removeCustomReq(${idx})" title="Remove requirement">×</button>
+        </div>
+      </td>
+    </tr>`;
+  }
+
+  if (drawerOpen) {
+    const cats = STATE.categories || [];
+    const desc = getDescendants(node.id, allNodes);
+    const parentOpts = [`<option value="">— Top-Level (Primary / Root) —</option>`]
+      .concat(allNodes.filter(o => !desc.has(o.id)).map(o =>
+        `<option value="${esc(o.id)}" ${node.parent === o.id ? "selected" : ""}>${esc(o.label)}</option>`
+      )).join("");
+    const catOpts = cats.map(c => `<option value="${esc(c.id)}" ${node.group === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("");
+    const onCat = node.kind === "builtin"
+      ? `updateBuiltinMeta('${esc(node.id)}', 'group', this.value)`
+      : `updateCustomReq(${node.idx}, 'group', this.value)`;
+    const onPar = node.kind === "builtin"
+      ? `updateBuiltinMeta('${esc(node.id)}', 'parent', this.value)`
+      : `updateCustomReq(${node.idx}, 'parent', this.value)`;
+    const extraInfo = node.kind === "builtin"
+      ? `<span class="mono" style="color:var(--text-muted);">key: ${esc(node.id)}</span>` +
+        (EDITS_META[node.id] ? `<button class="btn-sm" onclick="resetBuiltinMeta('${esc(node.id)}')">Reset default text/nesting</button>` : "")
+      : `<span class="mono" style="color:var(--text-muted);">id: ${esc(node.req.id)}</span>`;
+    rowHtml += `<tr class="meta-drawer"><td colspan="7">
+      <div class="drawer-flex">
+        <label class="drawer-field"><span>Category:</span><select onchange="${onCat}" style="font-family:'Segoe UI',sans-serif;">${catOpts}</select></label>
+        <label class="drawer-field"><span>Follow-on Parent:</span><select onchange="${onPar}" style="font-family:'Segoe UI',sans-serif; max-width:340px;">${parentOpts}</select></label>
+        ${extraInfo}
+      </div>
+    </td></tr>`;
+  }
+  return rowHtml;
+}
+
+function renderFields() {
+  const tbody = document.getElementById("reqTableBody");
+  const allNodes = getAllActiveNodes();
+  const nPrim = allNodes.filter(n => n.source === "user_primary").length;
+  const nAi = allNodes.length - nPrim;
+  document.getElementById("provCounts").textContent = `★ ${nPrim} primary · ${nAi} AI-inferred`;
+
+  // Restore bar if any built-in requirements were removed or omitted
+  const restBar = document.getElementById("restoreReqBar");
+  const removedMeta = REMOVED_PATHS.map(rp => STATE.fields.find(x => x.path === rp)).filter(Boolean);
+  const availAdd = [...removedMeta, ...(STATE.available_builtin_reqs || []).filter(a => !EDITS_SCALAR.hasOwnProperty(a.path))];
+  if (availAdd.length) {
+    restBar.style.display = "flex";
+    restBar.innerHTML = `<span>Restore built-in:</span>` +
+      availAdd.map(a => `<button class="btn-sm" onclick="restoreBuiltinField('${esc(a.path)}', ${a.value ?? a.min_floor ?? 1})">+ ${esc(a.label)}</button>`).join("");
+  } else {
+    restBar.style.display = "none";
+  }
+
+  // Filter visibility
+  const matchesFilter = (n) =>
+    (SOURCE_FILTER === "all" || n.source === SOURCE_FILTER) &&
+    (GROUP_FILTER === "all" || n.group === GROUP_FILTER);
+
+  let html = "";
+  if (VIEW_MODE === "flat") {
+    const visible = allNodes.filter(matchesFilter);
+    html = visible.map(n => renderReqRow(n, 0, false, allNodes)).join("");
+  } else {
+    // Build children map; keep parent visible if any descendant matches filter!
+    const childrenMap = new Map();
+    for (const n of allNodes) {
+      if (!childrenMap.has(n.id)) childrenMap.set(n.id, []);
+    }
+    const roots = [];
+    for (const n of allNodes) {
+      if (n.parent && childrenMap.has(n.parent)) {
+        childrenMap.get(n.parent).push(n);
+      } else {
+        roots.push(n);
+      }
+    }
+    const subtreeMatches = (n) => {
+      if (matchesFilter(n)) return true;
+      return (childrenMap.get(n.id) || []).some(subtreeMatches);
+    };
+
+    const cats = STATE.categories || [];
+    const catOrder = cats.map(c => c.id);
+    const catLabelMap = new Map(cats.map(c => [c.id, c.label]));
+
+    // Group root nodes by their category
+    const byCat = new Map();
+    for (const r of roots) {
+      if (!subtreeMatches(r)) continue;
+      const cid = catLabelMap.has(r.group) ? r.group : "other";
+      if (!byCat.has(cid)) byCat.set(cid, []);
+      byCat.get(cid).push(r);
+    }
+
+    const emitSubtree = (node, depth) => {
+      const kids = (childrenMap.get(node.id) || []).filter(subtreeMatches);
+      html += renderReqRow(node, depth, kids.length > 0, allNodes);
+      if (kids.length && !COLLAPSED_IDS.has(node.id)) {
+        for (const k of kids) emitSubtree(k, depth + 1);
+      }
+    };
+
+    const countSubtree = (node) => 1 + (childrenMap.get(node.id) || []).filter(subtreeMatches).reduce((a, c) => a + countSubtree(c), 0);
+
+    for (const cid of catOrder) {
+      const catRoots = byCat.get(cid);
+      if (!catRoots || !catRoots.length) continue;
+      const totalInCat = catRoots.reduce((acc, r) => acc + countSubtree(r), 0);
+      html += `<tr class="cat-row"><td colspan="7">
+        <div class="cat-bar">
+          <span class="cat-name">${esc(catLabelMap.get(cid) || cid)} <span class="ccnt">(${totalInCat})</span></span>
+          <button class="btn-sm" onclick="addCustomRequirement(null, '${esc(cid)}')" style="padding:1px 7px; font-size:11px;">+ Add to ${esc(catLabelMap.get(cid) || cid)}</button>
+        </div>
+      </td></tr>`;
+      for (const r of catRoots) emitSubtree(r, 0);
+    }
+  }
+
+  tbody.innerHTML = html || `<tr><td colspan="7" class="empty-state">No requirements match the current filter.</td></tr>`;
+}
+
+/* ---------------- CONTROL MODES (DOMAIN-SCOPED + ADD/EDIT/REMOVE) ---------------- */
+function getModeRecord(mid) {
+  return EDITS_CUSTOM_MODES.find(m => m.id === mid) || STATE.modes.find(m => !m.is_custom && m.id === mid);
+}
+
+function addPresetMode(sel) {
+  const mid = sel.value;
+  if (!mid) return;
+  sel.value = "";
+  if (!EDITS_MODES.includes(mid)) EDITS_MODES.push(mid);
+  EDITS_SOURCES["mode:" + mid] = "user_primary";
+  markDirty();
+  renderModes();
+  updateCounts();
+}
+
+function addCustomMode() {
+  const uid = "custom_mode_" + (EDITS_CUSTOM_MODES.length + 1);
+  EDITS_CUSTOM_MODES.push({
+    id: uid,
+    title: "New Control / Safety Mode",
+    required_states: [],
+    notes: "",
+    is_custom: true,
+    source: "user_primary",
+  });
+  EDITS_MODES.push(uid);
+  markDirty();
+  renderModes();
+  updateCounts();
+}
+
+function removeMode(mid) {
+  EDITS_MODES = EDITS_MODES.filter(x => x !== mid);
+  const cIdx = EDITS_CUSTOM_MODES.findIndex(m => m.id === mid);
+  if (cIdx >= 0) EDITS_CUSTOM_MODES.splice(cIdx, 1);
+  markDirty();
+  renderModes();
+  updateCounts();
+}
+
+function restoreMode(mid) {
+  if (!EDITS_MODES.includes(mid)) EDITS_MODES.push(mid);
+  markDirty();
+  renderModes();
+  updateCounts();
+}
+
+function toggleModeSource(mid) {
+  const cm = EDITS_CUSTOM_MODES.find(m => m.id === mid);
+  if (cm) {
+    cm.source = (cm.source === "user_primary") ? "ai_inferred" : "user_primary";
+  } else {
+    EDITS_SOURCES["mode:" + mid] = (EDITS_SOURCES["mode:" + mid] === "user_primary") ? "ai_inferred" : "user_primary";
+  }
+  markDirty();
+  renderModes();
+}
+
+function updateCustomMode(mid, key, val) {
+  const cm = EDITS_CUSTOM_MODES.find(m => m.id === mid);
+  if (!cm) return;
+  cm[key] = val;
+  cm.source = "user_primary";
+  if (key === "title" && cm.id.startsWith("custom_mode_")) {
+    const slug = val.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    if (slug && !EDITS_MODES.includes(slug) && !STATE.modes.some(m => m.id === slug)) {
+      const old = cm.id;
+      cm.id = slug;
+      EDITS_MODES = EDITS_MODES.map(x => x === old ? slug : x);
+    }
+  }
+  markDirty();
+  renderModes();
+}
+
+function addSensorToCustomMode(mid, sel) {
+  const st = sel.value;
+  if (!st) return;
+  sel.value = "";
+  const cm = EDITS_CUSTOM_MODES.find(m => m.id === mid);
+  if (!cm) return;
+  if (!cm.required_states) cm.required_states = [];
+  if (!cm.required_states.includes(st)) cm.required_states.push(st);
+  cm.source = "user_primary";
+  markDirty();
+  renderModes();
+}
+
+function removeSensorFromCustomMode(mid, st) {
+  const cm = EDITS_CUSTOM_MODES.find(m => m.id === mid);
+  if (!cm) return;
+  cm.required_states = (cm.required_states || []).filter(s => s !== st);
+  markDirty();
+  renderModes();
+}
+
+function renderModes() {
+  const observed = new Set(STATE.observed_states || []);
+  const availStates = STATE.available_observable_states || [];
+
+  // Populate "+ Add domain mode..." with inactive built-in modes for THIS domain only
+  const presetSel = document.getElementById("modePresetSelect");
+  const inactiveBuiltins = STATE.modes.filter(m => !m.is_custom && !EDITS_MODES.includes(m.id));
+  presetSel.innerHTML = `<option value="">+ Add domain mode (${inactiveBuiltins.length})...</option>` +
+    inactiveBuiltins.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join("");
+
+  // Show warning restore strip if any locked mode was removed
+  const dropped = STATE.modes.filter(m => m.locked_enabled === true && !EDITS_MODES.includes(m.id));
+  const dropBar = document.getElementById("droppedModesBar");
+  if (dropped.length) {
+    dropBar.style.display = "flex";
+    dropBar.innerHTML = `<span style="color:var(--fail);">Removed locked mode(s):</span>` +
+      dropped.map(m => `<button class="btn-sm" onclick="restoreMode('${esc(m.id)}')">+ Restore ${esc(m.title)}</button>`).join("");
+  } else {
+    dropBar.style.display = "none";
+  }
+
+  const wrap = document.getElementById("modesTableWrap");
+  if (!EDITS_MODES.length) {
+    wrap.innerHTML = `<div class="empty-state">No required control modes enabled. Use <strong>+ Add domain mode</strong> or <strong>+ Custom Mode</strong> above to add one.</div>`;
+    return;
+  }
+
+  const rows = EDITS_MODES.map(mid => {
+    const rec = getModeRecord(mid) || { id: mid, title: mid, required_states: [], notes: "", is_custom: true, source: "user_primary" };
+    const isCustom = !!rec.is_custom;
+    const src = isCustom ? (rec.source || "user_primary") : (EDITS_SOURCES["mode:" + mid] || rec.source || "ai_inferred");
+    const isPrim = src === "user_primary";
+    const reqStates = rec.required_states || [];
+    const missing = reqStates.filter(s => !observed.has(s));
+
+    let stBadge = `<span class="tag t-open_loop">OPEN-LOOP</span>`;
+    if (reqStates.length) {
+      stBadge = missing.length === 0
+        ? `<span class="tag t-observed">OBSERVED</span>`
+        : `<span class="tag t-missing">MISSING SENSOR</span>`;
+    }
+
+    const chips = reqStates.map(s => {
+      const ok = observed.has(s);
+      const rmBtn = isCustom ? `<button onclick="removeSensorFromCustomMode('${esc(mid)}', '${esc(s)}')" title="Remove sensor requirement">×</button>` : "";
+      return `<span class="schip ${ok ? 'ok' : 'miss'}">${esc(s)}${rmBtn}</span>`;
+    }).join("");
+
+    const addSensorSel = isCustom
+      ? `<select onchange="addSensorToCustomMode('${esc(mid)}', this)" style="height:21px; font-size:10.5px; padding:0 4px;">
+           <option value="">+ sensor...</option>
+           ${availStates.filter(s => !reqStates.includes(s)).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("")}
+         </select>`
+      : "";
+
+    const titleCell = isCustom
+      ? `<input type="text" class="inline-title" value="${esc(rec.title)}" onchange="updateCustomMode('${esc(mid)}', 'title', this.value)" />
+         <input type="text" class="inline-note" value="${esc(rec.notes || '')}" placeholder="Describe mode behavior or failsafe..." onchange="updateCustomMode('${esc(mid)}', 'notes', this.value)" />`
+      : `<div class="lbl">${esc(rec.title)}</div>
+         <div class="sub mono">${esc(mid)}${rec.failure_hint && missing.length ? " — " + esc(rec.failure_hint) : ""}</div>`;
+
+    return `<tr class="${isCustom ? 'custom-row' : ''}">
+      <td style="width:11%;"><button class="src-btn ${isPrim ? 'primary' : 'ai'}" onclick="toggleModeSource('${esc(mid)}')">${isPrim ? "★ PRIMARY" : "AI-INFERRED"}</button></td>
+      <td style="width:39%;">${titleCell}</td>
+      <td style="width:32%;"><div class="chip-wrap">${chips || '<span class="sub">None (manual / open-loop)</span>'}${addSensorSel}</div></td>
+      <td style="width:13%;">${stBadge}</td>
+      <td style="width:5%; text-align:right;"><button class="ibtn del" onclick="removeMode('${esc(mid)}')" title="Remove mode">×</button></td>
+    </tr>`;
+  }).join("");
+
+  wrap.innerHTML = `<table>
+    <thead><tr><th>Origin</th><th>Control / Safety Mode</th><th>Required Physical BOM Sensors</th><th>BOM Status</th><th></th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+/* ---------------- HARNESS & CHECKLIST ---------------- */
+function updateHarness(idx, key, val) {
+  EDITS_HARNESS[idx][key] = parseFloat(val);
+  markDirty();
+}
+
+function renderHarness() {
+  document.getElementById("harnessBody").innerHTML = EDITS_HARNESS.map((br, i) => `<tr>
+    <td class="lbl">${esc(br.name)}</td>
+    <td class="mono">${br.nominal_v} V</td>
+    <td><input type="number" step="0.1" value="${br.min_load_v}" onchange="updateHarness(${i}, 'min_load_v', this.value)" /></td>
+    <td><input type="number" step="0.1" value="${br.cruise_a}" onchange="updateHarness(${i}, 'cruise_a', this.value)" /></td>
+    <td><input type="number" step="0.5" value="${br.peak_a}" onchange="updateHarness(${i}, 'peak_a', this.value)" /></td>
+    <td><input type="number" step="1.0" value="${br.upstream_fuse_a}" onchange="updateHarness(${i}, 'upstream_fuse_a', this.value)" /></td>
+  </tr>`).join("");
+}
+
+function renderChecklist() {
+  const list = STATE.checklist || [];
+  document.getElementById("checklistBody").innerHTML = list.map(c => `<tr>
+    <td><div class="lbl">${esc(c.title)}</div><div class="sub mono">${esc(c.id)} · ${esc(c.discipline)}</div></td>
+    <td class="mono">${esc(c.gate)} · T${c.tier}</td>
+    <td><span class="${tagCls(c.status)}">${esc(c.status)}</span></td>
+    <td class="sub">${esc(c.summary || c.rationale)}</td>
+  </tr>`).join("");
+}
+
+/* ---------------- SAVE & LOCK ---------------- */
+async function saveEdits(alsoLock) {
+  const url = alsoLock ? "/api/save_and_lock" : "/api/save";
+  try {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scalar_updates: EDITS_SCALAR,
+        removed_scalar_paths: REMOVED_PATHS,
+        required_modes: EDITS_MODES,
+        custom_modes: EDITS_CUSTOM_MODES,
+        optimization_targets: EDITS_OPTS,
+        custom_requirements: EDITS_CUSTOM_REQS,
+        requirement_sources: EDITS_SOURCES,
+        requirement_meta: EDITS_META,
+        harness_updates: EDITS_HARNESS,
+        also_lock: alsoLock,
+      }),
+    });
+    const data = await r.json();
+    if (!r.ok || data.error) {
+      showToast("Save failed: " + (data.error || r.statusText), "fail");
+      return;
+    }
+    STATE = data.state;
+    syncEditsFromState();
+    document.getElementById("dirtyBadge").style.display = "none";
+    showToast(alsoLock
+      ? `Saved system.yaml and locked requirements.lock.json (sha ${STATE.integrity.sha256}).`
+      : `Saved system.yaml.`, "ok");
+    renderAll();
+  } catch (err) {
+    showToast("Network error: " + err, "fail");
+  }
+}
+
+reloadState();
+</script>
+</body>
+</html>

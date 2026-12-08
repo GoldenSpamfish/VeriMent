@@ -1,0 +1,61 @@
+domain: pressure_fed_rocket
+description: Pressure-fed liquid rocket engine Critical Design Review checklist.
+inherits:
+  - common_mechanical
+  - common_electronics
+checks:
+  - id: rocket.thermo_1d_sizing
+    title: 0D/1D Thermochemistry, Nozzle & Feed Sizing (RocketCEA / CoolProp)
+    discipline: fluids
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Validates O/F, c*, Isp, Pc, throat/exit areas, and tank blowdown before generating CAD.
+
+  - id: rocket.injector_stiffness
+    title: Injector Pressure Drop Stiffness & Chugging Stability Margin
+    discipline: fluids
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Enforces dP/Pc >= 15-25% across operating envelope to prevent low-frequency feed-coupled chugging.
+
+  - id: rocket.wall_thermal_cooling
+    title: 1D Bartz Heat Flux & Regenerative / Heat-Sink Wall Thermal Balance
+    discipline: thermal
+    tier: 0
+    gate: gate1_cdr
+    required: true
+    rationale: Verifies hot-gas wall temperature stays safely below melt/softening limit across full burn duration.
+
+  - id: rocket.chamber_thermo_fea
+    title: Coupled Thermal-Structural Chamber & Flange Preload FEA (CalculiX)
+    discipline: structure
+    tier: 2
+    gate: gate1_cdr
+    required: true
+    rationale: Proves hoop, axial, thermal-strain, and proof-pressure flange bolt margins.
+
+  - id: rocket.cfd_nozzle_manifold
+    title: Compressible Nozzle Separation & Injector Manifold CFD (OpenFOAM/SU2)
+    discipline: fluids
+    tier: 2
+    gate: gate1_cdr
+    required: false
+    rationale: Checks flow separation, manifold maldistribution, and conjugate heat transfer.
+
+  - id: rocket.autosequence_hitl
+    title: Valve Timing, Water Hammer & Redline Abort SITL/HITL (Renode + 1D Plant)
+    discipline: software
+    tier: 2
+    gate: gate2_hitl
+    required: true
+    rationale: Tests real flight/stand controller relays, transducer latency, ignition lead/lag, and redline aborts before cold-flow.
+
+  - id: rocket.cold_flow_calibration
+    title: Water Cold-Flow CdA & Valve Timing Calibration (Gate 3)
+    discipline: fluids
+    tier: 3
+    gate: gate3_build
+    required: true
+    rationale: Measures true injector CdA and pressure drop with water before loading live propellants.

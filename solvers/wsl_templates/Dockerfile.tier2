@@ -1,0 +1,28 @@
+# Tier-2 Heavy Multiphysics Solver Container (Ubuntu 24.04 x86_64)
+# Includes: OpenFOAM (official ESI repo), CalculiX (ccx), Gmsh, Python scientific stack, CoolProp, pymavlink.
+# Build from Environment root:
+#   docker build -f solvers/wsl_templates/Dockerfile.tier2 -t ag-env-tier2:latest .
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl gnupg lsb-release \
+    build-essential cmake git \
+    python3 python3-pip python3-venv python3-gmsh \
+    calculix-ccx gmsh \
+    && curl -fsSL https://dl.openfoam.com/add-debian-repo.sh | bash \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends openfoam-default \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m pip install --no-cache-dir --break-system-packages \
+    numpy scipy trimesh pyyaml CoolProp pymavlink
+
+# Auto-source OpenFOAM environment cleanly for login (bash -lc) and interactive shells
+RUN echo '[ -f /usr/lib/openfoam/openfoam/etc/bashrc ] && source /usr/lib/openfoam/openfoam/etc/bashrc' > /etc/profile.d/openfoam.sh \
+    && chmod +x /etc/profile.d/openfoam.sh \
+    && echo '[ -f /etc/profile.d/openfoam.sh ] && source /etc/profile.d/openfoam.sh' >> /etc/bash.bashrc
+
+WORKDIR /workspace
+CMD ["bash"]

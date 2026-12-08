@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ag-env"
+version = "0.1.0"
+description = "Unified multi-domain hardware verification, tolerance simulation, and SITL/HITL readiness suite"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.12",
+    "trimesh>=4.0",
+    "matplotlib>=3.8",
+    "pillow>=10.0",
+    "pyyaml>=6.0",
+    "jinja2>=3.1",
+    "websockets>=13.0",
+]
+
+[project.optional-dependencies]
+physics = ["mujoco>=3.2"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+env-grade = "env_core.cli:cmd_grade"
+env-dossier = "env_core.cli:cmd_dossier"
+env-tolerance = "env_core.cli:cmd_tolerance"
+env-pilot = "env_core.cli:cmd_pilot"
+env-backends = "env_core.cli:cmd_backends"
+env-cfd = "env_core.cli:cmd_cfd"
+env-fea = "env_core.cli:cmd_fea"
+env-sitl = "env_core.cli:cmd_sitl"
+env-lock = "env_core.cli:cmd_lock"
+env-reqs = "env_core.cli:cmd_reqs"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["env_core*", "solvers*"]
