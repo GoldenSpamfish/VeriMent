@@ -328,3 +328,61 @@ def test_lockfile_quarantine_and_dossier_declared_joints_table(tmp_path: Path) -
     assert "LOCKED" in html_txt
     assert "UNAPPROVED" in html_txt
     assert "NONE DECLARED" in html_txt
+
+
+def test_reqs_studio_declared_joints_tab_selective_lock_and_remove(tmp_path: Path) -> None:
+    """Requirements Studio must support selective declared-joint lock sign-off and safe joint removal."""
+    from env_core.reqs_studio import build_requirements_state, remove_declared_joint
+
+    cfg_data = yaml.safe_load(GENERIC_ROV_YAML.read_text(encoding="utf-8"))
+    ret_cfg_path = tmp_path / "retention_config.json"
+    ret_cfg_data = {
+        "ground_bodies": ["WTE_Tube"],
+        "declared_joints": [
+            {
+                "a": "WTE_Tube",
+                "b": "Clamshell_Upper",
+                "mechanism": "clamshell_tube_clamp",
+                "clamp_mate": "Clamshell_Lower",
+                "clamp_fasteners": ["Screw_Clamp_M4_1", "Screw_Clamp_M4_2"],
+                "split_gap_mm": 0.60,
+                "liner_mm": 1.5,
+            },
+            {
+                "a": "WTE_Tube",
+                "b": "Nose_Bezel_SlipFit",
+                "mechanism": "flange_clamped",
+                "note": "Missing force source!",
+            },
+        ],
+    }
+    ret_cfg_path.write_text(json.dumps(ret_cfg_data, indent=2), encoding="utf-8")
+    cfg_data.setdefault("mechanical", {})["retention_config"] = "retention_config.json"
+    mp = tmp_path / "system.yaml"
+    mp.write_text(yaml.safe_dump(cfg_data, sort_keys=False), encoding="utf-8")
+
+    # Selectively approve ONLY the passing clamp joint — leave the failing slip-fit ring quarantined!
+    design = DesignIR.load(mp)
+    write_requirements_lock(design, approved_joint_keys=["WTE_Tube|Clamshell_Upper"])
+
+    st1 = build_requirements_state(mp)
+    dj1 = st1["declared_joints"]
+    assert dj1["exists"] is True
+    assert dj1["total"] == 2
+    assert dj1["locked_count"] == 1
+    assert dj1["unapproved_count"] == 1
+    assert dj1["brep_fail_count"] == 1  # Nose_Bezel_SlipFit fails MISSING_CLAMP_FORCE_SOURCE immediately!
+    by_b = {it["b"]: it for it in dj1["items"]}
+    assert by_b["Clamshell_Upper"]["lock_status"] == "LOCKED"
+    assert by_b["Nose_Bezel_SlipFit"]["lock_status"] == "UNAPPROVED"
+    assert by_b["Nose_Bezel_SlipFit"]["brep_code"] == "MISSING_CLAMP_FORCE_SOURCE"
+
+    # Now remove the bogus slip-fit ring cleanly -> backup created + lockfile immediately returns to MATCH!
+    rem = remove_declared_joint(mp, "WTE_Tube|Nose_Bezel_SlipFit")
+    assert rem["removed"] is True
+    assert Path(rem["backup_path"]).exists()
+    st2 = rem["state"]
+    assert st2["declared_joints"]["total"] == 1
+    assert st2["declared_joints"]["locked_count"] == 1
+    assert st2["declared_joints"]["unapproved_count"] == 0
+    assert st2["integrity"]["lock_state"] == "MATCH"

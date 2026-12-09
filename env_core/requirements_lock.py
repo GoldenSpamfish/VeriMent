@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from env_core.schema import Culprit, DesignIR, GradeCard, Metric, Status, Tier
 
@@ -104,7 +104,11 @@ def _extract_retention_declared_joints(design: DesignIR) -> List[Dict[str, Any]]
     return out
 
 
-def extract_lock_snapshot(design: DesignIR) -> Dict[str, Any]:
+def extract_lock_snapshot(
+    design: DesignIR,
+    *,
+    approved_joint_keys: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
     """Extract the canonical safety-critical requirement & constraint slice from `DesignIR`."""
     th = design.thermal or {}
     tol = design.tolerance or {}
@@ -157,6 +161,9 @@ def extract_lock_snapshot(design: DesignIR) -> Dict[str, Any]:
     if "propulsive_eff" in prop:
         snapshot["physics_guardrails"]["propulsive_eff"] = float(prop["propulsive_eff"])
     decl_joints = _extract_retention_declared_joints(design)
+    if approved_joint_keys is not None:
+        approved_set = {str(k).strip() for k in approved_joint_keys if str(k).strip()}
+        decl_joints = [j for j in decl_joints if f"{j.get('a', '')}|{j.get('b', '')}" in approved_set]
     if decl_joints:
         snapshot["retention_declared_joints"] = decl_joints
         snapshot["retention_declared_joints_sha256"] = _canonical_sha256({"declared_joints": decl_joints})
@@ -168,10 +175,15 @@ def _canonical_sha256(payload: Dict[str, Any]) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def write_requirements_lock(design: DesignIR, lock_path: Optional[Path] = None) -> Path:
+def write_requirements_lock(
+    design: DesignIR,
+    lock_path: Optional[Path] = None,
+    *,
+    approved_joint_keys: Optional[Sequence[str]] = None,
+) -> Path:
     """Write/refresh human-approved `requirements.lock.json` pinning critical limits."""
     lp = Path(lock_path).resolve() if lock_path else (design.manifest_path.parent / LOCK_FILENAME)
-    snap = extract_lock_snapshot(design)
+    snap = extract_lock_snapshot(design, approved_joint_keys=approved_joint_keys)
     doc = {
         "schema_version": 1,
         "locked_utc": datetime.now(timezone.utc).isoformat(),

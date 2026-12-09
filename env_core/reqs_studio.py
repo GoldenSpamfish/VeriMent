@@ -18,7 +18,7 @@ import re
 import shutil
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 import webbrowser
 import yaml
 
@@ -27,12 +27,14 @@ from env_core.requirements_lock import (
     LOCK_FILENAME,
     _NUMERIC_DIRECTIONS,
     _PROCESS_MAX_HDT_C,
+    _extract_retention_declared_joints,
     _flatten_locked_numbers,
     evaluate_requirements_integrity,
     extract_lock_snapshot,
     write_requirements_lock,
 )
 from env_core.schema import DesignIR
+from solvers.retention_joint_proof import audit_project_declared_joints, verify_declared_joints_against_meshes
 from solvers.software_stack_audit import audit_software_observability, load_compatibility_db
 
 
@@ -839,7 +841,9 @@ def save_requirement_edits(
     custom_requirements: Optional[List[Dict[str, Any]]] = None,
     requirement_sources: Optional[Dict[str, str]] = None,
     requirement_meta: Optional[Dict[str, Dict[str, Any]]] = None,
+    approved_joint_keys: Optional[Sequence[str]] = None,
     also_lock: bool = False,
+    live_brep_cache: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Apply edits cleanly to `system.yaml` (preserving comments + creating timestamped backup) and optionally lock."""
     mp = Path(manifest_path).resolve()
@@ -908,14 +912,247 @@ def save_requirement_edits(
     design = DesignIR.load(mp)
     lock_path_str = None
     if also_lock:
-        lp = write_requirements_lock(design)
+        lp = write_requirements_lock(design, approved_joint_keys=approved_joint_keys)
         lock_path_str = str(lp)
 
     return {
         "saved": True,
         "backup_path": str(backup_path),
         "locked_path": lock_path_str,
-        "state": build_requirements_state(mp),
+        "state": build_requirements_state(mp, live_brep_cache=live_brep_cache),
+    }
+
+
+def remove_declared_joint(
+    manifest_path: Path,
+    joint_key: str,
+    *,
+    live_brep_cache: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Safely remove an unbacked/obsolete declared joint from `retention_config.json` with backup."""
+    mp = Path(manifest_path).resolve()
+    design = DesignIR.load(mp)
+    ret_cfg_rel = (design.mechanical or {}).get("retention_config")
+    if not ret_cfg_rel:
+        raise ValueError("No mechanical.retention_config configured in system.yaml")
+    ret_cfg_path = design.resolve_path(ret_cfg_rel)
+    if not ret_cfg_path.exists():
+        raise FileNotFoundError(f"retention_config not found: {ret_cfg_path}")
+
+    bdir = mp.parent / ".reqs_backups"
+    bdir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup_path = bdir / f"{ret_cfg_path.stem}.{ts}.json"
+    shutil.copy2(ret_cfg_path, backup_path)
+
+    cfg = json.loads(ret_cfg_path.read_text(encoding="utf-8"))
+    orig_list = list(cfg.get("declared_joints") or [])
+    kept = []
+    removed_n = 0
+    for dj in orig_list:
+        if isinstance(dj, dict):
+            k = f"{str(dj.get('a', '')).strip()}|{str(dj.get('b', '')).strip()}"
+            if k == joint_key:
+                removed_n += 1
+                continue
+        kept.append(dj)
+    if removed_n == 0:
+        raise ValueError(f"Declared joint `{joint_key}` not found in {ret_cfg_path.name}")
+    cfg["declared_joints"] = kept
+    ret_cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+    if live_brep_cache is not None:
+        live_brep_cache.clear()
+
+    return {
+        "removed": True,
+        "removed_key": joint_key,
+        "backup_path": str(backup_path),
+        "state": build_requirements_state(mp, live_brep_cache=live_brep_cache),
+    }
+
+
+def _build_declared_joints_state(
+    design: DesignIR,
+    lp: Path,
+    cards_by_id: Dict[str, Dict[str, Any]],
+    live_brep_cache: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Assemble Declared Joints quarantine table, lockfile diff status, and latest/live B-Rep proofs."""
+    mech = design.mechanical or {}
+    ret_cfg_rel = mech.get("retention_config")
+    empty = {
+        "exists": False,
+        "config_path": "",
+        "config_name": "",
+        "has_assembly_sc": False,
+        "total": 0,
+        "locked_count": 0,
+        "unapproved_count": 0,
+        "modified_count": 0,
+        "removed_count": 0,
+        "brep_source": "none",
+        "brep_pass_count": 0,
+        "brep_fail_count": 0,
+        "brep_warn_count": 0,
+        "removed_vs_lock": [],
+        "items": [],
+    }
+    if not ret_cfg_rel:
+        return empty
+    ret_cfg_path = design.resolve_path(ret_cfg_rel)
+    if not ret_cfg_path.exists():
+        return empty
+
+    try:
+        cfg = json.loads(ret_cfg_path.read_text(encoding="utf-8"))
+    except Exception:
+        return empty
+
+    raw_djs = [j for j in (cfg.get("declared_joints") or []) if isinstance(j, dict)]
+    asm_sc = design.resolve_path(mech["assembly_sc"]) if mech.get("assembly_sc") else None
+    has_asm = bool(asm_sc and asm_sc.exists())
+    cfg_mtime = ret_cfg_path.stat().st_mtime
+    asm_mtime = asm_sc.stat().st_mtime if has_asm and asm_sc else 0.0
+
+    # Load locked canonical joints
+    old_dj_map: Dict[str, Dict[str, Any]] = {}
+    if lp.exists():
+        try:
+            ldoc = json.loads(lp.read_text(encoding="utf-8"))
+            for j in ((ldoc.get("snapshot") or {}).get("retention_declared_joints") or []):
+                if isinstance(j, dict):
+                    old_dj_map[f"{j.get('a', '')}|{j.get('b', '')}"] = j
+        except Exception:
+            pass
+
+    cur_canon_map = {
+        f"{j.get('a', '')}|{j.get('b', '')}": j
+        for j in _extract_retention_declared_joints(design)
+    }
+
+    # Resolve best available B-Rep audit (1: live in-memory cache, 2: fresh dossier GradeCard, 3: fast schema-only)
+    brep_source = "schema_only"
+    audit_res: Optional[Dict[str, Any]] = None
+    if live_brep_cache and live_brep_cache.get("sig") == (str(ret_cfg_path), cfg_mtime, asm_mtime):
+        audit_res = live_brep_cache.get("audit")
+        if audit_res:
+            brep_source = "live"
+
+    if audit_res is None:
+        ret_card = cards_by_id.get("mech.retention_graph") or {}
+        d_audit = (ret_card.get("raw") or {}).get("declared_joint_audit")
+        gc_path = design.project_root / "reports" / "env_dossier" / "grade_cards.json"
+        if (
+            isinstance(d_audit, dict)
+            and d_audit.get("meshes_verified")
+            and gc_path.exists()
+            and gc_path.stat().st_mtime >= cfg_mtime - 2.0
+        ):
+            audit_res = d_audit
+            brep_source = "dossier"
+
+    if audit_res is None:
+        audit_res = verify_declared_joints_against_meshes(raw_djs, meshes=None)
+        brep_source = "schema_only"
+
+    audit_by_key: Dict[str, Dict[str, Any]] = {}
+    for jr in (audit_res.get("joints") or []):
+        if isinstance(jr, dict):
+            audit_by_key[f"{str(jr.get('a', '')).strip()}|{str(jr.get('b', '')).strip()}"] = jr
+
+    fix_by_entity: Dict[str, str] = {}
+    for cp in (audit_res.get("culprits") or []):
+        if isinstance(cp, dict):
+            ent = str(cp.get("entity", ""))
+            fix = str(cp.get("suggested_fix", ""))
+        else:
+            ent = str(getattr(cp, "entity", ""))
+            fix = str(getattr(cp, "suggested_fix", ""))
+        if ent and fix:
+            fix_by_entity[ent] = fix
+
+    items: List[Dict[str, Any]] = []
+    locked_cnt = 0
+    unapproved_cnt = 0
+    modified_cnt = 0
+    brep_pass_cnt = 0
+    brep_fail_cnt = 0
+    brep_warn_cnt = 0
+
+    for dj in raw_djs:
+        a = str(dj.get("a", "")).strip()
+        b = str(dj.get("b", "")).strip()
+        mech_s = str(dj.get("mechanism", "unknown")).strip().lower()
+        key = f"{a}|{b}"
+        note = str(dj.get("note", "")).strip()
+
+        lock_diff = ""
+        if not lp.exists():
+            lock_status = "UNLOCKED"
+            unapproved_cnt += 1
+        elif key not in old_dj_map:
+            lock_status = "UNAPPROVED"
+            unapproved_cnt += 1
+        elif old_dj_map[key] != cur_canon_map.get(key):
+            lock_status = "MODIFIED"
+            modified_cnt += 1
+            old_j = old_dj_map[key]
+            new_j = cur_canon_map.get(key) or {}
+            diff_parts = []
+            for dk in sorted(set(old_j.keys()) | set(new_j.keys())):
+                if old_j.get(dk) != new_j.get(dk):
+                    diff_parts.append(f"{dk}: {old_j.get(dk)} -> {new_j.get(dk)}")
+            lock_diff = "; ".join(diff_parts)
+        else:
+            lock_status = "LOCKED"
+            locked_cnt += 1
+
+        ar = audit_by_key.get(key) or {}
+        b_stat = str(ar.get("status", "WARN" if brep_source == "schema_only" else "PASS")).upper()
+        if b_stat == "FAIL":
+            brep_fail_cnt += 1
+        elif b_stat == "WARN":
+            brep_warn_cnt += 1
+        else:
+            brep_pass_cnt += 1
+
+        entity_lbl = f"{b} ({mech_s})"
+        items.append({
+            "key": key,
+            "a": a,
+            "b": b,
+            "mechanism": mech_s,
+            "note": note,
+            "force_source": str(ar.get("force_source") or "—"),
+            "lock_status": lock_status,
+            "lock_diff": lock_diff,
+            "brep_status": b_stat,
+            "brep_code": str(ar.get("code") or "UNVERIFIED"),
+            "proof_summary": str(ar.get("proof_summary") or "Run 3D B-Rep check to verify physical capture."),
+            "suggested_fix": fix_by_entity.get(entity_lbl, ""),
+            "clamp_fasteners": list(dj.get("clamp_fasteners") or []),
+            "clamp_band": str(dj.get("clamp_band") or ""),
+            "clamp_mate": str(dj.get("clamp_mate") or ""),
+        })
+
+    removed_vs_lock = sorted(set(old_dj_map.keys()) - set(cur_canon_map.keys()))
+    return {
+        "exists": True,
+        "config_path": str(ret_cfg_path),
+        "config_name": ret_cfg_path.name,
+        "has_assembly_sc": has_asm,
+        "total": len(items),
+        "locked_count": locked_cnt,
+        "unapproved_count": unapproved_cnt,
+        "modified_count": modified_cnt,
+        "removed_count": len(removed_vs_lock),
+        "brep_source": brep_source,
+        "brep_pass_count": brep_pass_cnt,
+        "brep_fail_count": brep_fail_cnt,
+        "brep_warn_count": brep_warn_cnt,
+        "removed_vs_lock": removed_vs_lock,
+        "items": items,
     }
 
 
@@ -923,7 +1160,11 @@ def save_requirement_edits(
 # 3. Full State Builder for Web UI & CLI Table
 # ==============================================================================
 
-def build_requirements_state(manifest_path: Path) -> Dict[str, Any]:
+def build_requirements_state(
+    manifest_path: Path,
+    *,
+    live_brep_cache: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Assemble the complete view model for the Requirements Studio UI and CLI."""
     design = DesignIR.load(manifest_path)
     raw_yaml = design.raw
@@ -1239,6 +1480,7 @@ def build_requirements_state(manifest_path: Path) -> Dict[str, Any]:
 
     n_primary = sum(1 for f in fields if f["source"] == "user_primary") + sum(1 for r in custom_req_items if r["source"] == "user_primary") + sum(1 for o in opt_items if o["source"] == "user_primary")
     n_ai = sum(1 for f in fields if f["source"] != "user_primary") + sum(1 for r in custom_req_items if r["source"] != "user_primary") + sum(1 for o in opt_items if o["source"] != "user_primary")
+    declared_joints_state = _build_declared_joints_state(design, lp, cards_by_id, live_brep_cache=live_brep_cache)
 
     return {
         "project": {
@@ -1273,6 +1515,7 @@ def build_requirements_state(manifest_path: Path) -> Dict[str, Any]:
         "observed_states": sorted(observed_states),
         "available_observable_states": available_observable_states,
         "harness_rails": harness_rails,
+        "declared_joints": declared_joints_state,
         "checklist": checklist,
     }
 
@@ -1320,9 +1563,18 @@ def print_requirements_cli(manifest_path: Path) -> int:
     en_modes = [m["id"] for m in st["modes"] if m["enabled"]]
     print(f"  Required Modes ({len(en_modes)}): {', '.join(en_modes)}")
     if ig["culprits"]:
+        dj_culprits = [c for c in ig["culprits"] if str(c.get("entity", "")).startswith("declared_joint:") or c.get("entity") == "retention_declared_joints"]
+        other_culprits = [c for c in ig["culprits"] if c not in dj_culprits]
         print("  Integrity Notices:")
-        for c in ig["culprits"]:
+        for c in other_culprits:
             print(f"    - [{c['severity']}] {c['entity']}: {c['message']}")
+        if dj_culprits:
+            dj_st = st.get("declared_joints") or {}
+            print(
+                f"    - [FAIL] Declared Joints Quarantine: {dj_st.get('unapproved_count', 0)} unapproved, "
+                f"{dj_st.get('modified_count', 0)} modified, {dj_st.get('locked_count', 0)} locked "
+                f"(review in `env-reqs` Declared Joints tab or run `env-lock.exe`)."
+            )
     print("")
     return 0 if ig["status"] != "FAIL" else 1
 
@@ -1347,6 +1599,8 @@ def launch_requirements_studio(
         except Exception:
             pass
     ui_path = Path(__file__).resolve().parent / "reqs_ui.html"
+    live_brep_cache: Dict[str, Any] = {}
+    cache_lock = threading.Lock()
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
@@ -1368,7 +1622,9 @@ def launch_requirements_studio(
                 self.wfile.write(body)
             elif self.path == "/api/state":
                 try:
-                    self._send_json(200, build_requirements_state(mp))
+                    with cache_lock:
+                        snap_cache = dict(live_brep_cache)
+                    self._send_json(200, build_requirements_state(mp, live_brep_cache=snap_cache))
                 except Exception as exc:
                     self._send_json(500, {"error": str(exc)})
             else:
@@ -1387,6 +1643,8 @@ def launch_requirements_studio(
             if self.path in ("/api/save", "/api/save_and_lock"):
                 also_lock = (self.path == "/api/save_and_lock") or bool(body.get("also_lock", False))
                 try:
+                    with cache_lock:
+                        snap_cache = dict(live_brep_cache)
                     res = save_requirement_edits(
                         mp,
                         scalar_updates=body.get("scalar_updates") or {},
@@ -1398,16 +1656,52 @@ def launch_requirements_studio(
                         custom_requirements=body.get("custom_requirements"),
                         requirement_sources=body.get("requirement_sources"),
                         requirement_meta=body.get("requirement_meta"),
+                        approved_joint_keys=body.get("approved_joint_keys"),
                         also_lock=also_lock,
+                        live_brep_cache=snap_cache,
                     )
                     self._send_json(200, res)
                 except Exception as exc:
                     self._send_json(500, {"error": str(exc)})
-            elif self.path == "/api/lock_only":
+            elif self.path in ("/api/lock_only", "/api/lock_declared_joints"):
                 try:
                     design = DesignIR.load(mp)
-                    lp = write_requirements_lock(design)
-                    self._send_json(200, {"locked_path": str(lp), "state": build_requirements_state(mp)})
+                    approved_keys = body.get("approved_joint_keys")
+                    lp = write_requirements_lock(design, approved_joint_keys=approved_keys)
+                    with cache_lock:
+                        snap_cache = dict(live_brep_cache)
+                    self._send_json(200, {"locked_path": str(lp), "state": build_requirements_state(mp, live_brep_cache=snap_cache)})
+                except Exception as exc:
+                    self._send_json(500, {"error": str(exc)})
+            elif self.path == "/api/audit_declared_joints":
+                try:
+                    design = DesignIR.load(mp)
+                    out_dir = design.project_root / "reports" / "env_dossier"
+                    mech = design.mechanical or {}
+                    ret_cfg_path = design.resolve_path(mech["retention_config"]) if mech.get("retention_config") else None
+                    asm_sc = design.resolve_path(mech["assembly_sc"]) if mech.get("assembly_sc") else None
+                    audit_res = audit_project_declared_joints(design, out_dir, load_meshes=True)
+                    with cache_lock:
+                        if ret_cfg_path and ret_cfg_path.exists() and audit_res is not None:
+                            live_brep_cache["sig"] = (
+                                str(ret_cfg_path),
+                                ret_cfg_path.stat().st_mtime,
+                                asm_sc.stat().st_mtime if (asm_sc and asm_sc.exists()) else 0.0,
+                            )
+                            live_brep_cache["audit"] = audit_res
+                        snap_cache = dict(live_brep_cache)
+                    self._send_json(200, {"audited": True, "state": build_requirements_state(mp, live_brep_cache=snap_cache)})
+                except Exception as exc:
+                    self._send_json(500, {"error": str(exc)})
+            elif self.path == "/api/remove_declared_joint":
+                try:
+                    jkey = str(body.get("joint_key") or "").strip()
+                    if not jkey:
+                        self._send_json(400, {"error": "Missing joint_key"})
+                        return
+                    with cache_lock:
+                        res = remove_declared_joint(mp, jkey, live_brep_cache=live_brep_cache)
+                    self._send_json(200, res)
                 except Exception as exc:
                     self._send_json(500, {"error": str(exc)})
             else:

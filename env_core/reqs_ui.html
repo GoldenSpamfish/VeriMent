@@ -432,11 +432,76 @@
     border: 1px solid transparent;
     white-space: nowrap;
   }
-  .t-pass, .t-match, .t-beating_ref, .t-observed { color: var(--pass); background: rgba(78, 201, 104, 0.12); border-color: rgba(78, 201, 104, 0.35); }
+  .t-pass, .t-match, .t-beating_ref, .t-observed, .t-locked { color: var(--pass); background: rgba(78, 201, 104, 0.12); border-color: rgba(78, 201, 104, 0.35); }
   .t-warn, .t-unlocked, .t-below_ref, .t-marginal { color: var(--warn); background: rgba(229, 181, 58, 0.12); border-color: rgba(229, 181, 58, 0.35); }
-  .t-fail, .t-loosened, .t-corrupt_tampered, .t-missing { color: var(--fail); background: rgba(241, 91, 91, 0.14); border-color: rgba(241, 91, 91, 0.4); }
+  .t-fail, .t-loosened, .t-corrupt_tampered, .t-missing, .t-unapproved, .t-modified { color: var(--fail); background: rgba(241, 91, 91, 0.14); border-color: rgba(241, 91, 91, 0.4); }
   .t-tightened, .t-open_push, .t-tracking, .t-untracked, .t-unverified, .t-open_loop { color: #ffaa66; background: var(--accent-tint); border-color: rgba(242, 108, 29, 0.4); }
   .t-dirty { color: #ffffff; background: var(--accent); border-color: var(--accent-bright); }
+
+  .tab .cnt.alert {
+    color: #ff9a9a;
+    background: rgba(241, 91, 91, 0.18);
+    border: 1px solid rgba(241, 91, 91, 0.4);
+    padding: 0 5px;
+    border-radius: 2px;
+  }
+  .dj-guide {
+    padding: 8px 12px;
+    background: #171717;
+    border-bottom: 1px solid var(--border-sub);
+    font-size: 11.5px;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .dj-guide strong { color: #f0f0f0; }
+  .dj-stats {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    flex-wrap: wrap;
+  }
+  .dj-stat { color: var(--text-dim); }
+  .dj-stat b { color: var(--text); }
+  .dj-stat.pass b { color: var(--pass); }
+  .dj-stat.fail b { color: var(--fail); }
+  .dj-stat.warn b { color: var(--warn); }
+  .dj-mech {
+    display: inline-block;
+    padding: 0 5px;
+    font-family: Consolas, monospace;
+    font-size: 10.5px;
+    color: #ffb880;
+    background: #231b16;
+    border: 1px solid #4a3020;
+    border-radius: 2px;
+    margin-left: 5px;
+  }
+  .dj-fix {
+    margin-top: 3px;
+    font-size: 11px;
+    color: #f6df9d;
+  }
+  .dj-diff {
+    margin-top: 2px;
+    font-family: Consolas, monospace;
+    font-size: 10.5px;
+    color: #ffaaaa;
+  }
+  .dj-chk {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--accent-bright);
+    cursor: pointer;
+    vertical-align: middle;
+  }
+  tr.dj-fail-row td { background: rgba(241, 91, 91, 0.05); }
+  tr.dj-fail-row:hover td { background: rgba(241, 91, 91, 0.10); }
 
   .src-btn {
     padding: 2px 7px;
@@ -544,6 +609,7 @@
     <button class="tab active" data-tab="specs" onclick="switchTab('specs')">Specs &amp; Targets <span class="cnt" id="cnt-specs"></span></button>
     <button class="tab" data-tab="modes" onclick="switchTab('modes')">Control Modes <span class="cnt" id="cnt-modes"></span></button>
     <button class="tab" data-tab="harness" onclick="switchTab('harness')" id="tab-harness">Power Rails <span class="cnt" id="cnt-harness"></span></button>
+    <button class="tab" data-tab="joints" onclick="switchTab('joints')" id="tab-joints" style="display:none;">Declared Joints <span class="cnt" id="cnt-joints"></span></button>
     <button class="tab" data-tab="checklist" onclick="switchTab('checklist')">CDR Checklist <span class="cnt" id="cnt-checklist"></span></button>
   </div>
 </nav>
@@ -656,7 +722,44 @@
     </section>
   </div>
 
-  <!-- TAB 4: Domain CDR Checklist -->
+  <!-- TAB 4: Declared Joints Quarantine (Non-Bolted Retention Sign-Off & B-Rep Proofs) -->
+  <div id="panel-joints" style="display:none;">
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">
+          <h2>Declared Joints Quarantine</h2>
+          <span class="sec-sub" id="djConfigSub">Non-bolted retention joints requiring 3D B-Rep proof &amp; human lock sign-off</span>
+        </div>
+        <div class="sec-controls">
+          <button class="btn-sm" id="djAuditBtn" onclick="runLiveBrepAudit()" title="Run 3D B-Rep mesh capture, split-gap & slip-friction verification">Run 3D B-Rep Check</button>
+          <span class="sep-v"></span>
+          <button class="btn-sm" onclick="selectPassingJoints()" title="Check all joints whose B-Rep status is not FAIL">✓ Approve Passing</button>
+          <button class="btn-sm" onclick="selectAllJoints(true)" title="Check all listed joints">All</button>
+          <button class="btn-sm" onclick="selectAllJoints(false)" title="Uncheck all joints">None</button>
+          <button class="btn-sm" id="djCopyFixBtn" style="display:none;" onclick="copyJointFixPrompt()" title="Copy B-Rep failure list for your CAD chat">Copy CAD Fixes</button>
+          <button class="btn-primary" id="djLockBtn" onclick="lockApprovedJoints()" style="padding:3px 11px; font-size:11.5px;">Lock Approved (0)</button>
+        </div>
+      </div>
+      <div class="dj-guide">
+        <div id="djGuideText"><strong>How to clear:</strong> 1) Click <strong>Run 3D B-Rep Check</strong> &nbsp;→&nbsp; 2) Click <strong>✓ Approve Passing</strong> &amp; <strong>Lock Approved</strong> &nbsp;→&nbsp; 3) Fix <strong>B-Rep FAIL</strong> parts in CAD (or click <strong>×</strong> to remove bogus entries).</div>
+        <div class="dj-stats" id="djStatsBar"></div>
+      </div>
+      <div class="sub-bar" id="djFilterBar">
+        <span>Filter:</span>
+        <button class="btn-sm on" id="djf-all" onclick="setJointFilter('all')">All</button>
+        <button class="btn-sm" id="djf-action" onclick="setJointFilter('action')">Needs Action</button>
+        <button class="btn-sm" id="djf-brep_fail" onclick="setJointFilter('brep_fail')">B-Rep Fail</button>
+        <button class="btn-sm" id="djf-unapproved" onclick="setJointFilter('unapproved')">Unapproved</button>
+        <button class="btn-sm" id="djf-locked" onclick="setJointFilter('locked')">Locked</button>
+        <span class="sep-v"></span>
+        <span class="meta-muted" id="djSourceLabel"></span>
+      </div>
+      <div class="sub-bar" id="djRemovedBar" style="display:none;"></div>
+      <div id="jointsTableWrap"></div>
+    </section>
+  </div>
+
+  <!-- TAB 5: Domain CDR Checklist -->
   <div id="panel-checklist" style="display:none;">
     <section class="section">
       <div class="sec-head">
@@ -697,6 +800,9 @@ let VIEW_MODE = "tree";      // "tree" | "flat"
 let COLLAPSED_IDS = new Set();
 let OPEN_DRAWER_ID = null;
 let ACTIVE_TAB = "specs";
+let CHECKED_JOINTS = new Set();
+let JOINT_FILTER = "all";
+let BREP_RUNNING = false;
 let TOAST = null;
 
 const METRIC_OPTIONS = [
@@ -721,10 +827,11 @@ function markDirty() { document.getElementById("dirtyBadge").style.display = "in
 function switchTab(tab) {
   ACTIVE_TAB = tab;
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-  ["specs", "modes", "harness", "checklist"].forEach(p => {
+  ["specs", "modes", "harness", "joints", "checklist"].forEach(p => {
     const el = document.getElementById("panel-" + p);
     if (el) el.style.display = (p === tab) ? "block" : "none";
   });
+  renderNotices();
 }
 
 function setGroupFilter(grp) {
@@ -798,6 +905,8 @@ function syncEditsFromState() {
   }
   EDITS_OPTS = JSON.parse(JSON.stringify(STATE.optimization_targets || []));
   EDITS_HARNESS = JSON.parse(JSON.stringify(STATE.harness_rails || []));
+  const djItems = (STATE.declared_joints && STATE.declared_joints.items) || [];
+  CHECKED_JOINTS = new Set(djItems.filter(j => j.lock_status === "LOCKED").map(j => j.key));
 }
 
 async function reloadState() {
@@ -816,6 +925,18 @@ function updateCounts() {
   document.getElementById("cnt-harness").textContent = `${EDITS_HARNESS.length}`;
   document.getElementById("cnt-checklist").textContent = `${(STATE.checklist || []).length}`;
   document.getElementById("tab-harness").style.display = EDITS_HARNESS.length ? "inline-flex" : "none";
+
+  const dj = STATE.declared_joints || { exists: false };
+  const djTab = document.getElementById("tab-joints");
+  const djCnt = document.getElementById("cnt-joints");
+  if (dj.exists) {
+    djTab.style.display = "inline-flex";
+    const attention = (dj.unapproved_count || 0) + (dj.modified_count || 0) + (dj.brep_fail_count || 0);
+    djCnt.textContent = attention > 0 ? `${attention} / ${dj.total}` : `${dj.total}`;
+    djCnt.className = attention > 0 ? "cnt alert" : "cnt";
+  } else {
+    djTab.style.display = "none";
+  }
 }
 
 function renderCategorySelect() {
@@ -842,6 +963,7 @@ function renderAll() {
   renderFields();
   renderModes();
   renderHarness();
+  renderDeclaredJoints();
   renderChecklist();
   renderNotices();
   switchTab(ACTIVE_TAB);
@@ -862,8 +984,30 @@ function renderNotices() {
       }
     }
     for (const c of (STATE.integrity.culprits || [])) {
+      const ent = String(c.entity || "");
+      // Quarantine declared-joint notices into 1 clean banner + dedicated Declared Joints tab
+      if (ent.startsWith("declared_joint:") || ent === "retention_declared_joints") continue;
       const cls = c.severity === "FAIL" ? "fail" : "warn";
       items.push(`<div class="notice ${cls}"><span><strong>${esc(c.entity)}:</strong> ${esc(c.message)}</span></div>`);
+    }
+
+    const dj = STATE.declared_joints || { exists: false };
+    if (dj.exists && ACTIVE_TAB !== "joints") {
+      const pending = (dj.unapproved_count || 0) + (dj.modified_count || 0);
+      const bfail = dj.brep_fail_count || 0;
+      const rem = dj.removed_count || 0;
+      if (pending > 0 || bfail > 0 || rem > 0) {
+        const parts = [];
+        if (dj.unapproved_count > 0) parts.push(`${dj.unapproved_count} unapproved`);
+        if (dj.modified_count > 0) parts.push(`${dj.modified_count} modified`);
+        if (bfail > 0) parts.push(`${bfail} B-Rep FAIL`);
+        if (rem > 0) parts.push(`${rem} removed vs lock`);
+        const cls = (pending > 0 || bfail > 0) ? "fail" : "warn";
+        items.push(`<div class="notice ${cls}">
+          <span><strong>Declared Joints Quarantine (${dj.total}):</strong> ${esc(parts.join(" · "))} in <code>${esc(dj.config_name)}</code>. Review 3D B-Rep proofs and approve passing joints to clear.</span>
+          <button class="btn-sm accent" onclick="switchTab('joints')" style="white-space:nowrap;">Review Declared Joints →</button>
+        </div>`);
+      }
     }
   }
   if (TOAST) {
@@ -1645,6 +1789,278 @@ function renderModes() {
   </table>`;
 }
 
+/* ---------------- DECLARED JOINTS QUARANTINE ---------------- */
+function setJointFilter(flt) {
+  JOINT_FILTER = flt;
+  ["all", "action", "brep_fail", "unapproved", "locked"].forEach(k => {
+    const btn = document.getElementById("djf-" + k);
+    if (btn) btn.classList.toggle("on", k === flt);
+  });
+  renderDeclaredJoints();
+}
+
+function toggleJointCheck(key, checked) {
+  if (checked) CHECKED_JOINTS.add(key);
+  else CHECKED_JOINTS.delete(key);
+  updateJointLockButton();
+}
+
+function selectPassingJoints() {
+  const items = (STATE.declared_joints && STATE.declared_joints.items) || [];
+  CHECKED_JOINTS = new Set(items.filter(j => j.brep_status !== "FAIL").map(j => j.key));
+  const skipped = items.length - CHECKED_JOINTS.size;
+  renderDeclaredJoints();
+  showToast(
+    skipped > 0
+      ? `Checked ${CHECKED_JOINTS.size} passing joint(s) and left ${skipped} B-Rep FAIL joint(s) unchecked. Click "Lock Approved" to pin.`
+      : `Checked all ${CHECKED_JOINTS.size} passing joint(s). Click "Lock Approved" to pin.`,
+    skipped > 0 ? "warn" : "ok"
+  );
+}
+
+function selectAllJoints(on) {
+  const items = (STATE.declared_joints && STATE.declared_joints.items) || [];
+  CHECKED_JOINTS = on ? new Set(items.map(j => j.key)) : new Set();
+  renderDeclaredJoints();
+}
+
+function updateJointLockButton() {
+  const btn = document.getElementById("djLockBtn");
+  if (!btn) return;
+  const total = ((STATE.declared_joints && STATE.declared_joints.items) || []).length;
+  btn.textContent = `Lock Approved (${CHECKED_JOINTS.size}/${total})`;
+}
+
+async function runLiveBrepAudit() {
+  if (BREP_RUNNING) return;
+  BREP_RUNNING = true;
+  const btn = document.getElementById("djAuditBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Checking 3D CAD...";
+  }
+  showToast("Running 3D B-Rep mesh verification (clamps, split gaps, 6-dir escape proof)...", "ok");
+  try {
+    const r = await fetch("/api/audit_declared_joints", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const data = await r.json();
+    if (!r.ok || data.error) {
+      showToast("3D B-Rep audit failed: " + (data.error || r.statusText), "fail");
+      return;
+    }
+    const prevChecked = new Set(CHECKED_JOINTS);
+    STATE = data.state;
+    syncEditsFromState();
+    // Preserve any user checkboxes already toggled in this session
+    for (const k of prevChecked) {
+      if ((STATE.declared_joints.items || []).some(j => j.key === k)) CHECKED_JOINTS.add(k);
+    }
+    const dj = STATE.declared_joints;
+    showToast(
+      `3D B-Rep check complete: ${dj.brep_pass_count} PASS, ${dj.brep_fail_count} FAIL, ${dj.brep_warn_count} WARN.`,
+      dj.brep_fail_count > 0 ? "warn" : "ok"
+    );
+    renderAll();
+  } catch (err) {
+    showToast("Network error during B-Rep audit: " + err, "fail");
+  } finally {
+    BREP_RUNNING = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Run 3D B-Rep Check";
+    }
+  }
+}
+
+async function lockApprovedJoints() {
+  const keys = Array.from(CHECKED_JOINTS);
+  const items = (STATE.declared_joints && STATE.declared_joints.items) || [];
+  const failingChecked = items.filter(j => j.brep_status === "FAIL" && CHECKED_JOINTS.has(j.key));
+  if (failingChecked.length > 0) {
+    const ok = confirm(
+      `${failingChecked.length} checked joint(s) currently FAIL B-Rep physics proof.\n\n` +
+      `Locking them clears the lockfile warning, but env-grade will still flag them as CAD defects until fixed.\n\nProceed locking ${keys.length} joint(s)?`
+    );
+    if (!ok) return;
+  }
+  try {
+    const r = await fetch("/api/lock_declared_joints", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approved_joint_keys: keys }),
+    });
+    const data = await r.json();
+    if (!r.ok || data.error) {
+      showToast("Lock failed: " + (data.error || r.statusText), "fail");
+      return;
+    }
+    STATE = data.state;
+    syncEditsFromState();
+    const dj = STATE.declared_joints;
+    const remUnapp = (dj.unapproved_count || 0) + (dj.modified_count || 0);
+    showToast(
+      remUnapp === 0
+        ? `Locked all ${dj.locked_count} declared joint(s) in requirements.lock.json (sha ${STATE.integrity.sha256}).`
+        : `Locked ${dj.locked_count} approved joint(s). ${remUnapp} joint(s) remain quarantined pending CAD fix or sign-off.`,
+      remUnapp === 0 ? "ok" : "warn"
+    );
+    renderAll();
+  } catch (err) {
+    showToast("Network error locking joints: " + err, "fail");
+  }
+}
+
+async function removeDeclaredJoint(key) {
+  const parts = key.split("|");
+  const ok = confirm(
+    `Remove declared joint "${parts[0]} <-> ${parts[1]}" from ${STATE.declared_joints.config_name}?\n\n` +
+    `A timestamped backup will be saved in .reqs_backups/. Removing an unbacked entry forces CAD retention audit to require real fasteners or capture geometry.`
+  );
+  if (!ok) return;
+  try {
+    const r = await fetch("/api/remove_declared_joint", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ joint_key: key }),
+    });
+    const data = await r.json();
+    if (!r.ok || data.error) {
+      showToast("Remove failed: " + (data.error || r.statusText), "fail");
+      return;
+    }
+    CHECKED_JOINTS.delete(key);
+    STATE = data.state;
+    syncEditsFromState();
+    showToast(`Removed ${parts[0]} <-> ${parts[1]} from ${STATE.declared_joints.config_name} (backup saved).`, "ok");
+    renderAll();
+  } catch (err) {
+    showToast("Network error: " + err, "fail");
+  }
+}
+
+function copyJointFixPrompt() {
+  const items = ((STATE.declared_joints && STATE.declared_joints.items) || []).filter(j => j.brep_status === "FAIL");
+  if (!items.length) return;
+  const lines = [
+    `Fix the following ${items.length} declared joint B-Rep retention failure(s) flagged by Environment:`,
+    ...items.map(j => `- ${j.a} <-> ${j.b} (${j.mechanism}) [${j.brep_code}]: ${j.proof_summary}${j.suggested_fix ? " | Fix: " + j.suggested_fix : ""}`),
+  ];
+  navigator.clipboard.writeText(lines.join("\n")).then(
+    () => showToast(`Copied ${items.length} B-Rep fix item(s) to clipboard for your CAD chat.`, "ok"),
+    () => showToast("Clipboard blocked by browser; copy directly from table.", "warn")
+  );
+}
+
+function renderDeclaredJoints() {
+  const dj = STATE.declared_joints || { exists: false, items: [] };
+  const wrap = document.getElementById("jointsTableWrap");
+  if (!dj.exists) {
+    wrap.innerHTML = `<div class="empty-state">No <code>mechanical.retention_config</code> configured for this project.</div>`;
+    return;
+  }
+  document.getElementById("djConfigSub").textContent = `${dj.config_name} — non-bolted joints requiring 3D B-Rep proof & human lock sign-off`;
+  const auditBtn = document.getElementById("djAuditBtn");
+  if (auditBtn) {
+    auditBtn.style.display = dj.has_assembly_sc ? "inline-block" : "none";
+    auditBtn.textContent = BREP_RUNNING ? "Checking 3D CAD..." : (dj.brep_source === "live" ? "Re-run 3D B-Rep Check" : "Run 3D B-Rep Check");
+  }
+  const copyBtn = document.getElementById("djCopyFixBtn");
+  if (copyBtn) copyBtn.style.display = (dj.brep_fail_count > 0) ? "inline-block" : "none";
+
+  const srcMap = {
+    live: "B-Rep source: Live 3D meshes (fresh)",
+    dossier: "B-Rep source: Latest env-grade dossier (3D meshes)",
+    schema_only: "B-Rep source: Schema-only — click 'Run 3D B-Rep Check' for full mesh capture proof",
+  };
+  document.getElementById("djSourceLabel").textContent = srcMap[dj.brep_source] || "";
+
+  document.getElementById("djStatsBar").innerHTML = [
+    `<span class="dj-stat">Total: <b>${dj.total}</b></span>`,
+    `<span class="dj-stat pass">Locked: <b>${dj.locked_count}</b></span>`,
+    `<span class="dj-stat ${(dj.unapproved_count + dj.modified_count) > 0 ? 'fail' : ''}">Pending Sign-Off: <b>${dj.unapproved_count + dj.modified_count}</b></span>`,
+    `<span class="dj-stat pass">B-Rep PASS: <b>${dj.brep_pass_count}</b></span>`,
+    `<span class="dj-stat ${dj.brep_fail_count > 0 ? 'fail' : ''}">B-Rep FAIL: <b>${dj.brep_fail_count}</b></span>`,
+    dj.brep_warn_count > 0 ? `<span class="dj-stat warn">Unverified/Warn: <b>${dj.brep_warn_count}</b></span>` : "",
+  ].join("");
+
+  const remBar = document.getElementById("djRemovedBar");
+  if ((dj.removed_vs_lock || []).length > 0) {
+    remBar.style.display = "flex";
+    remBar.innerHTML = `<span><strong>${dj.removed_vs_lock.length}</strong> previously locked joint(s) were removed from <code>${esc(dj.config_name)}</code> (e.g. upgraded to real bolts): <span class="mono">${esc(dj.removed_vs_lock.slice(0, 4).join(", "))}</span></span>` +
+      `<button class="btn-sm accent" onclick="lockApprovedJoints()" style="margin-left:auto;">Refresh Lockfile</button>`;
+  } else {
+    remBar.style.display = "none";
+  }
+
+  const allItems = dj.items || [];
+  const filtered = allItems.filter(j => {
+    if (JOINT_FILTER === "action") return j.lock_status !== "LOCKED" || j.brep_status === "FAIL";
+    if (JOINT_FILTER === "brep_fail") return j.brep_status === "FAIL";
+    if (JOINT_FILTER === "unapproved") return j.lock_status !== "LOCKED";
+    if (JOINT_FILTER === "locked") return j.lock_status === "LOCKED";
+    return true;
+  });
+
+  // Sort: B-Rep FAIL first, then MODIFIED/UNAPPROVED, then LOCKED
+  const rank = j => (j.brep_status === "FAIL" ? 0 : (j.lock_status !== "LOCKED" ? 1 : 2));
+  filtered.sort((x, y) => rank(x) - rank(y) || x.b.localeCompare(y.b));
+
+  updateJointLockButton();
+
+  if (!filtered.length) {
+    wrap.innerHTML = `<div class="empty-state">No declared joints match the current filter.</div>`;
+    return;
+  }
+
+  const rows = filtered.map(j => {
+    const isChk = CHECKED_JOINTS.has(j.key);
+    const isFail = j.brep_status === "FAIL";
+    const lockTag = `<span class="${tagCls(j.lock_status)}">${esc(j.lock_status)}</span>`;
+    const brepTag = `<span class="${tagCls(j.brep_status)}">${esc(j.brep_status)}</span>`;
+    const diffHtml = j.lock_diff ? `<div class="dj-diff">Changed: ${esc(j.lock_diff)}</div>` : "";
+    const fixHtml = (isFail && j.suggested_fix) ? `<div class="dj-fix">→ ${esc(j.suggested_fix)}</div>` : "";
+    return `<tr class="${isFail ? 'dj-fail-row' : ''}">
+      <td style="width:3%; text-align:center;">
+        <input type="checkbox" class="dj-chk" data-key="${esc(j.key)}" ${isChk ? "checked" : ""} onchange="toggleJointCheck(this.dataset.key, this.checked)" title="${isFail ? 'Warning: fails B-Rep proof' : 'Include in requirements.lock.json sign-off'}" />
+      </td>
+      <td style="width:10%;">${lockTag}${diffHtml}</td>
+      <td style="width:31%;">
+        <div class="lbl">${esc(j.a)} <span style="color:var(--text-muted);">↔</span> ${esc(j.b)}<span class="dj-mech">${esc(j.mechanism)}</span></div>
+        ${j.note ? `<div class="sub">${esc(j.note)}</div>` : ""}
+      </td>
+      <td style="width:18%;"><span class="mono" style="font-size:11.5px;">${esc(j.force_source)}</span></td>
+      <td style="width:33%;">
+        <div style="display:flex; align-items:center; gap:6px; margin-bottom:2px;">
+          ${brepTag}
+          <span class="mono" style="font-size:10.5px; color:var(--text-dim);">${esc(j.brep_code)}</span>
+        </div>
+        <div class="sub" style="color:${isFail ? '#ffcccc' : 'var(--text-dim)'};">${esc(j.proof_summary)}</div>
+        ${fixHtml}
+      </td>
+      <td style="width:5%; text-align:right;">
+        <button class="ibtn del" data-key="${esc(j.key)}" onclick="removeDeclaredJoint(this.dataset.key)" title="Remove joint from ${esc(dj.config_name)} (backup saved)">×</button>
+      </td>
+    </tr>`;
+  }).join("");
+
+  wrap.innerHTML = `<table>
+    <thead>
+      <tr>
+        <th style="width:3%; text-align:center;">✓</th>
+        <th style="width:10%;">Lock</th>
+        <th style="width:31%;">Joint (Parent ↔ Child) &amp; Mechanism</th>
+        <th style="width:18%;">Force Source</th>
+        <th style="width:33%;">3D B-Rep &amp; Physics Proof</th>
+        <th style="width:5%; text-align:right;"></th>
+      </tr>
+    </thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
 /* ---------------- HARNESS & CHECKLIST ---------------- */
 function updateHarness(idx, key, val) {
   EDITS_HARNESS[idx][key] = parseFloat(val);
@@ -1689,6 +2105,7 @@ async function saveEdits(alsoLock) {
         requirement_sources: EDITS_SOURCES,
         requirement_meta: EDITS_META,
         harness_updates: EDITS_HARNESS,
+        approved_joint_keys: (STATE && STATE.declared_joints && STATE.declared_joints.exists) ? Array.from(CHECKED_JOINTS) : null,
         also_lock: alsoLock,
       }),
     });
