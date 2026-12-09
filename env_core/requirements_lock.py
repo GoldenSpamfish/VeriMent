@@ -52,6 +52,58 @@ _PROCESS_MAX_HDT_C: Dict[str, float] = {
 }
 
 
+def _extract_retention_declared_joints(design: DesignIR) -> List[Dict[str, Any]]:
+    """Extract canonical normalized `declared_joints` from `mechanical.retention_config` if present."""
+    mech = design.mechanical or {}
+    rel = mech.get("retention_config")
+    if not rel:
+        return []
+    p = design.resolve_path(rel)
+    if not p.exists():
+        return []
+    try:
+        cfg = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    raw_list = cfg.get("declared_joints") or []
+    keep_keys = (
+        "clamp_fasteners",
+        "clamp_band",
+        "clamp_mate",
+        "locating_pins",
+        "stop_bodies",
+        "split_gap_mm",
+        "liner_mm",
+        "mu",
+        "axial_load_n",
+        "mass_g",
+        "assembly_axis",
+        "bolt_preload_n",
+        "bolt_torque_Nm",
+        "bolt_substrate",
+        "bolt_dia_mm",
+    )
+    out: List[Dict[str, Any]] = []
+    for dj in raw_list:
+        if not isinstance(dj, dict):
+            continue
+        item: Dict[str, Any] = {
+            "a": str(dj.get("a", "")).strip(),
+            "b": str(dj.get("b", "")).strip(),
+            "mechanism": str(dj.get("mechanism", "unknown")).strip().lower(),
+        }
+        for k in keep_keys:
+            if k in dj and dj[k] is not None:
+                v = dj[k]
+                if isinstance(v, list):
+                    item[k] = sorted(str(x).strip() for x in v)
+                else:
+                    item[k] = v
+        out.append(item)
+    out.sort(key=lambda x: (x["a"], x["b"], x["mechanism"]))
+    return out
+
+
 def extract_lock_snapshot(design: DesignIR) -> Dict[str, Any]:
     """Extract the canonical safety-critical requirement & constraint slice from `DesignIR`."""
     th = design.thermal or {}
@@ -104,6 +156,10 @@ def extract_lock_snapshot(design: DesignIR) -> Dict[str, Any]:
         snapshot["physics_guardrails"]["cyl_knockdown"] = float(ph["cyl_knockdown"])
     if "propulsive_eff" in prop:
         snapshot["physics_guardrails"]["propulsive_eff"] = float(prop["propulsive_eff"])
+    decl_joints = _extract_retention_declared_joints(design)
+    if decl_joints:
+        snapshot["retention_declared_joints"] = decl_joints
+        snapshot["retention_declared_joints_sha256"] = _canonical_sha256({"declared_joints": decl_joints})
     return snapshot
 
 
@@ -486,6 +542,52 @@ def evaluate_requirements_integrity(
                                 suggested_fix="Restore `user_primary` tag or deliberately re-lock in `env-reqs.exe`.",
                             )
                         )
+
+                # Check human-locked quarantine of retention `declared_joints` (anti-gamification gate!)
+                old_dj_list = list(lock_snap.get("retention_declared_joints") or [])
+                new_dj_list = list(cur_snap.get("retention_declared_joints") or [])
+                old_dj_map = {f"{j.get('a', '')}|{j.get('b', '')}": j for j in old_dj_list if isinstance(j, dict)}
+                new_dj_map = {f"{j.get('a', '')}|{j.get('b', '')}": j for j in new_dj_list if isinstance(j, dict)}
+                for jk, nj in new_dj_map.items():
+                    if jk not in old_dj_map:
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=f"declared_joint:{nj.get('b', jk)}",
+                                message=(
+                                    f"UNAPPROVED DECLARED JOINT vs lockfile: `{nj.get('a')} <-> {nj.get('b')}` "
+                                    f"(`{nj.get('mechanism')}`) was added to retention_config.json without human lock sign-off!"
+                                ),
+                                severity=Status.FAIL,
+                                suggested_fix="Prefer real modeled CAD fasteners, or review B-Rep capture proof in the Dossier and deliberately re-lock via `env-lock.exe system.yaml`.",
+                            )
+                        )
+                    elif old_dj_map[jk] != nj:
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=f"declared_joint:{nj.get('b', jk)}",
+                                message=(
+                                    f"MODIFIED DECLARED JOINT vs lockfile: `{nj.get('a')} <-> {nj.get('b')}` "
+                                    f"changed from `{old_dj_map[jk].get('mechanism')}` to `{nj.get('mechanism')}` (or force-source/preload altered)!"
+                                ),
+                                severity=Status.FAIL,
+                                suggested_fix="Inspect retention_config.json diff and re-approve deliberately via `env-lock.exe system.yaml`.",
+                            )
+                        )
+                removed_dj = sorted(set(old_dj_map.keys()) - set(new_dj_map.keys()))
+                if removed_dj:
+                    changed_count += len(removed_dj)
+                    culprits.append(
+                        Culprit(
+                            entity="retention_declared_joints",
+                            message=f"{len(removed_dj)} previously locked declared_joint(s) removed (e.g. upgraded to bolted CAD joints): {removed_dj[:4]}.",
+                            severity=Status.WARN,
+                            suggested_fix="Run `env-lock.exe system.yaml` to refresh requirements.lock.json.",
+                        )
+                    )
         except Exception as exc:
             lock_state = "ERROR"
             loosened_count += 1
@@ -499,6 +601,16 @@ def evaluate_requirements_integrity(
                 suggested_fix="Run `env-lock.exe system.yaml` once your requirements are set so AI chats cannot silently loosen limits.",
             )
         )
+        cur_dj = cur_snap.get("retention_declared_joints") or []
+        if cur_dj:
+            culprits.append(
+                Culprit(
+                    entity="retention_declared_joints",
+                    message=f"{len(cur_dj)} non-bolted declared_joint(s) in retention_config.json are not yet pinned in `requirements.lock.json`.",
+                    severity=Status.WARN,
+                    suggested_fix="Review the Declared Joints Quarantine table in readiness_dossier.html and run `env-lock.exe system.yaml`.",
+                )
+            )
 
     has_fail = (floor_violations > 0) or (loosened_count > 0)
     has_warn = any(c.severity == Status.WARN for c in culprits)
@@ -517,5 +629,7 @@ def evaluate_requirements_integrity(
         "loosened_count": loosened_count,
         "changed_count": changed_count,
         "current_sha256": cur_hash,
+        "declared_joints_count": len(cur_snap.get("retention_declared_joints") or []),
+        "declared_joints_sha256": cur_snap.get("retention_declared_joints_sha256"),
     }
     return status, metrics, culprits, raw

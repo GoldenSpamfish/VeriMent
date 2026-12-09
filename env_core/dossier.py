@@ -254,6 +254,54 @@ def generate_dossier(
     gate2_items = [i for i in coverage.items if i.gate == "gate2_hitl"]
     gate3_items = [i for i in coverage.items if i.gate == "gate3_build"]
 
+    # Non-Bolted Declared Joints Quarantine Table (Human Sign-Off Panel)
+    declared_joints_html = ""
+    dj_rows_data: List[Dict[str, Any]] = []
+    ret_card = next((c for c in cards if c.check_id == "mech.retention_graph"), None)
+    if ret_card and isinstance(ret_card.raw, dict) and isinstance(ret_card.raw.get("declared_joint_audit"), dict):
+        dj_rows_data = list(ret_card.raw["declared_joint_audit"].get("joints") or [])
+    elif (design.mechanical or {}).get("retention_config"):
+        from solvers.retention_joint_proof import audit_project_declared_joints
+
+        dj_fallback = audit_project_declared_joints(design, out_dir, load_meshes=False)
+        if dj_fallback:
+            dj_rows_data = list(dj_fallback.get("joints") or [])
+
+    if dj_rows_data:
+        dj_tr: List[str] = []
+        n_dj_fail = sum(1 for r in dj_rows_data if r.get("status") == "FAIL")
+        n_dj_unlocked = sum(1 for r in dj_rows_data if not r.get("locked"))
+        for r in dj_rows_data:
+            st_r = str(r.get("status", "PASS"))
+            rc, rbg, rlbl = STATUS_META.get(st_r, STATUS_META["WARN"])
+            lk = bool(r.get("locked", False))
+            lk_badge = (
+                "<span class='mini-badge' style='color:#4ec968;background:rgba(78,201,104,0.14);border:1px solid #2f6e3e'>LOCKED ✓</span>"
+                if lk
+                else "<span class='mini-badge' style='color:#f5d276;background:rgba(245,158,11,0.16);border:1px solid #8a6a1c'>UNAPPROVED</span>"
+            )
+            dj_tr.append(
+                f"<tr>"
+                f"<td><strong>{_esc(r.get('a', ''))}</strong> &harr; <strong>{_esc(r.get('b', ''))}</strong>"
+                f"<div style='color:#9a9a9a;font-size:11px'>{_esc(str(r.get('note', ''))[:130])}</div></td>"
+                f"<td><code>{_esc(r.get('mechanism', ''))}</code></td>"
+                f"<td>{_esc(r.get('force_source', '—'))}</td>"
+                f"<td style='font-family:Consolas,monospace;font-size:11.5px'>{_esc(r.get('proof_summary', '—'))}</td>"
+                f"<td>{lk_badge}</td>"
+                f"<td><span class='mini-badge' style='color:{rc};background:{rbg}'>{rlbl}</span></td>"
+                f"</tr>"
+            )
+        hdr_note = (
+            f"{len(dj_rows_data)} non-bolted joint(s) · {n_dj_fail} FAIL · {n_dj_unlocked} awaiting human lock via <code>env-lock.exe</code>"
+        )
+        declared_joints_html = f"""<section class="panel">
+          <div class="panel-head"><h2>Non-Bolted Declared Joints — Human Sign-Off Quarantine</h2><span class="hint">{hdr_note}</span></div>
+          <table class="metrics-tbl">
+            <thead><tr><th>Parent &harr; Child</th><th>Mechanism</th><th>Verified Force Source</th><th>B-Rep &amp; Physics Proof</th><th>Lock Sign-Off</th><th>Status</th></tr></thead>
+            <tbody>{''.join(dj_tr)}</tbody>
+          </table>
+        </section>"""
+
     # Optimization Targets & Custom Primary Requirements Scorecards
     opt_html = ""
     raw_opts = (design.requirements or {}).get("optimization_targets") or []
@@ -624,6 +672,8 @@ def generate_dossier(
     <div class="panel-head"><h2>Gate 3 — Physical Build &amp; Sim-to-Real Calibration</h2><span class="hint">Measure residuals on the built hardware and feed back into Environment/calibration/</span></div>
     {''.join(_render_check_row(i) for i in gate3_items)}
   </section>
+
+  {declared_joints_html}
 
   {opt_html}
 

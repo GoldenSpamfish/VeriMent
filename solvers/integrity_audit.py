@@ -315,6 +315,23 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 )
             )
 
+    # Check retention_config.json freshness against retention_audit.json so edits cannot hide behind stale PASS
+    ret_cfg_p = design.resolve_path(mech["retention_config"]) if "retention_config" in mech else None
+    ret_rep_p = design.resolve_path(reports_cfg["retention_audit"]) if "retention_audit" in reports_cfg else None
+    if ret_cfg_p and ret_cfg_p.exists() and ret_rep_p and ret_rep_p.exists():
+        lag_rc = ret_cfg_p.stat().st_mtime - ret_rep_p.stat().st_mtime
+        if lag_rc > staleness_grace_s:
+            _bump("CAD Provenance", Status.FAIL)
+            stale_reports.append({"report": "retention_audit", "file": ret_rep_p.name, "newer_source": ret_cfg_p.name, "lag_s": round(lag_rc, 1), "severity": "FAIL"})
+            culprits.append(
+                Culprit(
+                    entity=f"StaleReport:{ret_rep_p.name}",
+                    message=f"STALE RETENTION AUDIT: `{ret_rep_p.name}` predates edited `{ret_cfg_p.name}` by {_fmt_delta_min(lag_rc)}!",
+                    severity=Status.FAIL,
+                    suggested_fix="Re-run retention audit (`env-grade.exe --force --live-cad`) after editing retention_config.json.",
+                )
+            )
+
     # Also check harness wire_lengths_json freshness against assembly_sc
     if "wire_lengths_json" in har and asm_sc and asm_sc.exists():
         wp = design.resolve_path(har["wire_lengths_json"])

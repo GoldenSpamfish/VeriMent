@@ -202,7 +202,7 @@ def run_cad_bridge(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         )
 
     # ------------------------------------------------------------------
-    # 4. 6-DOF Structural Retention Graph (Live or Cached)
+    # 4. 6-DOF Structural Retention Graph + Anti-Gamification Declared-Joint Proof
     # ------------------------------------------------------------------
     asm_sc = design.resolve_path(mech["assembly_sc"]) if "assembly_sc" in mech else None
     ret_cfg = design.resolve_path(mech["retention_config"]) if "retention_config" in mech else None
@@ -216,9 +216,16 @@ def run_cad_bridge(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         )
     rdata = _load_json(ret_rep)
 
-    if rdata:
-        counts = rdata.get("counts", {})
-        findings = rdata.get("findings", rdata.get("defects", []))
+    # Always run Environment's B-Rep + force-source anti-gamification gate on `declared_joints`!
+    dj_audit: Optional[Dict[str, Any]] = None
+    if ret_cfg and ret_cfg.exists():
+        from solvers.retention_joint_proof import audit_project_declared_joints
+
+        dj_audit = audit_project_declared_joints(design, out_dir, rdata=rdata, load_meshes=bool(asm_sc and asm_sc.exists()))
+
+    if rdata or (dj_audit and dj_audit.get("total_declared_joints", 0) > 0):
+        counts = (rdata or {}).get("counts", {})
+        findings = (rdata or {}).get("findings", (rdata or {}).get("defects", []))
         if counts:
             n_bodies = int(counts.get("structural_bodies", 0))
             n_grounded = int(counts.get("grounded_structural", 0))
@@ -228,44 +235,75 @@ def run_cad_bridge(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             n_fail = int(counts.get("critical", 0)) + int(counts.get("fail", 0))
             n_warn = int(counts.get("warn", 0))
         else:
-            n_bodies = len(rdata.get("structural_bodies", rdata.get("bodies", [])))
+            n_bodies = len((rdata or {}).get("structural_bodies", (rdata or {}).get("bodies", [])))
             n_grounded = n_bodies
             n_detached = 0
             n_fasteners = 0
-            n_bolts = len(rdata.get("bolted_edges", rdata.get("fasteners", [])))
+            n_bolts = len((rdata or {}).get("bolted_edges", (rdata or {}).get("fasteners", [])))
             n_fail = sum(1 for d in findings if d.get("severity") in ("CRITICAL", "FAIL"))
             n_warn = sum(1 for d in findings if d.get("severity") == "WARN")
 
-        st = Status.FAIL if (n_fail > 0 or n_detached > 0 or not rdata.get("pass", True)) else (Status.WARN if n_warn > 0 else Status.PASS)
-        culprits = [
+        dj_fail = int(dj_audit["failed"]) if dj_audit else 0
+        dj_warn = int(dj_audit["warned"]) if dj_audit else 0
+        dj_tot = int(dj_audit["total_declared_joints"]) if dj_audit else 0
+        dj_pass = int(dj_audit["passed"]) if dj_audit else 0
+        n_fail += dj_fail
+        n_warn += dj_warn
+
+        base_pass = bool(rdata.get("pass", True)) if rdata else True
+        st = Status.FAIL if (n_fail > 0 or n_detached > 0 or not base_pass) else (Status.WARN if n_warn > 0 else Status.PASS)
+        culprits: List[Culprit] = []
+        if dj_audit:
+            culprits.extend(c for c in dj_audit.get("culprits", []) if c.severity == Status.FAIL)
+        culprits.extend(
             Culprit(
                 entity=str(d.get("body", d.get("fastener", "assembly"))),
                 message=str(d.get("message", d.get("code", "retention defect"))),
                 severity=Status.FAIL if d.get("severity") in ("CRITICAL", "FAIL") else Status.WARN,
             )
             for d in findings[:10]
+        )
+        if dj_audit:
+            culprits.extend(c for c in dj_audit.get("culprits", []) if c.severity != Status.FAIL)
+
+        ret_metrics = [
+            Metric("Structural Bodies Grounded", f"{n_grounded}/{n_bodies}", "", f"{n_bodies}/{n_bodies}", 1.0 if n_detached == 0 else -1.0, Status.PASS if n_detached == 0 else Status.FAIL),
+            Metric("Fasteners Audited", n_fasteners),
+            Metric("Verified Joint Links", n_bolts),
+            Metric("CRITICAL/FAIL Defects", n_fail, "", "0", 1.0 if n_fail == 0 else -1.0, Status.PASS if n_fail == 0 else Status.FAIL),
+            Metric("Warnings", n_warn, "", "0", 0.5 if n_warn == 0 else 0.0, Status.PASS if n_warn == 0 else Status.WARN),
         ]
+        if dj_audit and dj_tot > 0:
+            ret_metrics.append(
+                Metric(
+                    "Declared Joints B-Rep Proof",
+                    f"{dj_pass}/{dj_tot} OK",
+                    "",
+                    f"{dj_tot}/{dj_tot} backed",
+                    1.0 if dj_fail == 0 else -float(dj_fail),
+                    Status.PASS if (dj_fail == 0 and dj_warn == 0) else (Status.WARN if dj_fail == 0 else Status.FAIL),
+                )
+            )
+
+        dj_note = f"; declared joints proof: {dj_pass}/{dj_tot} PASS ({dj_fail} FAIL)" if dj_audit and dj_tot > 0 else ""
         cards.append(
             GradeCard(
                 check_id="mech.retention_graph",
-                title="6-DOF Structural Retention & Load-Path Graph",
+                title="6-DOF Structural Retention, Load-Path & Declared-Joint B-Rep Proof",
                 discipline="assembly",
                 tier=Tier.T1_LIVE_GEOM,
                 status=st,
                 summary=(
                     f"Audited {n_bodies} structural bodies ({n_grounded}/{n_bodies} grounded, {n_detached} detached), "
-                    f"{n_fasteners} fasteners & {n_bolts} verified joint links on production assembly: {n_fail} FAIL, {n_warn} WARN."
+                    f"{n_fasteners} fasteners & {n_bolts} joint links: {n_fail} FAIL, {n_warn} WARN{dj_note}."
                 ),
-                solver="antigravity_cad.retention_audit",
+                solver="antigravity_cad.retention_audit + env.retention_joint_proof",
                 margin=1.0 if st == Status.PASS else -1.0,
-                metrics=[
-                    Metric("Structural Bodies Grounded", f"{n_grounded}/{n_bodies}", "", f"{n_bodies}/{n_bodies}", 1.0 if n_detached == 0 else -1.0, Status.PASS if n_detached == 0 else Status.FAIL),
-                    Metric("Fasteners Audited", n_fasteners),
-                    Metric("Verified Joint Links", n_bolts),
-                    Metric("CRITICAL/FAIL Defects", n_fail, "", "0", 1.0 if n_fail == 0 else -1.0, Status.PASS if n_fail == 0 else Status.FAIL),
-                    Metric("Warnings", n_warn, "", "0", 0.5 if n_warn == 0 else 0.0, Status.PASS if n_warn == 0 else Status.WARN),
-                ],
-                culprits=culprits,
+                metrics=ret_metrics,
+                culprits=culprits[:18],
+                raw={
+                    "declared_joint_audit": {k: v for k, v in dj_audit.items() if k != "culprits"}
+                } if dj_audit else {},
             )
         )
 

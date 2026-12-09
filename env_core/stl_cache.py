@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,6 +18,15 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 import trimesh
+
+
+def _safe_body_stem(body_name: str) -> str:
+    """Convert any CAD body name (including instanced names with `:`) into a Windows-safe filename stem."""
+    cleaned = re.sub(r'[<>:"/\\|?*]+', "_", body_name).strip().strip(".")
+    if cleaned != body_name:
+        h = hashlib.sha256(body_name.encode("utf-8")).hexdigest()[:6]
+        return f"{cleaned}_{h}"
+    return cleaned or "body"
 
 
 def find_solidcraft_cli() -> Optional[str]:
@@ -103,7 +113,8 @@ def get_cached_sc_stls(
     bucket.mkdir(parents=True, exist_ok=True)
 
     wanted = [str(b) for b in dict.fromkeys(body_names)]
-    missing = [b for b in wanted if not (bucket / f"{b}.stl").exists()]
+    path_for = {b: bucket / f"{_safe_body_stem(b)}.stl" for b in wanted}
+    missing = [b for b in wanted if not path_for[b].exists()]
 
     if missing:
         exe = sc_exe or find_solidcraft_cli()
@@ -113,7 +124,7 @@ def get_cached_sc_stls(
             {
                 "command": "file.export",
                 "params": {
-                    "path": str(bucket / f"{b}.stl"),
+                    "path": str(path_for[b]),
                     "format": "stl",
                     "quality": quality,
                     "bodies": [b],
@@ -135,7 +146,7 @@ def get_cached_sc_stls(
                     f"solidcraft-cli STL export failed for {sc_path.name}: {proc.stderr.strip()[:400]}"
                 )
 
-    return {b: bucket / f"{b}.stl" for b in wanted if (bucket / f"{b}.stl").exists()}
+    return {b: path_for[b] for b in wanted if path_for[b].exists()}
 
 
 def load_cached_sc_meshes(

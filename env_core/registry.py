@@ -107,6 +107,9 @@ class SolverRegistry:
         mech = design.mechanical or {}
         if "assembly_sc" in mech:
             tracked_files.append(design.resolve_path(mech["assembly_sc"]))
+        for cfg_k in ("retention_config", "cavity_config"):
+            if cfg_k in mech:
+                tracked_files.append(design.resolve_path(mech[cfg_k]))
         for pf in mech.get("part_files", []):
             tracked_files.append(design.resolve_path(pf))
         for rp in (mech.get("reports") or {}).values():
