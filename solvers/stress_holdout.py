@@ -38,7 +38,11 @@ from solvers.rov_control_sim import FossenROVSimulator, _quat_to_euler
 from solvers.rov_hydrodynamics import build_dynamics_model, load_project_force_plugins
 from solvers.software_stack_audit import audit_software_observability
 from solvers.thermal_enclosure import _simulate_thermal_case
-from solvers.tolerance_sim import _eval_bolt_pattern_interface, _eval_cylindrical_slide_interface
+from solvers.tolerance_sim import (
+    _eval_bolt_pattern_interface,
+    _eval_compliant_pad_preload_interface,
+    _eval_cylindrical_slide_interface,
+)
 
 
 def _clone_design(design: DesignIR) -> DesignIR:
@@ -207,6 +211,8 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
                 kind = iface.get("kind", "bolt_pattern")
                 if kind == "cylindrical_slide":
                     r = _eval_cylindrical_slide_interface(iface, n_samples=1024, seed=777 + idx * 17, sigma_scale=1.15)
+                elif kind == "compliant_pad_preload":
+                    r = _eval_compliant_pad_preload_interface(iface, n_samples=1024, seed=777 + idx * 17, sigma_scale=1.15)
                 else:
                     r = _eval_bolt_pattern_interface(iface, n_samples=1024, seed=777 + idx * 17, sigma_scale=1.15)
                 if r["yield_pct"] < worst_y:
@@ -299,24 +305,24 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
     out_dir.mkdir(parents=True, exist_ok=True)
     plot_path = out_dir / "adversarial_stress_suite.png"
     fig, ax = plt.subplots(figsize=(11.2, max(3.6, 0.58 * len(scenarios) + 1.3)), dpi=140)
-    fig.patch.set_facecolor("#0f172a")
-    ax.set_facecolor("#1e293b")
+    fig.patch.set_facecolor("#121212")
+    ax.set_facecolor("#1a1a1a")
     for sp in ax.spines.values():
-        sp.set_color("#334155")
-    ax.tick_params(colors="#cbd5e1", labelsize=8.4)
+        sp.set_color("#333333")
+    ax.tick_params(colors="#b8b8b8", labelsize=8.4)
 
-    col_map = {"PASS": "#22c55e", "WARN": "#f59e0b", "MARGINAL": "#f59e0b", "FAIL": "#ef4444"}
+    col_map = {"PASS": "#4ec968", "WARN": "#e5b53a", "MARGINAL": "#e5b53a", "FAIL": "#f15b5b"}
     yy = np.arange(len(scenarios))
-    cols = [col_map.get(s["status"], "#94a3b8") for s in scenarios]
+    cols = [col_map.get(s["status"], "#989898") for s in scenarios]
     ax.barh(yy, [1.0] * len(scenarios), color=cols, alpha=0.88, height=0.60)
     ax.set_yticks(yy)
-    ax.set_yticklabels([s["name"] for s in scenarios], fontweight="bold")
+    ax.set_yticklabels([s["name"] for s in scenarios], fontweight="bold", color="#e6e6e6")
     ax.invert_yaxis()
     ax.set_xlim(0, 1.02)
     ax.set_xticks([])
     for i, s in enumerate(scenarios):
-        ax.text(0.02, i, f"{s['status']}  |  {s['detail'][:88]}", va="center", color="#0f172a", fontsize=8.0, fontweight="bold")
-    ax.set_title("Adversarial Off-Nominal Holdout Stress Suite (Immutable Perturbations)", color="#f8fafc", fontsize=10.2, fontweight="bold")
+        ax.text(0.02, i, f"{s['status']}  |  {s['detail'][:88]}", va="center", color="#121212", fontsize=8.0, fontweight="bold")
+    ax.set_title("Adversarial Off-Nominal Holdout Stress Suite (Immutable Perturbations)", color="#f26c1d", fontsize=10.2, fontweight="bold")
     fig.tight_layout()
     fig.savefig(plot_path, facecolor=fig.get_facecolor())
     plt.close(fig)

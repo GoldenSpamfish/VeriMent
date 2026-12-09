@@ -1,0 +1,12 @@
+# Keep WSL2 bash scripts & ArduSub/firmware Lua/parm/Python files strictly LF across Windows checkouts
+*.sh   text eol=lf
+*.lua  text eol=lf
+*.parm text eol=lf
+*.py   text eol=lf
+*.cmd  text eol=crlf
+*.bat  text eol=crlf
+*.bin  binary
+*.sc   binary
+*.png  binary
+*.jpg  binary
+*.pdf  binary

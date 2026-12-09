@@ -1339,6 +1339,13 @@ def launch_requirements_studio(
 ) -> None:
     """Launch the local interactive Requirements & Spec Studio in the default browser."""
     mp = Path(manifest_path).resolve()
+    if "examples" not in mp.parent.parts:
+        try:
+            from env_core.project_git import ensure_project_git
+
+            ensure_project_git(mp.parent, init_if_missing=True)
+        except Exception:
+            pass
     ui_path = Path(__file__).resolve().parent / "reqs_ui.html"
 
     class _Handler(http.server.BaseHTTPRequestHandler):

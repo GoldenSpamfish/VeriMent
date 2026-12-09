@@ -718,8 +718,8 @@ rm -rf "$WORK"
         )
         summary["plot_path"] = str(plot_path)
         report_path = out_dir / "calculix_fea_report.json"
-        report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         summary["report_path"] = str(report_path)
+        report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         return summary
 
 
@@ -795,7 +795,7 @@ def build_calculix_grade_card(summary: Dict[str, Any]) -> GradeCard:
         Metric("Safety Factor (p99)", round(sf_p99, 2), "x", f">= {min_sf:.1f}x", round(sf_p99 - min_sf, 2), Status.PASS if sf_p99 >= min_sf else Status.FAIL),
         Metric("FDM Z-Peel Stress (p99)", round(summary["z_peel_p99_MPa"], 2), "MPa", f"SF_z={sf_z:.1f}x", status=Status.PASS if sf_z >= min_sf else Status.FAIL),
         Metric("1st Natural Frequency f₁", round(f1, 1) if f1 is not None else "N/A", "Hz", f">= {min_f1:.0f} Hz", status=Status.PASS if (f1 is None or f1 >= min_f1) else Status.WARN),
-        Metric("Mesh Elements", f"{summary['n_elements']:,} ({summary['element_type']})", "", f"{summary['n_nodes']:,} nodes"),
+        Metric("Mesh Elements", f"{summary['n_elements']:,} ({summary['element_type']})", "", f"{summary.get('n_nodes', 0):,} nodes"),
     ]
     if res_pct is not None:
         metrics.append(
@@ -821,8 +821,10 @@ def build_calculix_grade_card(summary: Dict[str, Any]) -> GradeCard:
         metrics=metrics,
         culprits=culprits,
         artifacts=[
-            ArtifactRef("CalculiX Stress, Deflection & Modal Spectrum", summary["plot_path"], "image"),
-            ArtifactRef("CalculiX FEA Report JSON", summary["report_path"], "json"),
+            a for a in [
+                ArtifactRef("CalculiX Stress, Deflection & Modal Spectrum", summary.get("plot_path", ""), "image") if summary.get("plot_path") else None,
+                ArtifactRef("CalculiX FEA Report JSON", summary.get("report_path", ""), "json") if summary.get("report_path") else None,
+            ] if a is not None
         ],
         raw=summary,
     )
@@ -844,6 +846,9 @@ def run_calculix_fea_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         if cached_report.exists():
             try:
                 summary = json.loads(cached_report.read_text(encoding="utf-8"))
+                summary.setdefault("report_path", str(cached_report))
+                if not summary.get("plot_path") and (out_dir / "calculix_fea_modal.png").exists():
+                    summary["plot_path"] = str(out_dir / "calculix_fea_modal.png")
                 return [build_calculix_grade_card(summary)]
             except Exception:
                 pass
@@ -871,12 +876,12 @@ def run_calculix_fea_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         m = trimesh.load(design.resolve_path(ccx_cfg["stl_path"]), force="mesh")
         mesh = trimesh.util.concatenate(list(m.geometry.values())) if isinstance(m, trimesh.Scene) else m
     elif "body_name" in ccx_cfg and (ccx_cfg.get("assembly_sc") or mech.get("assembly_sc")):
-        from antigravity_cad.fea_check import load_sc_meshes
+        from env_core.stl_cache import load_cached_sc_meshes
 
         sc_path = design.resolve_path(ccx_cfg.get("assembly_sc") or mech["assembly_sc"])
         bname = str(ccx_cfg["body_name"])
         part_name = ccx_cfg.get("part_name", bname)
-        mesh = load_sc_meshes(sc_path, [bname], stl_cache_dir=out_dir / ".stl_cache")[bname]
+        mesh = load_cached_sc_meshes(sc_path, [bname], design.project_root / ".stl_cache").get(bname)
 
     if mesh is None:
         return []

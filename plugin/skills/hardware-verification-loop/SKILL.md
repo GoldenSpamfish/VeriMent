@@ -15,15 +15,18 @@ description: >-
 ## CLI Reference (Native Windows)
 
 ```powershell
+# Bootstrap a project Git repo (main + hardware .gitignore/.gitattributes)
+C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-init.exe <project_dir>
+
 # Visually view/edit hard requirements, nesting, control modes, optimization targets & lockfile
 C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-reqs.exe system.yaml [--cli]
 
 # Pin human-approved requirements (`requirements.lock.json`) directly from CLI
 C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-lock.exe system.yaml
 
-# Fast subsystem-scoped loop (ideal for parallel Mechanical / Electrical / Software chats — writes subsystem_<scope>.html)
+# Fast subsystem-scoped or targeted single-check/single-body loop (writes subsystem_<scope>.html)
 C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-grade.exe system.yaml --discipline electronics thermal --force
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-grade.exe system.yaml --discipline mechanical --force
+C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-grade.exe system.yaml --check mech.thin_wall_sharp_edges --body Nose_Cone --force
 
 # Full multi-domain grade + anti-reward-hacking audit + Go/No-Go HTML Readiness Dossier
 C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-grade.exe system.yaml --force --open
@@ -40,11 +43,11 @@ C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-cfd.exe system.
 # Tier-2 CalculiX Continuum Static & Modal Eigenfrequency FEA (WSL2/Docker)
 C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-fea.exe system.yaml --modes 6
 
-# Tier-2 Compiled ArduSub Firmware-in-the-Loop (SITL) Lockstep Verification (WSL2/Docker)
+# Tier-2 Autonomous Multi-Phase ArduSub SITL Lockstep + DataFlash .BIN Verification (WSL2/Docker)
 C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-sitl.exe system.yaml
 
-# Live 3D ROV Pilot Cockpit (Keyboard + Xbox/PS Gamepad + optional ArduPilot UDP SITL/HITL)
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-pilot.exe system.yaml [--ardupilot-udp 9002]
+# Live GPU WebGL2 3D ROV Pilot Cockpit (+ optional ArduSub Lockstep SITL & MAVLink v2 bridge)
+C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-pilot.exe system.yaml [--sitl] [--ardupilot-udp 9002] [--mavlink udp:0.0.0.0:14550]
 
 # Check local Windows & WSL2/Docker Tier-2 backends (all 8 should report [READY])
 C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-backends.exe

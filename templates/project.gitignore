@@ -1,0 +1,49 @@
+# Secrets
+.env
+**/.env
+
+# Python caches & virtualenvs
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.venv/
+**/.venv/
+*.egg-info/
+.pytest_cache/
+
+# SolidCraft transient locks, auto-backups & local history
+*.sc.lock
+.~*.lock
+*.sc.bak
+.sc_backups/
+**/.sc_backups/
+.sc_history/
+**/.sc_history/
+
+# Verification & CAD/FEA/CFD mesh caches + local backup snapshots
+.stl_cache/
+.fea_stl_cache/
+.reqs_backups/
+backups/
+reports/env_dossier/.stl_cache/
+reports/env_dossier/.cache/
+reports/env_dossier/cfd_*/
+reports/env_dossier/tier2_*/
+reports/env_dossier/fea_*/
+reports/ardusub_wsl_sitl.log
+eeprom.bin
+logs/*.BIN
+*.BIN
+
+# KiCad backup & scratch files
+*-backups/
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*.kicad_prl
+fp-info-cache
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.tmp

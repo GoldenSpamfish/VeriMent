@@ -43,6 +43,12 @@ import trimesh
 
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
+from env_core.stl_cache import (
+    discover_sc_bodies,
+    file_content_sha256,
+    find_solidcraft_cli,
+    get_cached_sc_stls,
+)
 
 DEFAULT_IGNORE_PREFIXES: Tuple[str, ...] = (
     "Ref_",
@@ -66,7 +72,9 @@ DEFAULT_POLICY: Dict[str, Any] = {
     "fail_min_hits": 4,
     "warn_min_hits": 12,
     "opposing_cos_min": 0.60,
-    "knife_edge_deg": 55.0,
+    "knife_edge_deg": 38.0,
+    "knife_edge_thin_deg": 55.0,
+    "knife_edge_thin_radius_mm": 6.0,
     "knife_edge_fail_len_mm": 12.0,
     "knife_edge_warn_len_mm": 2.0,
     "sharp_corner_min_deg": 65.0,
@@ -261,13 +269,33 @@ def analyze_mesh(
 
     on_mate = _on_mating_plane(edge_mids, mating_planes)
 
-    # (a) Acute knife-edges: convex edges with interior wedge < knife_deg (exterior dihedral > 180 - knife_deg)
-    knife_ext_thresh = 180.0 - knife_deg
-    knife_mask = adj_convex & (adj_angles_deg > knife_ext_thresh)
+    # (a) Acute knife-edges:
+    #     - Razor wedges < knife_edge_deg (default 38°): ALWAYS flagged regardless of local wall thickness.
+    #     - Moderate acute wedges in [knife_edge_deg, knife_edge_thin_deg) (default 38°..55°): ONLY flagged
+    #       if co-located near a thin wall (< fail_wall_mm) so standard 45° self-supporting FDM chamfers
+    #       meeting flat split planes on healthy >= 2.0 mm walls never trigger false-positive FAIL loops!
+    knife_thin_deg = max(knife_deg, float(pol.get("knife_edge_thin_deg", 55.0)))
+    knife_thin_r = float(pol.get("knife_edge_thin_radius_mm", 6.0))
+    int_wedge_deg = 180.0 - adj_angles_deg
+    strict_knife_mask = adj_convex & (int_wedge_deg < knife_deg)
+    moderate_knife_mask = adj_convex & (int_wedge_deg >= knife_deg) & (int_wedge_deg < knife_thin_deg)
+    if np.any(moderate_knife_mask):
+        thin_pts = pts[crit_mask | fail_mask]
+        if len(thin_pts) > 0:
+            thin_tree = cKDTree(thin_pts)
+            mod_idx = np.flatnonzero(moderate_knife_mask)
+            dists_to_thin, _ = thin_tree.query(edge_mids[mod_idx], k=1)
+            near_thin = np.zeros(len(adj_edges), dtype=bool)
+            near_thin[mod_idx[dists_to_thin <= knife_thin_r]] = True
+            knife_mask = strict_knife_mask | near_thin
+        else:
+            knife_mask = strict_knife_mask
+    else:
+        knife_mask = strict_knife_mask
     knife_len_mm = float(edge_lens[knife_mask].sum())
     knife_clusters = _cluster_points(
         edge_mids[knife_mask],
-        180.0 - adj_angles_deg[knife_mask],
+        int_wedge_deg[knife_mask],
         radius=12.0,
         top_k=6,
     )
@@ -483,7 +511,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     if not sc_files and not direct_stls:
         return []
 
-    sc_exe = _find_solidcraft_cli() if sc_files else None
+    sc_exe = find_solidcraft_cli() if sc_files else None
     if sc_files and not sc_exe and not direct_stls:
         return [
             GradeCard(
@@ -491,13 +519,22 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 title="3D Thin-Wall, Knife-Edge & Sharp-Corner Audit",
                 discipline="dfm",
                 tier=Tier.T1_LIVE_GEOM,
-                status=Status.SKIP,
+                status=Status.SKIPPED,
                 summary="solidcraft-cli not found on PATH; cannot export `.sc` part meshes for 3D thin-wall audit.",
                 solver="solvers.thin_wall_audit",
                 elapsed_s=time.perf_counter() - t0,
             )
         ]
 
+    target_bodies_raw = [str(b).strip().lower() for b in (mech.get("target_bodies") or []) if str(b).strip()]
+
+    def _matches_target_body(bname: str) -> bool:
+        if not target_bodies_raw:
+            return True
+        bl = bname.lower()
+        return any(t == bl or t in bl for t in target_bodies_raw)
+
+    shared_stl_cache = design.project_root / ".stl_cache"
     cache_dir = out_dir / ".cache" / "thin_wall_audit"
     cache_dir.mkdir(parents=True, exist_ok=True)
     pol_sig = hashlib.sha256(
@@ -506,49 +543,76 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
 
     part_results: List[Dict[str, Any]] = []
     cached_hits = 0
+    total_bodies_checked = 0
 
-    # 1. Audit SolidCraft `.sc` part files (with per-file mtime-keyed cache!)
+    # 1. Audit SolidCraft `.sc` part files using shared content-hashed STL cache + per-body incremental cache!
     for sc_path in sc_files:
-        st = sc_path.stat()
-        key = hashlib.sha256(f"{sc_path.resolve()}:{st.st_size}:{st.st_mtime_ns}:{pol_sig}".encode("utf-8")).hexdigest()[:14]
-        cfile = cache_dir / f"{sc_path.stem}_{key}.json"
+        sc_sha = file_content_sha256(sc_path)
+        all_bodies = [
+            b
+            for b in discover_sc_bodies(sc_path, cache_root=shared_stl_cache, sc_exe=sc_exe)
+            if not _should_ignore_body(b, ignore_prefixes, ignore_bodies) and _matches_target_body(b)
+        ]
+        if not all_bodies:
+            continue
+
+        uncached_bodies: List[str] = []
+        per_body_cache_paths: Dict[str, Path] = {}
+        for bname in all_bodies:
+            total_bodies_checked += 1
+            bkey = hashlib.sha256(f"{sc_sha}:{bname}:{pol_sig}".encode("utf-8")).hexdigest()[:16]
+            cfile = cache_dir / f"{bname}_{bkey}.json"
+            per_body_cache_paths[bname] = cfile
+            if cfile.exists():
+                try:
+                    part_results.append(json.loads(cfile.read_text(encoding="utf-8")))
+                    cached_hits += 1
+                    continue
+                except Exception:
+                    pass
+            uncached_bodies.append(bname)
+
+        if uncached_bodies:
+            stl_map = get_cached_sc_stls(
+                sc_path,
+                uncached_bodies,
+                shared_stl_cache,
+                quality=str(pol["stl_quality"]),
+                sc_exe=sc_exe,
+            )
+            for bname in uncached_bodies:
+                stl_p = stl_map.get(bname)
+                if not stl_p:
+                    continue
+                mesh = trimesh.load(str(stl_p), force="mesh")
+                if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
+                    continue
+                res = analyze_mesh(mesh, bname, mating_planes_map.get(bname, ()), pol)
+                res["source_file"] = sc_path.name
+                per_body_cache_paths[bname].write_text(json.dumps(res, indent=2), encoding="utf-8")
+                part_results.append(res)
+
+    # 2. Audit any direct `.stl` files (also content-hash cached per body!)
+    for stl_path in direct_stls:
+        bname = stl_path.stem
+        if _should_ignore_body(bname, ignore_prefixes, ignore_bodies) or not _matches_target_body(bname):
+            continue
+        total_bodies_checked += 1
+        stl_sha = file_content_sha256(stl_path)
+        bkey = hashlib.sha256(f"{stl_sha}:{bname}:{pol_sig}".encode("utf-8")).hexdigest()[:16]
+        cfile = cache_dir / f"{bname}_{bkey}.json"
         if cfile.exists():
             try:
-                cached = json.loads(cfile.read_text(encoding="utf-8"))
-                part_results.extend(cached.get("parts", []))
+                part_results.append(json.loads(cfile.read_text(encoding="utf-8")))
                 cached_hits += 1
                 continue
             except Exception:
                 pass
-
-        assert sc_exe is not None
-        bodies = [b for b in _discover_sc_bodies(sc_exe, sc_path) if not _should_ignore_body(b, ignore_prefixes, ignore_bodies)]
-        file_parts: List[Dict[str, Any]] = []
-        if bodies:
-            with tempfile.TemporaryDirectory(prefix="env_tw_stl_") as td:
-                stl_map = _export_sc_bodies_stl(sc_exe, sc_path, bodies, Path(td), quality=str(pol["stl_quality"]))
-                for bname in bodies:
-                    stl_p = stl_map.get(bname)
-                    if not stl_p:
-                        continue
-                    mesh = trimesh.load(str(stl_p), force="mesh")
-                    if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
-                        continue
-                    res = analyze_mesh(mesh, bname, mating_planes_map.get(bname, ()), pol)
-                    res["source_file"] = sc_path.name
-                    file_parts.append(res)
-        cfile.write_text(json.dumps({"source": str(sc_path), "parts": file_parts}, indent=2), encoding="utf-8")
-        part_results.extend(file_parts)
-
-    # 2. Audit any direct `.stl` files
-    for stl_path in direct_stls:
-        bname = stl_path.stem
-        if _should_ignore_body(bname, ignore_prefixes, ignore_bodies):
-            continue
         mesh = trimesh.load(str(stl_path), force="mesh")
         if isinstance(mesh, trimesh.Trimesh) and len(mesh.faces) > 0:
             res = analyze_mesh(mesh, bname, mating_planes_map.get(bname, ()), pol)
             res["source_file"] = stl_path.name
+            cfile.write_text(json.dumps(res, indent=2), encoding="utf-8")
             part_results.append(res)
 
     if not part_results:
@@ -648,8 +712,9 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             margin=min(margin_wall, margin_knife),
             elapsed_s=time.perf_counter() - t0,
             confidence_note=(
-                f"Vectorized Möller-Trumbore ray-cast ({pol['n_samples']} pts/body) + exact mesh dihedral audit "
-                f"({cached_hits}/{len(sc_files)} `.sc` files served from mtime cache)."
+                f"Vectorized Möller-Trumbore ray-cast ({pol['n_samples']} pts/body) + tuned dihedral audit "
+                f"(<{pol['knife_edge_deg']:.0f}° hard, {pol['knife_edge_deg']:.0f}–{pol.get('knife_edge_thin_deg', 55.0):.0f}° w/ thin wall; "
+                f"{cached_hits}/{max(total_bodies_checked, len(part_results))} bodies from incremental content-hash cache)."
             ),
             metrics=[
                 Metric("Bodies Audited", len(part_results), ""),

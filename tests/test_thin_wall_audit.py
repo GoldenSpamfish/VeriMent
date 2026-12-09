@@ -94,3 +94,116 @@ def test_solver_runs_end_to_end_on_stl_files(tmp_path: Path) -> None:
     assert any(cu.entity == "Bad_Thin_Part" for cu in c.culprits)
     assert (tmp_path / "thin_wall_report.json").exists()
     assert (tmp_path / "out" / "thin_wall_sharp_edges.png").exists()
+
+    # Incremental per-body cache + `--body` targeted filtering
+    design.mechanical["target_bodies"] = ["Good_Part"]
+    cards_good = run_thin_wall_audit(design, tmp_path / "out")
+    assert len(cards_good) == 1
+    assert cards_good[0].status == Status.PASS
+    assert cards_good[0].raw["parts_audited"] == 1
+    assert "1/1 bodies from incremental" in cards_good[0].confidence_note
+
+
+def test_45deg_chamfer_on_thick_wall_does_not_false_fail() -> None:
+    """A 45-deg self-supporting FDM chamfer meeting a flat face on a thick (>= 4 mm) solid MUST NOT false-fail knife-edge."""
+    # Right triangular prism with 45-deg angles at base (base=20mm, height=20mm, length=30mm):
+    # Apex has 45-deg interior wedge, wall thickness away from apex is thick (>= 2mm),
+    # so only the 38-55 deg moderate zone exists without a thin wall (<1.5mm) -> PASS/WARN, NOT knife-edge FAIL!
+    # Build a thick 20x20x30 block with one 45-deg chamfered edge (interior wedge 135 deg) AND a 45-deg triangular rib
+    # Wait: a 45-deg right prism has two 45-deg wedges (45 deg >= 38 deg) whose adjacent walls taper to 0 at apex,
+    # whereas a 20x20x30 block cut at 45 deg leaving a 5mm thick land has 45-deg meeting a flat split plane with min_wall >= 5mm!
+    verts = np.array([
+        [0.0, 0.0, 0.0],
+        [20.0, 0.0, 0.0],
+        [20.0, 20.0, 0.0],
+        [10.0, 20.0, 0.0],
+        [0.0, 10.0, 0.0],
+        [0.0, 0.0, 30.0],
+        [20.0, 0.0, 30.0],
+        [20.0, 20.0, 30.0],
+        [10.0, 20.0, 30.0],
+        [0.0, 10.0, 30.0],
+    ])
+    # Also test a true 45-deg wedge tip where faces meet at 45 deg on a thick body:
+    # Build a trapezoid whose bottom-left corner is 45 deg: (0,0)-(30,0)-(30,20)-(20,20) extruded 30mm in X
+    p_verts = np.array([
+        [0.0, 0.0, 0.0],
+        [0.0, 30.0, 0.0],
+        [0.0, 30.0, 20.0],
+        [0.0, 20.0, 20.0],
+        [30.0, 0.0, 0.0],
+        [30.0, 30.0, 0.0],
+        [30.0, 30.0, 20.0],
+        [30.0, 20.0, 20.0],
+    ])
+    p_faces = np.array([
+        [0, 2, 1], [0, 3, 2],
+        [4, 5, 6], [4, 6, 7],
+        [0, 1, 5], [0, 5, 4],
+        [1, 2, 6], [1, 6, 5],
+        [2, 3, 7], [2, 7, 6],
+        [3, 0, 4], [3, 4, 7],
+    ])
+    trap = trimesh.Trimesh(vertices=p_verts, faces=p_faces, process=True)
+    trimesh.repair.fix_normals(trap)
+    assert trap.is_watertight
+    # Edge (0,0,0)-(30,0,0) has interior angle atan2(20,20) = 45 deg, and thick solid behind it!
+    res = analyze_mesh(trap, "Thick_45deg_Chamfer", policy={"sharp_corner_warn_len_mm": 1000.0})
+    assert res["status"] != "FAIL"
+    assert res["knife_edge_total_len_mm"] == 0.0
+
+
+def test_tier2_cached_report_reload_without_report_path_key(tmp_path: Path) -> None:
+    """Verify openfoam_drag, calculix_fea, and ardusub_sitl reload legacy cached JSONs missing `report_path` cleanly."""
+    import json
+    from solvers.openfoam_drag import run_openfoam_drag_solver
+    from solvers.calculix_fea import run_calculix_fea_solver
+    from solvers.ardusub_sitl import run_ardusub_sitl_solver
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    d = DesignIR.load(Path(__file__).resolve().parent.parent / "examples" / "generic_rov.yaml")
+    d.fluids.pop("cfd", None)
+    d.mechanical.pop("calculix", None)
+    d.software["run_sitl"] = False
+
+    # Write legacy cached reports intentionally OMITTING `report_path` (the exact bug!)
+    (out_dir / "openfoam_drag_report.json").write_text(
+        json.dumps({
+            "speed_mps": 2.0, "drag_total_N": 35.0, "cd_stl": 0.35, "frontal_area_stl_m2": 0.045,
+            "cda_m2": 0.01575, "quad_drag_surge_kg_m": 8.75, "pressure_drag_share_pct": 68.0,
+            "viscous_drag_share_pct": 32.0, "converged": True, "drag_oscillation_pct": 1.2,
+            "mesh": {"cells": 120000}, "mesh_level": "fast", "n_procs": 16, "reynolds_number": 1.2e6,
+            "components": [], "plot_path": str(out_dir / "openfoam_cfd_drag.png"),
+        }),
+        encoding="utf-8",
+    )
+    (out_dir / "calculix_fea_report.json").write_text(
+        json.dumps({
+            "part_name": "Stator", "element_type": "C3D10", "n_elements": 8000,
+            "vm_p99_MPa": 4.2, "vm_max_MPa": 6.0, "z_peel_p99_MPa": 1.8, "u_max_mm": 0.22,
+            "first_mode_hz": 180.0, "modes": [{"mode": 1, "freq_hz": 180.0}],
+            "safety_factor_p99": 9.5, "safety_factor_z_peel": 11.1,
+            "min_safety_factor": 2.0, "max_deflection_mm": 1.5, "min_first_mode_hz": 100.0,
+            "material": {"name": "ASA", "orthotropic": True, "yield_MPa": 40.0, "interlayer_yield_MPa": 20.0},
+            "plot_path": str(out_dir / "calculix_fea_modal.png"),
+        }),
+        encoding="utf-8",
+    )
+    (out_dir / "ardusub_sitl_report.json").write_text(
+        json.dumps({
+            "firmware_version": "ArduSub V4.7.3", "heartbeat_ok": True, "lockstep_frames": 5000,
+            "sim_duration_s": 12.0, "armed_ok": True, "manual_pwm_response_ok": True,
+            "stabilize_mode_ok": True, "ekf3_attitude_valid": True, "ekf3_mean_att_err_deg": 1.8,
+            "max_pwm_deviation_us": 180, "plot_path": str(out_dir / "ardusub_sitl_verification.png"),
+        }),
+        encoding="utf-8",
+    )
+
+    c_cfd = run_openfoam_drag_solver(d, out_dir)
+    c_fea = run_calculix_fea_solver(d, out_dir)
+    c_sitl = run_ardusub_sitl_solver(d, out_dir)
+    assert len(c_cfd) == 1 and c_cfd[0].check_id == "rov.cfd_rans_drag"
+    assert len(c_fea) == 1 and c_fea[0].check_id == "mech.fea_heavy_modal" and c_fea[0].status == Status.PASS
+    assert len(c_sitl) == 1 and c_sitl[0].check_id == "rov.firmware_sitl"
+

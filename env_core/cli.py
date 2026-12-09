@@ -36,6 +36,8 @@ def cmd_grade(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="Output directory for reports, plots, and readiness_dossier.html")
     ap.add_argument("--max-tier", type=int, default=2, help="Maximum solver tier to execute (0, 1, or 2)")
     ap.add_argument("--only", nargs="*", help="Optional subset of solver IDs to run")
+    ap.add_argument("--check", nargs="*", help="Optional subset of check IDs to run (e.g. mech.thin_wall_sharp_edges)")
+    ap.add_argument("--body", nargs="*", help="Optional subset of CAD body names/substrings to audit (fast targeted iteration)")
     ap.add_argument(
         "--discipline",
         nargs="*",
@@ -50,10 +52,15 @@ def cmd_grade(argv: list[str] | None = None) -> int:
     design = DesignIR.load(args.manifest)
     if args.live_cad:
         design.mechanical["run_live_cad"] = True
+    if args.body:
+        design.mechanical["target_bodies"] = list(args.body)
     out_dir = _default_out_dir(design, args.out)
 
     disc_set = expand_disciplines(args.discipline)
     only_solvers = list(args.only) if args.only else None
+    if args.check:
+        chk_solvers = REGISTRY.solvers_for_checks(args.check)
+        only_solvers = list(dict.fromkeys((only_solvers or []) + chk_solvers))
     cards_filename = "grade_cards.json"
     html_filename = "readiness_dossier.html"
     cov_filename = "coverage_report.json"
@@ -73,6 +80,13 @@ def cmd_grade(argv: list[str] | None = None) -> int:
         cards_filename = f"subsystem_{slug}_cards.json"
         html_filename = f"subsystem_{slug}.html"
         cov_filename = f"subsystem_{slug}_coverage.json"
+    elif args.check or args.body:
+        slug_bits = [str(x).replace(".", "_") for x in (args.check or [])] + [str(b) for b in (args.body or [])]
+        slug = "_".join(slug_bits)[:40] or "targeted"
+        scope_tag = f" | targeted={slug}"
+        cards_filename = f"targeted_{slug}_cards.json"
+        html_filename = f"targeted_{slug}.html"
+        cov_filename = f"targeted_{slug}_coverage.json"
 
     print(f"\n=== Grading {design.name} ({design.project_id} | domain={design.domain}{scope_tag}) ===")
     cards = REGISTRY.run_all(
@@ -139,10 +153,12 @@ def cmd_tolerance(argv: list[str] | None = None) -> int:
 
 
 def cmd_pilot(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Launch live interactive 3D PC Pilot Simulator (+ ArduPilot UDP SITL/HITL bridge).")
+    ap = argparse.ArgumentParser(description="Launch live interactive 3D WebGL2 ROV Pilot Cockpit (+ ArduSub SITL/HITL & MAVLink v2 bridge).")
     ap.add_argument("manifest", help="Path to ROV system.yaml")
-    ap.add_argument("--port", type=int, default=8765, help="Local HTTP/WebSocket cockpit port")
+    ap.add_argument("--port", type=int, default=8765, help="Local HTTP cockpit port (WebSocket uses port + 1)")
+    ap.add_argument("--sitl", action="store_true", help="Enable lockstep ArduSub SITL mode (UDP 9002 + MAVLink UDP 14550)")
     ap.add_argument("--ardupilot-udp", type=int, default=0, help="Optional ArduPilot JSON physics UDP port (e.g. 9002) for ArduSub SITL/HITL")
+    ap.add_argument("--mavlink", default="", help="Optional MAVLink v2 endpoint (e.g. udp:0.0.0.0:14550 or tcp:127.0.0.1:5760)")
     ap.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window")
     args = ap.parse_args(argv)
 
@@ -156,6 +172,8 @@ def cmd_pilot(argv: list[str] | None = None) -> int:
         out_dir,
         port=args.port,
         ardupilot_udp_port=args.ardupilot_udp,
+        mavlink_endpoint=args.mavlink,
+        sitl_primary=bool(args.sitl),
         open_browser=not args.no_browser,
     )
     return 0
@@ -219,8 +237,10 @@ def cmd_cfd(argv: list[str] | None = None) -> int:
         print(f"  - ({c.severity.value}) {c.entity}: {c.message}")
         if c.suggested_fix:
             print(f"    Fix: {c.suggested_fix}")
-    print(f"  Plot  -> {res['plot_path']}")
-    print(f"  JSON  -> {res['report_path']}")
+    print(f"  Plot      -> {res['plot_path']}")
+    print(f"  JSON      -> {res['report_path']}")
+    if res.get("dataflash_path"):
+        print(f"  DataFlash -> {res['dataflash_path']} (valid={res.get('dataflash_valid')}, {res.get('dataflash_packets', 0)} pkts)")
     return 0 if card.status.value != "FAIL" else 1
 
 
@@ -263,8 +283,10 @@ def cmd_sitl(argv: list[str] | None = None) -> int:
     print(f"[{card.status.value}] {card.title}\n  {card.summary}")
     for culp in card.culprits:
         print(f"  - ({culp.severity.value}) {culp.entity}: {culp.message}")
-    print(f"  Plot  -> {res['plot_path']}")
-    print(f"  JSON  -> {res['report_path']}")
+    print(f"  Plot      -> {res['plot_path']}")
+    print(f"  JSON      -> {res['report_path']}")
+    if res.get("dataflash_path"):
+        print(f"  DataFlash -> {res['dataflash_path']} (valid={res.get('dataflash_valid')}, {res.get('dataflash_packets', 0)} pkts)")
     return 0 if card.status.value != "FAIL" else 1
 
 
@@ -308,6 +330,30 @@ def cmd_reqs(argv: list[str] | None = None) -> int:
     if args.cli:
         return print_requirements_cli(mp)
     launch_requirements_studio(mp, port=args.port, open_browser=not args.no_browser)
+    return 0
+
+
+def cmd_init(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Bootstrap a new hardware project (`system.yaml`, `PROJECT_STATE.md`, Git + hardware ignore/EOL templates).")
+    ap.add_argument("directory", help="Target project directory to initialize")
+    ap.add_argument("--name", help="Human-friendly project name (defaults to directory name)")
+    ap.add_argument("--domain", default="general", help="Base domain blueprint (default: general)")
+    ap.add_argument("--no-git", action="store_true", help="Skip `git init -b main`")
+    args = ap.parse_args(argv)
+
+    from env_core.project_git import bootstrap_new_project
+
+    pdir = Path(args.directory).resolve()
+    res = bootstrap_new_project(
+        pdir,
+        name=args.name or pdir.name,
+        domain=args.domain,
+        init_git=not args.no_git,
+    )
+    print(f"Bootstrapped hardware project -> {res['project_root']}")
+    print(f"  Manifest      : {res['manifest_path']}")
+    print(f"  State Ledger  : {res['project_state_path']}")
+    print(f"  Git Repo      : initialized={res['git']['git_initialized']} (has_git={res['git']['has_git']})")
     return 0
 
 

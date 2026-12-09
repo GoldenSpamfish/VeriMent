@@ -1658,8 +1658,8 @@ rm -rf "$WORK"
         summary["plot_path"] = str(plot_path)
 
         report_path = out_dir / "openfoam_drag_report.json"
-        report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         summary["report_path"] = str(report_path)
+        report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         return summary
 
 
@@ -1686,24 +1686,25 @@ def _load_design_cfd_components(design: DesignIR, cfd_cfg: Dict[str, Any], out_d
         components["Hull"] = m
         return components
 
-    # Option 3: auto-export named body groups directly from SolidCraft assembly `.sc`!
+    # Option 3: auto-export named body groups directly from SolidCraft assembly `.sc` via shared STL cache!
     sc_rel = cfd_cfg.get("assembly_sc") or (design.mechanical or {}).get("assembly_sc")
     body_groups = cfd_cfg.get("body_groups")  # dict[group_name -> list[body_names]]
     body_names = cfd_cfg.get("bodies")        # list[body_names]
     if sc_rel and (body_groups or body_names):
-        from antigravity_cad.fea_check import load_sc_meshes
+        from env_core.stl_cache import load_cached_sc_meshes
 
         sc_path = design.resolve_path(sc_rel)
-        cache_dir = out_dir / ".stl_cache"
+        cache_dir = design.project_root / ".stl_cache"
+        qual = cfd_cfg.get("stl_quality", "standard")
         if body_groups:
             all_bodies = [b for blist in body_groups.values() for b in blist]
-            raw_map = load_sc_meshes(sc_path, all_bodies, stl_cache_dir=cache_dir, quality=cfd_cfg.get("stl_quality", "standard"))
+            raw_map = load_cached_sc_meshes(sc_path, all_bodies, cache_dir, quality=qual)
             for gname, blist in body_groups.items():
                 parts = [raw_map[b] for b in blist if b in raw_map]
                 if parts:
                     components[str(gname)] = trimesh.util.concatenate(parts) if len(parts) > 1 else parts[0]
         elif body_names:
-            raw_map = load_sc_meshes(sc_path, body_names, stl_cache_dir=cache_dir, quality=cfd_cfg.get("stl_quality", "standard"))
+            raw_map = load_cached_sc_meshes(sc_path, body_names, cache_dir, quality=qual)
             components.update(raw_map)
         return components
 
@@ -1793,8 +1794,10 @@ def build_cfd_grade_card(design: DesignIR, summary: Dict[str, Any]) -> GradeCard
         metrics=metrics,
         culprits=culprits,
         artifacts=[
-            ArtifactRef("OpenFOAM RANS Flow, Pressure & Drag Breakdown", summary["plot_path"], "image"),
-            ArtifactRef("OpenFOAM Drag Diagnostics JSON", summary["report_path"], "json"),
+            a for a in [
+                ArtifactRef("OpenFOAM RANS Flow, Pressure & Drag Breakdown", summary.get("plot_path", ""), "image") if summary.get("plot_path") else None,
+                ArtifactRef("OpenFOAM Drag Diagnostics JSON", summary.get("report_path", ""), "json") if summary.get("report_path") else None,
+            ] if a is not None
         ],
         raw=summary,
     )
@@ -1817,6 +1820,9 @@ def run_openfoam_drag_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
         if cached_report.exists():
             try:
                 summary = json.loads(cached_report.read_text(encoding="utf-8"))
+                summary.setdefault("report_path", str(cached_report))
+                if not summary.get("plot_path") and (out_dir / "openfoam_cfd_drag.png").exists():
+                    summary["plot_path"] = str(out_dir / "openfoam_cfd_drag.png")
                 return [build_cfd_grade_card(design, summary)]
             except Exception:
                 pass

@@ -1,0 +1,22 @@
+# Physical Bench Coupon Calibration Record Template
+# Copy into `calibration/records/<project>_<coupon>.yaml` once physical measurements are taken.
+record_id: project_bench_coupon_01
+project_id: example_project
+date: 2026-12-08
+material_or_subsystem: "Bambu Lab ASA / Sealed WTE / Bolted Clamp"
+measurements:
+  - metric: asa_orthotropic_Ez_MPa
+    predicted: 1450.0
+    measured: null          # Fill from 3-point bend / dogbone Z-axis coupon test
+    unit: MPa
+  - metric: bolted_clamp_friction_mu
+    predicted: 0.25
+    measured: null          # Fill from pull-out load cell slip test
+    unit: ratio
+  - metric: sealed_tube_thermal_r_theta_c_per_w
+    predicted: 0.62
+    measured: null          # Fill from steady-state resistor soak test (submerged + bench air)
+    unit: "C/W"
+notes: "Record test fixture, ambient temperature, print profile, and calibration residuals here."
+updated_library_files:
+  - library/materials/materials.yaml

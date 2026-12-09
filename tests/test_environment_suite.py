@@ -229,3 +229,78 @@ def test_composable_general_domain_and_discipline_scoped_grade(tmp_path: Path) -
     assert (out_dir / "subsystem_thermal_coverage.json").exists()
     assert not (out_dir / "readiness_dossier.html").exists()
 
+
+def test_compliant_pad_preload_dual_bound_retention(tmp_path: Path) -> None:
+    """Verify compliant_pad_preload dual-bound LHS Monte Carlo catches loose preload, bottom-out, and passes sweet-spot EPDM pads."""
+    from solvers.tolerance_sim import _eval_compliant_pad_preload_interface
+
+    base_iface = {
+        "id": "epdm_drawer_pads",
+        "title": "WTE Drawer EPDM Preload Pads",
+        "kind": "compliant_pad_preload",
+        "inner_part": "Avionics_Drawer",
+        "inner_process": "bambu_asa",
+        "outer_part": "WTE_Tube",
+        "outer_process": "cnc_iso2768m",
+        "inner_od_mm": 98.0,
+        "outer_id_mm": 101.6,  # radial gap = 1.80 mm
+        "span_mm": 160.0,
+        "pad_thickness_mm": 3.0,  # nominal compression = 1.20 mm = 40%!
+        "pad_thickness_std_mm": 0.12,
+        "pad_count": 6,
+        "pad_area_mm2": 100.0,
+        "pad_modulus_mpa": 0.35,
+        "pad_mu_slide": 0.55,
+        "retained_mass_kg": 1.6,
+        "shock_g": 2.0,
+        "max_insert_force_n": 180.0,
+        "min_compression_pct": 15.0,
+        "max_compression_pct": 70.0,
+    }
+    res_ok = _eval_compliant_pad_preload_interface(base_iface, n_samples=256, seed=42)
+    assert res_ok["yield_pct"] >= 95.0
+    assert res_ok["p05_compression_pct"] >= 15.0
+    assert res_ok["p95_compression_pct"] <= 70.0
+    assert res_ok["p05_hold_force_n"] >= res_ok["required_hold_force_n"]
+
+    # Loose lower-bound failure: thin 1.9mm pad in 1.8mm gap -> loses preload under tolerance!
+    loose = dict(base_iface, pad_thickness_mm=1.9)
+    res_lo = _eval_compliant_pad_preload_interface(loose, n_samples=256, seed=42)
+    assert res_lo["yield_pct"] < 50.0
+    assert "Lower-bound" in res_lo["suggested_fix"]
+
+    # Upper-bound bottom-out / excessive insert force: thick 5.5mm pad in 1.8mm gap!
+    tight = dict(base_iface, pad_thickness_mm=5.5, max_insert_force_n=80.0)
+    res_hi = _eval_compliant_pad_preload_interface(tight, n_samples=256, seed=42)
+    assert res_hi["yield_pct"] < 50.0
+    assert "Upper-bound" in res_hi["suggested_fix"]
+
+
+def test_project_git_bootstrap_and_hygiene_check(tmp_path: Path) -> None:
+    """Verify `bootstrap_new_project` creates `.gitignore`, `.gitattributes`, `.git/`, and clears hygiene warning."""
+    from env_core.project_git import bootstrap_new_project, check_project_git_hygiene
+    from solvers.integrity_audit import run_artifact_provenance_audit
+
+    proj_dir = tmp_path / "MyNewBot"
+    # Before git init: hygiene check flags missing .git
+    proj_dir.mkdir()
+    (proj_dir / "system.yaml").write_text(
+        (ENV_ROOT / "examples" / "general_starter.yaml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    cards_no_git = run_artifact_provenance_audit(DesignIR.load(proj_dir / "system.yaml"), tmp_path / "out1")
+    assert any(c.entity == "Project_Git_Hygiene" and c.severity == Status.WARN for c in cards_no_git[0].culprits)
+
+    # Bootstrap creates .gitignore, .gitattributes, PROJECT_STATE.md, and git repo on main
+    res = bootstrap_new_project(proj_dir, name="MyNewBot")
+    assert res["git"]["has_git"] is True
+    assert (proj_dir / ".gitignore").exists()
+    assert (proj_dir / ".gitattributes").exists()
+    assert (proj_dir / "PROJECT_STATE.md").exists()
+    hyg = check_project_git_hygiene(proj_dir)
+    assert hyg["has_git"] and hyg["has_gitignore"] and hyg["has_gitattributes"]
+
+    cards_with_git = run_artifact_provenance_audit(DesignIR.load(proj_dir / "system.yaml"), tmp_path / "out2")
+    assert not any(c.entity == "Project_Git_Hygiene" for c in cards_with_git[0].culprits)
+
+

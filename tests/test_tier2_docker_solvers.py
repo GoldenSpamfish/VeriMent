@@ -127,14 +127,22 @@ def test_ardusub_sitl_lockstep_firmware_verification(tmp_path: Path) -> None:
     res = run_ardusub_sitl(design, tmp_path)
 
     assert res["heartbeat_ok"] is True
+    assert res["esc_boot_neutral_ok"] is True
     assert "ArduSub" in res["firmware_version"]
     assert res["lockstep_frames"] >= 1000
     assert res["armed_ok"] is True
     assert res["manual_pwm_response_ok"] is True
     assert res["stabilize_mode_ok"] is True
+    assert res["depth_hold_mode_ok"] is True
+    assert res["n1_fault_non_inverted"] is True
+    assert res["lua_error_count"] == 0
     assert res["ekf3_attitude_valid"] is True
     assert res["max_pwm_deviation_us"] >= 80
+    assert res["dataflash_valid"] is True
+    assert res["dataflash_packets"] >= 50
+    assert Path(res["dataflash_path"]).exists()
     assert Path(res["plot_path"]).exists()
+    assert Path(res["report_path"]).exists()
 
     card = build_sitl_grade_card(design, res)
     assert card.check_id == "rov.firmware_sitl"

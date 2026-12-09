@@ -452,6 +452,187 @@ def _eval_cylindrical_slide_interface(iface: Dict[str, Any], n_samples: int, see
     }
 
 
+def _eval_compliant_pad_preload_interface(
+    iface: Dict[str, Any],
+    n_samples: int,
+    seed: int,
+    sigma_scale: float = 1.0,
+) -> Dict[str, Any]:
+    """Dual-bound LHS Monte Carlo audit for compliant elastomer/foam pad retention (e.g. EPDM drawer pads in a tube).
+
+    Checks BOTH:
+      - Upper bound: pad compression < `max_compression_pct` (default 70%, no bottom-out) AND
+        slide-in insertion friction < `max_insert_force_n`.
+      - Lower bound: pad compression >= `min_compression_pct` (default 15%) AND
+        normal preload friction retains `retained_mass_kg` under `±shock_g` shock/inversion across full 3σ tolerances.
+    """
+    proc_in = load_process_card(iface["inner_process"])
+    proc_out = load_process_card(iface["outer_process"])
+    ei = proc_in.get("errors", {})
+    eo = proc_out.get("errors", {})
+
+    if "nominal_gap_mm" in iface:
+        gap_nom = float(iface["nominal_gap_mm"])
+        d_in_nom = float(iface.get("inner_od_mm", 80.0))
+        is_cyl = False
+    else:
+        d_in_nom = float(iface["inner_od_mm"])
+        d_out_nom = float(iface["outer_id_mm"])
+        gap_nom = 0.5 * (d_out_nom - d_in_nom)
+        is_cyl = True
+
+    span_mm = float(iface.get("span_mm", 180.0))
+    pad_t_nom = float(iface.get("pad_thickness_mm", 3.0))
+    pad_t_std = float(iface.get("pad_thickness_std_mm", 0.15))
+    pad_count = int(iface.get("pad_count", 4))
+    pad_area_mm2 = float(
+        iface.get(
+            "pad_area_mm2",
+            float(iface.get("pad_length_mm", 20.0)) * float(iface.get("pad_width_mm", 8.0)),
+        )
+    )
+    pad_e_mpa = float(iface.get("pad_modulus_mpa", 0.45))
+    mu_nom = float(iface.get("pad_mu_slide", 0.55))
+    mu_std = float(iface.get("pad_mu_std", 0.06))
+    mu_insert_ratio = float(iface.get("insert_mu_ratio", 1.0))  # Optional lube/dry ratio during assembly
+
+    min_comp_pct = float(iface.get("min_compression_pct", 15.0))
+    max_comp_pct = float(iface.get("max_compression_pct", 70.0))
+    mass_kg = float(iface.get("retained_mass_kg", 1.5))
+    shock_g = float(iface.get("shock_g", 2.0))
+    req_hold_n = float(iface.get("min_hold_force_n", mass_kg * 9.81 * shock_g))
+    max_insert_n = float(iface.get("max_insert_force_n", 90.0))
+
+    factor_names = [
+        f"{iface.get('inner_part', 'Inner')} scale",
+        f"{iface.get('inner_part', 'Inner')} XY profile",
+        f"{iface.get('inner_part', 'Inner')} thermal bow",
+        f"{iface.get('inner_part', 'Inner')} elephant foot",
+        f"{iface.get('outer_part', 'Outer')} bore/wall tol",
+        "Pad thickness tol",
+        "Pad friction μ",
+    ]
+    z = _lhs_normal(n_samples, len(factor_names), seed) * float(sigma_scale)
+
+    comp_pcts = np.zeros(n_samples)
+    hold_forces = np.zeros(n_samples)
+    insert_forces = np.zeros(n_samples)
+    margins_mm = np.zeros(n_samples)
+    passed = np.zeros(n_samples, dtype=bool)
+    fvals = np.zeros((n_samples, len(factor_names)))
+
+    fail_lo_comp = 0
+    fail_hi_comp = 0
+    fail_hold = 0
+    fail_insert = 0
+
+    for k in range(n_samples):
+        s_in = (ei.get("xy_scale_mean_pct", 0.0) + z[k, 0] * ei.get("xy_scale_std_pct", 0.05)) / 100.0
+        prof_in = ei.get("boss_dia_bias_mm", 0.0) + z[k, 1] * ei.get("xy_profile_std_mm", 0.05) * (2.0 if is_cyl else 1.0)
+        bow_mm = abs(z[k, 2] * ei.get("warp_bow_std_mm_per_100mm", 0.08)) * (span_mm / 100.0)
+        ef_mm = max(0.0, ei.get("elephant_foot_mean_mm", 0.0) + z[k, 3] * ei.get("elephant_foot_std_mm", 0.0))
+        out_err = eo.get("hole_dia_bias_mm", 0.0) + z[k, 4] * eo.get("hole_dia_std_mm", 0.05)
+        pad_t = max(0.3, pad_t_nom + z[k, 5] * pad_t_std)
+        mu_k = max(0.15, mu_nom + z[k, 6] * mu_std)
+
+        if is_cyl:
+            eff_od = d_in_nom * (1.0 + s_in) + prof_in + ef_mm
+            eff_id = (d_in_nom + 2.0 * gap_nom) + out_err
+            # Radial gap shrunk by radial OD growth & partial bow across tube span
+            gap_k = 0.5 * (eff_id - eff_od) - 0.25 * bow_mm
+        else:
+            gap_k = gap_nom - (d_in_nom * s_in * 0.5 + prof_in + ef_mm + 0.25 * bow_mm) + out_err
+
+        comp_mm = pad_t - gap_k
+        comp_pct = 100.0 * comp_mm / pad_t
+        comp_pcts[k] = comp_pct
+
+        # Closed-cell elastomer/foam nonlinear compression stress (1 MPa * 1 mm^2 = 1 N)
+        eps = float(np.clip(comp_mm / pad_t, 0.0, 0.92))
+        sigma_mpa = pad_e_mpa * eps * (1.0 + 1.8 * eps * eps) / max(1.0 - 0.85 * eps, 0.15)
+        f_normal_total = pad_count * sigma_mpa * pad_area_mm2
+        f_hold = mu_k * f_normal_total
+        f_ins = mu_k * mu_insert_ratio * f_normal_total
+        hold_forces[k] = f_hold
+        insert_forces[k] = f_ins
+
+        ok_lo_c = comp_pct >= min_comp_pct
+        ok_hi_c = comp_pct <= max_comp_pct
+        ok_hold = f_hold >= req_hold_n
+        ok_ins = f_ins <= max_insert_n
+        if not ok_lo_c:
+            fail_lo_comp += 1
+        if not ok_hi_c:
+            fail_hi_comp += 1
+        if not ok_hold:
+            fail_hold += 1
+        if not ok_ins:
+            fail_insert += 1
+        passed[k] = ok_lo_c and ok_hi_c and ok_hold and ok_ins
+
+        # Effective equivalent clearance margin in mm (>0 inside dual-bound window, <0 violates a bound)
+        m_lo_mm = comp_mm - (min_comp_pct / 100.0) * pad_t
+        m_hi_mm = (max_comp_pct / 100.0) * pad_t - comp_mm
+        m_hold_mm = ((f_hold - req_hold_n) / max(req_hold_n, 1.0)) * pad_t * 0.5
+        m_ins_mm = ((max_insert_n - f_ins) / max(max_insert_n, 1.0)) * pad_t * 0.5
+        margins_mm[k] = min(m_lo_mm, m_hi_mm, m_hold_mm, m_ins_mm)
+        fvals[k] = [s_in * 100.0, prof_in, bow_mm, ef_mm, out_err, pad_t - pad_t_nom, mu_k - mu_nom]
+
+    yield_pct = 100.0 * float(np.mean(passed))
+    p05_margin = float(np.percentile(margins_mm, 5))
+    p50_margin = float(np.percentile(margins_mm, 50))
+    p05_comp = float(np.percentile(comp_pcts, 5))
+    p50_comp = float(np.percentile(comp_pcts, 50))
+    p95_comp = float(np.percentile(comp_pcts, 95))
+    p05_hold = float(np.percentile(hold_forces, 5))
+    p95_ins = float(np.percentile(insert_forces, 95))
+
+    raw_imp = []
+    for fi, fn in enumerate(factor_names):
+        if np.std(fvals[:, fi]) < 1e-9:
+            continue
+        rho, _ = spearmanr(fvals[:, fi], margins_mm)
+        if not math.isnan(rho):
+            raw_imp.append((fn, float(rho * rho)))
+    tot = sum(v for _, v in raw_imp) or 1.0
+    pareto = sorted([(n, 100.0 * v / tot) for n, v in raw_imp], key=lambda x: -x[1])[:4]
+
+    rec = ""
+    if yield_pct < 95.0:
+        if (fail_hi_comp + fail_insert) > (fail_lo_comp + fail_hold):
+            rec = (
+                f"Upper-bound pad bottom-out / high insert force (p95 comp={p95_comp:.1f}%, p95 insert={p95_ins:.1f} N > {max_insert_n:.0f} N): "
+                f"widen nominal pad gap by ~0.25-0.40 mm, reduce pad contact area/durometer, or recess pad pockets."
+            )
+        else:
+            rec = (
+                f"Lower-bound loose preload (p05 comp={p05_comp:.1f}% < {min_comp_pct:.0f}% or p05 hold={p05_hold:.1f} N < {req_hold_n:.1f} N): "
+                f"use thicker EPDM pads (+0.5-1.0 mm), tighten nominal gap, or increase pad count/area."
+            )
+
+    return {
+        "id": iface["id"],
+        "title": iface["title"],
+        "kind": "compliant_pad_preload",
+        "yield_pct": round(yield_pct, 1),
+        "p05_clearance_mm": round(p05_margin, 3),
+        "p50_clearance_mm": round(p50_margin, 3),
+        "p95_bind_force_n": round(p95_ins, 1),
+        "p05_compression_pct": round(p05_comp, 1),
+        "p50_compression_pct": round(p50_comp, 1),
+        "p95_compression_pct": round(p95_comp, 1),
+        "p05_hold_force_n": round(p05_hold, 1),
+        "required_hold_force_n": round(req_hold_n, 1),
+        "p95_insert_force_n": round(p95_ins, 1),
+        "max_insert_force_n": round(max_insert_n, 1),
+        "nominal_rad_clr_mm": round(gap_nom, 3),
+        "pareto": pareto,
+        "suggested_fix": rec,
+        "clearances": margins_mm.tolist(),
+        "drift_cloud": [],
+    }
+
+
 def run_mujoco_stroke_bind_check(
     misalignment_mm: float,
     stiffness_n_per_mm: float,
@@ -540,6 +721,8 @@ def run_tolerance_sim(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     stroke_m=float(iface["stroke_mm"]) / 1000.0,
                 )
                 res["mujoco_stroke"] = mj
+        elif kind == "compliant_pad_preload":
+            res = _eval_compliant_pad_preload_interface(iface, n_samples, base_seed + idx * 17)
         else:
             res = _eval_bolt_pattern_interface(iface, n_samples, base_seed + idx * 17)
 
@@ -564,50 +747,50 @@ def run_tolerance_sim(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 )
             )
 
-    # Render crisp 4-panel diagnostic sheet
+    # Render crisp 4-panel diagnostic sheet (minimal dark-orange style guide)
     plot_path = out_dir / "tolerance_sim.png"
     fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(12.2, 8.2), dpi=140)
-    fig.patch.set_facecolor("#0f172a")
+    fig.patch.set_facecolor("#121212")
     for ax in (ax1, ax2, ax3, ax4):
-        ax.set_facecolor("#1e293b")
-        ax.tick_params(colors="#cbd5e1", labelsize=8.3)
+        ax.set_facecolor("#1a1a1a")
+        ax.tick_params(colors="#d4d4d4", labelsize=8.3)
         for sp in ax.spines.values():
-            sp.set_color("#334155")
+            sp.set_color("#333333")
 
     short_labels = [r["id"] for r in results]
     y_idx = np.arange(len(results))
 
     # Panel 1: Yield % per interface
     yields = [r["yield_pct"] for r in results]
-    cols = ["#ef4444" if y < 85.0 else ("#f59e0b" if y < target_yield else "#22c55e") for y in yields]
+    cols = ["#e05252" if y < 85.0 else ("#e5b53a" if y < target_yield else "#4ec968") for y in yields]
     ax1.barh(y_idx, yields, color=cols, alpha=0.92)
-    ax1.axvline(target_yield, color="#38bdf8", ls="--", lw=1.4, label=f"Target ({target_yield:.0f}%)")
+    ax1.axvline(target_yield, color="#f26c1d", ls="--", lw=1.4, label=f"Target ({target_yield:.0f}%)")
     ax1.set_yticks(y_idx)
     ax1.set_yticklabels(short_labels)
     ax1.invert_yaxis()
     ax1.set_xlim(0, 112)
-    ax1.set_xlabel("Clean Assembly Yield (%)", color="#e2e8f0")
-    ax1.set_title(f"Monte Carlo Assembly Yield (N={n_samples} LHS Trials)", color="#f8fafc", fontsize=10, fontweight="bold")
-    ax1.legend(facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8)
+    ax1.set_xlabel("Clean Assembly Yield (%)", color="#d4d4d4")
+    ax1.set_title(f"Monte Carlo Assembly Yield (N={n_samples} LHS Trials)", color="#f26c1d", fontsize=10, fontweight="bold")
+    ax1.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=8)
     for i, yv in enumerate(yields):
-        ax1.text(yv + 1.2, i, f"{yv:.1f}%", va="center", color="#f1f5f9", fontsize=8.5, fontweight="bold")
+        ax1.text(yv + 1.2, i, f"{yv:.1f}%", va="center", color="#e6e6e6", fontsize=8.5, fontweight="bold")
 
-    # Panel 2: Clearance distributions
+    # Panel 2: Clearance / dual-bound margin distributions
     clr_data = [r["clearances"] for r in results]
     bp = ax2.boxplot(clr_data, orientation="horizontal", patch_artist=True, widths=0.55)
     for patch, yv in zip(bp["boxes"], yields):
-        patch.set_facecolor("#22c55e" if yv >= target_yield else ("#f59e0b" if yv >= 85 else "#ef4444"))
+        patch.set_facecolor("#4ec968" if yv >= target_yield else ("#e5b53a" if yv >= 85 else "#e05252"))
         patch.set_alpha(0.65)
-        patch.set_edgecolor("#e2e8f0")
+        patch.set_edgecolor("#d4d4d4")
     for elem in ("whiskers", "caps", "medians"):
         for line in bp[elem]:
-            line.set_color("#f8fafc")
-    ax2.axvline(0.0, color="#ef4444", ls="--", lw=1.4, label="Jam / Bind Threshold (0 mm)")
+            line.set_color("#e6e6e6")
+    ax2.axvline(0.0, color="#e05252", ls="--", lw=1.4, label="Limit Threshold (0 mm)")
     ax2.set_yticklabels(short_labels)
     ax2.invert_yaxis()
-    ax2.set_xlabel("Seated Minimum Clearance (mm)  [< 0 = Jam]", color="#e2e8f0")
-    ax2.set_title("Float-&-Seat Clearance Distribution Across Trials", color="#f8fafc", fontsize=10, fontweight="bold")
-    ax2.legend(facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8)
+    ax2.set_xlabel("Margin (mm)  [< 0 = Violation]", color="#d4d4d4")
+    ax2.set_title("Float-&-Seat / Preload Margin Distribution", color="#f26c1d", fontsize=10, fontweight="bold")
+    ax2.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=8)
 
     # Panel 3: Top culprit sensitivity Pareto (worst interface)
     worst_res = min(results, key=lambda r: (r["yield_pct"], r["p05_clearance_mm"]))
@@ -616,16 +799,16 @@ def run_tolerance_sim(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         pnames = [p[0] for p in par]
         pvals = [p[1] for p in par]
         py = np.arange(len(pnames))
-        ax3.barh(py, pvals, color="#38bdf8", alpha=0.9)
+        ax3.barh(py, pvals, color="#f26c1d", alpha=0.9)
         ax3.set_yticks(py)
         ax3.set_yticklabels(pnames)
         ax3.invert_yaxis()
-        ax3.set_xlabel("Variance Attribution (%)", color="#e2e8f0")
-        ax3.set_title(f"Culprit Pareto — Governing: {worst_res['id']}", color="#f8fafc", fontsize=10, fontweight="bold")
+        ax3.set_xlabel("Variance Attribution (%)", color="#d4d4d4")
+        ax3.set_title(f"Culprit Pareto — Governing: {worst_res['id']}", color="#f26c1d", fontsize=10, fontweight="bold")
         for i, pv in enumerate(pvals):
-            ax3.text(pv + 1.0, i, f"{pv:.0f}%", va="center", color="#f1f5f9", fontsize=8.5)
+            ax3.text(pv + 1.0, i, f"{pv:.0f}%", va="center", color="#e6e6e6", fontsize=8.5)
     else:
-        ax3.text(0.5, 0.5, "No dominant variance drivers", ha="center", va="center", color="#94a3b8")
+        ax3.text(0.5, 0.5, "No dominant variance drivers", ha="center", va="center", color="#9a9a9a")
 
     # Panel 4: Bolt-hole drift cloud vs clearance circle (governing bolt interface)
     bolt_res = next((r for r in sorted(results, key=lambda x: x["yield_pct"]) if r.get("drift_cloud")), None)
@@ -633,19 +816,19 @@ def run_tolerance_sim(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         pts = np.asarray(bolt_res["drift_cloud"])
         r_clr = bolt_res["nominal_rad_clr_mm"]
         th = np.linspace(0.0, 2.0 * math.pi, 120)
-        ax4.plot(r_clr * np.cos(th), r_clr * np.sin(th), color="#22c55e", lw=2.0, label=f"Nominal Clearance R={r_clr:.2f} mm")
+        ax4.plot(r_clr * np.cos(th), r_clr * np.sin(th), color="#4ec968", lw=2.0, label=f"Nominal Clearance R={r_clr:.2f} mm")
         dist = np.linalg.norm(pts, axis=1)
-        ax4.scatter(pts[:, 0], pts[:, 1], c=np.where(dist <= r_clr, "#38bdf8", "#ef4444"), s=18, alpha=0.8)
+        ax4.scatter(pts[:, 0], pts[:, 1], c=np.where(dist <= r_clr, "#f26c1d", "#e05252"), s=18, alpha=0.8)
         lim = max(r_clr * 1.8, float(np.max(np.abs(pts))) * 1.2, 0.35)
         ax4.set_xlim(-lim, lim)
         ax4.set_ylim(-lim, lim)
         ax4.set_aspect("equal", "box")
-        ax4.axhline(0, color="#334155", lw=0.8)
-        ax4.axvline(0, color="#334155", lw=0.8)
-        ax4.set_xlabel("Relative Bolt-Hole Drift ΔX (mm)", color="#e2e8f0")
-        ax4.set_ylabel("Relative Bolt-Hole Drift ΔY (mm)", color="#e2e8f0")
-        ax4.set_title(f"Bolt-Hole Drift Cloud ({bolt_res['id']})", color="#f8fafc", fontsize=10, fontweight="bold")
-        ax4.legend(facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8)
+        ax4.axhline(0, color="#333333", lw=0.8)
+        ax4.axvline(0, color="#333333", lw=0.8)
+        ax4.set_xlabel("Relative Bolt-Hole Drift ΔX (mm)", color="#d4d4d4")
+        ax4.set_ylabel("Relative Bolt-Hole Drift ΔY (mm)", color="#d4d4d4")
+        ax4.set_title(f"Bolt-Hole Drift Cloud ({bolt_res['id']})", color="#f26c1d", fontsize=10, fontweight="bold")
+        ax4.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=8)
     else:
         ax4.axis("off")
 

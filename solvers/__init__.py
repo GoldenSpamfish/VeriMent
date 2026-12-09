@@ -7,6 +7,7 @@ def load_all_solvers() -> None:
     """Import every solver module so its `@REGISTRY.register` hooks execute."""
     from solvers import cad_bridge          # noqa: F401
     from solvers import thin_wall_audit     # noqa: F401
+    from solvers import analysis_situs_cnc  # noqa: F401
     from solvers import eda_kicad           # noqa: F401
     from solvers import harness_power       # noqa: F401
     from solvers import thermal_enclosure   # noqa: F401

@@ -700,19 +700,36 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     )
 
     # ------------------------------------------------------------------
+    # Pillar E (Non-blocking hygiene): Project Git Repo & Source Tracking
+    # ------------------------------------------------------------------
+    from env_core.project_git import check_project_git_hygiene
+
+    git_hygiene = check_project_git_hygiene(design.project_root)
+    is_builtin_example = "examples" in design.project_root.parts
+    if not is_builtin_example and not git_hygiene["has_git"]:
+        culprits.append(
+            Culprit(
+                entity="Project_Git_Hygiene",
+                message="Project root has no `.git/` repository — CAD sources (`*.sc`), KiCad files, firmware, and `system.yaml` are not version-controlled!",
+                severity=Status.WARN,
+                suggested_fix="Run `env-init <project_dir>` or `git init -b main` with `Environment/templates/project.gitignore` + `project.gitattributes`.",
+            )
+        )
+
+    # ------------------------------------------------------------------
     # Render 4-Pillar Anti-Reward-Hacking Audit Summary Plot
     # ------------------------------------------------------------------
     out_dir.mkdir(parents=True, exist_ok=True)
     plot_path = out_dir / "integrity_provenance_audit.png"
     fig, ax = plt.subplots(figsize=(10.4, 3.6), dpi=140)
-    fig.patch.set_facecolor("#0f172a")
-    ax.set_facecolor("#1e293b")
+    fig.patch.set_facecolor("#121212")
+    ax.set_facecolor("#1a1a1a")
     for sp in ax.spines.values():
-        sp.set_color("#334155")
-    ax.tick_params(colors="#cbd5e1", labelsize=8.8)
+        sp.set_color("#333333")
+    ax.tick_params(colors="#d4d4d4", labelsize=8.8)
 
     p_names = list(pillar_scores.keys())
-    p_cols = [{"PASS": "#22c55e", "WARN": "#f59e0b", "FAIL": "#ef4444"}[pillar_scores[k]] for k in p_names]
+    p_cols = [{"PASS": "#4ec968", "WARN": "#e5b53a", "FAIL": "#e05252"}[pillar_scores[k]] for k in p_names]
     yy = np.arange(len(p_names))
     ax.barh(yy, [1.0] * len(p_names), color=p_cols, alpha=0.88, height=0.58)
     ax.set_yticks(yy)
@@ -727,8 +744,8 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
         f"{pillar_scores['CAD/KiCad Truth']}  |  {truth_checks - truth_issues}/{truth_checks} source-of-truth checks ({kicad_placed_count} KiCad parts)",
     ]
     for i, txt in enumerate(details):
-        ax.text(0.03, i, txt, va="center", color="#0f172a", fontsize=8.4, fontweight="bold")
-    ax.set_title("Anti-Reward-Hacking Provenance & Cross-Domain Source-of-Truth Audit", color="#f8fafc", fontsize=10.2, fontweight="bold")
+        ax.text(0.03, i, txt, va="center", color="#121212", fontsize=8.4, fontweight="bold")
+    ax.set_title("Anti-Reward-Hacking Provenance & Cross-Domain Source-of-Truth Audit", color="#f26c1d", fontsize=10.2, fontweight="bold")
     fig.tight_layout()
     fig.savefig(plot_path, facecolor=fig.get_facecolor())
     plt.close(fig)

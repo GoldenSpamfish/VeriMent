@@ -34,6 +34,7 @@ env-fea = "env_core.cli:cmd_fea"
 env-sitl = "env_core.cli:cmd_sitl"
 env-lock = "env_core.cli:cmd_lock"
 env-reqs = "env_core.cli:cmd_reqs"
+env-init = "env_core.cli:cmd_init"
 
 [tool.setuptools.packages.find]
 where = ["."]
