@@ -52,8 +52,6 @@ DISCIPLINE_ALIASES: Dict[str, List[str]] = {
 MODULE_BLUEPRINTS: Dict[str, str] = {
     "mechanical": "common_mechanical",
     "electronics": "common_electronics",
-    "subsea": "rov",
-    "rov": "rov",
     "motion": "multi_axis_printer",
     "printer": "multi_axis_printer",
     "multi_axis_printer": "multi_axis_printer",
@@ -78,16 +76,25 @@ def expand_disciplines(names: Optional[List[str]]) -> Optional[set[str]]:
     return out or None
 
 
-def load_domain_blueprint(domain: str) -> List[Dict[str, Any]]:
-    """Load domain checklist, recursively resolving `inherits` blueprints."""
+def load_domain_blueprint(domain: str, *, project_root: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Load domain checklist, recursively resolving `inherits` blueprints (built-in or project-local)."""
     norm = "general" if str(domain).strip().lower() in ("general", "generic", "") else str(domain).strip()
     fp = DOMAINS_DIR / f"{norm}.yaml"
+    if not fp.exists() and project_root is not None:
+        cand1 = Path(norm) if Path(norm).is_absolute() else (project_root / norm)
+        cand2 = project_root / "domains" / f"{norm}.yaml"
+        if cand1.exists() and cand1.is_file():
+            fp = cand1
+        elif cand2.exists() and cand2.is_file():
+            fp = cand2
     if not fp.exists():
-        raise FileNotFoundError(f"Unknown domain blueprint: {domain!r} (expected {fp})")
+        raise FileNotFoundError(
+            f"Unknown domain blueprint: {domain!r} (expected {DOMAINS_DIR / f'{norm}.yaml'} or project-local `project.domain_blueprint`)"
+        )
     data = yaml.safe_load(fp.read_text(encoding="utf-8")) or {}
     checks: Dict[str, Dict[str, Any]] = {}
     for parent in data.get("inherits", []):
-        for item in load_domain_blueprint(parent):
+        for item in load_domain_blueprint(parent, project_root=project_root):
             checks[item["id"]] = item
     for item in data.get("checks", []):
         checks[item["id"]] = item
@@ -103,7 +110,10 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
         for item in items:
             checks[item["id"]] = item
 
-    _merge(load_domain_blueprint(base_dom))
+    if design.domain_blueprint:
+        _merge(load_domain_blueprint(str(design.domain_blueprint), project_root=design.project_root))
+    else:
+        _merge(load_domain_blueprint(base_dom, project_root=design.project_root))
 
     # Merge any explicitly declared composable capability modules
     mods = [str(m).strip().lower() for m in (design.modules or []) if str(m).strip()]
@@ -112,18 +122,30 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
 
     for mod in mods:
         if mod in MODULE_BLUEPRINTS:
-            _merge(load_domain_blueprint(MODULE_BLUEPRINTS[mod]))
+            _merge(load_domain_blueprint(MODULE_BLUEPRINTS[mod], project_root=design.project_root))
         elif mod == "thermal" and "elec.thermal_enclosure" in elec_all:
             _merge([elec_all["elec.thermal_enclosure"]])
         elif mod in ("software", "firmware") and "sw.stack_compatibility_and_observability" in elec_all:
             _merge([elec_all["sw.stack_compatibility_and_observability"]])
+        elif mod in ("emulation", "sitl") and "sw.firmware_sitl" in elec_all:
+            _merge([elec_all["sw.firmware_sitl"]])
         elif mod == "tolerance" and "mech.tolerance_stackup" in mech_all:
             _merge([mech_all["mech.tolerance_stackup"]])
         elif mod == "fea":
             _merge([c for cid, c in mech_all.items() if cid in ("mech.fea_static_contact", "mech.fea_heavy_modal")])
+        elif mod in ("pressure_vessel", "pressure_hull"):
+            _merge([{
+                "id": "struct.pressure_vessel",
+                "title": "Pressure Vessel / Sealed Hull Buckling & Yield Audit",
+                "discipline": "structure",
+                "tier": 0,
+                "gate": "gate1_cdr",
+                "required": True,
+                "rationale": "Verifies external/internal pressure vessel wall buckling, collapse depth/pressure, and endcap/dome margin.",
+            }])
 
     # For `general` projects, organically activate relevant subsystem checks as sections appear in system.yaml
-    if base_dom == "general":
+    if base_dom == "general" and not design.domain_blueprint:
         if design.mechanical:
             _merge(load_domain_blueprint("common_mechanical"))
         elif design.tolerance:
@@ -136,8 +158,18 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
             _merge([elec_all["elec.thermal_enclosure"]])
         if design.software:
             _merge([elec_all["sw.stack_compatibility_and_observability"]])
-        if (design.fluids or {}).get("pressure_hull") or (design.fluids or {}).get("thrusters"):
-            _merge(load_domain_blueprint("rov"))
+            if (design.software.get("emulation") or design.software.get("sitl")) and "sw.firmware_sitl" in elec_all:
+                _merge([elec_all["sw.firmware_sitl"]])
+        if (design.fluids or {}).get("pressure_hull"):
+            _merge([{
+                "id": "rov.pressure_hull",
+                "title": "Pressure Vessel / Sealed Enclosure Collapse & Yield Margin",
+                "discipline": "structure",
+                "tier": 0,
+                "gate": "gate1_cdr",
+                "required": True,
+                "rationale": "Checks tube buckling, dome/endcap collapse, and safety factor under external pressure.",
+            }])
 
     return list(checks.values())
 

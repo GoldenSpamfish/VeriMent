@@ -1,72 +1,64 @@
 ---
 name: hardware-verification-loop
 description: >-
-  Runs and maintains the unified multi-domain hardware verification suite
-  (`C:\Users\RYAN-PERSONAL\Engineering\Environment`) for CAD DFM, Monte Carlo
-  tolerance-perturbed assembly, FEA, KiCad/ngspice EMI, harness power flow,
-  thermal soak, pressure hulls, 6-DOF ROV missions, live 3D PC piloting, and
-  Go/No-Go Readiness Dossiers. Use whenever grading a hardware design, fixing
-  Readiness Dossier FAIL/MARGINAL items, adding new verification checks, or
-  recording bench calibration data.
+  Runs and maintains the VeriMent multi-domain hardware verification suite for CAD DFM,
+  3D thin-wall & knife-edge audit, 6-DOF retention & B-Rep declared-joint proofs, Monte Carlo
+  tolerance-perturbed assembly, CalculiX FEA, OpenFOAM CFD, KiCad/ngspice EMI, harness power
+  flow, thermal soak, software/sensor observability, generic ArduPilot/PX4/MCU emulation, and
+  Go/No-Go Readiness Dossiers. Use whenever grading a hardware design, fixing Readiness
+  Dossier FAIL/MARGINAL items, clearing Declared Joints quarantine, adding solvers/adapters,
+  or recording bench calibration data.
 ---
 
-# Hardware Verification Loop (`Environment/`)
+# VeriMent Hardware Verification Loop
 
-## CLI Reference (Native Windows)
+## CLI Reference (Cross-Platform from VeriMent `.venv`)
 
-```powershell
-# Bootstrap a project Git repo (main + hardware .gitignore/.gitattributes)
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-init.exe <project_dir>
+```bash
+# Bootstrap a new project (system.yaml, PROJECT_STATE.md, Git + hardware .gitignore/.gitattributes)
+env-init <project_dir> [--name "My Project"] [--domain general]
 
-# Visually view/edit hard requirements, nesting, control modes, optimization targets & lockfile
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-reqs.exe system.yaml [--cli]
+# Open interactive Requirements, Optimization Targets & Declared-Joints Quarantine UI
+env-reqs system.yaml [--cli]
 
-# Pin human-approved requirements (`requirements.lock.json`) directly from CLI
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-lock.exe system.yaml
+# Pin human-approved requirements & declared joints (`requirements.lock.json`)
+env-lock system.yaml [--verify]
 
 # Fast subsystem-scoped or targeted single-check/single-body loop (writes subsystem_<scope>.html)
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-grade.exe system.yaml --discipline electronics thermal --force
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-grade.exe system.yaml --check mech.thin_wall_sharp_edges --body Nose_Cone --force
+env-grade system.yaml --discipline mechanical --force
+env-grade system.yaml --discipline electronics thermal --force
+env-grade system.yaml --discipline software --force
+env-grade system.yaml --check mech.thin_wall_sharp_edges --body Bracket_A --force
 
 # Full multi-domain grade + anti-reward-hacking audit + Go/No-Go HTML Readiness Dossier
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-grade.exe system.yaml --force --open
+env-grade system.yaml --force --open
+env-grade system.yaml --force --live-cad --open      # Re-runs live CAD B-Rep checks
 
-# Also re-run live SolidCraft B-Rep sketch & retention audits
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-grade.exe system.yaml --force --live-cad
-
-# Standalone Monte Carlo tolerance-perturbed assembly check
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-tolerance.exe system.yaml --samples 128
-
-# Tier-2 OpenFOAM RANS External Drag, Pressure/Viscous Split & Wake Diagnostics (WSL2/Docker)
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-cfd.exe system.yaml --speed 3.5 --mesh standard --procs 24
-
-# Tier-2 CalculiX Continuum Static & Modal Eigenfrequency FEA (WSL2/Docker)
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-fea.exe system.yaml --modes 6
-
-# Tier-2 Autonomous Multi-Phase ArduSub SITL Lockstep + DataFlash .BIN Verification (WSL2/Docker)
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-sitl.exe system.yaml
-
-# Live GPU WebGL2 3D ROV Pilot Cockpit (+ optional ArduSub Lockstep SITL & MAVLink v2 bridge)
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-pilot.exe system.yaml [--sitl] [--ardupilot-udp 9002] [--mavlink udp:0.0.0.0:14550]
-
-# Check local Windows & WSL2/Docker Tier-2 backends (all 8 should report [READY])
-C:\Users\RYAN-PERSONAL\Engineering\Environment\.venv\Scripts\env-backends.exe
+# Standalone multi-physics & emulation solvers
+env-tolerance system.yaml --samples 128              # Monte Carlo + MuJoCo bind check
+env-fea system.yaml --modes 6                        # Tier-2 CalculiX static & modal FEA (Docker)
+env-cfd system.yaml --speed 2.5 --mesh standard      # Tier-2 OpenFOAM RANS external drag (Docker)
+env-sitl system.yaml                                 # Tier-2 ArduPilot/PX4/Virtual-MCU emulation
+env-pilot system.yaml [--sitl] [--ardupilot-udp 9002] # Project-local interactive cockpit plugin
+env-backends                                         # Probe local backends & registered CAD adapters
 ```
 
-## Starting & Iterating on a New Project (`WORKFLOW.md`)
+## Pluggable Architecture
+- **CAD Platform Adapters (`cad_adapters/`):** Uses `solidcraft` (bundled `.sc` B-Rep suite + `agcad-*` CLIs) or `step_stl` (universal `.stl`/`.step`/`.3mf`/`.obj` for Fusion 360, FreeCAD, Onshape, SolidWorks, build123d). Override via `mechanical.cad_adapter` in `system.yaml`, or add new platforms per `cad_adapters/CONTRIBUTING.md`.
+- **Generic Emulation Scaffolding (`emulation/`):** Configure `software.emulation.target: mcu_sim | klipper_sim | arduino_sim | ardupilot | px4` with optional `plant_plugin: "sim/my_plant.py"` (subclassing `emulation.PlantModel`).
+- **Project-Local Domain Packs & Solvers:** Projects with specialized vehicle/machine dynamics keep their custom checklist and solvers in their own repo via `project.domain_blueprint: "domains/my_domain.yaml"` and `project.solver_plugins: ["sim/my_solver.py"]` — keeping VeriMent core 100% domain-agnostic!
 
-1. **Brief & Component Research:** Research real datasheets for user-provided BOM/core components first and log verified specs in `<project>\PROJECT_STATE.md` (template: `Environment\templates\PROJECT_STATE.md`).
-2. **Composable Spec Sign-Off:** Start with `domain: general` (`Environment\examples\general_starter.yaml`) so verification modules activate organically as sections are added. Tag user specs `user_primary` vs derived `ai_inferred`, and launch `env-reqs.exe system.yaml` for user edits & lock.
-3. **Rapid Blockouts → Scoped Loops:** Show fast packaging CAD/blockout visuals often so the user steers the vision with minimal wait. Once a subsystem direction is approved, "send it off" via `env-grade.exe system.yaml --discipline <mechanical|electronics|thermal|software|fluids> --force` or Tier-2 solvers.
-4. **Fixing Blockers:** Inspect `<project>\reports\env_dossier\grade_cards.json` (or `subsystem_<scope>_cards.json`), make the real CAD/KiCad/firmware fix — **never loosen pass/fail limits** — update `system.yaml` / `PROJECT_STATE.md`, and re-run `env-grade.exe`. Keep chat updates skim-first (verdict + visual + 3–5 bullets + compact table).
+## Fixing Readiness Dossier Blockers
+1. Inspect `<project>/reports/env_dossier/grade_cards.json` (or `subsystem_<scope>_cards.json`).
+2. Fix the real CAD, KiCad, harness, thermal, or firmware root cause — **never loosen locked requirements or add unbacked `declared_joints` strings.**
+3. For non-bolted joints (`retention_config.json`), use the **Declared Joints** tab in `env-reqs system.yaml` → click **Run 3D B-Rep Check** → **✓ Approve Passing** → **Lock Approved**, and fix or remove any `B-Rep FAIL` entries in CAD.
+4. Re-run `env-grade system.yaml --force` and verify zero Gate-1 `FAIL` blockers remain before Gate-2 bench spend.
 
-## Cross-Chat Context & Compounding Protocol (`PROMOTION_QUEUE.md`)
-
-- **From inside a Base Project chat (`Squid/`, `Printer/`, `Rocket/`)**: Do **not** hack `Environment/` solvers ad-hoc. Keep project-specific physics in `<project>\sim\*.py` (loaded via `force_plugins` in `system.yaml`), and append any bug, missing reusable solver, or new failure mode to `C:\Users\RYAN-PERSONAL\Engineering\Environment\PROMOTION_QUEUE.md`.
-- **From inside an `Environment/` chat**: Pull open items from `PROMOTION_QUEUE.md`, implement reusable solvers in `solvers/`, add failure modes to `domains\<domain>.yaml`, update `library/` or `calibration\records\`, verify with `pytest`, and update `CHANGELOG.md`.
+## Cross-Chat Compounding Protocol (`PROMOTION_QUEUE.md`)
+- **Inside a Project chat:** Never edit VeriMent solvers ad-hoc; keep project-specific physics in `<project>/sim/*.py` and append reusable solver needs or newly discovered failure modes to VeriMent's `PROMOTION_QUEUE.md`.
+- **Inside a VeriMent maintenance chat:** Pull items from `PROMOTION_QUEUE.md`, implement with `pytest` coverage, log in `CHANGELOG.md`, and keep VeriMent 100% free of project-specific files.
 
 ## 3-Gate De-Risking Spend Workflow
-
-- **Gate 1 — Digital CDR (Spend $0)**: Zero Gate-1 `FAIL`s, blind spots explicitly reviewed in `readiness_dossier.html`, and live handling verified in `env-pilot`.
-- **Gate 2 — Bench Avionics & Control HITL (10–20% Spend)**: Wire real MCU/FC, custom PCB, and comms on the bench connected to the live simulator (`--ardupilot-udp 9002`) before buying propulsion/hull/machined hardware.
-- **Gate 3 — Full Build & Calibration**: Assemble, run short calibration tests, and commit measured residuals to `Environment\calibration\`.
+- **Gate 1 — Digital CDR ($0):** Zero Gate-1 `FAIL`s, reviewed blind spots & Declared Joints in `readiness_dossier.html`, passing tolerance & stress holdouts.
+- **Gate 2 — Bench Electronics & Control HITL (10–20% Spend):** Wire real MCU/FC, PCB, sensors, and comms on the bench before ordering expensive mechanical/propulsion/machined hardware.
+- **Gate 3 — Full Build & Calibration:** Assemble, run coupon/bench tests (`templates/bench_coupon_record.yaml`), and commit measured residuals to `calibration/`.

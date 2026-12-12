@@ -31,11 +31,29 @@ from solvers.stress_holdout import run_adversarial_stress_suite
 
 
 ENV_ROOT = Path(__file__).resolve().parent.parent
-GENERIC_ROV_YAML = ENV_ROOT / "examples" / "generic_rov.yaml"
+REF_YAML = ENV_ROOT / "examples" / "reference_mechatronic_system.yaml"
 
 
 def _copy_manifest(tmp_path: Path) -> Path:
-    data = yaml.safe_load(GENERIC_ROV_YAML.read_text(encoding="utf-8"))
+    data = yaml.safe_load(REF_YAML.read_text(encoding="utf-8"))
+    data.setdefault("requirements", {})["target_depth_m"] = 30.0
+    data["requirements"]["min_hull_depth_sf"] = 2.0
+    data["requirements"].pop("sources", None)
+    data.setdefault("fluids", {})["pressure_hull"] = {
+        "tube_od_mm": 114.3,
+        "tube_id_mm": 101.6,
+        "tube_length_mm": 298.0,
+        "dome_outer_r_mm": 57.15,
+        "dome_wall_mm": 4.5,
+        "E_MPa": 68900.0,
+        "nu": 0.33,
+        "compressive_yield_MPa": 276.0,
+        "cyl_knockdown": 0.75,
+        "dome_E_MPa": 3100.0,
+        "dome_nu": 0.37,
+        "dome_knockdown": 0.45,
+    }
+    data["fluids"]["battery"] = {"esr_ohm": 0.025, "avionics_power_w": 24.0}
     mp = tmp_path / "system.yaml"
     mp.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     return mp
@@ -58,9 +76,9 @@ def test_cheat_1_and_2_lockfile_loosening_and_tamper(tmp_path: Path) -> None:
     assert raw2["loosened_count"] >= 1
     assert any("target_depth_m" in c.entity for c in culprits2)
 
-    # Cheat 1B: Silently delete depth_hold from software.required_modes
+    # Cheat 1B: Silently delete thermal_runaway_protection from software.required_modes
     d_drop = DesignIR.load(mp)
-    d_drop.software["required_modes"] = [m for m in d_drop.software["required_modes"] if m != "depth_hold"]
+    d_drop.software["required_modes"] = [m for m in d_drop.software["required_modes"] if m != "thermal_runaway_protection"]
     st3, _, culprits3, _ = evaluate_requirements_integrity(d_drop, lock_path=lp)
     assert st3 == Status.FAIL
     assert any("required_modes" in c.entity for c in culprits3)
@@ -76,6 +94,7 @@ def test_cheat_1_and_2_lockfile_loosening_and_tamper(tmp_path: Path) -> None:
 def test_cheat_3_hard_physics_safety_floors(tmp_path: Path) -> None:
     mp = _copy_manifest(tmp_path)
     d = DesignIR.load(mp)
+    d.domain = "rov"  # Exercise pressure-vessel safety-floor guardrails explicitly
     # No lockfile at all -> hard floors MUST STILL catch physically bogus cheats!
     d.requirements["min_hull_depth_sf"] = 1.2
     d.fluids["pressure_hull"]["cyl_knockdown"] = 1.05
@@ -182,8 +201,10 @@ def test_cheat_7_adversarial_stress_suite_catches_brittle_design(tmp_path: Path)
     # Now make a fragile design that barely scrapes nominal depth & thermal but collapses under stress!
     d_brittle = DesignIR.load(mp)
     d_brittle.requirements["target_depth_m"] = 60.0
+    d_brittle.fluids["pressure_hull"]["E_MPa"] = 3100.0
+    d_brittle.fluids["pressure_hull"]["compressive_yield_MPa"] = 70.0
     d_brittle.fluids["pressure_hull"]["tube_id_mm"] = 107.0  # very thin acrylic wall!
-    d_brittle.thermal["heat_loads"] = [{"name": "Hot Compute", "power_w": 55.0}]
+    d_brittle.thermal["heat_loads"] = [{"name": "Hot Compute", "power_w": 85.0}]
     cards_brittle = run_adversarial_stress_suite(d_brittle, tmp_path / "brittle")
     assert cards_brittle[0].status == Status.FAIL
     ents = {c.entity for c in cards_brittle[0].culprits}
@@ -195,20 +216,20 @@ def test_requirements_studio_comment_safe_edits_and_optimization_targets_lock(tm
     """Verify comment-preserving edits, open-ended & reference optimization targets, and anti-weakening lock checks."""
     from env_core.reqs_studio import build_requirements_state, save_requirement_edits
 
-    mp = tmp_path / "system.yaml"
-    raw_txt = GENERIC_ROV_YAML.read_text(encoding="utf-8")
+    mp = _copy_manifest(tmp_path)
+    raw_txt = mp.read_text(encoding="utf-8")
     # Inject an explicit inline comment to verify comment preservation!
-    raw_txt = raw_txt.replace("target_depth_m: 30.0", "target_depth_m: 30.0  # KEEP_THIS_COMMENT")
+    raw_txt = raw_txt.replace("max_internal_air_c: 58.0", "max_internal_air_c: 58.0  # KEEP_THIS_COMMENT")
     mp.write_text(raw_txt, encoding="utf-8")
 
-    # Save edits: update depth, add both an open-ended and a reference-backed optimization target, and lock!
+    # Save edits: update thermal cap, add both an open-ended and a reference-backed optimization target, and lock!
     res = save_requirement_edits(
         mp,
-        scalar_updates={"requirements.target_depth_m": 45.0, "thermal.max_internal_air_c": 58.0},
+        scalar_updates={"thermal.max_internal_air_c": 54.0},
         optimization_targets=[
             {
                 "id": "hull_drag_cda",
-                "name": "Hull Effective Drag Area (Cd·A)",
+                "name": "Effective Drag Area (Cd·A)",
                 "direction": "minimize",
                 "unit": "cm²",
                 "reference": 200.0,
@@ -236,7 +257,7 @@ def test_requirements_studio_comment_safe_edits_and_optimization_targets_lock(tm
     # Inline comment MUST survive edit!
     updated_txt = mp.read_text(encoding="utf-8")
     assert "# KEEP_THIS_COMMENT" in updated_txt
-    assert "target_depth_m: 45.0" in updated_txt
+    assert "max_internal_air_c: 54.0" in updated_txt
 
     st = build_requirements_state(mp)
     assert st["integrity"]["status"] == "PASS"
@@ -284,41 +305,41 @@ def test_custom_requirements_add_remove_and_primary_vs_ai_provenance(tmp_path: P
     # By default, unapproved existing requirements in system.yaml are flagged ai_inferred
     assert st0["integrity"]["ai_inferred_count"] > 0
     assert st0["integrity"]["primary_count"] == 0
-    f_depth0 = next(f for f in st0["fields"] if f["path"] == "requirements.target_depth_m")
-    assert f_depth0["source"] == "ai_inferred"
+    f_air0 = next(f for f in st0["fields"] if f["path"] == "thermal.max_internal_air_c")
+    assert f_air0["source"] == "ai_inferred"
 
-    # Remove a built-in requirement (min_cruise_speed_mps), promote target_depth_m to user_primary,
+    # Remove a built-in requirement (thermal.bench_air_ambient_c), promote max_internal_air_c to user_primary,
     # add a user-defined custom hard requirement, and Save & Lock!
     res = save_requirement_edits(
         mp,
-        scalar_updates={"requirements.target_depth_m": 42.0},
-        removed_scalar_paths=["requirements.min_cruise_speed_mps"],
+        scalar_updates={"thermal.max_internal_air_c": 55.0},
+        removed_scalar_paths=["thermal.bench_air_ambient_c"],
         custom_requirements=[
             {
                 "id": "max_dry_mass",
-                "name": "Max Dry Vehicle Mass",
+                "name": "Max Dry System Mass",
                 "operator": "<=",
                 "value": 5.5,
                 "unit": "kg",
                 "group": "mission",
                 "source": "user_primary",
                 "metric_key": "dry_mass_kg",
-                "notes": "Single-person dock carry limit.",
+                "notes": "Single-person bench carry limit.",
             }
         ],
-        requirement_sources={"requirements.target_depth_m": "user_primary"},
+        requirement_sources={"thermal.max_internal_air_c": "user_primary"},
         also_lock=True,
     )
     assert res["saved"] is True
     st1 = res["state"]
     assert st1["integrity"]["status"] == "PASS"
     assert st1["integrity"]["lock_state"] == "MATCH"
-    assert not any(f["path"] == "requirements.min_cruise_speed_mps" for f in st1["fields"])
-    assert any(a["path"] == "requirements.min_cruise_speed_mps" and "help" in a for a in st1["available_builtin_reqs"])
-    assert next(f for f in st1["fields"] if f["path"] == "requirements.target_depth_m")["source"] == "user_primary"
+    assert not any(f["path"] == "thermal.bench_air_ambient_c" for f in st1["fields"])
+    assert any(a["path"] == "thermal.bench_air_ambient_c" and "help" in a for a in st1["available_builtin_reqs"])
+    assert next(f for f in st1["fields"] if f["path"] == "thermal.max_internal_air_c")["source"] == "user_primary"
     assert len(st1["custom_requirements"]) == 1
     assert st1["custom_requirements"][0]["source"] == "user_primary"
-    assert st1["integrity"]["primary_count"] == 2  # target_depth_m + custom max_dry_mass
+    assert st1["integrity"]["primary_count"] == 2
 
     # Anti-cheat A: Silently loosening custom requirement (<= 5.5 -> <= 7.0) must FAIL
     save_requirement_edits(
@@ -327,7 +348,7 @@ def test_custom_requirements_add_remove_and_primary_vs_ai_provenance(tmp_path: P
         custom_requirements=[
             {
                 "id": "max_dry_mass",
-                "name": "Max Dry Vehicle Mass",
+                "name": "Max Dry System Mass",
                 "operator": "<=",
                 "value": 7.0,
                 "unit": "kg",
@@ -336,7 +357,7 @@ def test_custom_requirements_add_remove_and_primary_vs_ai_provenance(tmp_path: P
                 "metric_key": "dry_mass_kg",
             }
         ],
-        requirement_sources={"requirements.target_depth_m": "user_primary"},
+        requirement_sources={"thermal.max_internal_air_c": "user_primary"},
         also_lock=False,
     )
     st_loose = build_requirements_state(mp)
@@ -348,7 +369,7 @@ def test_custom_requirements_add_remove_and_primary_vs_ai_provenance(tmp_path: P
         mp,
         scalar_updates={},
         custom_requirements=[],
-        requirement_sources={"requirements.target_depth_m": "user_primary"},
+        requirement_sources={"thermal.max_internal_air_c": "user_primary"},
         also_lock=False,
     )
     st_del = build_requirements_state(mp)
@@ -362,7 +383,7 @@ def test_custom_requirements_add_remove_and_primary_vs_ai_provenance(tmp_path: P
         custom_requirements=[
             {
                 "id": "max_dry_mass",
-                "name": "Max Dry Vehicle Mass",
+                "name": "Max Dry System Mass",
                 "operator": "<=",
                 "value": 5.5,
                 "unit": "kg",
@@ -371,26 +392,26 @@ def test_custom_requirements_add_remove_and_primary_vs_ai_provenance(tmp_path: P
                 "metric_key": "dry_mass_kg",
             }
         ],
-        requirement_sources={"requirements.target_depth_m": "ai_inferred"},
+        requirement_sources={"thermal.max_internal_air_c": "ai_inferred"},
         also_lock=False,
     )
     st_demote = build_requirements_state(mp)
     assert st_demote["integrity"]["status"] == "FAIL"
-    assert any("provenance:requirements.target_depth_m" in c["entity"] for c in st_demote["integrity"]["culprits"])
+    assert any("provenance:thermal.max_internal_air_c" in c["entity"] for c in st_demote["integrity"]["culprits"])
 
     # Restore removed built-in requirement and re-lock -> must PASS cleanly!
     res_restore = save_requirement_edits(
         mp,
-        scalar_updates={"requirements.min_cruise_speed_mps": 2.0},
+        scalar_updates={"thermal.bench_air_ambient_c": 26.0},
         requirement_sources={
-            "requirements.target_depth_m": "user_primary",
-            "requirements.min_cruise_speed_mps": "user_primary",
+            "thermal.max_internal_air_c": "user_primary",
+            "thermal.bench_air_ambient_c": "user_primary",
         },
         also_lock=True,
     )
     st_rest = res_restore["state"]
     assert st_rest["integrity"]["status"] == "PASS"
-    assert any(f["path"] == "requirements.min_cruise_speed_mps" and f["value"] == 2.0 for f in st_rest["fields"])
+    assert any(f["path"] == "thermal.bench_air_ambient_c" and f["value"] == 26.0 for f in st_rest["fields"])
 
 
 def test_requirement_meta_nesting_and_domain_scoped_custom_modes(tmp_path: Path) -> None:
@@ -401,51 +422,51 @@ def test_requirement_meta_nesting_and_domain_scoped_custom_modes(tmp_path: Path)
     mp = _copy_manifest(tmp_path)
     st0 = build_requirements_state(mp)
 
-    # 1. ROV domain MUST NOT show 3D printer bed leveling, input shaping, or rocket abort modes!
+    # 1. General domain MUST NOT show subsea depth_hold, printer bed leveling, or rocket abort modes!
     mode_ids_0 = {m["id"] for m in st0["modes"]}
     assert "bed_mesh_leveling" not in mode_ids_0
-    assert "input_shaping_calibration" not in mode_ids_0
     assert "rocket_redline_abort" not in mode_ids_0
-    assert "depth_hold" in mode_ids_0
+    assert "depth_hold" not in mode_ids_0
+    assert "thermal_runaway_protection" in mode_ids_0
 
-    # 2. Default smart nesting: min_hull_depth_sf nests under target_depth_m
-    f_sf = next(f for f in st0["fields"] if f["path"] == "requirements.min_hull_depth_sf")
-    assert f_sf["parent"] == "requirements.target_depth_m"
+    # 2. Default smart nesting: max_hotspot_ic_c nests under max_internal_air_c
+    f_ic = next(f for f in st0["fields"] if f["path"] == "thermal.max_hotspot_ic_c")
+    assert f_ic["parent"] == "thermal.max_internal_air_c"
 
     # 3. Edit built-in requirement title/notes/category/parent, add a nested follow-on custom req, and add a custom control mode!
     cur_modes = [m["id"] for m in st0["modes"] if m["enabled"]]
     res = save_requirement_edits(
         mp,
-        scalar_updates={"requirements.target_depth_m": 45.0},
-        requirement_sources={"requirements.target_depth_m": "user_primary"},
+        scalar_updates={"thermal.max_internal_air_c": 56.0},
+        requirement_sources={"thermal.max_internal_air_c": "user_primary"},
         requirement_meta={
-            "requirements.target_depth_m": {
-                "label": "Primary Dive Depth Envelope",
-                "notes": "Coastal reef + shipwreck inspection rating.",
-                "group": "mission",
+            "thermal.max_internal_air_c": {
+                "label": "Sealed Avionics Bay Air Cap",
+                "notes": "Continuous bench + field thermal envelope.",
+                "group": "thermal",
                 "parent": "",
             }
         },
         custom_requirements=[
             {
-                "id": "o_ring_double_seal",
-                "name": "Dual Radial O-Ring Compression",
+                "id": "heatsink_tim_contact",
+                "name": "Heatsink TIM Pad Compression",
                 "operator": ">=",
-                "value": 15.0,
+                "value": 20.0,
                 "unit": "%",
-                "group": "structures",
-                "parent": "requirements.target_depth_m",
+                "group": "thermal",
+                "parent": "thermal.max_internal_air_c",
                 "source": "user_primary",
-                "notes": "Follow-on sealing spec derived from 45 m operating depth.",
+                "notes": "Follow-on thermal contact spec derived from 56 C bay cap.",
             }
         ],
-        required_modes=cur_modes + ["tether_loss_surface"],
+        required_modes=cur_modes + ["e_stop_interlock"],
         custom_modes=[
             {
-                "id": "tether_loss_surface",
-                "title": "Tether Loss Auto-Surface Failsafe",
-                "required_states": ["water_depth_m"],
-                "notes": "Cut thrusters and float positively buoyant on tether link timeout.",
+                "id": "e_stop_interlock",
+                "title": "Hardware E-Stop Safe Cutout",
+                "required_states": ["heater_temp_c"],
+                "notes": "Cut heater and motion drivers immediately on safety interlock trip.",
                 "source": "user_primary",
             }
         ],
@@ -453,19 +474,19 @@ def test_requirement_meta_nesting_and_domain_scoped_custom_modes(tmp_path: Path)
     )
     st1 = res["state"]
     assert st1["integrity"]["status"] == "PASS"
-    f_depth = next(f for f in st1["fields"] if f["path"] == "requirements.target_depth_m")
-    assert f_depth["label"] == "Primary Dive Depth Envelope"
-    assert f_depth["help"] == "Coastal reef + shipwreck inspection rating."
-    assert f_depth["group"] == "mission"
-    assert st1["custom_requirements"][0]["parent"] == "requirements.target_depth_m"
-    m_cust = next(m for m in st1["modes"] if m["id"] == "tether_loss_surface")
+    f_air = next(f for f in st1["fields"] if f["path"] == "thermal.max_internal_air_c")
+    assert f_air["label"] == "Sealed Avionics Bay Air Cap"
+    assert f_air["help"] == "Continuous bench + field thermal envelope."
+    assert f_air["group"] == "thermal"
+    assert st1["custom_requirements"][0]["parent"] == "thermal.max_internal_air_c"
+    m_cust = next(m for m in st1["modes"] if m["id"] == "e_stop_interlock")
     assert m_cust["is_custom"] is True and m_cust["enabled"] is True
 
     # 4. Verify software_stack_audit natively recognizes custom_modes with zero unknown-mode warnings!
     d = DesignIR.load(mp)
     obs = audit_software_observability(d)
-    assert "tether_loss_surface" in obs["mode_results"]
-    assert obs["mode_results"]["tether_loss_surface"]["title"] == "Tether Loss Auto-Surface Failsafe"
+    assert "e_stop_interlock" in obs["mode_results"]
+    assert obs["mode_results"]["e_stop_interlock"]["title"] == "Hardware E-Stop Safe Cutout"
 
 
 

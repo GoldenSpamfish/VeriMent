@@ -154,18 +154,18 @@ def test_45deg_chamfer_on_thick_wall_does_not_false_fail() -> None:
 
 
 def test_tier2_cached_report_reload_without_report_path_key(tmp_path: Path) -> None:
-    """Verify openfoam_drag, calculix_fea, and ardusub_sitl reload legacy cached JSONs missing `report_path` cleanly."""
+    """Verify openfoam_drag, calculix_fea, and firmware_emulation reload legacy cached JSONs missing `report_path` cleanly."""
     import json
     from solvers.openfoam_drag import run_openfoam_drag_solver
     from solvers.calculix_fea import run_calculix_fea_solver
-    from solvers.ardusub_sitl import run_ardusub_sitl_solver
+    from emulation.sitl_solver import run_generic_emulation
 
     out_dir = tmp_path / "out"
     out_dir.mkdir(parents=True, exist_ok=True)
-    d = DesignIR.load(Path(__file__).resolve().parent.parent / "examples" / "generic_rov.yaml")
+    d = DesignIR.load(Path(__file__).resolve().parent.parent / "examples" / "reference_mechatronic_system.yaml")
     d.fluids.pop("cfd", None)
     d.mechanical.pop("calculix", None)
-    d.software["run_sitl"] = False
+    d.software["emulation"] = {"target": "ardupilot"}
 
     # Write legacy cached reports intentionally OMITTING `report_path` (the exact bug!)
     (out_dir / "openfoam_drag_report.json").write_text(
@@ -180,7 +180,7 @@ def test_tier2_cached_report_reload_without_report_path_key(tmp_path: Path) -> N
     )
     (out_dir / "calculix_fea_report.json").write_text(
         json.dumps({
-            "part_name": "Stator", "element_type": "C3D10", "n_elements": 8000,
+            "part_name": "Bracket", "element_type": "C3D10", "n_elements": 8000,
             "vm_p99_MPa": 4.2, "vm_max_MPa": 6.0, "z_peel_p99_MPa": 1.8, "u_max_mm": 0.22,
             "first_mode_hz": 180.0, "modes": [{"mode": 1, "freq_hz": 180.0}],
             "safety_factor_p99": 9.5, "safety_factor_z_peel": 11.1,
@@ -190,20 +190,18 @@ def test_tier2_cached_report_reload_without_report_path_key(tmp_path: Path) -> N
         }),
         encoding="utf-8",
     )
-    (out_dir / "ardusub_sitl_report.json").write_text(
+    (out_dir / "sitl_report.json").write_text(
         json.dumps({
-            "firmware_version": "ArduSub V4.7.3", "heartbeat_ok": True, "lockstep_frames": 5000,
-            "sim_duration_s": 12.0, "armed_ok": True, "manual_pwm_response_ok": True,
-            "stabilize_mode_ok": True, "ekf3_attitude_valid": True, "ekf3_mean_att_err_deg": 1.8,
-            "max_pwm_deviation_us": 180, "plot_path": str(out_dir / "ardusub_sitl_verification.png"),
+            "passed": True, "firmware_version": "ArduCopter 4.5.0", "lockstep_frames": 4000,
+            "summary": "Cached generic SITL report.",
         }),
         encoding="utf-8",
     )
 
     c_cfd = run_openfoam_drag_solver(d, out_dir)
     c_fea = run_calculix_fea_solver(d, out_dir)
-    c_sitl = run_ardusub_sitl_solver(d, out_dir)
+    c_sitl = run_generic_emulation(d, out_dir)
     assert len(c_cfd) == 1 and c_cfd[0].check_id == "rov.cfd_rans_drag"
     assert len(c_fea) == 1 and c_fea[0].check_id == "mech.fea_heavy_modal" and c_fea[0].status == Status.PASS
-    assert len(c_sitl) == 1 and c_sitl[0].check_id == "rov.firmware_sitl"
+    assert c_sitl.check_id == "sw.firmware_sitl" and c_sitl.status == Status.PASS
 

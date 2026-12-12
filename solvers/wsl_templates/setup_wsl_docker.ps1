@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Run in an Administrator PowerShell:
-    cd C:\Users\RYAN-PERSONAL\Engineering\Environment
+    cd <path-to-VeriMent>
     powershell -ExecutionPolicy Bypass -File .\solvers\wsl_templates\setup_wsl_docker.ps1
 
   Phase 1 (Before Reboot):

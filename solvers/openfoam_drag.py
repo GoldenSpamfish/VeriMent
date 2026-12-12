@@ -37,11 +37,6 @@ import trimesh
 from env_core.backends import probe_backends, run_in_docker
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
-from solvers.rov_hydrodynamics import (
-    build_dynamics_model,
-    compute_effective_thrust_and_power,
-    load_project_force_plugins,
-)
 
 
 # ==============================================================================
@@ -1730,21 +1725,34 @@ def build_cfd_grade_card(design: DesignIR, summary: Dict[str, Any]) -> GradeCard
         converged=converged,
     )
 
-    # Recompute ROV bare & tethered top speed using true CFD quad_drag_surge!
+    # Optionally recompute vehicle top speed if a project hydrodynamics plugin is loaded
     v_cfd_bare = None
     v_cfd_teth = None
-    if design.domain == "rov" and design.fluids:
-        dyn = build_dynamics_model(design)
-        plugins = load_project_force_plugins(design)
-        dq_cfd = float(summary["quad_drag_surge_kg_m"])
-        dq_ext = sum(float(p.surge_drag_quad_coeff()) for p in plugins if hasattr(p, "surge_drag_quad_coeff"))
-        dl_x = 0.08 * dq_cfd
-        v_grid = np.linspace(0.05, 12.0, 480)
-        t_avail = np.array([compute_effective_thrust_and_power(dyn, float(v), 1.0)["thrust_N"] for v in v_grid])
-        v_cfd_bare = float(v_grid[int(np.argmin(np.abs(t_avail - (dq_cfd * v_grid**2 + dl_x * v_grid))))])
-        v_cfd_teth = float(v_grid[int(np.argmin(np.abs(t_avail - ((dq_cfd + dq_ext) * v_grid**2 + dl_x * v_grid))))])
-        summary["revised_v_max_bare_mps"] = round(v_cfd_bare, 2)
-        summary["revised_v_max_tethered_mps"] = round(v_cfd_teth, 2)
+    if design.fluids:
+        import sys as _sys
+
+        hyd_mod = next(
+            (
+                m for m in list(_sys.modules.values())
+                if m is not None
+                and hasattr(m, "build_dynamics_model")
+                and hasattr(m, "compute_effective_thrust_and_power")
+                and hasattr(m, "load_project_force_plugins")
+            ),
+            None,
+        )
+        if hyd_mod is not None and design.fluids.get("thrusters"):
+            dyn = hyd_mod.build_dynamics_model(design)
+            plugins = hyd_mod.load_project_force_plugins(design)
+            dq_cfd = float(summary["quad_drag_surge_kg_m"])
+            dq_ext = sum(float(p.surge_drag_quad_coeff()) for p in plugins if hasattr(p, "surge_drag_quad_coeff"))
+            dl_x = 0.08 * dq_cfd
+            v_grid = np.linspace(0.05, 12.0, 480)
+            t_avail = np.array([hyd_mod.compute_effective_thrust_and_power(dyn, float(v), 1.0)["thrust_N"] for v in v_grid])
+            v_cfd_bare = float(v_grid[int(np.argmin(np.abs(t_avail - (dq_cfd * v_grid**2 + dl_x * v_grid))))])
+            v_cfd_teth = float(v_grid[int(np.argmin(np.abs(t_avail - ((dq_cfd + dq_ext) * v_grid**2 + dl_x * v_grid))))])
+            summary["revised_v_max_bare_mps"] = round(v_cfd_bare, 2)
+            summary["revised_v_max_tethered_mps"] = round(v_cfd_teth, 2)
 
     has_fail = any(c.severity == Status.FAIL for c in culprits)
     has_marg = any(c.severity == Status.MARGINAL for c in culprits)

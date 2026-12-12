@@ -1,4 +1,14 @@
 {
-  "name": "hardware-verification-env",
-  "description": "Global multi-domain hardware verification, tolerance simulation, Readiness Dossier, and SITL/HITL workflow powered by C:\\Users\\RYAN-PERSONAL\\Engineering\\Environment."
+  "name": "veriment",
+  "version": "0.7.0",
+  "description": "VeriMent — Domain-agnostic multi-physics hardware verification, pluggable CAD adapters (SolidCraft + STEP/STL), generic ArduPilot/PX4/MCU emulation scaffolding, anti-reward-hacking Readiness Dossiers, and battle-tested hardware design playbooks.",
+  "author": "VeriMent",
+  "rules": ["rules/AGENTS.md"],
+  "skills": [
+    "skills/veriment-design-playbook",
+    "skills/hardware-verification-loop",
+    "skills/solidcraft-cad-engineering",
+    "skills/solidcraft-bottom-up",
+    "skills/scan-to-cad"
+  ]
 }

@@ -13,8 +13,6 @@ from env_core.registry import REGISTRY
 from env_core.schema import DesignIR, Status
 from solvers import load_all_solvers
 from solvers.pressure_hull import run_pressure_hull
-from solvers.rov_control_sim import FossenROVSimulator, _quat_to_euler, run_rov_missions
-from solvers.rov_hydrodynamics import build_dynamics_model
 from solvers.software_stack_audit import audit_software_observability, run_software_stack_audit
 from solvers.tolerance_sim import (
     _eval_bolt_pattern_interface,
@@ -25,11 +23,15 @@ from solvers.tolerance_sim import (
 
 
 ENV_ROOT = Path(__file__).resolve().parent.parent
-GENERIC_ROV_YAML = ENV_ROOT / "examples" / "generic_rov.yaml"
+REF_YAML = ENV_ROOT / "examples" / "reference_mechatronic_system.yaml"
+DRONE_YAML = ENV_ROOT / "examples" / "autonomous_drone.yaml"
 
 
 def test_domain_blueprints_load_cleanly() -> None:
-    for dom in ("rov", "multi_axis_printer", "pressure_fed_rocket"):
+    for dom in ("general", "multi_axis_printer", "pressure_fed_rocket"):
+        bp = load_domain_blueprint(dom)
+        assert len(bp) >= 2
+    for dom in ("multi_axis_printer", "pressure_fed_rocket"):
         bp = load_domain_blueprint(dom)
         assert len(bp) >= 12, f"Expected inherited checks for {dom}"
         ids = {c["id"] for c in bp}
@@ -91,32 +93,9 @@ def test_mujoco_stroke_bind_check() -> None:
     assert jammed["ran"] is True and jammed["stalled"] is True
 
 
-def test_fossen_rov_hydrostatic_stability_and_missions(tmp_path: Path) -> None:
-    design = DesignIR.load(GENERIC_ROV_YAML)
-    dyn = build_dynamics_model(design)
-    sim = FossenROVSimulator(dyn)
-
-    # Disturb roll by 30 deg with thrusters OFF -> positive BG must restore roll back toward 0 deg!
-    sim.reset(depth_m=5.0)
-    ang = math.radians(30.0)
-    sim.quat = np.array([math.cos(ang / 2.0), math.sin(ang / 2.0), 0.0, 0.0])
-    for _ in range(300):
-        sim.step(np.zeros(4), dt=0.02)
-    roll_end, _, _ = _quat_to_euler(sim.quat)
-    assert abs(math.degrees(roll_end)) < 10.0, f"Expected BG righting moment to restore roll, got {math.degrees(roll_end):.1f} deg"
-
-    # Full-throttle surge under 95A bus cap must achieve realistic high-speed performance (> 5.0 m/s bare hull)
-    sim.reset(depth_m=5.0)
-    for _ in range(500):
-        w = sim.compute_autopilot_wrench(mode="DEPTH_CRUISE", surge_cmd=1.25, target_depth_m=5.0, target_yaw_rad=0.0, dt=0.02)
-        sim.step(sim.allocate_wrench(w), dt=0.02)
-    assert sim.nu[0] > 5.0, f"Expected bare hull with 4x 190N @ 95A bus cap to exceed 5.0 m/s, got {sim.nu[0]:.2f} m/s"
-    assert sim.pack_a <= 98.0, f"Bus current limit exceeded: {sim.pack_a:.1f} A"
-
-
-def test_full_generic_rov_grade_and_dossier(tmp_path: Path) -> None:
+def test_full_reference_system_grade_and_dossier(tmp_path: Path) -> None:
     load_all_solvers()
-    design = DesignIR.load(GENERIC_ROV_YAML)
+    design = DesignIR.load(REF_YAML)
     cards = REGISTRY.run_all(design, tmp_path, max_tier=2, use_cache=False)
     cov = evaluate_coverage(design, cards, REGISTRY)
     html_path = generate_dossier(design, cards, cov, tmp_path)
@@ -127,54 +106,58 @@ def test_full_generic_rov_grade_and_dossier(tmp_path: Path) -> None:
         "sw.stack_compatibility_and_observability",
         "elec.harness_power_flow",
         "elec.thermal_enclosure",
-        "rov.pressure_hull_buckling",
         "mech.tolerance_stackup",
-        "rov.thruster_controllability",
-        "rov.hydrodynamics_drag",
-        "rov.closed_loop_missions",
+        "sw.firmware_sitl",
     ):
         assert required_id in cids
-    assert (tmp_path / "rov_mission_replay.gif").exists()
     assert (tmp_path / "tolerance_sim.png").exists()
     assert (tmp_path / "software_compatibility_matrix.png").exists()
+    assert (tmp_path / "mcu_emulation_verification.png").exists()
 
 
-def test_software_compatibility_and_simulator_anticheat(tmp_path: Path) -> None:
-    # 1. Incompatible board/firmware (TBS Lucid H7 + PX4) + Over-voltage (48V on 8S-max FC) + I2C collision + Penetrator overflow
-    bad = DesignIR.load(GENERIC_ROV_YAML)
+def test_software_compatibility_and_observability_anticheat(tmp_path: Path) -> None:
+    # 1. Incompatible board/firmware (TBS Lucid H7 + PX4) + Over-voltage (48V on 8S-max FC) + I2C collision
+    bad = DesignIR.load(DRONE_YAML)
+    bad.software["controller"] = "tbs_lucid_h7"
     bad.software["firmware"] = "px4"
     bad.software["controller_supply_v"] = 48.0
-    bad.software["available_wet_penetrators"] = 6  # needs 8!
     bad.software["peripherals"].append({"id": "ina238", "i2c_bus": 1, "i2c_addr": "0x45"})
     audit_bad = audit_software_observability(bad)
     assert audit_bad["dev_burden"] == "UNSUPPORTED_PORT"
     fail_entities = " ".join(c.entity for c in audit_bad["hard_failures"])
     assert "px4" in fail_entities
     assert "VIN" in fail_entities
-    assert "Hull_Penetrator_Budget" in fail_entities
     assert "ina238" in fail_entities
 
-    # 2. Anti-cheat: Removing wet Bar30 (leaving only sealed internal DPS310 baro!) must FAIL both gate AND M2 dive sim!
-    no_bar30 = DesignIR.load(GENERIC_ROV_YAML)
-    no_bar30.software["peripherals"] = [p for p in no_bar30.software["peripherals"] if p["id"] != "ms5837_bar30"]
-    sw_cards = run_software_stack_audit(no_bar30, tmp_path)
+    # 2. Anti-cheat: Removing NTC thermistor while declaring `thermal_runaway_protection` must FAIL observability!
+    no_therm = DesignIR.load(REF_YAML)
+    no_therm.software["peripherals"] = [p for p in no_therm.software["peripherals"] if p["id"] != "ntc_thermistor_100k"]
+    sw_cards = run_software_stack_audit(no_therm, tmp_path)
     assert sw_cards[0].status == Status.FAIL
-    assert any("depth_hold" in c.entity for c in sw_cards[0].culprits)
-
-    mission_cards = run_rov_missions(no_bar30, tmp_path)
-    assert mission_cards[0].status == Status.FAIL
-    assert mission_cards[0].raw["depth_sensor_observable"] is False
-    assert mission_cards[0].raw["m2_depth_final_err_m"] > 5.0
+    assert any("thermal_runaway_protection" in c.entity for c in sw_cards[0].culprits)
 
 
-def test_hybrid_aluminum_tube_acrylic_dome_pressure_hull(tmp_path: Path) -> None:
-    d = DesignIR.load(GENERIC_ROV_YAML)
-    ph = d.fluids["pressure_hull"]
-    ph["E_MPa"] = 68900.0        # 6061-T6 aluminum tube
-    ph["nu"] = 0.33
-    ph["compressive_yield_MPa"] = 276.0
-    ph["dome_E_MPa"] = 3100.0    # Cast acrylic dome!
-    ph["dome_nu"] = 0.37
+def test_hybrid_aluminum_tube_acrylic_dome_pressure_vessel(tmp_path: Path) -> None:
+    d = DesignIR.load(REF_YAML)
+    d.requirements["target_depth_m"] = 40.0
+    d.requirements["min_hull_depth_sf"] = 2.0
+    d.fluids = {
+        "water_density_kg_m3": 1025.0,
+        "pressure_hull": {
+            "tube_od_mm": 114.3,
+            "tube_id_mm": 101.6,
+            "tube_length_mm": 298.0,
+            "dome_outer_r_mm": 57.15,
+            "dome_wall_mm": 4.5,
+            "cyl_knockdown": 0.75,
+            "dome_knockdown": 0.45,
+            "E_MPa": 68900.0,        # 6061-T6 aluminum tube
+            "nu": 0.33,
+            "compressive_yield_MPa": 276.0,
+            "dome_E_MPa": 3100.0,    # Cast acrylic dome!
+            "dome_nu": 0.37,
+        },
+    }
     cards = run_pressure_hull(d, tmp_path)
     lims = cards[0].raw["limits_m"]
     # Aluminum tube must have much deeper elastic buckling limit than cast-acrylic dome,
@@ -222,7 +205,7 @@ def test_composable_general_domain_and_discipline_scoped_grade(tmp_path: Path) -
 
     # 3. Scoped `--discipline thermal` writes `subsystem_thermal.html` without touching `readiness_dossier.html`!
     out_dir = tmp_path / "scoped_out"
-    rc = cmd_grade([str(GENERIC_ROV_YAML), "--discipline", "thermal", "--out", str(out_dir)])
+    rc = cmd_grade([str(REF_YAML), "--discipline", "thermal", "--out", str(out_dir)])
     assert rc in (0, 1)
     assert (out_dir / "subsystem_thermal.html").exists()
     assert (out_dir / "subsystem_thermal_cards.json").exists()

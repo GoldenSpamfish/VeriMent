@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import importlib.util
 import json
 from pathlib import Path
+import sys
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
@@ -37,6 +39,33 @@ class SolverRegistry:
     def __init__(self) -> None:
         self._solvers: Dict[str, SolverSpec] = {}
         self._check_to_solver: Dict[str, str] = {}
+        self._loaded_plugin_paths: set[str] = set()
+
+    def load_project_plugins(self, design: DesignIR) -> List[str]:
+        """Dynamically import project-local solver plugins declared in `project.solver_plugins`."""
+        loaded: List[str] = []
+        if not design.solver_plugins:
+            return loaded
+        proj_root_str = str(design.project_root.resolve())
+        if proj_root_str not in sys.path:
+            sys.path.insert(0, proj_root_str)
+        for rel in design.solver_plugins:
+            fp = design.resolve_path(rel)
+            if not fp.exists() or not fp.is_file():
+                continue
+            key = str(fp.resolve())
+            if key in self._loaded_plugin_paths:
+                loaded.append(key)
+                continue
+            mod_name = f"veriment_proj_plugin_{design.project_id}_{fp.stem}"
+            spec = importlib.util.spec_from_file_location(mod_name, key)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules[mod_name] = mod
+                spec.loader.exec_module(mod)
+                self._loaded_plugin_paths.add(key)
+                loaded.append(key)
+        return loaded
 
     def register(
         self,
@@ -99,8 +128,14 @@ class SolverRegistry:
         selected = set(only_solvers) if only_solvers else None
         cards: List[GradeCard] = []
 
+        self.load_project_plugins(design)
+
         # Collect all referenced CAD, KiCad, lockfile, report & plugin files so cache auto-invalidates on ANY edit!
         tracked_files: List[Path] = []
+        if design.domain_blueprint:
+            tracked_files.append(design.resolve_path(design.domain_blueprint))
+        for sp_rel in (design.solver_plugins or []):
+            tracked_files.append(design.resolve_path(sp_rel))
         lock_fp = design.manifest_path.parent / "requirements.lock.json"
         if lock_fp.exists():
             tracked_files.append(lock_fp)

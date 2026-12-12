@@ -1,0 +1,100 @@
+# VeriMent ArduPilot / PX4 Multirotor Example (`examples/autonomous_drone.yaml`)
+# Shows how any ArduPilot or PX4 vehicle plugs into VeriMent's generic `emulation/` scaffolding
+# without hardcoding vehicle-specific dynamics inside VeriMent core.
+
+project:
+  id: quad_inspection_uav
+  name: "Autonomous X-Quad Inspection Drone"
+  domain: general
+  version: "0.1"
+  description: "6S folding carbon/ASA inspection quadcopter running Pixhawk 6C + ArduPilot Copter (or PX4) with generic SITL scaffolding."
+  modules: [mechanical, electronics, thermal, software, emulation]
+
+requirements:
+  min_tolerance_yield_pct: 95.0
+  sources:
+    "requirements.min_tolerance_yield_pct": user_primary
+  optimization_targets:
+    - id: dry_mass
+      name: "All-Up Dry Mass"
+      direction: minimize
+      unit: "kg"
+      reference: 2.2
+      priority: high
+      source: user_primary
+      metric_key: dry_mass_kg
+      notes: "Keep airframe light to maximize hover endurance."
+
+software:
+  controller: "pixhawk_6c"
+  firmware: "ardupilot_copter"
+  firmware_version: "4.5.0"
+  frame_type: "quad_x"
+  controller_supply_v: 5.1
+  required_modes:
+    - attitude_stabilize
+    - heading_hold
+    - battery_health_monitor
+  peripherals:
+    - {id: "ina238", i2c_bus: 1, i2c_addr: "0x45"}
+  emulation:
+    target: "ardupilot"
+    vehicle: "Copter"
+    docker_image: "ag-env-ardupilot:copter"
+    # Optional custom physics plant:
+    # plant_plugin: "sim/quad_plant.py"
+
+harness:
+  battery_voltage_nom_v: 22.2
+  battery_voltage_sag_v: 20.4
+  pack_internal_resistance_ohm: 0.018
+  ambient_temp_c: 25.0
+  operating_temp_c: 55.0
+  branches:
+    - name: "6S Battery -> 4-in-1 ESC Power Bus"
+      nominal_v: 22.2
+      min_load_v: 19.0
+      cruise_a: 24.0
+      peak_a: 65.0
+      awg: 10
+      length_one_way_m: 0.22
+      connector_mohm_total: 2.5
+      upstream_fuse_a: 80.0
+      insulated_bundle: false
+
+thermal:
+  enclosure_outer_area_m2: 0.045
+  endcap_area_m2: 0.008
+  wall_thickness_m: 0.0025
+  wall_k_w_mk: 0.20
+  endcap_k_w_mk: 0.20
+  internal_air_volume_m3: 0.0008
+  internal_solid_mass_kg: 0.35
+  h_internal_w_m2k: 12.0
+  hottest_ic_delta_above_air_c: 15.0
+  water_ambient_c: 25.0
+  bench_air_ambient_c: 25.0
+  max_internal_air_c: 58.0
+  max_hotspot_ic_c: 80.0
+  sled_hdt_c: 92.0
+  heat_loads:
+    - {name: "Pixhawk 6C + Companion Link", power_w: 5.5}
+
+tolerance:
+  n_samples: 128
+  seed: 42
+  target_yield_pct: 95.0
+  interfaces:
+    - id: "motor_mount_m3_pattern"
+      title: "Motor Bell Base -> Printed ASA Arm Tip (4x M3)"
+      kind: "bolt_pattern"
+      part_a: "Motor_Base_Al"
+      process_a: "cnc_iso2768m"
+      part_b: "Arm_Mount_ASA"
+      process_b: "bambu_asa"
+      fastener_dia_mm: 3.0
+      clearance_hole_dia_mm: 3.45
+      pattern_radius_mm: 9.5
+      n_bolts: 4
+      span_mm: 19.0
+      stiffness_n_per_mm: 400.0

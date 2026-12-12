@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ag-env"
-version = "0.1.0"
-description = "Unified multi-domain hardware verification, tolerance simulation, and SITL/HITL readiness suite"
+name = "veriment"
+version = "0.7.0"
+description = "Domain-agnostic multi-physics hardware verification, anti-reward-hacking, CAD-adapter, tolerance simulation, and firmware emulation suite for AI-assisted engineering."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -21,9 +21,11 @@ dependencies = [
 
 [project.optional-dependencies]
 physics = ["mujoco>=3.2"]
+bambu = ["paho-mqtt>=2.0"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
+# Core VeriMent multi-domain verification CLIs
 env-grade = "env_core.cli:cmd_grade"
 env-dossier = "env_core.cli:cmd_dossier"
 env-tolerance = "env_core.cli:cmd_tolerance"
@@ -36,6 +38,18 @@ env-lock = "env_core.cli:cmd_lock"
 env-reqs = "env_core.cli:cmd_reqs"
 env-init = "env_core.cli:cmd_init"
 
+# Bundled SolidCraft CAD adapter utilities (cad_adapters/solidcraft/engine)
+agcad-collab = "cad_adapters.solidcraft.engine.collab:main"
+agcad-history = "cad_adapters.solidcraft.engine.history:main"
+agcad-dfm = "cad_adapters.solidcraft.engine.dfm_lint:main"
+agcad-fea = "cad_adapters.solidcraft.engine.fea_check:main"
+agcad-plan = "cad_adapters.solidcraft.engine.assembly_planner:main"
+agcad-sketch-audit = "cad_adapters.solidcraft.engine.sketch_audit:main"
+agcad-retention = "cad_adapters.solidcraft.engine.retention_audit:main"
+agcad-gallery = "cad_adapters.solidcraft.engine.part_gallery:main"
+agcad-cavity = "cad_adapters.solidcraft.engine.cavity_audit:main"
+agcad-sheetmetal = "cad_adapters.solidcraft.engine.sheetmetal_dfm:main"
+
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["env_core*", "solvers*"]
+include = ["env_core*", "solvers*", "cad_adapters*", "emulation*", "antigravity_cad*"]

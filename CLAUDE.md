@@ -1,0 +1,45 @@
+# CLAUDE.md — VeriMent Hardware Engineering & Verification Suite
+
+You are working with **VeriMent**, an all-in-one, domain-agnostic hardware engineering and multi-physics verification suite (CAD adapters + B-Rep DFM/retention + Monte Carlo tolerances + KiCad/ngspice EMI + thermal + power harness + software/sensor observability + ArduPilot/PX4/MCU firmware emulation + anti-reward-hacking Readiness Dossiers).
+
+## Mandatory Reading Before Designing or Grading
+1. **Start of any new hardware project or major redesign:** Read `docs/DESIGN_PLAYBOOK.md` and `.claude/skills/veriment-design-playbook/SKILL.md` for the engineering priority ladder and hard-won failure-mode checklists.
+2. **Grading designs or fixing Dossier blockers:** Read `.claude/skills/hardware-verification-loop/SKILL.md`.
+3. **Editing SolidCraft `.sc` CAD files:** Read `.claude/skills/solidcraft-cad-engineering/SKILL.md` and `.claude/skills/solidcraft-bottom-up/SKILL.md` (and always check `agcad-collab status <file.sc>` before touching an existing `.sc` file!).
+4. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, minimal dark-orange UI standard, and skim-first responses).
+
+## Quick CLI Commands (from VeriMent `.venv`)
+```bash
+# Bootstrap a new project directory (system.yaml, PROJECT_STATE.md, Git hygiene)
+env-init <project_dir> --name "My Machine"
+
+# Open interactive Requirements, Optimization Targets & Declared-Joints Quarantine UI
+env-reqs <project>/system.yaml
+
+# Run fast subsystem-scoped verification (ideal for parallel Mechanical/Electrical/Software sessions)
+env-grade <project>/system.yaml --discipline mechanical --force
+env-grade <project>/system.yaml --discipline electronics thermal --force
+env-grade <project>/system.yaml --discipline software --force
+
+# Full multi-domain Gate-1 Readiness Dossier (with optional live CAD re-audit)
+env-grade <project>/system.yaml --force --live-cad --open
+
+# Standalone verification tools
+env-tolerance <project>/system.yaml --samples 128   # Monte Carlo + MuJoCo bind check
+env-fea <project>/system.yaml --modes 6             # Tier-2 CalculiX static & modal FEA
+env-cfd <project>/system.yaml --mesh fast           # Tier-2 OpenFOAM RANS external drag
+env-sitl <project>/system.yaml                      # Tier-2 Firmware / Virtual-MCU emulation
+env-backends                                        # Inspect local backends & CAD adapters
+```
+
+## Architecture Map (Keep Core Domain-Agnostic!)
+- `env_core/` — `DesignIR` (`system.yaml`), `GradeCard`, composable `coverage.py`, `requirements_lock.py`, `reqs_studio.py`, `dossier.py`, `stl_cache.py`.
+- `cad_adapters/` — Pluggable CAD layer: `solidcraft/` (bundled first-class B-Rep suite + `antigravity_cad` compat shim) and `step_stl.py` (universal Fusion/FreeCAD/Onshape/SolidWorks/build123d exports). See `cad_adapters/CONTRIBUTING.md`.
+- `emulation/` — Domain-agnostic emulation scaffolding: `ardupilot_lockstep.py`, `px4_bridge.py`, `mavlink_bridge.py`, `dataflash_log.py`, and `mcu_harness.py` (Arduino/STM32/3D-printer virtual MCU bus).
+- `solvers/` — Reusable physics & anti-gamification solvers (`thin_wall_audit`, `retention_joint_proof`, `analysis_situs_cnc`, `tolerance_sim`, `eda_kicad`, `harness_power`, `thermal_enclosure`, `pressure_hull`, `software_stack_audit`, `integrity_audit`, `stress_holdout`, `calculix_fea`, `openfoam_drag`).
+- **Project-specific domains & dynamics belong inside each project** (`<project>/domains/*.yaml` + `<project>/sim/*.py`, wired via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml`) — NEVER hardcode vehicle-specific code into `VeriMent` core.
+
+## Testing Changes Inside VeriMent
+```bash
+pytest -v tests/test_environment_suite.py tests/test_anti_reward_hacking.py tests/test_thin_wall_audit.py tests/test_emi_and_cnc.py tests/test_retention_joint_proof.py tests/test_emulation_and_cad_adapters.py
+```

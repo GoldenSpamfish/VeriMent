@@ -227,11 +227,13 @@ class DesignIR:
 
     project_id: str
     name: str
-    domain: str                        # general | rov | multi_axis_printer | pressure_fed_rocket
+    domain: str                        # general | multi_axis_printer | pressure_fed_rocket | <custom>
     version: str
     manifest_path: Path
     project_root: Path
     description: str = ""
+    domain_blueprint: Optional[str] = None
+    solver_plugins: List[str] = field(default_factory=list)
     modules: List[str] = field(default_factory=list)
     bom_specs: List[Dict[str, Any]] = field(default_factory=list)
     requirements: Dict[str, Any] = field(default_factory=dict)
@@ -281,6 +283,8 @@ class DesignIR:
             manifest_path=mp,
             project_root=root,
             description=proj.get("description", ""),
+            domain_blueprint=proj.get("domain_blueprint") or data.get("domain_blueprint"),
+            solver_plugins=list(proj.get("solver_plugins") or data.get("solver_plugins") or []),
             modules=list(proj.get("modules") or data.get("modules") or []),
             bom_specs=list(data.get("bom_specs") or []),
             requirements=data.get("requirements", {}),

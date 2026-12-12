@@ -680,7 +680,7 @@ def generate_dossier(
   {bom_html}
 
   <section class="panel">
-    <div class="panel-head"><h2>Solver Backends &amp; Local Machine Readiness</h2><span class="hint">Native Windows handles Tiers 0-1 &amp; core Tier 2; WSL2/Docker unlocks OpenFOAM, CalculiX, ArduSub SITL &amp; openEMS</span></div>
+    <div class="panel-head"><h2>Solver Backends &amp; Local Machine Readiness</h2><span class="hint">Native host handles Tiers 0-1 &amp; core Tier 2; WSL2/Docker unlocks OpenFOAM, CalculiX, ArduPilot/PX4 SITL &amp; openEMS</span></div>
     <table class="metrics-tbl">
       <thead><tr><th>Backend</th><th>State</th><th>Details</th></tr></thead>
       <tbody>{''.join(backend_rows)}</tbody>

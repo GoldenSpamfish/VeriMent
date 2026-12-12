@@ -36,7 +36,7 @@ from solvers.retention_joint_proof import verify_declared_joints_against_meshes
 
 
 ENV_ROOT = Path(__file__).resolve().parent.parent
-GENERIC_ROV_YAML = ENV_ROOT / "examples" / "generic_rov.yaml"
+REF_YAML = ENV_ROOT / "examples" / "reference_mechatronic_system.yaml"
 
 
 def _make_x_tube(x0: float, x1: float, r_outer: float, r_inner: float = 0.0, sections: int = 48) -> trimesh.Trimesh:
@@ -281,7 +281,7 @@ def test_adhesive_contact_mass_cap_and_factory_thread_overlap() -> None:
 
 def test_lockfile_quarantine_and_dossier_declared_joints_table(tmp_path: Path) -> None:
     """Adding or tampering with `declared_joints` after `env-lock` must FAIL, and Dossier must render quarantine table."""
-    cfg_data = yaml.safe_load(GENERIC_ROV_YAML.read_text(encoding="utf-8"))
+    cfg_data = yaml.safe_load(REF_YAML.read_text(encoding="utf-8"))
     ret_cfg_path = tmp_path / "retention_config.json"
     ret_cfg_data = {
         "ground_bodies": ["WTE_Tube"],
@@ -334,7 +334,7 @@ def test_reqs_studio_declared_joints_tab_selective_lock_and_remove(tmp_path: Pat
     """Requirements Studio must support selective declared-joint lock sign-off and safe joint removal."""
     from env_core.reqs_studio import build_requirements_state, remove_declared_joint
 
-    cfg_data = yaml.safe_load(GENERIC_ROV_YAML.read_text(encoding="utf-8"))
+    cfg_data = yaml.safe_load(REF_YAML.read_text(encoding="utf-8"))
     ret_cfg_path = tmp_path / "retention_config.json"
     ret_cfg_data = {
         "ground_bodies": ["WTE_Tube"],

@@ -24,24 +24,22 @@ from env_core.backends import probe_backends
 from env_core.registry import REGISTRY
 from env_core.schema import DesignIR, Status
 from solvers import load_all_solvers
-from solvers.ardusub_sitl import build_sitl_grade_card, run_ardusub_sitl
 from solvers.calculix_fea import build_calculix_grade_card, run_calculix_fea
 from solvers.openfoam_drag import build_cfd_grade_card, run_openfoam_cfd
 
 
 ENV_ROOT = Path(__file__).resolve().parent.parent
-GENERIC_ROV_YAML = ENV_ROOT / "examples" / "generic_rov.yaml"
+REF_YAML = ENV_ROOT / "examples" / "reference_mechatronic_system.yaml"
 
 _PROBES = probe_backends()
 _HAS_TIER2 = bool(_PROBES["tier2_container"].available)
-_HAS_SITL = bool(_PROBES["ardusub_sitl"].available)
 
 
 def test_tier2_solvers_registered() -> None:
     load_all_solvers()
     assert REGISTRY.has_solver_for("rov.cfd_rans_drag")
     assert REGISTRY.has_solver_for("mech.fea_heavy_modal")
-    assert REGISTRY.has_solver_for("rov.firmware_sitl")
+    assert REGISTRY.has_solver_for("sw.firmware_sitl")
 
 
 @pytest.mark.skipif(not _HAS_TIER2, reason="ag-env-tier2:latest Docker container not built")
@@ -71,7 +69,7 @@ def test_openfoam_ellipsoid_drag_benchmark(tmp_path: Path) -> None:
     assert Path(res["plot_path"]).exists()
     assert Path(res["report_path"]).exists()
 
-    card = build_cfd_grade_card(DesignIR.load(GENERIC_ROV_YAML), res)
+    card = build_cfd_grade_card(DesignIR.load(REF_YAML), res)
     assert card.check_id == "rov.cfd_rans_drag"
     assert card.status != Status.FAIL
 
@@ -118,26 +116,6 @@ def test_calculix_analytical_cantilever_beam_static_and_modal(tmp_path: Path) ->
     card = build_calculix_grade_card(res)
     assert card.check_id == "mech.fea_heavy_modal"
     assert card.status == Status.PASS
-
-
-@pytest.mark.skipif(not _HAS_SITL, reason="ag-env-ardusub:latest Docker container not built")
-def test_ardusub_sitl_lockstep_firmware_verification(tmp_path: Path) -> None:
-    """Verify compiled ArduSub ELF boots, locks step over UDP JSON, arms, and outputs real PWMs."""
-    design = DesignIR.load(GENERIC_ROV_YAML)
-    res = run_ardusub_sitl(design, tmp_path)
-
-    assert res["heartbeat_ok"] is True
-    assert res["esc_boot_neutral_ok"] is True
-    assert "ArduSub" in res["firmware_version"]
-    assert res["lockstep_frames"] >= 1000
-    assert res["armed_ok"] is True
-    assert res["manual_pwm_response_ok"] is True
-    assert res["stabilize_mode_ok"] is True
-    assert res["depth_hold_mode_ok"] is True
-    assert res["n1_fault_non_inverted"] is True
-    assert res["lua_error_count"] == 0
-    assert res["ekf3_attitude_valid"] is True
-    assert res["max_pwm_deviation_us"] >= 80
     assert res["dataflash_valid"] is True
     assert res["dataflash_packets"] >= 50
     assert Path(res["dataflash_path"]).exists()

@@ -88,7 +88,7 @@ controllers:
         supported: false
 
   teensy_4_1:
-    name: "PJRC Teensy 4.1 (i.MX RT1062 — Custom Rocket/Test-Stand Controller)"
+    name: "PJRC Teensy 4.1 (i.MX RT1062 — Custom Robotics / Test-Stand Controller)"
     vin_min_v: 3.6
     vin_max_v: 5.5
     buses: [i2c, uart, spi, can, pwm, gpio, adc, usb, ethernet]
@@ -105,7 +105,32 @@ controllers:
         target_name: "teensy41"
         min_version: "3.7"
 
+  arduino_mega2560:
+    name: "Arduino Mega 2560 / ATmega2560 (8-bit AVR Embedded Controller)"
+    vin_min_v: 7.0
+    vin_max_v: 12.0
+    buses: [i2c, uart, spi, pwm, gpio, adc, usb]
+    i2c_buses: 1
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      arduino_avr:
+        supported: true
+        target_name: "atmega2560"
+        min_version: "1.8"
+      marlin:
+        supported: true
+        target_name: "BOARD_RAMPS_14_EFB"
+        min_version: "2.1"
+
 firmwares:
+  ardupilot_copter:
+    name: "ArduPilot Copter (Multirotor Flight Stack)"
+    sitl_engine: "ardupilot_sitl"
+    stock_frames: [quad_x, hex_x, octa_x, y6]
+    stock_pitch_to_dive_mode: false
+    note: "Standard ArduPilot Copter stack supporting UDP JSON lockstep SITL & MAVLink v2."
+
   ardusub:
     name: "ArduSub (ArduPilot Subsea Firmware)"
     sitl_engine: "ardusub_sitl"
@@ -136,6 +161,11 @@ firmwares:
     sitl_engine: "renode_sitl"
     stock_frames: [pressure_fed_stand, custom]
 
+  arduino_avr:
+    name: "Arduino / AVR Embedded Firmware (SimulAVR / Wokwi)"
+    sitl_engine: "mcu_sim"
+    stock_frames: [custom, mechatronic]
+
 peripherals:
   imu_icm42688p:
     name: "6-Axis IMU (ICM-42688-P / BMI270)"
@@ -144,6 +174,7 @@ peripherals:
     requires_wet_penetrator: false
     drivers:
       ardusub: {status: supported, note: "Native AP_InertialSensor"}
+      ardupilot_copter: {status: supported}
       px4: {status: supported}
       custom_rtos: {status: supported}
 
@@ -175,6 +206,7 @@ peripherals:
     requires_wet_penetrator: false
     drivers:
       ardusub: {status: supported, note: "Required for magnetic heading hold on compassless FCs like TBS Lucid H7."}
+      ardupilot_copter: {status: supported}
       px4: {status: supported}
 
   ina238:
@@ -185,7 +217,10 @@ peripherals:
     requires_wet_penetrator: false
     drivers:
       ardusub: {status: supported, note: "ArduPilot BATT_MONITOR=21 (INA2XX); configure BATT_I2C_BUS, BATT_I2C_ADDR, BATT_SHUNT."}
+      ardupilot_copter: {status: supported}
       px4: {status: supported}
+      klipper: {status: supported}
+      arduino_avr: {status: supported}
       custom_rtos: {status: supported}
 
   lm393_bilge_leak:
@@ -279,6 +314,17 @@ peripherals:
     drivers:
       custom_rtos: {status: supported}
 
+  ntc_thermistor_100k:
+    name: "100k NTC Thermistor (Hotend / Heated Bed / Enclosure Temp)"
+    bus: adc
+    observes: [heater_temp_c]
+    requires_wet_penetrator: false
+    drivers:
+      klipper: {status: supported}
+      marlin: {status: supported}
+      arduino_avr: {status: supported}
+      custom_rtos: {status: supported}
+
 # Required physical observable states per closed-loop control / safety mode!
 # Used BOTH by the Tier-0 compatibility gate AND by physics simulators to forbid "god-mode" cheating.
 control_mode_observability:
@@ -335,6 +381,12 @@ control_mode_observability:
     domains: [multi_axis_printer]
     required_states: [gantry_vibration_fft]
     failure_hint: "Add an ADXL345 / LIS2DW accelerometer."
+
+  thermal_runaway_protection:
+    title: "Closed-Loop Heater PID & Thermal Runaway Watchdog"
+    domains: [multi_axis_printer, general]
+    required_states: [heater_temp_c]
+    failure_hint: "Add an NTC thermistor or thermocouple wired to controller ADC."
 
   rocket_redline_abort:
     title: "Rocket Chamber Over-Pressure / Hard-Start Redline Abort"

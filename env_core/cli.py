@@ -23,10 +23,20 @@ def _default_out_dir(design: DesignIR, cli_out: str | None) -> Path:
 
 def cmd_backends(argv: list[str] | None = None) -> int:
     probes = probe_backends()
-    print("\n=== Environment Execution Backends ===")
+    print("\n=== VeriMent Execution Backends ===")
     for _, b in probes.items():
         tag = "[READY]" if b.available else "[  -  ]"
         print(f"  {tag} {b.name:28s} | {b.detail}")
+    try:
+        from cad_adapters import list_cad_adapters
+
+        print("\n=== Registered CAD Platform Adapters ===")
+        for ad in list_cad_adapters():
+            tag = "[READY]" if ad["available"] else "[  -  ]"
+            exts = ", ".join(ad["file_extensions"])
+            print(f"  {tag} {ad['adapter_id']:14s} ({exts:24s}) | {ad['detail']}")
+    except Exception:
+        pass
     return 0
 
 
@@ -50,6 +60,7 @@ def cmd_grade(argv: list[str] | None = None) -> int:
 
     load_all_solvers()
     design = DesignIR.load(args.manifest)
+    REGISTRY.load_project_plugins(design)
     if args.live_cad:
         design.mechanical["run_live_cad"] = True
     if args.body:
@@ -153,21 +164,35 @@ def cmd_tolerance(argv: list[str] | None = None) -> int:
 
 
 def cmd_pilot(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Launch live interactive 3D WebGL2 ROV Pilot Cockpit (+ ArduSub SITL/HITL & MAVLink v2 bridge).")
-    ap.add_argument("manifest", help="Path to ROV system.yaml")
+    ap = argparse.ArgumentParser(description="Launch a project's live interactive 3D simulator / HITL cockpit plugin.")
+    ap.add_argument("manifest", help="Path to project system.yaml")
     ap.add_argument("--port", type=int, default=8765, help="Local HTTP cockpit port (WebSocket uses port + 1)")
-    ap.add_argument("--sitl", action="store_true", help="Enable lockstep ArduSub SITL mode (UDP 9002 + MAVLink UDP 14550)")
-    ap.add_argument("--ardupilot-udp", type=int, default=0, help="Optional ArduPilot JSON physics UDP port (e.g. 9002) for ArduSub SITL/HITL")
+    ap.add_argument("--sitl", action="store_true", help="Enable lockstep SITL mode (UDP 9002 + MAVLink UDP 14550)")
+    ap.add_argument("--ardupilot-udp", type=int, default=0, help="Optional ArduPilot JSON physics UDP port (e.g. 9002) for SITL/HITL")
     ap.add_argument("--mavlink", default="", help="Optional MAVLink v2 endpoint (e.g. udp:0.0.0.0:14550 or tcp:127.0.0.1:5760)")
     ap.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window")
     args = ap.parse_args(argv)
 
-    from solvers.rov_control_sim import launch_live_pilot
-
     design = DesignIR.load(args.manifest)
+    REGISTRY.load_project_plugins(design)
     out_dir = _default_out_dir(design, None)
     out_dir.mkdir(parents=True, exist_ok=True)
-    launch_live_pilot(
+
+    # Locate a project-provided `launch_live_pilot` entrypoint inside its loaded solver plugins
+    launch_fn = None
+    for mod in list(sys.modules.values()):
+        if mod is not None and getattr(mod, "__name__", "").startswith("veriment_proj_plugin_") and hasattr(mod, "launch_live_pilot"):
+            launch_fn = getattr(mod, "launch_live_pilot")
+            break
+    if launch_fn is None:
+        print(
+            "No live cockpit plugin found in `project.solver_plugins` for this project.\n"
+            "Tip: Add a project-local cockpit module exposing `launch_live_pilot(design, out_dir, ...)` "
+            "to `project.solver_plugins` in system.yaml, or run `env-sitl system.yaml` for automated emulation."
+        )
+        return 1
+
+    launch_fn(
         design,
         out_dir,
         port=args.port,
@@ -269,24 +294,40 @@ def cmd_fea(argv: list[str] | None = None) -> int:
 
 
 def cmd_sitl(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Run compiled ArduSub SITL firmware-in-the-loop lockstep verification (Tier 2).")
-    ap.add_argument("manifest", help="Path to ROV system.yaml")
+    ap = argparse.ArgumentParser(description="Run Firmware-in-the-Loop (ArduPilot/PX4) or Virtual-MCU (Arduino/3D-Printer) emulation (Tier 2).")
+    ap.add_argument("manifest", help="Path to project system.yaml")
     ap.add_argument("--out", help="Output directory")
     args = ap.parse_args(argv)
 
-    from solvers.ardusub_sitl import build_sitl_grade_card, run_ardusub_sitl
-
+    load_all_solvers()
     design = DesignIR.load(args.manifest)
+    REGISTRY.load_project_plugins(design)
     out_dir = _default_out_dir(design, args.out)
-    res = run_ardusub_sitl(design, out_dir)
-    card = build_sitl_grade_card(design, res)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Check if a project-local solver plugin provides a dedicated `run_project_sitl(design, out_dir)` or `run_ardusub_sitl`
+    for mod in list(sys.modules.values()):
+        if mod is not None and getattr(mod, "__name__", "").startswith("veriment_proj_plugin_"):
+            if hasattr(mod, "run_project_sitl") and hasattr(mod, "build_sitl_grade_card"):
+                res = mod.run_project_sitl(design, out_dir)
+                card = mod.build_sitl_grade_card(design, res)
+                print(f"[{card.status.value}] {card.title}\n  {card.summary}")
+                for culp in card.culprits:
+                    print(f"  - ({culp.severity.value}) {culp.entity}: {culp.message}")
+                if res.get("plot_path"):
+                    print(f"  Plot      -> {res['plot_path']}")
+                if res.get("report_path"):
+                    print(f"  JSON      -> {res['report_path']}")
+                return 0 if card.status.value != "FAIL" else 1
+
+    from emulation.sitl_solver import run_generic_emulation
+
+    card = run_generic_emulation(design, out_dir)
     print(f"[{card.status.value}] {card.title}\n  {card.summary}")
     for culp in card.culprits:
         print(f"  - ({culp.severity.value}) {culp.entity}: {culp.message}")
-    print(f"  Plot      -> {res['plot_path']}")
-    print(f"  JSON      -> {res['report_path']}")
-    if res.get("dataflash_path"):
-        print(f"  DataFlash -> {res['dataflash_path']} (valid={res.get('dataflash_valid')}, {res.get('dataflash_packets', 0)} pkts)")
+    for art in card.artifacts:
+        print(f"  Artifact  -> {art.path}")
     return 0 if card.status.value != "FAIL" else 1
 
 

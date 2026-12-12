@@ -1,7 +1,7 @@
-"""Zero-Dependency Pure-Python MAVLink v2 Bridge for ArduSub / ArduPilot SITL & HITL.
+"""Zero-Dependency Pure-Python MAVLink v2 Bridge for ArduPilot & PX4 SITL / HITL.
 
-Provides bidirectional MAVLink v2 communication between the `Environment/` 3D cockpit (or
-automated regression scripts) and real compiled ArduSub / ArduPilot SITL/HITL over UDP or TCP
+Provides bidirectional MAVLink v2 communication between VeriMent harnesses/cockpits (or
+automated regression scripts) and compiled ArduPilot / PX4 SITL/HITL over UDP or TCP
 without requiring `pymavlink` or `MAVProxy`.
 
 Supported outbound messages:
@@ -44,6 +44,9 @@ CRC_EXTRA: Dict[int, int] = {
     74: 20,    # VFR_HUD
     76: 152,   # COMMAND_LONG
     77: 143,   # COMMAND_ACK
+    93: 47,    # HIL_ACTUATOR_CONTROLS (PX4 lockstep)
+    107: 108,  # HIL_SENSOR (PX4 lockstep)
+    113: 124,  # HIL_GPS (PX4 lockstep)
     251: 170,  # NAMED_VALUE_FLOAT
     253: 83,   # STATUSTEXT
 }
@@ -61,6 +64,9 @@ PAYLOAD_SIZES: Dict[int, int] = {
     74: 20,
     76: 33,
     77: 10,
+    93: 81,
+    107: 64,
+    113: 36,
     251: 18,
     253: 54,
 }

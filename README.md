@@ -1,72 +1,124 @@
-# VeriMent — Hardware Verification Environment
+# VeriMent — Domain-Agnostic Hardware Engineering & Verification Suite
 
-A unified, multi-fidelity, multi-domain hardware verification, anti-reward-hacking, tolerance simulation, multiphysics CFD/FEA, and SITL/HITL platform designed for agentic mechanical, electrical, thermal, fluid, and firmware engineering (Antigravity / Claude Code).
+**One self-contained repository** for AI-assisted mechanical, electrical, thermal, fluid, and embedded firmware engineering (designed for **Antigravity** and **Claude Code**).
 
-See **[WORKFLOW.md](WORKFLOW.md)** for the 1-page 4-phase project workflow (brief & datasheet research → `env-reqs` spec lock → rapid visual blockouts → subsystem-scoped iteration loops).
-
-Runs **natively on Windows** for Tiers 0–1 and core Tier-2 checks (SolidCraft/B-Rep DFM & thin-wall audit, KiCad 10 CLI ERC/DRC + `ngspice.dll`, Harness Power Flow, Thermal Soak, Pressure Hull Buckling, Software/Observability Compatibility Gate, Monte Carlo Tolerance-Perturbed Assembly + MuJoCo motion, 6-DOF ROV Hydrodynamics/Missions, and Live 3D PC Piloting), and dispatches heavy **Tier-2 Linux solvers via WSL2 + native Docker CE + NVIDIA GPU passthrough** (`OpenFOAM v2606`, `CalculiX 2.21` + `Gmsh 4.12`, and compiled `ArduSub SITL`).
+VeriMent combines:
+- **Pluggable CAD Platform Adapters (`cad_adapters/`):** Ships with a bundled first-class **SolidCraft (`.sc`)** B-Rep verification & modeling suite (`cad_adapters/solidcraft/` + `agcad-*` CLIs + skills) **and** a universal **STEP / STL** adapter (`cad_adapters/step_stl.py`) compatible with Fusion 360, FreeCAD, Onshape, SolidWorks, and build123d — structured cleanly so contributors can add new CAD platforms ([cad_adapters/CONTRIBUTING.md](cad_adapters/CONTRIBUTING.md)).
+- **Domain-Agnostic Multi-Physics Verification (`solvers/`):** 3D ray-cast thin-wall & knife-edge audit, 6-DOF retention & B-Rep declared-joint anti-gamification gate, OCCT 6-axis CNC machinability, Monte Carlo tolerance stackup (+ MuJoCo bind check), KiCad 10 live ERC/DRC + live `ngspice.dll` EMI/SI, power harness brownout/fusing, sealed thermal soak, pressure-vessel buckling, software/sensor observability, CalculiX continuum/modal FEA, and OpenFOAM RANS drag.
+- **Generic Firmware & MCU Emulation Scaffolding (`emulation/`):** Reusable **ArduPilot SITL** (UDP JSON lockstep for Copter/Plane/Rover/Sub + MAVLink v2 + DataFlash `.BIN`), **PX4 SITL** (`HIL_SENSOR`/`HIL_ACTUATOR_CONTROLS`), and **Virtual-MCU / Arduino / 3D-Printer** (`VirtualMCUBus` ready for SimulAVR, Renode, QEMU, or Klipper `linux_mcu`). Domain-specific vehicle plants & mission stacks stay inside individual project repos via `project.domain_blueprint` + `project.solver_plugins`.
+- **Anti-Reward-Hacking & Interactive Requirements Studio (`env-reqs` / `env-grade`):** Cryptographic `requirements.lock.json`, hard physics safety floors, staleness & phantom-IC detection, adversarial off-nominal stress holdouts, and a minimal dark-orange web studio for hard specs, optimization targets, and declared-joint human sign-off.
+- **Battle-Tested Agent Playbooks (`docs/DESIGN_PLAYBOOK.md`, `AGENTS.md`, `CLAUDE.md`, `plugin/`, `.claude/skills/`):** Ready-to-use engineering priority ladder and hard-won failure-mode checklists for both **Antigravity** and **Claude Code**.
 
 ---
 
-## Quickstart (Windows)
+## Architecture
 
-```powershell
-# 1. Create virtual environment & install editable package
-uv venv .venv
-uv pip install --python .venv\Scripts\python.exe -e ".[dev,physics]"
+```mermaid
+flowchart TB
+    subgraph Agents["AI Coding Agents (Ready Out of the Box)"]
+        AG["Antigravity<br/>plugin/ + AGENTS.md"]
+        CC["Claude Code<br/>CLAUDE.md + .claude/skills/"]
+    end
 
-# 2. Inspect available Windows & WSL2/Docker Tier-2 backends
-.\.venv\Scripts\env-backends.exe
+    subgraph Core["VeriMent Core (Domain-Agnostic)"]
+        IR["DesignIR (system.yaml)<br/>+ env-reqs Studio + requirements.lock.json"]
+        SOL["Multi-Physics Solvers<br/>Thin-Wall · Retention · Tolerance · KiCad/EMI · Thermal · FEA · CFD · Stress"]
+        CAD["CAD Platform Adapters (cad_adapters/)<br/>solidcraft (bundled) | step_stl (universal) | + custom"]
+        EMU["Emulation Scaffolding (emulation/)<br/>ArduPilot UDP · PX4 MAVLink · Virtual-MCU (Arduino/Klipper/Renode)"]
+        DOS["Go/No-Go HTML Readiness Dossier (env-grade)"]
+    end
 
-# 3. View/edit hard requirements, follow-on nesting, control modes & optimization targets (and lock requirements.lock.json)
-.\.venv\Scripts\env-reqs.exe <path\to\system.yaml>
-#    (or lock from CLI directly: .\.venv\Scripts\env-lock.exe <path\to\system.yaml>)
+    subgraph Proj["Your Project Repo (Separate Folder)"]
+        PS["system.yaml + PROJECT_STATE.md<br/>cad/ · eda/ · firmware/ · domains/ · sim/"]
+    end
 
-# 4. Run a fast subsystem-scoped loop (ideal for parallel Mechanical / Electrical / Software chats)
-.\.venv\Scripts\env-grade.exe <path\to\system.yaml> --discipline electronics thermal --force
-
-# 5. Grade full project manifest and open its Go/No-Go Readiness Dossier
-.\.venv\Scripts\env-grade.exe <path\to\system.yaml> --force --open
-
-# 6. Run Monte Carlo Tolerance-Perturbed Assembly check standalone
-.\.venv\Scripts\env-tolerance.exe <path\to\system.yaml> --samples 128
-
-# 7. Run Tier-2 OpenFOAM RANS External Drag & Wake Diagnostics (WSL2/Docker)
-.\.venv\Scripts\env-cfd.exe <path\to\system.yaml> --speed 3.5 --mesh standard --procs 24
-
-# 8. Run Tier-2 CalculiX Continuum Static & Modal Eigenfrequency FEA (WSL2/Docker)
-.\.venv\Scripts\env-fea.exe <path\to\system.yaml> --modes 6
-
-# 9. Run Tier-2 Compiled ArduSub Firmware-in-the-Loop (SITL) Lockstep Verification (WSL2/Docker)
-.\.venv\Scripts\env-sitl.exe <path\to\system.yaml>
-
-# 10. Launch the Live Interactive 3D PC Pilot Cockpit (+ optional ArduPilot UDP JSON SITL/HITL)
-.\.venv\Scripts\env-pilot.exe <path\to\system.yaml> [--ardupilot-udp 9002]
+    Agents --> Core
+    Proj --> IR
+    IR --> SOL & CAD & EMU
+    SOL & CAD & EMU --> DOS
 ```
 
-Run the self-contained project-agnostic test suite (`examples/generic_rov.yaml` + `examples/general_starter.yaml` + anti-reward-hacking suite):
+---
+
+## 2-Minute Collaborator Quickstart
+
+### Windows (PowerShell)
 ```powershell
-.\.venv\Scripts\pytest.exe -v tests/test_environment_suite.py tests/test_anti_reward_hacking.py tests/test_thin_wall_audit.py
+git clone https://github.com/GoldenSpamfish/VeriMent.git
+cd VeriMent
+.\scripts\setup.ps1 -InstallPlugin -WithDev   # Add -WithPhysics for MuJoCo stroke checks
+```
+
+### macOS / Linux / WSL2
+```bash
+git clone https://github.com/GoldenSpamfish/VeriMent.git
+cd VeriMent
+./scripts/setup.sh --install-plugin
+source .venv/bin/activate
+```
+
+### Agent Setup
+- **Claude Code:** Zero extra setup — `CLAUDE.md` and `.claude/skills/` are auto-discovered inside the repo (or copy/symlink `.claude/skills/` into your project or `~/.claude/skills/`).
+- **Antigravity:** Passing `-InstallPlugin` / `--install-plugin` installs the `veriment` plugin (rules + all 5 engineering/CAD skills) into `~/.gemini/config/plugins/veriment`.
+
+---
+
+## Start a New Hardware Project
+
+See **[WORKFLOW.md](WORKFLOW.md)** for the 4-phase conversational loop and **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** for the complete engineering priority ladder.
+
+```bash
+# 1. Bootstrap a clean project folder (system.yaml, PROJECT_STATE.md, Git hygiene)
+env-init ../MyMachine --name "My Hardware Project"
+
+# 2. Edit requirements, optimization targets & declared-joint approvals in the browser UI
+env-reqs ../MyMachine/system.yaml
+
+# 3. Fast subsystem-scoped checks during parallel Mechanical / Electrical / Software chats
+env-grade ../MyMachine/system.yaml --discipline mechanical --force
+env-grade ../MyMachine/system.yaml --discipline electronics thermal --force
+
+# 4. Full Gate-1 Go/No-Go Readiness Dossier
+env-grade ../MyMachine/system.yaml --force --live-cad --open
+
+# 5. Standalone multi-physics & emulation runs
+env-tolerance ../MyMachine/system.yaml --samples 128
+env-fea ../MyMachine/system.yaml --modes 6
+env-cfd ../MyMachine/system.yaml --mesh standard
+env-sitl ../MyMachine/system.yaml
 ```
 
 ---
 
 ## Repository Structure
 
-* `domains/` — Composable base blueprint (`general.yaml`, organically activating mechanical/electronics/thermal/software/subsea modules) plus domain checklists (`rov`, `multi_axis_printer`, `pressure_fed_rocket`). Missing checks appear as explicit **`UNVERIFIED`** blind spots in the Dossier.
-* `env_core/` — `DesignIR` schema, `GradeCard` contract, content-hash cache registry, anti-tamper `requirements_lock.py`, interactive `reqs_studio.py` + `reqs_ui.html`, and HTML Readiness Dossier generator (`dossier.py`).
-* `solvers/` — Standardized solver plugins emitting `GradeCard` JSON + plots + GIFs (Windows-native + WSL2/Docker Tier-2).
-* `library/` — Published vendor tolerance cards (**Bambu Lab ASA/PETG/PLA-CF**, **SendCutSend laser/bend ±1°**, **ISO 2768-m CNC**), calibrated materials, components, and controller↔firmware↔sensor compatibility matrices.
-* `templates/` & `examples/` — `PROJECT_STATE.md` multi-chat interface ledger, `general_starter.yaml`, and `generic_rov.yaml`.
-* `plugin/` — Companion Antigravity plugin (`plugin.json`, `rules/AGENTS.md`, `skills/hardware-verification-loop/SKILL.md`) codifying the 4-phase workflow, minimal dark-orange UI style guide, and skim-first communication standard.
-* `calibration/` — Post-build `predicted vs. measured` residuals that sharpen solver error bars over time.
+| Path | Purpose |
+| :--- | :--- |
+| `env_core/` | `DesignIR` (`system.yaml`), `GradeCard` contract, composable `coverage.py`, `registry.py` (with `project.solver_plugins` loader), `requirements_lock.py`, `reqs_studio.py` + `reqs_ui.html`, `dossier.py`, `stl_cache.py`. |
+| `cad_adapters/` | Pluggable CAD interface (`base.py`), universal `step_stl.py`, bundled `solidcraft/` B-Rep engine + adapter, and [CONTRIBUTING.md](cad_adapters/CONTRIBUTING.md). |
+| `emulation/` | Reusable firmware & hardware emulation scaffolding (`ardupilot_lockstep.py`, `px4_bridge.py`, `mavlink_bridge.py`, `dataflash_log.py`, `mcu_harness.py`, `sitl_solver.py`, [README.md](emulation/README.md)). |
+| `solvers/` | Domain-agnostic physics, DFM, CNC, retention-proof, tolerance, EDA/EMI, thermal, pressure-vessel, observability, FEA, CFD, and adversarial stress solvers. |
+| `domains/` | Composable `general.yaml` base + `common_mechanical.yaml`, `common_electronics.yaml`, and example domain packs (`multi_axis_printer.yaml`, `pressure_fed_rocket.yaml`). |
+| `library/` | Vendor manufacturing tolerance cards (**Bambu Lab ASA/PETG/PLA-CF**, **SendCutSend laser/bend ±1°**, **CNC ISO 2768-m**), materials, components, and controller↔firmware↔sensor compatibility DB. |
+| `docs/` | Deep agent & engineer guides including **[DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)**. |
+| `plugin/` & `.claude/` | First-class agent rules & skills for **Antigravity** (`plugin/`) and **Claude Code** (`CLAUDE.md` + `.claude/skills/`). |
+| `examples/` & `templates/` | `general_starter.yaml`, `reference_mechatronic_system.yaml`, `autonomous_drone.yaml`, `PROJECT_STATE.md`, `bench_coupon_record.yaml`. |
+| `calibration/` | Post-build sim-to-real residual logs sharpening solver error bars over time. |
 
 ---
 
-## Building / Rebuilding Tier-2 Linux Containers (WSL2 Docker CE)
+## Optional Tier-2 Linux Containers (OpenFOAM, CalculiX, Multi-Vehicle ArduPilot SITL)
 
 ```bash
-# Inside WSL2 Ubuntu-24.04
+# Continuum FEA (CalculiX + Gmsh) & External CFD (OpenFOAM)
 docker build -f solvers/wsl_templates/Dockerfile.tier2 -t ag-env-tier2:latest .
-docker build -f solvers/wsl_templates/Dockerfile.ardusub -t ag-env-ardusub:latest .
+
+# Multi-vehicle ArduPilot SITL (VEHICLE = Copter | Plane | Rover | Sub | Heli)
+docker build -f solvers/wsl_templates/Dockerfile.ardupilot --build-arg VEHICLE=Copter -t ag-env-ardupilot:copter .
+```
+
+## Running the Self-Contained Test Suite
+
+```bash
+pytest -v tests/test_environment_suite.py tests/test_anti_reward_hacking.py tests/test_thin_wall_audit.py tests/test_emi_and_cnc.py tests/test_retention_joint_proof.py tests/test_emulation_and_cad_adapters.py
 ```

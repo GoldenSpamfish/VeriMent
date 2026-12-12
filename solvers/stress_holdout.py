@@ -34,9 +34,6 @@ from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
 from solvers.harness_power import run_harness_power
 from solvers.pressure_hull import run_pressure_hull
-from solvers.rov_control_sim import FossenROVSimulator, _quat_to_euler
-from solvers.rov_hydrodynamics import build_dynamics_model, load_project_force_plugins
-from solvers.software_stack_audit import audit_software_observability
 from solvers.thermal_enclosure import _simulate_thermal_case
 from solvers.tolerance_sim import (
     _eval_bolt_pattern_interface,
@@ -72,7 +69,7 @@ def _clone_design(design: DesignIR) -> DesignIR:
     solver_id="adversarial_stress_suite",
     check_ids=["sys.adversarial_stress_suite"],
     tier=Tier.T2_HEAVY_SIM,
-    description="Runs stacked off-nominal stress tests (hot thermal, aged 20% SoC brownout, 115% depth hull, 1024-sample lot-drift tolerance, ROV emergency fault).",
+    description="Runs stacked off-nominal stress tests (hot thermal, aged 20% SoC brownout, 115% pressure vessel, 1024-sample lot-drift tolerance, and optional project fault plugins).",
 )
 def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     scenarios: List[Dict[str, Any]] = []
@@ -238,65 +235,23 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
                 )
 
         # ------------------------------------------------------------------
-        # Stress 5: ROV Simultaneous Compounding Emergency Fault
+        # Stress 5: Optional Project-Local Compounding Fault Stress Hook
         # ------------------------------------------------------------------
-        if design.domain == "rov" and design.fluids:
-            dyn = build_dynamics_model(design)
-            # Compounding stress: +25% drag, 50% less net buoyancy, 1.4x battery ESR, 1.8 kt current, T1 killed!
-            dyn["quad_drag_diag"] = [round(v * 1.25, 4) for v in dyn["quad_drag_diag"]]
-            dyn["linear_drag_diag"] = [round(v * 1.25, 4) for v in dyn["linear_drag_diag"]]
-            net_b = max(0.0, dyn["buoyancy_N"] - dyn["weight_N"])
-            dyn["buoyancy_N"] = dyn["weight_N"] + 0.50 * net_b
-            dyn["battery"]["esr_ohm"] = float(dyn["battery"]["esr_ohm"]) * 1.40
+        import sys as _sys
 
-            plugins = load_project_force_plugins(design)
-            sw_audit = audit_software_observability(design)
-            obs_states = sw_audit["observable_states"] if sw_audit.get("configured") else None
-
-            sim = FossenROVSimulator(dyn, force_plugins=plugins, observable_states=obs_states)
-            sim.reset(depth_m=12.0, yaw_rad=0.0)
-            sim.soc = 0.25
-            sim.pack_v = sim.v_nom * 0.94
-            sim.v_current_ned = np.array([0.0, 0.93, 0.0])  # 1.8 kt cross-current
-
-            dt = 0.02
-            min_v = 999.0
-            max_roll = 0.0
-            max_u = 0.0
-            for k in range(int(30.0 / dt)):
-                if k == int(2.0 / dt):
-                    sim.thruster_health[0] = 0.0  # Kill T1_UR mid-emergency!
-                # Emergency surface climb at 65% surge + nose-up pitch
-                w_cmd = sim.compute_autopilot_wrench(mode="STABILIZE", surge_cmd=0.65, pitch_cmd=0.55, target_yaw_rad=0.0, dt=dt)
-                sim.step(sim.allocate_wrench(w_cmd), dt)
-                rl, _, _ = _quat_to_euler(sim.quat)
-                max_roll = max(max_roll, abs(math.degrees(rl)))
-                min_v = min(min_v, float(sim.pack_v))
-                max_u = max(max_u, float(sim.nu[0]))
-                if sim.pos[2] <= 0.6 and k > int(6.0 / dt):
-                    break
-
-            surfaced = bool(sim.pos[2] <= 1.5)
-            no_brownout = bool(min_v >= 35.0)
-            upright = bool(max_roll <= 65.0)
-            ok_emg = surfaced and no_brownout and upright
-            st_rov = Status.PASS if ok_emg else (Status.WARN if (surfaced and no_brownout) else Status.FAIL)
-            scenarios.append({
-                "name": "ROV Compound Fault (T1-Out+1.8kt+25%SoC)",
-                "margin": 1.0 if ok_emg else -1.0,
-                "status": st_rov.value,
-                "detail": f"End depth={sim.pos[2]:.1f}m, minV={min_v:.1f}V, maxRoll={max_roll:.0f}°, peak u={max_u:.2f} m/s",
-            })
-            metrics.append(Metric("Stress ROV Compound Fault Recovery", "PASS" if ok_emg else "FAIL", "", f"z={sim.pos[2]:.1f}m, Vmin={min_v:.1f}V", 1.0 if ok_emg else -1.0, st_rov))
-            if st_rov != Status.PASS:
-                culprits.append(
-                    Culprit(
-                        "Stress_ROV_Compound_Emergency",
-                        f"Under +25% drag + 1.8kt current + 25% SoC + T1-out at 12m: ended at z={sim.pos[2]:.1f}m, minV={min_v:.1f}V, maxRoll={max_roll:.1f}°!",
-                        st_rov,
-                        suggested_fix="Verify BG righting margin, N-1 torque allocation, and low-SoC surge current cap.",
-                    )
-                )
+        for mod in list(_sys.modules.values()):
+            if mod is not None and getattr(mod, "__name__", "").startswith("veriment_proj_plugin_") and hasattr(mod, "run_project_stress_scenario"):
+                try:
+                    extra = mod.run_project_stress_scenario(design, tmp_dir)
+                    if isinstance(extra, dict):
+                        if extra.get("scenario"):
+                            scenarios.append(extra["scenario"])
+                        if extra.get("metric"):
+                            metrics.append(extra["metric"])
+                        if extra.get("culprit"):
+                            culprits.append(extra["culprit"])
+                except Exception as exc:
+                    culprits.append(Culprit("Project_Stress_Plugin", f"Project stress hook failed: {exc}", Status.WARN))
 
     if not scenarios:
         return []
@@ -342,7 +297,7 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
             summary=f"Survived {n_pass}/{len(scenarios)} stacked off-nominal stress scenarios ({n_fail} FAIL, {len(scenarios) - n_pass - n_fail} WARN).",
             solver="env.stress_holdout",
             margin=min((float(s["margin"]) for s in scenarios), default=0.0),
-            confidence_note="Immutable perturbations (+10°C thermal, 20% SoC 1.4x ESR, 115% depth/ovality, 1024x +15%σ tolerances, ROV compound fault).",
+            confidence_note="Immutable perturbations (+10°C thermal, 20% SoC 1.4x ESR, 115% pressure/ovality, 1024x +15%σ tolerances, plus optional project fault hooks).",
             metrics=metrics,
             culprits=culprits,
             artifacts=[ArtifactRef("Adversarial Stress-Test Survival Dashboard", str(plot_path), "image")],

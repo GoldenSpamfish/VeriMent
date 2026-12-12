@@ -1602,7 +1602,7 @@ def audit_project_declared_joints(
             if isinstance(dj, dict)
         )
         fastener_pfxs = tuple(cfg.get("fastener_prefixes") or ("Screw_", "Bolt_", "Pin_"))
-        cache_root = design.root_dir / ".stl_cache"
+        cache_root = design.project_root / ".stl_cache"
         try:
             all_bodies = discover_sc_bodies(asm_sc, cache_root=cache_root)
             if has_escape_joints:
@@ -1616,11 +1616,8 @@ def audit_project_declared_joints(
         except Exception:
             meshes = None
 
-    # Default axial load heuristic for ROV/system if not overridden per joint
+    # Default axial load heuristic (50 N conservative baseline) unless overridden per joint
     default_axial_n = 50.0
-    if design.domain == "rov" and design.fluids:
-        # Use ~50 N conservative baseline drag load on an external fairing/clamp
-        default_axial_n = 50.0
 
     verified_bolted = _extract_verified_bolted_fasteners(rdata)
     return verify_declared_joints_against_meshes(

@@ -1,0 +1,127 @@
+# VeriMent Domain-General Reference System (`examples/reference_mechatronic_system.yaml`)
+# Demonstrates composable multi-domain verification (`domain: general`) across:
+#   - Mechanical tolerances (Bambu ASA + SendCutSend sheet metal + CNC ISO 2768-m)
+#   - Sealed electronics thermal soak & power harness brownout/fusing
+#   - Software/BOM sensor observability & virtual-MCU closed-loop emulation (`sw.firmware_sitl`)
+#   - Optional sealed pressure-vessel envelope & hard anti-reward-hacking guardrails
+
+project:
+  id: reference_mechatronic
+  name: "Reference Enclosed Mechatronic Rig"
+  domain: general
+  version: "1.0"
+  description: "Domain-agnostic multi-physics hardware reference demonstrating CAD tolerances, harness power, thermal soak, software observability, and virtual-MCU emulation."
+  modules: [mechanical, electronics, thermal, software, emulation]
+
+requirements:
+  min_tolerance_yield_pct: 95.0
+  min_cruise_speed_mps: 1.5
+  min_mission_endurance_min: 30.0
+  sources:
+    "requirements.min_tolerance_yield_pct": user_primary
+  custom_requirements: []
+  optimization_targets: []
+
+software:
+  controller: "btt_octopus_pro_h723"
+  firmware: "klipper"
+  firmware_version: "0.12.0"
+  frame_type: "corexy"
+  controller_supply_v: 24.0
+  required_modes:
+    - battery_health_monitor
+    - thermal_runaway_protection
+  peripherals:
+    - {id: "ina238", i2c_bus: 1, i2c_addr: "0x45"}
+    - {id: "ntc_thermistor_100k", adc_ch: 0}
+    - {id: "bltouch_z_probe"}
+    - {id: "adxl345_imu"}
+  emulation:
+    target: "mcu_sim"
+    axis_travel_mm: 250.0
+    heater_power_w: 60.0
+    ambient_c: 25.0
+
+harness:
+  battery_voltage_nom_v: 24.0
+  battery_voltage_sag_v: 22.8
+  pack_internal_resistance_ohm: 0.025
+  ambient_temp_c: 25.0
+  operating_temp_c: 55.0
+  branches:
+    - name: "24V Main Bus -> Stepper & Heater Rail"
+      nominal_v: 24.0
+      min_load_v: 21.0
+      cruise_a: 12.0
+      peak_a: 24.0
+      awg: 12
+      length_one_way_m: 0.85
+      connector_mohm_total: 4.0
+      upstream_fuse_a: 35.0
+      insulated_bundle: true
+    - name: "24V -> Controller Logic Rail"
+      nominal_v: 24.0
+      min_load_v: 19.0
+      cruise_a: 1.8
+      peak_a: 3.5
+      awg: 18
+      length_one_way_m: 0.55
+      connector_mohm_total: 10.0
+      upstream_fuse_a: 7.5
+      insulated_bundle: true
+
+thermal:
+  enclosure_outer_area_m2: 0.14
+  endcap_area_m2: 0.020
+  wall_thickness_m: 0.004
+  wall_k_w_mk: 167.0
+  endcap_k_w_mk: 167.0
+  internal_air_volume_m3: 0.0045
+  internal_solid_mass_kg: 1.8
+  h_internal_w_m2k: 8.5
+  hottest_ic_delta_above_air_c: 18.0
+  water_ambient_c: 22.0
+  bench_air_ambient_c: 25.0
+  max_internal_air_c: 58.0
+  max_hotspot_ic_c: 80.0
+  sled_hdt_c: 92.0
+  heat_loads:
+    - {name: "Mainboard + Stepper Drivers", power_w: 16.0}
+    - {name: "Host SBC Compute", power_w: 8.0}
+    - {name: "DC-DC Buck + Regulator Losses", power_w: 4.0}
+
+tolerance:
+  n_samples: 128
+  seed: 42
+  target_yield_pct: 95.0
+  interfaces:
+    - id: "electronics_sled_slide"
+      title: "Printed ASA Electronics Sled Slide-In vs Extruded Al Housing"
+      kind: "cylindrical_slide"
+      inner_part: "Electronics_Sled_ASA"
+      inner_process: "bambu_asa"
+      outer_part: "Al_Enclosure_Tube"
+      outer_process: "cnc_iso2768m"
+      nominal_inner_od_mm: 98.4
+      nominal_outer_id_mm: 100.0
+      span_length_mm: 240.0
+      min_working_clearance_mm: 0.15
+      stroke_mm: 240.0
+      stiffness_n_per_mm: 120.0
+      max_bind_force_n: 25.0
+
+    - id: "gantry_bracket_slotted"
+      title: "SendCutSend Bent Aluminum Bracket -> Bambu ASA Carriage (Slotted M3)"
+      kind: "bolt_pattern"
+      part_a: "Gantry_Bracket_SCS"
+      process_a: "sendcutsend_laser_bend"
+      part_b: "Carriage_ASA"
+      process_b: "bambu_asa"
+      fastener_dia_mm: 3.0
+      clearance_hole_dia_mm: 3.6
+      pattern_radius_mm: 28.0
+      n_bolts: 4
+      slot_half_xy_mm: [1.2, 0.0]
+      bend_lever_arm_a_mm: 50.0
+      span_mm: 56.0
+      stiffness_n_per_mm: 400.0

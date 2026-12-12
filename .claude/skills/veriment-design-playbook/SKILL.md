@@ -1,0 +1,68 @@
+---
+name: veriment-design-playbook
+description: >-
+  Comprehensive hardware engineering design philosophy, priority ladder, architectural
+  decision guide, and hard-won failure-mode playbook for going from concept to build-ready
+  verified hardware using VeriMent. Load this skill whenever starting a new hardware project,
+  planning mechanical/electrical/firmware architecture, making design trade-offs, or reviewing
+  a design before Gate-1 CDR / hardware spend.
+---
+
+# VeriMent Hardware Engineering Design Playbook
+
+Use this playbook to think like a seasoned multidisciplinary hardware lead from **Turn 1** — avoiding the multi-iteration traps that slow down mechanical, electrical, thermal, and firmware projects.
+
+---
+
+## 1. The 5-Step Priority Ladder (Never Skip Ahead!)
+
+Always lock **global constraints and interfaces** before detailing local geometry or code:
+
+1. **Datasheet Grounding & `Ref_*` Envelopes First:**
+   - Research real part datasheets before drawing CAD or schematics: outer envelope + tolerance, mass, mounting bolt pattern & thread depth, wire exit direction + bend radius, `VIN_MIN`/`VIN_MAX`, continuous/peak current, thermal throttling limit, and I2C/SPI/UART/CAN addresses.
+   - Model exact `Ref_*` reference solids first and record frozen specs in `PROJECT_STATE.md`.
+2. **Spec Capture & Lock (`env-reqs`):**
+   - Start with `domain: general` (`env-init <dir>`) so verification modules activate organically (`mechanical`, `electronics`, `thermal`, `software`, `emulation`, or a custom `project.domain_blueprint`).
+   - Tag user-stated goals `user_primary` and agent defaults `ai_inferred`. Separate **hard requirements** (must pass) from **Optimization Targets** (push as far as possible with optional reference baselines).
+   - Launch `env-reqs system.yaml` and get human **Save & Lock** (`requirements.lock.json`).
+3. **Architecture Before Cosmetics (The 6 Core Decisions):**
+   - **Ground Datum & Positive 6-DOF Capture:** Pick one structural backbone; trace every heavy part (`> 50 g`) and actuator reaction load back to ground through positive bolts/captures (never single-bolt pivots, blind caps, or friction-only slip fits).
+   - **Assembly Sequence & Tool Access:** Guarantee `>= 40 mm` straight driver/wrench access to every fastener and < 2-minute access to batteries, fuses, USB/SD ports, and wear parts.
+   - **Wire & Hose Corridors:** Reserve explicit 3D routing chases and realistic cable bend radii (`30–50 mm` for 8–12 AWG power wire) BEFORE closing enclosures.
+   - **CG, Mass & Inertia Budget:** Place heavy items (batteries, PSUs, motors, ballast) deliberately for stability or low moving gantry mass.
+   - **Thermal Conduction Path:** Don't trust stagnant internal air in sealed enclosures — plan metallic conduction paths for hot compute/ESCs/regulators early, keeping internal air `>= 15 °C` below plastic HDT.
+   - **Zero-Machining COTS Leverage:** Mount custom printed/laser-cut adapters onto existing factory holes/threads on COTS tubes, extrusions, and bulkheads instead of adding secondary machining.
+4. **Fast Visual Blockouts & Human Vision Gate:**
+   - Render quick hero, orthographic, and **centerline cutaway** blockouts BEFORE fillets, fasteners, or PCB routing so the human steers proportions and packaging with minimal wait.
+5. **Escalate Verification Cheap-to-Expensive:**
+   - **Tier 0 (< 1s):** First-principles sizing, thermal soak, pressure vessels, software/sensor observability.
+   - **Tier 1 (seconds):** CAD DFM, 3D ray-cast thin-wall/knife-edge audit, 6-DOF retention + B-Rep declared-joint proof, KiCad live ERC/DRC, `ngspice` EMI, harness power flow.
+   - **Tier 2 (minutes):** Monte Carlo tolerance stackup (`env-tolerance`), CalculiX static/modal FEA (`env-fea`), OpenFOAM RANS CFD (`env-cfd`), Firmware / Virtual-MCU emulation (`env-sitl`), and adversarial off-nominal stress holdout (`sys.adversarial_stress_suite`).
+   - **3-Gate Spend De-Risking:** Gate 1 Digital CDR ($0) → Gate 2 Bench Avionics/PCB HITL (10–20% spend) → Gate 3 Full Build & Sim2Real Calibration (`templates/bench_coupon_record.yaml`).
+
+---
+
+## 2. Critical Failure Modes to Design Out Proactively
+
+### Mechanical & Manufacturing
+- **Tube/Collar Clamps:** An unbroken `360°` rigid cylinder cannot clamp, and a 2-piece clamshell whose halves touch at `0.00 mm` bottoms out before compressing! Always model either a `0.5–0.8 mm` (`>= 0.20 mm` min) open preload seam across the entire split plane (+ explicit `clamp_fasteners` and optional EPDM liner `μ ≈ 0.45`) OR a 1-piece collar with a full radial relief slit kerf.
+- **No Unbacked `declared_joints`:** Smooth slip-fit rings, blind nose/aft caps, and `> 50 g` adhesive mounts fail VeriMent's 6-direction B-Rep escape & mass-cap proofs. Design positive shoulders, captive nuts, or bolts from day 1.
+- **Kinematic Alignment:** Never mate two tight round dowel holes across printed/sheet-metal parts — use **1 round datum bore + 1 perpendicular slot** (`slot_half_xy_mm`) so manufacturing tolerances never jam assembly.
+- **FDM Printability & Strength:** Flat zero-support print bed (`<= 45°` overhangs), walls `>= 1.5–2.0 mm`, avoid `< 38°` knife-edges, respect Z-layer interlayer peel weakness (`~50–70%` of XY strength), and respect real HDT (`PLA-CF <= 60°C`, `PETG <= 69°C`, `ASA <= 95°C`).
+- **SendCutSend Sheet Metal:** `±1°` bend error shifts hole positions by `L · sin(1°)` — slot perpendicular holes on bent flanges and keep holes `>= Die_Width / 2` from bend tangents.
+- **CNC Pockets:** Round internal vertical corners (`>= R_endmill + 0.5 mm`) and minimize `±X/±Y/±Z` setup flips.
+
+### Electrical, Thermal & Firmware
+- **20% SoC Aged-Battery Brownout:** Size wire gauge, connectors, and fuses for `1.4×` aged pack ESR, `80 °C` copper, and peak burst current.
+- **Board `VIN_MAX` & Isolation:** Check every controller's absolute max input voltage — feed logic/FCs from regulated bucks, never raw high-cell-count traction packs.
+- **EMI & Surge Clamping:** Include LC input filtering (check Middlebrook `Z_out << Z_in`), TVS surge clamps for hot-plug/regen spikes, twisted high-current pairs away from magnetometers, and zero I2C address collisions.
+- **Strict Sensor Observability:** Never design a control mode whose feedback state isn't observed by a real BOM sensor (`sw.stack_compatibility_and_observability`).
+- **Safety Watchdogs in Emulation:** Verify ESC boot-neutral arming gates, endstop homing, and thermistor-open/short heater cutoffs in `emulation/` before energizing Gate-2 hardware.
+
+---
+
+## 3. Anti-Reward-Hacking & Parallel Workflow Rules
+- **Never** loosen locked specs, tamper with `requirements.lock.json`, silence KiCad ERC/DRC waivers, or keep stale CAD/EDA reports.
+- Read full deep-dive reference at `docs/DESIGN_PLAYBOOK.md` whenever tackling nuanced cross-domain trade-offs.
+- In multi-chat projects, read/update `PROJECT_STATE.md` and run `env-grade system.yaml --discipline <scope> --force`.
+- Always report results **skim-first**: 1-line verdict + visual → 3–5 bullet deltas → compact table → 1–2 crisp decisions.

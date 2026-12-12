@@ -131,27 +131,32 @@ def probe_backends() -> Dict[str, BackendProbe]:
         path=docker_bin if docker_mode == "windows" else (f"wsl:{wsl_distro}:docker" if docker_mode == "wsl2" else None),
     )
 
-    # Tier-2 Solver Container (`ag-env-tier2:latest`) & ArduSub SITL Container (`ag-env-ardusub:latest`)
+    # Tier-2 Solver Container (`ag-env-tier2:latest`) & Generic ArduPilot/SITL Container
     img_ok = False
     sitl_ok = False
+    sitl_detail = "Not built yet — build via solvers/wsl_templates/Dockerfile.ardupilot"
     if docker_live:
         if docker_mode == "windows" and docker_bin:
             rc_img, img_out = _run_quick([docker_bin, "images", "-q", "ag-env-tier2:latest"])
-            rc_sitl, sitl_out = _run_quick([docker_bin, "images", "-q", "ag-env-ardusub:latest"])
+            rc_sitl, sitl_out = _run_quick([docker_bin, "images", "--format", "{{.Repository}}:{{.Tag}}"])
         else:
             rc_img, img_out = _run_quick(["wsl", "-d", str(wsl_distro), "--", "docker", "images", "-q", "ag-env-tier2:latest"], timeout=10.0)
-            rc_sitl, sitl_out = _run_quick(["wsl", "-d", str(wsl_distro), "--", "docker", "images", "-q", "ag-env-ardusub:latest"], timeout=10.0)
+            rc_sitl, sitl_out = _run_quick(["wsl", "-d", str(wsl_distro), "--", "docker", "images", "--format", "{{.Repository}}:{{.Tag}}"], timeout=10.0)
         img_ok = (rc_img == 0 and bool(img_out.strip()))
-        sitl_ok = (rc_sitl == 0 and bool(sitl_out.strip()))
+        if rc_sitl == 0:
+            sitl_imgs = [ln.strip() for ln in sitl_out.splitlines() if ln.strip().startswith(("ag-env-ardupilot", "ag-env-ardusub", "px4io/"))]
+            if sitl_imgs:
+                sitl_ok = True
+                sitl_detail = f"{', '.join(sitl_imgs[:3])} (compiled SITL ELF + MAVLink + JSON lockstep)"
     probes["tier2_container"] = BackendProbe(
         name="Tier-2 Solver Container",
         available=img_ok,
         detail="ag-env-tier2:latest (OpenFOAM, CalculiX, Gmsh, CoolProp)" if img_ok else "Not built yet — build via solvers/wsl_templates/Dockerfile.tier2",
     )
-    probes["ardusub_sitl"] = BackendProbe(
-        name="ArduSub SITL Container",
+    probes["ardupilot_sitl"] = BackendProbe(
+        name="ArduPilot / PX4 SITL Image",
         available=sitl_ok,
-        detail="ag-env-ardusub:latest (compiled ArduSub ELF + MAVLink + JSON lockstep)" if sitl_ok else "Not built yet — build via solvers/wsl_templates/Dockerfile.ardusub",
+        detail=sitl_detail,
     )
 
     return probes

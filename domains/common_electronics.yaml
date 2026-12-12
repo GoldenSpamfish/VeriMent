@@ -49,6 +49,14 @@ checks:
     required: false
     rationale: Full-wave verification for high-speed differential pairs, RF/PLC coupling, and radiated emissions.
 
+  - id: sw.firmware_sitl
+    title: Firmware-in-the-Loop / Virtual-MCU Emulation (ArduPilot / PX4 / MCU)
+    discipline: software
+    tier: 2
+    gate: gate1_cdr
+    required: false
+    rationale: Verifies real or emulated firmware closed-loop stability, actuator safety gates, fault watchdogs, and telemetry logs before Gate-2 bench hardware spend.
+
   - id: elec.bench_hitl
     title: Bench Electronics & Firmware Hardware-in-the-Loop (Gate 2)
     discipline: software

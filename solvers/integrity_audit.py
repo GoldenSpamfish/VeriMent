@@ -153,7 +153,7 @@ def _eval_cad_assembly_cached(asm_sc: Path, out_dir: Path) -> Optional[Dict[str,
             pass
 
     try:
-        from antigravity_cad import sc_client as SC
+        from cad_adapters.solidcraft.engine import sc_client as SC
 
         data = SC.eval_design(asm_sc)
         cache_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
