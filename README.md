@@ -103,9 +103,10 @@ env-sitl ../MyMachine/system.yaml
 | `solvers/` | Domain-agnostic physics, DFM, CNC, retention-proof, tolerance, EDA/EMI, thermal, pressure-vessel, observability, FEA, CFD, and adversarial stress solvers. |
 | `domains/` | Composable `general.yaml` base + `common_mechanical.yaml`, `common_electronics.yaml`, and example domain packs (`multi_axis_printer.yaml`, `pressure_fed_rocket.yaml`). |
 | `library/` | Vendor manufacturing tolerance cards (**Bambu Lab ASA/PETG/PLA-CF**, **SendCutSend laser/bend ±1°**, **CNC ISO 2768-m**), materials, components, and controller↔firmware↔sensor compatibility DB. |
-| `docs/` | Deep agent & engineer guides including **[DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)**. |
+| `docs/` | Visual conceptual guide (**[HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)**) and deep engineering playbook (**[DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)**). |
 | `plugin/` & `.claude/` | First-class agent rules & skills for **Antigravity** (`plugin/`) and **Claude Code** (`CLAUDE.md` + `.claude/skills/`). |
-| `examples/` & `templates/` | `general_starter.yaml`, `reference_mechatronic_system.yaml`, `autonomous_drone.yaml`, `PROJECT_STATE.md`, `bench_coupon_record.yaml`. |
+| `examples/` & `templates/` | `general_starter.yaml`, `reference_mechatronic_system.yaml`, `autonomous_drone.yaml`, `PROJECT_STATE.md`, `bench_coupon_record.yaml`, `fea_loadcase.template.json`, `verify_manifest.template.json`. |
+| `scripts/` | One-command setup (`setup.ps1`, `setup.sh`) and live SolidCraft save-watcher (`watch_cad.ps1`). |
 | `calibration/` | Post-build sim-to-real residual logs sharpening solver error bars over time. |
 
 ---

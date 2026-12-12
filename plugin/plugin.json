@@ -1,14 +1,13 @@
 {
   "name": "veriment",
-  "version": "0.7.0",
-  "description": "VeriMent — Domain-agnostic multi-physics hardware verification, pluggable CAD adapters (SolidCraft + STEP/STL), generic ArduPilot/PX4/MCU emulation scaffolding, anti-reward-hacking Readiness Dossiers, and battle-tested hardware design playbooks.",
+  "displayName": "VeriMent",
+  "version": "0.8.0",
+  "description": "Domain-agnostic multi-physics hardware verification, pluggable CAD adapters (SolidCraft + STEP/STL), generic ArduPilot/PX4/MCU emulation scaffolding, anti-reward-hacking Readiness Dossiers, and hardware design playbooks.",
   "author": "VeriMent",
-  "rules": ["rules/AGENTS.md"],
-  "skills": [
-    "skills/veriment-design-playbook",
-    "skills/hardware-verification-loop",
-    "skills/solidcraft-cad-engineering",
-    "skills/solidcraft-bottom-up",
-    "skills/scan-to-cad"
+  "repository": "https://github.com/GoldenSpamfish/VeriMent",
+  "suggestedPrompts": [
+    "Start a new hardware project and research component datasheets",
+    "Run full Gate-1 verification and open the Readiness Dossier",
+    "Audit our CAD assembly for thin walls, seam protrusions, and 6-DOF retention"
   ]
 }

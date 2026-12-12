@@ -1,0 +1,68 @@
+{
+  "_comment": "Project-agnostic verification & assembly manifest matching `cad_adapters.solidcraft.engine.verify_design` and `assembly_planner`.",
+  "name": "Example Mechanism Verification",
+  "ref_bodies": [
+    "Host_Frame"
+  ],
+  "ref_only_allowed_pairs": [
+    ["Host_Frame", "Host_SubPart"]
+  ],
+  "ref_bbox": {
+    "min": [-100.0, -100.0, 0.0],
+    "max": [100.0, 100.0, 120.0]
+  },
+  "stationary_bodies": [
+    "Host_Frame"
+  ],
+  "mod_bodies": [
+    "Bracket_Main",
+    "Clamp_Cap",
+    "Drive_Pinion",
+    "Actuator_Body"
+  ],
+  "printed_bodies": [
+    "Bracket_Main",
+    "Clamp_Cap",
+    "Drive_Pinion"
+  ],
+  "ignore_pairs": [],
+  "slew": {
+    "stage_x_bodies": [],
+    "stage_x_travels": [],
+    "stage_yz_bodies": [],
+    "stage_yz_corners": [],
+    "rotating_gears": [
+      {
+        "name": "Drive_Pinion_360",
+        "bodies": ["Drive_Pinion"],
+        "origin": [45.0, 0.0, 15.0],
+        "axis": [0.0, 0.0, 1.0],
+        "angles_deg": [0, 45, 90, 135, 180, 225, 270, 315]
+      }
+    ]
+  },
+  "fasteners": [
+    {
+      "name": "Clamp_M3_Left",
+      "stage": "on_host",
+      "origin_xyz": [-20.0, 0.0, 12.0],
+      "axis_dir": [0.0, 0.0, 1.0],
+      "head_dia": 5.5,
+      "shaft_dia": 3.0,
+      "shaft_len": 16.0,
+      "driver_reach_mm": 40.0,
+      "pins_parts": ["Clamp_Cap", "Bracket_Main"]
+    }
+  ],
+  "assembly_paths": [
+    {
+      "name": "Bracket_Slide_On",
+      "bodies": ["Bracket_Main"],
+      "against": "host",
+      "vector": [1.0, 0.0, 0.0],
+      "distance_mm": 60.0,
+      "steps": 4
+    }
+  ],
+  "ratio_swaps": []
+}

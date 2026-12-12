@@ -1,0 +1,68 @@
+{
+  "_comment": "Project-agnostic unilateral-contact + Coulomb-friction Voxel FEA loadcase template matching `cad_adapters.solidcraft.engine.fea_check` (or `antigravity_cad.fea_check`).",
+  "name": "Example Clamp Bracket + Gear Drive Loadcase",
+  "deformable_bodies": [
+    "Bracket_Main",
+    "Clamp_Cap"
+  ],
+  "rigid_bodies": [
+    "Host_Frame"
+  ],
+  "bolts": [
+    {
+      "name": "Clamp_M3_Left",
+      "head_body": "Clamp_Cap",
+      "tap_body": "Bracket_Main",
+      "head_xyz": [-20.0, 0.0, 12.0],
+      "tap_xyz": [-20.0, 0.0, 0.0],
+      "axis_dir": [0.0, 0.0, 1.0],
+      "preload_N": 150.0,
+      "bolt_dia_mm": 3.0,
+      "patch_radius_mm": 4.2
+    },
+    {
+      "name": "Clamp_M3_Right",
+      "head_body": "Clamp_Cap",
+      "tap_body": "Bracket_Main",
+      "head_xyz": [20.0, 0.0, 12.0],
+      "tap_xyz": [20.0, 0.0, 0.0],
+      "axis_dir": [0.0, 0.0, 1.0],
+      "preload_N": 150.0,
+      "bolt_dia_mm": 3.0,
+      "patch_radius_mm": 4.2
+    }
+  ],
+  "servos": [
+    {
+      "name": "Drive_Actuator",
+      "body": "Bracket_Main",
+      "horn_xyz": [45.0, 0.0, 15.0],
+      "knob_xyz": [45.0, 32.0, 15.0],
+      "shaft_axis": [0.0, 0.0, 1.0],
+      "r_pitch_mm": 16.0,
+      "pressure_angle_deg": 20.0,
+      "mount_holes_xyz": [
+        [34.0, -32.0, 10.0],
+        [56.0, -32.0, 10.0],
+        [34.0, 8.0, 10.0],
+        [56.0, 8.0, 10.0]
+      ],
+      "patch_radius_mm": 4.0
+    }
+  ],
+  "bump_loads": [
+    {
+      "name": "Lateral_Bump_10N",
+      "body": "Bracket_Main",
+      "xyz": [55.0, 0.0, 15.0],
+      "force_N": [6.0, 6.0, -5.2915],
+      "patch_radius_mm": 7.0
+    }
+  ],
+  "views": {
+    "iso1": {"azim": -42.0, "elev": 26.0, "label": "Front-Right Iso"},
+    "iso2": {"azim": 142.0, "elev": 24.0, "label": "Rear-Left Iso"},
+    "defl": {"azim": -65.0, "elev": 14.0, "label": "Side-Oblique Deformed View"},
+    "contact": {"azim": 130.0, "elev": 32.0, "label": "Host Contact Interface (Stick/Slip/Lift-Off)"}
+  }
+}
