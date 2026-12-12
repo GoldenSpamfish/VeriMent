@@ -90,6 +90,196 @@ def _canonical_axis(u: Vec3) -> Vec3:
     return u
 
 
+def _resolve_captive_drive_pins(cfg: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Collect explicitly declared captive pre-installed shear/drive pins from config.
+
+    Supports both:
+      1. `captive_drive_pins`: list of pin body names OR dicts
+         `{"pin": "Pin_...", "shaft": "Shaft_...", "hub": "Hub_...", "assembly_axis": "+X"}`
+      2. `declared_joints` entries with mechanism in `{"captive_shear_pin_and_nut", "captive_drive_pin"}`
+         referencing `pin_body` / `pin_bodies` / `drive_pins` / `locating_pins` / `clamp_fasteners`.
+    """
+    specs: Dict[str, Dict[str, Any]] = {}
+    for entry in (cfg.get("captive_drive_pins") or []):
+        if isinstance(entry, str) and entry.strip():
+            specs[entry.strip()] = {"pin": entry.strip()}
+        elif isinstance(entry, dict):
+            pn = str(entry.get("pin") or entry.get("pin_body") or entry.get("body") or "").strip()
+            if pn:
+                specs[pn] = dict(entry, pin=pn)
+    for dj in (cfg.get("declared_joints") or []):
+        if not isinstance(dj, dict):
+            continue
+        mech = str(dj.get("mechanism", "")).strip().lower()
+        if mech not in {"captive_shear_pin_and_nut", "captive_drive_pin"}:
+            continue
+        pins: List[str] = []
+        if dj.get("pin_body"):
+            pins.append(str(dj["pin_body"]).strip())
+        for k in ("pin_bodies", "drive_pins", "locating_pins", "clamp_fasteners"):
+            for x in (dj.get(k) or []):
+                if str(x).strip():
+                    pins.append(str(x).strip())
+        for pn in pins:
+            specs.setdefault(pn, {
+                "pin": pn,
+                "shaft": str(dj.get("a", "")).strip() or None,
+                "hub": str(dj.get("b", "")).strip() or None,
+                "assembly_axis": dj.get("assembly_axis"),
+                "nut_body": dj.get("nut_body") or dj.get("retainer_body"),
+            })
+    return specs
+
+
+def _match_captive_pin_spec(body_name: str, captive_map: Dict[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if body_name in captive_map:
+        return captive_map[body_name]
+    # Support instanced SolidCraft bodies like `Pin_PropDrive (Asm_Quad:2)` matching base `Pin_PropDrive`
+    base = body_name.split(" (", 1)[0].strip()
+    if base in captive_map:
+        return captive_map[base]
+    return None
+
+
+def _parse_axis_vec(axis_spec: Any) -> List[Tuple[str, np.ndarray]]:
+    table = {
+        "+X": np.array([1.0, 0.0, 0.0]), "-X": np.array([-1.0, 0.0, 0.0]),
+        "+Y": np.array([0.0, 1.0, 0.0]), "-Y": np.array([0.0, -1.0, 0.0]),
+        "+Z": np.array([0.0, 0.0, 1.0]), "-Z": np.array([0.0, 0.0, -1.0]),
+    }
+    if axis_spec is None:
+        return list(table.items())
+    if isinstance(axis_spec, str):
+        s = axis_spec.strip().upper()
+        if s in table:
+            return [(s, table[s])]
+        if s in {"X", "Y", "Z"}:
+            return [(f"+{s}", table[f"+{s}"]), (f"-{s}", table[f"-{s}"])]
+    if isinstance(axis_spec, (list, tuple)) and len(axis_spec) == 3:
+        v = np.asarray(axis_spec, dtype=float)
+        n = float(np.linalg.norm(v))
+        if n > 1e-9:
+            return [(f"({v[0]:.2f},{v[1]:.2f},{v[2]:.2f})", v / n)]
+    return list(table.items())
+
+
+def check_captive_pin_mesh_assembly(
+    pin_mesh: trimesh.Trimesh,
+    shaft_mesh: trimesh.Trimesh,
+    hub_mesh: trimesh.Trimesh,
+    *,
+    pin_axis: Optional[Sequence[float]] = None,
+    assembly_axis: Any = None,
+    max_engage_gap_mm: float = 1.0,
+) -> Dict[str, Any]:
+    """Verify a captive pre-installed cross-drive shear pin in 3D:
+      (1) Pin physically engages BOTH shaft and hub (surface distance <= max_engage_gap_mm OR containment),
+      (2) Hub has an unobstructed axial slide-off direction orthogonal to the pin axis (cradle slot open on >= 1 side).
+    """
+    from scipy.spatial import cKDTree
+
+    # Determine pin principal axis via PCA if not provided
+    verts = np.asarray(pin_mesh.vertices, dtype=np.float64)
+    center = verts.mean(axis=0)
+    if pin_axis is not None and np.linalg.norm(pin_axis) > 1e-9:
+        u_pin = np.asarray(pin_axis, dtype=np.float64)
+        u_pin = u_pin / np.linalg.norm(u_pin)
+    else:
+        _, _, vt = np.linalg.svd(verts - center, full_matrices=False)
+        u_pin = vt[0] / max(float(np.linalg.norm(vt[0])), 1e-12)
+
+    # Sample surface points deterministically
+    rng_pts_pin, _ = trimesh.sample.sample_surface(pin_mesh, min(600, max(120, len(pin_mesh.faces) * 4)), seed=42)
+    rng_pts_shaft, _ = trimesh.sample.sample_surface(shaft_mesh, min(1500, max(200, len(shaft_mesh.faces) * 3)), seed=43)
+    rng_pts_hub, _ = trimesh.sample.sample_surface(hub_mesh, min(1500, max(200, len(hub_mesh.faces) * 3)), seed=44)
+
+    def _tris_pack(m: trimesh.Trimesh) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        v0 = np.asarray(m.triangles[:, 0, :], dtype=np.float64)
+        return v0, np.asarray(m.triangles[:, 1, :], dtype=np.float64) - v0, np.asarray(m.triangles[:, 2, :], dtype=np.float64) - v0
+
+    def _ray_hits(orig: np.ndarray, d: np.ndarray, pack: Tuple[np.ndarray, np.ndarray, np.ndarray], t_min: float = 0.0) -> np.ndarray:
+        v0, e1, e2 = pack
+        pvec = np.cross(np.broadcast_to(d, e2.shape), e2)
+        det = np.einsum("ij,ij->i", e1, pvec)
+        mask = np.abs(det) > 1e-9
+        inv_det = np.zeros_like(det)
+        inv_det[mask] = 1.0 / det[mask]
+        tvec = orig - v0
+        uu = np.einsum("ij,ij->i", tvec, pvec) * inv_det
+        mask &= (uu >= -1e-6) & (uu <= 1.0 + 1e-6)
+        qvec = np.cross(tvec, e1)
+        vv = np.einsum("ij,ij->i", np.broadcast_to(d, qvec.shape), qvec) * inv_det
+        mask &= (vv >= -1e-6) & (uu + vv <= 1.0 + 1e-6)
+        t = np.einsum("ij,ij->i", e2, qvec) * inv_det
+        mask &= (t > t_min)
+        return t[mask]
+
+    def _engages(target_pts: np.ndarray, target_mesh: trimesh.Trimesh) -> Tuple[bool, float]:
+        tree = cKDTree(target_pts)
+        dists, _ = tree.query(rng_pts_pin, k=1)
+        min_d = float(np.min(dists))
+        if min_d <= max_engage_gap_mm:
+            return True, min_d
+        # Also detect pin passing directly through a solid (undrilled) Ref_* shaft via odd-parity ray test
+        pack = _tris_pack(target_mesh)
+        ray_d = np.array([0.37139, 0.74278, 0.55709], dtype=np.float64)
+        ray_d /= np.linalg.norm(ray_d)
+        for p in rng_pts_pin[::25]:
+            hits = _ray_hits(p, ray_d, pack, t_min=1e-4)
+            if len(hits) % 2 == 1:
+                return True, 0.0
+        return False, min_d
+
+    eng_shaft, d_shaft = _engages(rng_pts_shaft, shaft_mesh)
+    eng_hub, d_hub = _engages(rng_pts_hub, hub_mesh)
+
+    # Axial hub slide-off clearance check:
+    # Select outer protruding ear segments of pin (|s| >= 0.50 * half_span along u_pin) that engage the hub cradle
+    s_proj = (rng_pts_pin - center) @ u_pin
+    half_span = max(float(np.max(np.abs(s_proj))), 1e-3)
+    ear_pts = rng_pts_pin[np.abs(s_proj) >= 0.50 * half_span]
+    if len(ear_pts) < 12:
+        ear_pts = rng_pts_pin
+    # Subsample up to 48 ear points evenly for fast vectorized raycast
+    step = max(1, len(ear_pts) // 48)
+    ear_sub = ear_pts[::step]
+
+    hub_pack = _tris_pack(hub_mesh)
+    # Also compute pin radius estimate so rays start cleanly past immediate contact wall
+    rad_est = float(np.percentile(np.linalg.norm((rng_pts_pin - center) - np.outer(s_proj, u_pin), axis=1), 90))
+    t_clear_min = max(0.6, rad_est * 0.75)
+
+    candidates = [
+        (lbl, vec) for lbl, vec in _parse_axis_vec(assembly_axis)
+        if abs(float(np.dot(vec, u_pin))) < 0.35
+    ]
+    clear_dirs: List[str] = []
+    blocked_dirs: Dict[str, float] = {}
+    for lbl, d_off in candidates:
+        # Hub sliding OFF in direction +d_off hits pin iff hub material lies along -d_off from pin ears!
+        ray_dir = -d_off
+        blocked = 0
+        for pt in ear_sub:
+            hits = _ray_hits(pt, ray_dir, hub_pack, t_min=t_clear_min)
+            if len(hits) > 0:
+                blocked += 1
+        hit_frac = blocked / max(len(ear_sub), 1)
+        if hit_frac <= 0.15:
+            clear_dirs.append(lbl)
+        else:
+            blocked_dirs[lbl] = round(hit_frac, 2)
+
+    return {
+        "engaged_shaft": eng_shaft,
+        "engaged_hub": eng_hub,
+        "shaft_gap_mm": round(d_shaft, 3),
+        "hub_gap_mm": round(d_hub, 3),
+        "axial_clear_dirs": clear_dirs,
+        "axial_blocked_dirs": blocked_dirs,
+        "passed": bool(eng_shaft and eng_hub and len(clear_dirs) > 0),
+    }
+
+
 @dataclass
 class CylFeature:
     body: str
@@ -353,9 +543,13 @@ def audit_retention(
                 f"Heat-set insert `{ib}` (OD={2*ins.od_r:.1f}mm) has no coaxial host bore in any structural body.",
             ))
 
+    # Resolve explicitly declared captive pre-installed shear/drive pins (exempt from radial hex-driver raycast)
+    captive_pin_map = _resolve_captive_drive_pins(cfg)
+
     # 3. Match every physical screw to all coaxial structural bores (and coaxial inserts) it physically spans!
     pair_bolts: Dict[Tuple[str, str], List[Tuple[str, Vec3, Vec3, float]]] = defaultdict(list)
     for sc in screws:
+        captive_spec = _match_captive_pin_spec(sc.body, captive_pin_map)
         # Check direct coaxial bores in structural bodies
         for bf in struct_bores:
             if abs(_vdot(sc.axis, bf.axis)) < 0.992:
@@ -396,12 +590,12 @@ def audit_retention(
                 sc.engaged_bodies[ins.host_body] = (max(ov_i, prev[0] if prev else 0.0), ins.od_r, f"insert:{ins.body}")
 
         engaged = sorted(sc.engaged_bodies.keys())
-        if len(engaged) < 2:
+        if len(engaged) < 2 and captive_spec is None:
             findings.append(Finding(
                 "FAIL", "ORPHAN_FASTENER", sc.body,
                 f"Fastener `{sc.body}` only engages {len(engaged)} structural body ({engaged}) — does NOT join two parts!",
             ))
-        else:
+        elif len(engaged) >= 2:
             tm = 0.5 * (sc.t_min + sc.t_max)
             mid_pt = (
                 sc.origin[0] + tm * sc.axis[0],
@@ -537,7 +731,16 @@ def audit_retention(
 
     if (check_tool_access or check_orphan_holes or check_seats) and screws:
         printed_non_ref = [b for b in structural_bodies if not b.startswith("Ref_")]
-        mesh_bodies = sorted(set(printed_non_ref) | {b for sc in screws for b in sc.engaged_bodies})
+        captive_extra: Set[str] = set()
+        for sc in screws:
+            cspec = _match_captive_pin_spec(sc.body, captive_pin_map)
+            if cspec is not None:
+                captive_extra.add(sc.body)
+                for k in ("shaft", "hub"):
+                    bn = cspec.get(k)
+                    if bn and bn in all_bodies:
+                        captive_extra.add(bn)
+        mesh_bodies = sorted(set(printed_non_ref) | {b for sc in screws for b in sc.engaged_bodies} | captive_extra)
         if mesh_bodies:
             with tempfile.TemporaryDirectory() as td:
                 exp_cmds = [
@@ -576,9 +779,51 @@ def audit_retention(
                     mask &= (t > t_min_hit)
                     return float(np.min(t[mask])) if np.any(mask) else None
 
-                # --- CHECK 7: Own-Joint Tool-Access Raycast ---
+                # --- CHECK 7: Own-Joint Tool-Access Raycast (with Captive Pre-Installed Shear/Drive Pin Path) ---
                 if check_tool_access:
                     for sc in screws:
+                        cspec = _match_captive_pin_spec(sc.body, captive_pin_map)
+                        if cspec is not None:
+                            # Captive shear/drive pins are intentionally radially trapped inside spinning hubs!
+                            # Instead of radial hex-driver access, prove (a) dual-body engagement in BOTH shaft & hub,
+                            # AND (b) unobstructed axial hub slide-off assembly clearance.
+                            eng_list = sorted(sc.engaged_bodies.keys())
+                            shaft_b = cspec.get("shaft")
+                            hub_b = cspec.get("hub")
+                            if (not shaft_b or not hub_b) and len(eng_list) >= 2:
+                                # Pick Ref_* or ground-closer body as shaft, remaining as hub
+                                refs = [b for b in eng_list if b.startswith("Ref_")]
+                                non_refs = [b for b in eng_list if not b.startswith("Ref_")]
+                                shaft_b = shaft_b or (refs[0] if refs else eng_list[0])
+                                hub_b = hub_b or (non_refs[0] if non_refs else [b for b in eng_list if b != shaft_b][0])
+                            pin_m = mesh_by_body.get(sc.body)
+                            shaft_m = mesh_by_body.get(shaft_b) if shaft_b else None
+                            hub_m = mesh_by_body.get(hub_b) if hub_b else None
+                            if pin_m is not None and shaft_m is not None and hub_m is not None:
+                                cp_res = check_captive_pin_mesh_assembly(
+                                    pin_m,
+                                    shaft_m,
+                                    hub_m,
+                                    pin_axis=sc.axis,
+                                    assembly_axis=cspec.get("assembly_axis"),
+                                )
+                                if not (cp_res["engaged_shaft"] and cp_res["engaged_hub"]):
+                                    findings.append(Finding(
+                                        "FAIL", "CAPTIVE_PIN_UNENGAGED", sc.body,
+                                        f"Captive drive pin `{sc.body}` does NOT physically engage both shaft `{shaft_b}` (gap={cp_res['shaft_gap_mm']:.2f}mm) and hub `{hub_b}` (gap={cp_res['hub_gap_mm']:.2f}mm)!",
+                                    ))
+                                elif not cp_res["axial_clear_dirs"]:
+                                    findings.append(Finding(
+                                        "FAIL", "CAPTIVE_PIN_NO_AXIAL_ASSEMBLY", sc.body,
+                                        f"Captive drive pin `{sc.body}` inside hub `{hub_b}` has ZERO unobstructed axial slide-off assembly clearance (blocked={cp_res['axial_blocked_dirs']}) — impossible to slide hub onto pre-installed pin!",
+                                    ))
+                            elif len(eng_list) < 2:
+                                findings.append(Finding(
+                                    "FAIL", "CAPTIVE_PIN_UNENGAGED", sc.body,
+                                    f"Captive drive pin `{sc.body}` only engages {len(eng_list)} body ({eng_list}) and missing explicit shaft/hub meshes!",
+                                ))
+                            continue
+
                         for b in sorted(sc.engaged_bodies.keys()):
                             hit_d = _first_hit(b, sc.head_tip, sc.extract_dir)
                             if hit_d is not None and hit_d < min_tool_clear_mm:
@@ -590,6 +835,8 @@ def audit_retention(
                 # --- CHECK 9: Fastener Head Bearing-Seat Contact (360-deg ring check) ---
                 if check_seats:
                     for sc in screws:
+                        if _match_captive_pin_spec(sc.body, captive_pin_map) is not None:
+                            continue  # Cylindrical shear/dowel pins have no screw head bearing seat!
                         # Identify the clamped (head-side) body: engaged body closest to head_tip
                         if len(sc.engaged_bodies) < 2:
                             continue

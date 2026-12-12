@@ -398,5 +398,69 @@ def cmd_init(argv: list[str] | None = None) -> int:
     return 0
 
 
+def cmd_prop(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Run Ducted/Open Propeller & Rotor BEMT + Multi-Material Structural/Modal Lab.")
+    ap.add_argument("manifest", nargs="?", default=None, help="Optional path to project system.yaml (omit for standalone quick sizing)")
+    ap.add_argument("--out", help="Output directory for JSON + 4-panel dark-orange report")
+    ap.add_argument("--medium", default=None, help="Fluid medium preset: seawater, freshwater, or air")
+    ap.add_argument("--diameter-mm", type=float, default=None, help="Rotor outer diameter (mm)")
+    ap.add_argument("--duct-id-mm", type=float, default=None, help="Optional shroud/duct inner diameter (mm) for ducted mode")
+    ap.add_argument("--blades", type=int, default=None, help="Blade count Z")
+    ap.add_argument("--pd", type=float, default=None, help="Pitch/Diameter ratio at 0.7R")
+    ap.add_argument("--rpm", type=float, default=None, help="Continuous operating RPM")
+    ap.add_argument("--rpm-peak", type=float, default=None, help="Peak/shock operating RPM")
+    ap.add_argument("--speed", type=float, default=None, help="Cruise advance speed (m/s)")
+    ap.add_argument("--depth-m", type=float, default=None, help="Operating water depth (m) for cavitation audit")
+    ap.add_argument("--fea", action="store_true", help="Also run optional Tier-2 CalculiX C3D10 FEA if geom_path is configured")
+    args = ap.parse_args(argv)
+
+    from solvers.propeller_lab import run_propeller_study
+
+    prop_cfg: dict = {}
+    project_root: Path | None = None
+    if args.manifest:
+        design = DesignIR.load(args.manifest)
+        project_root = design.project_root
+        prop_cfg = dict((design.fluids or {}).get("propeller") or design.raw.get("propeller") or {})
+        out_dir = _default_out_dir(design, args.out)
+    else:
+        out_dir = Path(args.out).resolve() if args.out else (Path.cwd() / "prop_lab_out").resolve()
+
+    if args.medium is not None:
+        prop_cfg["medium"] = args.medium
+    if args.diameter_mm is not None:
+        prop_cfg["diameter_mm"] = args.diameter_mm
+    if args.duct_id_mm is not None:
+        prop_cfg["duct_id_mm"] = args.duct_id_mm
+    if args.blades is not None:
+        prop_cfg["n_blades"] = args.blades
+    if args.pd is not None:
+        prop_cfg["pd_07"] = args.pd
+    if args.rpm is not None:
+        prop_cfg["rpm_continuous"] = args.rpm
+    if args.rpm_peak is not None:
+        prop_cfg["rpm_peak"] = args.rpm_peak
+    if args.speed is not None:
+        prop_cfg["cruise_speed_mps"] = args.speed
+    if args.depth_m is not None:
+        prop_cfg["depth_m"] = args.depth_m
+    if args.fea:
+        prop_cfg["calculix_enabled"] = True
+
+    res = run_propeller_study(prop_cfg, out_dir, project_root=project_root)
+    ops = res["operating_points"]
+    mat = res["material_matrix"]
+    print(f"\n=== VeriMent Propeller / Rotor Lab ({res['medium']['name']} | Ø{res['rotor']['diameter_mm']:.0f}mm {res['rotor']['n_blades']}B) ===")
+    print(f"  Continuous Bollard : T={ops['bollard_continuous']['T_total_N']:.1f} N | Q={ops['bollard_continuous']['Q_Nm']:.3f} Nm | P={ops['bollard_continuous']['P_shaft_W']:.0f} W | FM={ops['bollard_continuous']['FM']:.3f}")
+    print(f"  Cruise ({ops['cruise_continuous']['v_inf_mps']:.1f} m/s)  : T={ops['cruise_continuous']['T_total_N']:.1f} N | η₀={100*ops['cruise_continuous']['eta_0']:.1f}% | J={ops['cruise_continuous']['J']:.3f}")
+    print(f"  Peak ({ops['bollard_peak']['rpm']:.0f} RPM)    : T={ops['bollard_peak']['T_total_N']:.1f} N | Q={ops['bollard_peak']['Q_Nm']:.3f} Nm | CavMargin={ops['bollard_peak']['min_cav_margin']}")
+    print(f"  Materials Passing  : {mat['n_pass']}/{len(mat['materials'])} (top: {mat['recommended']})")
+    for r in mat["materials"][:5]:
+        print(f"    [{r['verdict']:11s}] {r['material_id']:20s} | SF_shock={r['sf_blade_shock']:5.1f}x | f1_wet={r['f1_wet_hz']:5.0f}Hz | m={r['mass_est_g']:5.1f}g | Ra={r['ra_um']:.1f}um")
+    print(f"  Plot -> {res['plot_path']}")
+    print(f"  JSON -> {res['report_path']}")
+    return 0 if mat["n_pass"] > 0 else 1
+
+
 if __name__ == "__main__":
     sys.exit(cmd_grade())

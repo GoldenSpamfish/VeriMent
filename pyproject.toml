@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "veriment"
-version = "0.7.0"
+version = "0.8.0"
 description = "Domain-agnostic multi-physics hardware verification, anti-reward-hacking, CAD-adapter, tolerance simulation, and firmware emulation suite for AI-assisted engineering."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -37,6 +37,7 @@ env-sitl = "env_core.cli:cmd_sitl"
 env-lock = "env_core.cli:cmd_lock"
 env-reqs = "env_core.cli:cmd_reqs"
 env-init = "env_core.cli:cmd_init"
+env-prop = "env_core.cli:cmd_prop"
 
 # Bundled SolidCraft CAD adapter utilities (cad_adapters/solidcraft/engine)
 agcad-collab = "cad_adapters.solidcraft.engine.collab:main"

@@ -49,6 +49,14 @@ checks:
     required: true
     rationale: Ray-casts 3D meshes to catch sub-1.5mm thin walls, grazing Z-fighting slivers, acute <55-deg razor knife-edges, and sharp unfilleted exterior corners before fabrication.
 
+  - id: mech.seam_protrusion_and_macro_audit
+    title: 3D Seam-Protrusion, Void-Intrusion & Macro Contact-Sheet Audit
+    discipline: dfm
+    tier: 1
+    gate: gate1_cdr
+    required: false
+    rationale: Detects buried-loft underside root caps, boolean pocket intrusions, envelope overhangs, and FEA seam notch spikes, and renders a 6-tile close-up macro contact sheet.
+
   - id: mech.mate_continuity
     title: Fastener Mate Continuity & Actuator Orientation
     discipline: assembly

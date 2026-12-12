@@ -2,9 +2,11 @@
 
 **One self-contained repository** for AI-assisted mechanical, electrical, thermal, fluid, and embedded firmware engineering (designed for **Antigravity** and **Claude Code**).
 
+> **New to VeriMent?** Start with **[How VeriMent Works (Visual Human Guide)](docs/HOW_IT_WORKS.md)** — a 3-minute conceptual overview with real before/after DFM, tolerance, FEA, CFD, EMI, and SITL examples.
+
 VeriMent combines:
 - **Pluggable CAD Platform Adapters (`cad_adapters/`):** Ships with a bundled first-class **SolidCraft (`.sc`)** B-Rep verification & modeling suite (`cad_adapters/solidcraft/` + `agcad-*` CLIs + skills) **and** a universal **STEP / STL** adapter (`cad_adapters/step_stl.py`) compatible with Fusion 360, FreeCAD, Onshape, SolidWorks, and build123d — structured cleanly so contributors can add new CAD platforms ([cad_adapters/CONTRIBUTING.md](cad_adapters/CONTRIBUTING.md)).
-- **Domain-Agnostic Multi-Physics Verification (`solvers/`):** 3D ray-cast thin-wall & knife-edge audit, 6-DOF retention & B-Rep declared-joint anti-gamification gate, OCCT 6-axis CNC machinability, Monte Carlo tolerance stackup (+ MuJoCo bind check), KiCad 10 live ERC/DRC + live `ngspice.dll` EMI/SI, power harness brownout/fusing, sealed thermal soak, pressure-vessel buckling, software/sensor observability, CalculiX continuum/modal FEA, and OpenFOAM RANS drag.
+- **Domain-Agnostic Multi-Physics Verification (`solvers/`):** 3D ray-cast thin-wall & knife-edge audit, CAD seam-protrusion & 6-tile macro contact-sheet audit, 6-DOF retention & B-Rep declared-joint anti-gamification gate (incl. captive shear/drive pins), OCCT 6-axis CNC machinability, Monte Carlo tolerance stackup (+ MuJoCo bind check), KiCad 10 live ERC/DRC + live `ngspice.dll` EMI/SI, power harness brownout/fusing, shrouded/conduction-bridged thermal soak, pressure-vessel buckling, software/sensor observability, CalculiX continuum/modal FEA, OpenFOAM RANS drag, and ducted/open propeller/rotor BEMT + modal lab (`env-prop`).
 - **Generic Firmware & MCU Emulation Scaffolding (`emulation/`):** Reusable **ArduPilot SITL** (UDP JSON lockstep for Copter/Plane/Rover/Sub + MAVLink v2 + DataFlash `.BIN`), **PX4 SITL** (`HIL_SENSOR`/`HIL_ACTUATOR_CONTROLS`), and **Virtual-MCU / Arduino / 3D-Printer** (`VirtualMCUBus` ready for SimulAVR, Renode, QEMU, or Klipper `linux_mcu`). Domain-specific vehicle plants & mission stacks stay inside individual project repos via `project.domain_blueprint` + `project.solver_plugins`.
 - **Anti-Reward-Hacking & Interactive Requirements Studio (`env-reqs` / `env-grade`):** Cryptographic `requirements.lock.json`, hard physics safety floors, staleness & phantom-IC detection, adversarial off-nominal stress holdouts, and a minimal dark-orange web studio for hard specs, optimization targets, and declared-joint human sign-off.
 - **Battle-Tested Agent Playbooks (`docs/DESIGN_PLAYBOOK.md`, `AGENTS.md`, `CLAUDE.md`, `plugin/`, `.claude/skills/`):** Ready-to-use engineering priority ladder and hard-won failure-mode checklists for both **Antigravity** and **Claude Code**.
@@ -85,6 +87,7 @@ env-grade ../MyMachine/system.yaml --force --live-cad --open
 env-tolerance ../MyMachine/system.yaml --samples 128
 env-fea ../MyMachine/system.yaml --modes 6
 env-cfd ../MyMachine/system.yaml --mesh standard
+env-prop ../MyMachine/system.yaml               # Or standalone: env-prop --medium air --diameter-mm 220 --blades 3 --rpm 6500
 env-sitl ../MyMachine/system.yaml
 ```
 

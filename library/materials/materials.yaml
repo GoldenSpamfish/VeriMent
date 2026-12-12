@@ -62,3 +62,266 @@ materials:
     recommended_max_depth_m: 40.0
     k_thermal_W_mK: 0.035
     source: US Composites / Smooth-On 12 lb structural marine foam TDS
+
+  # ============================================================================
+  # JLC3DP — Additive Metal (SLM) & Polymer (SLS / MJF / FDM / SLA)
+  # ============================================================================
+  jlc_slm_316l:
+    vendor: JLC3DP
+    process: SLM Metal
+    name: SLM 316L Stainless Steel
+    category: metal
+    density_kg_m3: 7950.0
+    E_MPa: 195000.0
+    nu: 0.30
+    yield_MPa: 430.0
+    yield_dry_MPa: 430.0
+    uts_dry_MPa: 570.0
+    elongation_pct: 35.0
+    wet_strength_factor: 1.00
+    wet_modulus_factor: 1.00
+    fatigue_endurance_ratio: 0.42
+    brittle_notch_sf_req: 1.8
+    ra_um: 6.5
+    k_thermal_W_mK: 16.3
+    galvanic_note: Noble stainless steel; galvanically compatible with SS316/A4 fasteners and shafts.
+    source: JLC3DP SLM 316L TDS
+
+  jlc_slm_alsi10mg:
+    vendor: JLC3DP
+    process: SLM Metal
+    name: SLM AlSi10Mg Aluminum
+    category: metal
+    density_kg_m3: 2670.0
+    E_MPa: 70000.0
+    nu: 0.33
+    yield_MPa: 240.0
+    yield_dry_MPa: 240.0
+    uts_dry_MPa: 380.0
+    elongation_pct: 6.0
+    wet_strength_factor: 0.95
+    wet_modulus_factor: 1.00
+    fatigue_endurance_ratio: 0.35
+    brittle_notch_sf_req: 2.0
+    ra_um: 6.5
+    k_thermal_W_mK: 140.0
+    galvanic_note: Anodic vs stainless steel in saltwater; apply conversion/epoxy coating and freshwater rinse.
+    source: JLC3DP SLM AlSi10Mg TDS
+
+  jlc_slm_ti6al4v:
+    vendor: JLC3DP
+    process: SLM Metal
+    name: SLM Ti6Al4V Titanium (Grade 5 / TC4)
+    category: metal
+    density_kg_m3: 4430.0
+    E_MPa: 110000.0
+    nu: 0.34
+    yield_MPa: 830.0
+    yield_dry_MPa: 830.0
+    uts_dry_MPa: 900.0
+    elongation_pct: 10.0
+    wet_strength_factor: 1.00
+    wet_modulus_factor: 1.00
+    fatigue_endurance_ratio: 0.48
+    brittle_notch_sf_req: 1.8
+    ra_um: 6.5
+    k_thermal_W_mK: 6.7
+    galvanic_note: Corrosion-immune in marine service and compatible with SS316 hardware.
+    source: JLC3DP SLM TC4 Titanium TDS
+
+  jlc_sls_pa12_gf:
+    vendor: JLC3DP
+    process: SLS Polymer
+    name: SLS PA12-GF (Glass-Filled Nylon)
+    category: composite_sls
+    density_kg_m3: 1220.0
+    E_MPa: 3200.0
+    nu: 0.38
+    yield_MPa: 44.0
+    yield_dry_MPa: 44.0
+    uts_dry_MPa: 50.0
+    elongation_pct: 4.5
+    wet_strength_factor: 0.88
+    wet_modulus_factor: 0.80
+    fatigue_endurance_ratio: 0.35
+    brittle_notch_sf_req: 2.4
+    ra_um: 9.5
+    k_thermal_W_mK: 0.30
+    galvanic_note: Electrically insulating polymer (zero galvanic corrosion).
+    source: JLC3DP SLS PA12-GF TDS
+
+  jlc_mjf_pa12:
+    vendor: JLC3DP
+    process: HP MJF
+    name: HP MJF PA12 Nylon
+    category: polymer_sls
+    density_kg_m3: 1010.0
+    E_MPa: 1750.0
+    nu: 0.39
+    yield_MPa: 38.0
+    yield_dry_MPa: 38.0
+    uts_dry_MPa: 48.0
+    elongation_pct: 18.0
+    wet_strength_factor: 0.82
+    wet_modulus_factor: 0.72
+    fatigue_endurance_ratio: 0.35
+    brittle_notch_sf_req: 2.2
+    ra_um: 7.5
+    k_thermal_W_mK: 0.24
+    galvanic_note: Electrically insulating polymer (zero galvanic corrosion).
+    source: JLC3DP / HP MJF PA12 TDS
+
+  jlc_fdm_pa12_cf:
+    vendor: JLC3DP / Desktop FDM
+    process: FDM Composite
+    name: PA12-CF / PAHT-CF (FDM Carbon-Filled Nylon)
+    category: fdm_composite
+    density_kg_m3: 1180.0
+    E_MPa: 5500.0
+    E_xy_MPa: 5500.0
+    E_z_MPa: 2400.0
+    nu: 0.36
+    yield_MPa: 32.0
+    yield_dry_MPa: 32.0
+    interlayer_yield_MPa: 32.0
+    uts_dry_MPa: 68.0
+    elongation_pct: 4.0
+    wet_strength_factor: 0.86
+    wet_modulus_factor: 0.82
+    fatigue_endurance_ratio: 0.30
+    brittle_notch_sf_req: 2.5
+    ra_um: 14.0
+    k_thermal_W_mK: 0.35
+    galvanic_note: Zero corrosion; watch Z-interlayer strength and stair-stepping roughness Ra on thin hydrofoils/airfoils.
+    source: Bambu PAHT-CF / JLC3DP FDM PA12-CF TDS
+
+  jlc_sla_8201:
+    vendor: JLC3DP
+    process: SLA Resin
+    name: JLC SLA 8201 / General Photopolymer Resin
+    category: polymer_sla
+    density_kg_m3: 1160.0
+    E_MPa: 2100.0
+    nu: 0.38
+    yield_MPa: 36.0
+    yield_dry_MPa: 36.0
+    uts_dry_MPa: 45.0
+    elongation_pct: 12.0
+    wet_strength_factor: 0.78
+    wet_modulus_factor: 0.72
+    fatigue_endurance_ratio: 0.25
+    brittle_notch_sf_req: 2.5
+    ra_um: 1.5
+    k_thermal_W_mK: 0.20
+    galvanic_note: Smooth as-printed surface (Ra~1.5 um); avoid prolonged water soak or high shock duty.
+    source: JLC3DP SLA 8201 TDS
+
+  # ============================================================================
+  # Form Now (Formlabs On-Demand) — SLS (Fuse) & Engineering SLA
+  # ============================================================================
+  formnow_nylon11_cf:
+    vendor: Form Now (Formlabs)
+    process: SLS (Fuse)
+    name: Formlabs Nylon 11 CF Powder (Carbon-Filled)
+    category: composite_sls
+    density_kg_m3: 1070.0
+    E_MPa: 5300.0
+    E_xy_MPa: 5300.0
+    E_z_MPa: 2600.0
+    nu: 0.38
+    yield_MPa: 55.0
+    yield_dry_MPa: 55.0
+    uts_dry_MPa: 69.0
+    elongation_pct: 9.0
+    wet_strength_factor: 0.84
+    wet_modulus_factor: 0.78
+    fatigue_endurance_ratio: 0.38
+    brittle_notch_sf_req: 2.2
+    ra_um: 8.5
+    k_thermal_W_mK: 0.32
+    galvanic_note: Low moisture uptake PA11 composite; insulating polymer (zero galvanic corrosion).
+    source: Formlabs Nylon 11 CF Powder TDS
+
+  formnow_rigid_10k:
+    vendor: Form Now (Formlabs)
+    process: SLA Resin
+    name: Formlabs Rigid 10K Resin (Glass-Filled)
+    category: brittle_sla
+    density_kg_m3: 1630.0
+    E_MPa: 10000.0
+    nu: 0.33
+    yield_MPa: 65.0
+    yield_dry_MPa: 65.0
+    uts_dry_MPa: 88.0
+    elongation_pct: 1.7
+    wet_strength_factor: 0.92
+    wet_modulus_factor: 0.95
+    fatigue_endurance_ratio: 0.30
+    brittle_notch_sf_req: 3.0
+    ra_um: 1.5
+    k_thermal_W_mK: 0.45
+    galvanic_note: Very stiff & smooth, but brittle (1.7% elongation); prone to notch fracture on impact/debris strikes.
+    source: Formlabs Rigid 10K Resin TDS
+
+  formnow_nylon12_gf:
+    vendor: Form Now (Formlabs)
+    process: SLS (Fuse)
+    name: Formlabs Nylon 12 GF Powder (Glass-Filled)
+    category: composite_sls
+    density_kg_m3: 1220.0
+    E_MPa: 2800.0
+    nu: 0.38
+    yield_MPa: 34.0
+    yield_dry_MPa: 34.0
+    uts_dry_MPa: 38.0
+    elongation_pct: 4.0
+    wet_strength_factor: 0.88
+    wet_modulus_factor: 0.80
+    fatigue_endurance_ratio: 0.35
+    brittle_notch_sf_req: 2.5
+    ra_um: 10.0
+    k_thermal_W_mK: 0.28
+    galvanic_note: Insulating polymer (zero galvanic corrosion).
+    source: Formlabs Nylon 12 GF Powder TDS
+
+  formnow_nylon12:
+    vendor: Form Now (Formlabs)
+    process: SLS (Fuse)
+    name: Formlabs Nylon 12 Powder (SLS)
+    category: polymer_sls
+    density_kg_m3: 1010.0
+    E_MPa: 1900.0
+    nu: 0.39
+    yield_MPa: 42.0
+    yield_dry_MPa: 42.0
+    uts_dry_MPa: 50.0
+    elongation_pct: 11.0
+    wet_strength_factor: 0.82
+    wet_modulus_factor: 0.72
+    fatigue_endurance_ratio: 0.35
+    brittle_notch_sf_req: 2.2
+    ra_um: 9.0
+    k_thermal_W_mK: 0.24
+    galvanic_note: Tough baseline SLS nylon; check deflection/creep under wet service.
+    source: Formlabs Nylon 12 Powder TDS
+
+  formnow_tough_2000:
+    vendor: Form Now (Formlabs)
+    process: SLA Resin
+    name: Formlabs Tough 2000 Resin
+    category: polymer_sla
+    density_kg_m3: 1180.0
+    E_MPa: 2200.0
+    nu: 0.38
+    yield_MPa: 38.0
+    yield_dry_MPa: 38.0
+    uts_dry_MPa: 46.0
+    elongation_pct: 48.0
+    wet_strength_factor: 0.80
+    wet_modulus_factor: 0.75
+    fatigue_endurance_ratio: 0.28
+    brittle_notch_sf_req: 2.2
+    ra_um: 1.5
+    k_thermal_W_mK: 0.20
+    galvanic_note: Ductile ABS-like SLA resin; monitor moisture softening under prolonged submersion.
+    source: Formlabs Tough 2000 Resin TDS

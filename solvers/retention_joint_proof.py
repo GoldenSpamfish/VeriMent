@@ -76,6 +76,11 @@ ADHESIVE_MECHANISMS: Set[str] = {
     "vhb_nonmagnetic_mount",
 }
 
+CAPTIVE_PIN_MECHANISMS: Set[str] = {
+    "captive_shear_pin_and_nut",
+    "captive_drive_pin",
+}
+
 # Conservative bolt clamp-preload defaults (N per fastener) for polymer/brass-insert vs metal joints
 _DEFAULT_BOLT_PRELOAD_POLYMER_N: Dict[str, float] = {
     "M2": 110.0,
@@ -1410,6 +1415,101 @@ def verify_declared_joints_against_meshes(
             continue
 
         # ------------------------------------------------------------------
+        # LAYER 2d: Captive Pre-Installed Shear / Drive Pin (`captive_shear_pin_and_nut`, `captive_drive_pin`)
+        #           -> Dual-Body Bore Engagement + Unobstructed Axial Hub Slide-Off Assembly Proof!
+        # ------------------------------------------------------------------
+        if mech in CAPTIVE_PIN_MECHANISMS:
+            pin_names: List[str] = []
+            if dj.get("pin_body"):
+                pin_names.append(str(dj["pin_body"]).strip())
+            for k in ("pin_bodies", "drive_pins", "locating_pins", "clamp_fasteners"):
+                for fn in (dj.get(k) or []):
+                    if str(fn).strip():
+                        pin_names.append(str(fn).strip())
+            pin_names = list(dict.fromkeys(pin_names))
+            nut_name = str(dj.get("nut_body") or dj.get("retainer_body") or "").strip()
+
+            if not pin_names:
+                row["force_source"] = "NONE DECLARED"
+                _fail(
+                    "MISSING_CAPTIVE_PIN",
+                    f"Declared `{mech}` joint `{a_name} <-> {b_name}` has NO `pin_body` / `pin_bodies` / `drive_pins` declared!",
+                    "Cite the physical cross-drive pin body name in `pin_body` (or `drive_pins: [...]`) in retention_config.json.",
+                )
+                results.append(row)
+                continue
+
+            row["force_source"] = f"Captive Drive Pin ({', '.join(pin_names[:2])})" + (f" + {nut_name}" if nut_name else "")
+            if not has_meshes:
+                n_pass += 1
+                row["proof_summary"] = f"Captive drive pin declared ({', '.join(pin_names)}) [mesh B-Rep check skipped: no CAD loaded]"
+                results.append(row)
+                continue
+
+            mesh_a = mesh_map.get(a_name)
+            mesh_b = mesh_map.get(b_name)
+            if mesh_a is None or mesh_b is None:
+                missing_b = [x for x, m in ((a_name, mesh_a), (b_name, mesh_b)) if m is None]
+                _fail("MISSING_JOINT_BODY", f"Captive pin joint `{a_name} <-> {b_name}` references missing CAD body: {missing_b}!", "Verify CAD body names.")
+                results.append(row)
+                continue
+
+            from cad_adapters.solidcraft.engine.retention_audit import check_captive_pin_mesh_assembly
+
+            pin_failed = False
+            clear_summary: List[str] = []
+            for pn in pin_names:
+                pm = mesh_map.get(pn)
+                if pm is None:
+                    _fail("MISSING_CAPTIVE_PIN", f"Captive pin joint `{a_name} <-> {b_name}` cites pin `{pn}` which does NOT exist in CAD!", f"Model `{pn}` in CAD or fix body name.")
+                    pin_failed = True
+                    break
+                cp_res = check_captive_pin_mesh_assembly(
+                    pm,
+                    mesh_a,
+                    mesh_b,
+                    assembly_axis=dj.get("assembly_axis"),
+                )
+                if not (cp_res["engaged_shaft"] and cp_res["engaged_hub"]):
+                    _fail(
+                        "CAPTIVE_PIN_UNENGAGED",
+                        f"Captive drive pin `{pn}` does NOT physically engage both `{a_name}` (gap={cp_res['shaft_gap_mm']:.2f} mm) and `{b_name}` (gap={cp_res['hub_gap_mm']:.2f} mm)!",
+                        f"Seat `{pn}` into coaxial shaft bore and hub drive cradle within <= 1.0 mm.",
+                    )
+                    pin_failed = True
+                    break
+                if not cp_res["axial_clear_dirs"]:
+                    _fail(
+                        "CAPTIVE_PIN_NO_AXIAL_ASSEMBLY",
+                        f"Captive drive pin `{pn}` inside `{b_name}` has ZERO unobstructed axial slide-off clearance (blocked={cp_res['axial_blocked_dirs']}) — hub cannot slide onto pre-installed pin!",
+                        f"Open an axial cradle entry slot on one side of `{b_name}` along the shaft axis so the hub slides over `{pn}` before axial nut retention.",
+                    )
+                    pin_failed = True
+                    break
+                clear_summary.append(
+                    f"{pn} engages {a_name} ({cp_res['shaft_gap_mm']:.2f}mm) & {b_name} ({cp_res['hub_gap_mm']:.2f}mm), slide-off={','.join(cp_res['axial_clear_dirs'])}"
+                )
+
+            if not pin_failed and nut_name:
+                nm = mesh_map.get(nut_name)
+                if nm is None:
+                    _fail("MISSING_CAPTIVE_RETAINER", f"Captive pin joint `{b_name}` cites axial retainer `{nut_name}` which does NOT exist in CAD!", f"Model `{nut_name}` or fix `nut_body`.")
+                    pin_failed = True
+                else:
+                    d_nut = _min_mesh_distance_mm(nm, mesh_b)
+                    if d_nut > 2.5:
+                        _fail("UNENGAGED_CAPTIVE_RETAINER", f"Axial retainer `{nut_name}` is {d_nut:.2f} mm away from `{b_name}` (> 2.5 mm)!", f"Seat `{nut_name}` against hub axial shoulder.")
+                        pin_failed = True
+                    else:
+                        clear_summary.append(f"retainer `{nut_name}` seated ({d_nut:.2f}mm)")
+
+            if not pin_failed:
+                n_pass += 1
+                row["proof_summary"] = "; ".join(clear_summary)
+            results.append(row)
+            continue
+
+        # ------------------------------------------------------------------
         # LAYER 2a: Factory Thread / Prop Shaft Key+Nut / Factory Seal
         # ------------------------------------------------------------------
         if mech in THREAD_OR_SEAL_MECHANISMS:
@@ -1590,14 +1690,14 @@ def audit_project_declared_joints(
     if load_meshes and asm_sc and asm_sc.exists():
         needed: Set[str] = set()
         for dj in declared_joints:
-            for k in ("a", "b", "clamp_mate", "clamp_band"):
+            for k in ("a", "b", "clamp_mate", "clamp_band", "pin_body", "nut_body", "retainer_body"):
                 if dj.get(k):
                     needed.add(str(dj[k]))
-            for k in ("clamp_fasteners", "locating_pins", "stop_bodies"):
+            for k in ("clamp_fasteners", "locating_pins", "stop_bodies", "pin_bodies", "drive_pins"):
                 for fn in (dj.get(k) or []):
                     needed.add(str(fn))
         has_escape_joints = any(
-            str(dj.get("mechanism", "")).strip().lower() not in (CLAMP_ALL_MECHANISMS | THREAD_OR_SEAL_MECHANISMS | ADHESIVE_MECHANISMS)
+            str(dj.get("mechanism", "")).strip().lower() not in (CLAMP_ALL_MECHANISMS | THREAD_OR_SEAL_MECHANISMS | ADHESIVE_MECHANISMS | CAPTIVE_PIN_MECHANISMS)
             for dj in declared_joints
             if isinstance(dj, dict)
         )

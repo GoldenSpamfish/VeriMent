@@ -143,6 +143,16 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
                 "required": True,
                 "rationale": "Verifies external/internal pressure vessel wall buckling, collapse depth/pressure, and endcap/dome margin.",
             }])
+        elif mod in ("propeller", "rotor", "propulsion"):
+            _merge([{
+                "id": "prop.bemt_and_structural_fea",
+                "title": "Propeller / Rotor BEMT, Cavitation & Multi-Material Structural/Modal Lab",
+                "discipline": "fluids",
+                "tier": 2,
+                "gate": "gate1_cdr",
+                "required": True,
+                "rationale": "Verifies thrust, efficiency, cavitation margin, blade/pin stress, and Blevins submerged added-mass resonance.",
+            }])
 
     # For `general` projects, organically activate relevant subsystem checks as sections appear in system.yaml
     if base_dom == "general" and not design.domain_blueprint:
@@ -170,6 +180,20 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
                 "required": True,
                 "rationale": "Checks tube buckling, dome/endcap collapse, and safety factor under external pressure.",
             }])
+        if (design.fluids or {}).get("propeller") or design.raw.get("propeller"):
+            _merge([{
+                "id": "prop.bemt_and_structural_fea",
+                "title": "Propeller / Rotor BEMT, Cavitation & Multi-Material Structural/Modal Lab",
+                "discipline": "fluids",
+                "tier": 2,
+                "gate": "gate1_cdr",
+                "required": True,
+                "rationale": "Verifies thrust, efficiency, cavitation margin, blade/pin stress, and Blevins submerged added-mass resonance.",
+            }])
+
+    # Promote seam_audit to required when explicitly configured in mechanical.seam_audit
+    if (design.mechanical or {}).get("seam_audit") and "mech.seam_protrusion_and_macro_audit" in checks:
+        checks["mech.seam_protrusion_and_macro_audit"] = {**checks["mech.seam_protrusion_and_macro_audit"], "required": True}
 
     return list(checks.values())
 
