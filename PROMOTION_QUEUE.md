@@ -15,6 +15,9 @@ from `Environment/` maintenance chats without needing shared chat history.
 ## Open Items
 
 - [ ] **[Squid / Bench Coupon — Awaiting Physical Hardware]** Record measured physical coupon results for ASA orthotropic `E_z`, bolted-clamp friction `mu`, and sealed-tube thermal resistance in `calibration/records/` once printed/assembled coupons are tested (structured calibration schema template promoted in `templates/bench_coupon_record.yaml`).
+- [ ] **[Quadrinator / `env-reqs` Port Collision Guard]** On Windows, `ThreadingHTTPServer` (`allow_reuse_address=True`) lets a second `env-reqs` process bind default port `8775` while Windows still routes browser requests to an older running project's `env-reqs` process. Probe/fail-fast or auto-pick the next free port (`8776+`) and print a clear banner when `8775` is already occupied.
+- [ ] **[Quadrinator / `compatibility_db.yaml` Klipper & Multi-MCU Support]** Add `btt_skr_pico` (RP2040, 24V, `buses: [spi, uart, i2c, pwm, gpio, usb, adc, stepper_tmc]`), add `adc` bus to existing Klipper MCUs (`btt_octopus_pro_h723`) so `ntc_thermistor_100k` -> `heater_temp_c` passes, add `ads1220_load_cell` (`bed_z_height`), and add `klipper: supported` to `usb_camera_uvc` (`pilot_video_feed` / `Axiscope`).
+- [ ] **[Core / WebGL B-Rep CAD Mesh Pipeline (`env_core/stl_cache.py` + Visualizers)]** NEVER decimate B-Rep STLs with voxel/vertex-grid clustering (collapses thin walls and creates thousands of non-manifold/inverted triangles). Instead, add a shared `export_webgl_cad_bundle()` helper using `solidcraft-cli`'s native analytical B-Rep `file.export` `"chord"` parameter (`0.04–0.12 mm` per body, verified `bnd=0, >2=0, wind=0, svol>0`), pack with area-weighted crease-angle (`38°`) vertex normals, and render solid CAD opaque (`alpha=1.0`, `gl.disable(gl.BLEND)`, `gl.enable(gl.CULL_FACE)`, `gl.cullFace(gl.BACK)`) with 3-point Blinn-Phong studio lighting.
 
 ---
 
