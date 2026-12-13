@@ -3,25 +3,26 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Requirements &amp; Targets — Antigravity</title>
+<title>Requirements &amp; Targets — VeriMent</title>
 <style>
   :root {
+    color-scheme: dark;
     --bg: #121212;
     --surface: #1a1a1a;
     --surface-2: #222222;
     --row-alt: #161616;
     --row-hover: #212121;
-    --border: #333333;
-    --border-sub: #262626;
-    --text: #e6e6e6;
-    --text-dim: #9a9a9a;
-    --text-muted: #6c6c6c;
+    --border: #363636;
+    --border-sub: #292929;
+    --text: #ededed;
+    --text-dim: #b8b8b8;
+    --text-muted: #929292;
     --accent: #d95a11;
     --accent-bright: #f26c1d;
-    --accent-tint: rgba(242, 108, 29, 0.14);
+    --accent-tint: rgba(242, 108, 29, 0.16);
     --pass: #4ec968;
-    --warn: #e5b53a;
-    --fail: #f15b5b;
+    --warn: #f0c24b;
+    --fail: #ff6b6b;
   }
 
   * { box-sizing: border-box; }
@@ -104,12 +105,13 @@
   .btn-primary:hover { background: var(--accent-bright); }
   .btn-sm {
     background: var(--surface-2);
-    border: 1px solid #3c3c3c;
-    color: var(--text-dim);
+    border: 1px solid #444444;
+    color: #cccccc;
     padding: 3px 9px;
     font-size: 11.5px;
+    white-space: nowrap;
   }
-  .btn-sm:hover { color: var(--text); border-color: #555; }
+  .btn-sm:hover { color: #ffffff; border-color: #666666; }
   .btn-sm.on {
     background: var(--accent-tint);
     border-color: var(--accent-bright);
@@ -250,6 +252,10 @@
   }
 
   /* Clean Dense Tables */
+  .table-wrap {
+    width: 100%;
+    overflow-x: auto;
+  }
   table {
     width: 100%;
     border-collapse: collapse;
@@ -257,9 +263,9 @@
   }
   th {
     background: #1e1e1e;
-    color: var(--text-dim);
+    color: #c6c6c6;
     text-align: left;
-    padding: 6px 10px;
+    padding: 7px 10px;
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
@@ -268,9 +274,9 @@
     white-space: nowrap;
   }
   td {
-    padding: 6px 10px;
+    padding: 7px 10px;
     border-bottom: 1px solid var(--border-sub);
-    vertical-align: middle;
+    vertical-align: top;
   }
   tr:nth-child(even) td { background: var(--row-alt); }
   tr:hover td { background: var(--row-hover); }
@@ -336,37 +342,50 @@
     min-width: 0;
   }
 
-  /* Seamless Inline-Editable Title & Notes (borderless until hover/focus!) */
+  /* Seamless Auto-Wrapping Inline-Editable Title & Notes (borderless until hover/focus!) */
   .inline-title {
+    display: block;
     width: 100%;
     background: transparent;
     border: 1px solid transparent;
-    color: var(--text);
-    font-family: "Segoe UI", sans-serif;
+    color: #f4f4f4;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
     font-size: 12.5px;
     font-weight: 600;
+    line-height: 1.35;
     padding: 2px 5px;
-    margin: -2px -5px 1px;
-    height: 24px;
+    margin: 0 0 2px 0;
+    min-height: 22px;
     border-radius: 2px;
+    resize: none;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
-  .inline-title:hover { border-color: #363636; background: #141414; }
+  .inline-title:hover { border-color: #3e3e3e; background: #141414; }
   .inline-title:focus { outline: none; border-color: var(--accent-bright); background: #101010; color: #ffffff; }
 
   .inline-note {
+    display: block;
     width: 100%;
     background: transparent;
     border: 1px solid transparent;
     color: var(--text-dim);
-    font-family: "Segoe UI", sans-serif;
-    font-size: 11px;
-    padding: 1px 5px;
-    margin: 0 -5px;
-    height: 20px;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    font-size: 11.5px;
+    line-height: 1.38;
+    padding: 2px 5px;
+    margin: 0;
+    min-height: 20px;
     border-radius: 2px;
+    resize: none;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
-  .inline-note:hover { border-color: #303030; background: #141414; color: #cccccc; }
-  .inline-note:focus { outline: none; border-color: var(--accent-bright); background: #101010; color: #f0f0f0; }
+  .inline-note:hover { border-color: #3a3a3a; background: #141414; color: #dfdfdf; }
+  .inline-note:focus { outline: none; border-color: var(--accent-bright); background: #101010; color: #f6f6f6; }
+  input::placeholder, textarea::placeholder { color: #828282; opacity: 1; }
 
   /* Nesting / Category Drawer Row (hidden unless opened) */
   tr.meta-drawer td {
@@ -388,27 +407,46 @@
     gap: 6px;
   }
 
-  .lbl { font-weight: 600; color: var(--text); }
-  .sub { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+  .lbl { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .sub { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; overflow-wrap: anywhere; line-height: 1.38; }
   .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 11.5px; }
 
-  /* Minimal Crisp Inputs */
+  /* Minimal Crisp Inputs & Single-Line Non-Overflowing Selects */
   input[type="number"], input[type="text"]:not(.inline-title):not(.inline-note), select {
     background: #101010;
-    border: 1px solid #3c3c3c;
+    border: 1px solid #424242;
     color: #f4f4f4;
     padding: 3px 7px;
-    height: 25px;
+    height: 26px;
+    line-height: 1.2;
     font-size: 12px;
     font-family: Consolas, "Cascadia Mono", monospace;
     border-radius: 2px;
+    max-width: 100%;
+    min-width: 0;
+  }
+  select {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 2px 6px;
+  }
+  select option {
+    background: #181818;
+    color: #f2f2f2;
+  }
+  .limit-cell {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
   }
   input[type="text"].wide {
     font-family: "Segoe UI", sans-serif;
     width: 100%;
   }
-  input[type="number"] { width: 80px; }
-  input:focus, select:focus {
+  input[type="number"] { width: 82px; flex-shrink: 0; }
+  input:focus, select:focus, textarea:focus {
     outline: none;
     border-color: var(--accent-bright);
     box-shadow: 0 0 0 1px var(--accent-bright);
@@ -519,9 +557,9 @@
   }
   .src-btn.primary:hover { background: var(--accent); color: #ffffff; }
   .src-btn.ai {
-    background: #212121;
-    border: 1px dashed #7a6b4e;
-    color: #bfb08c;
+    background: #23221f;
+    border: 1px dashed #96835e;
+    color: #dbca9e;
   }
   .src-btn.ai:hover { border-style: solid; border-color: var(--accent-bright); color: #ffffff; }
 
@@ -529,11 +567,12 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
+    white-space: nowrap;
   }
   .ibtn {
     background: transparent;
-    border: 1px solid #343434;
-    color: var(--text-dim);
+    border: 1px solid #3e3e3e;
+    color: #c2c2c2;
     min-width: 22px;
     height: 22px;
     padding: 0 5px;
@@ -660,20 +699,22 @@
         </div>
       </div>
       <div class="sub-bar" id="restoreReqBar" style="display:none;"></div>
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th style="width:11%;">Origin</th>
-            <th style="width:33%;">Requirement (click text to edit)</th>
-            <th style="width:18%;">Limit</th>
-            <th style="width:11%;">Floor / Link</th>
-            <th style="width:9%;">Lock</th>
-            <th style="width:11%;">Latest Sim</th>
-            <th style="width:7%; text-align:right;">Actions</th>
+            <th style="min-width:104px; width:10%;">Origin</th>
+            <th style="min-width:320px; width:36%;">Requirement (click text to edit)</th>
+            <th style="min-width:150px; width:16%;">Limit</th>
+            <th style="min-width:135px; width:13%;">Floor / Link</th>
+            <th style="min-width:92px; width:8%;">Lock</th>
+            <th style="min-width:132px; width:12%;">Latest Sim</th>
+            <th style="min-width:82px; width:7%; text-align:right;">Actions</th>
           </tr>
         </thead>
         <tbody id="reqTableBody"></tbody>
       </table>
+      </div>
     </section>
   </div>
 
@@ -706,6 +747,7 @@
           <span class="sec-sub">Verified at 60 °C nominal &amp; 80 °C / 20% SoC aged stress holdout</span>
         </div>
       </div>
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
@@ -719,6 +761,7 @@
         </thead>
         <tbody id="harnessBody"></tbody>
       </table>
+      </div>
     </section>
   </div>
 
@@ -765,20 +808,22 @@
       <div class="sec-head">
         <div class="sec-title">
           <h2>Domain CDR Checklist</h2>
-          <span class="sec-sub">Authoritative verification gates from Environment/domains/*.yaml</span>
+          <span class="sec-sub">Authoritative verification gates from VeriMent domain blueprints</span>
         </div>
       </div>
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th style="width:30%;">Check</th>
-            <th style="width:16%;">Gate / Tier</th>
-            <th style="width:11%;">Status</th>
-            <th style="width:43%;">Summary</th>
+            <th style="min-width:220px; width:30%;">Check</th>
+            <th style="min-width:120px; width:15%;">Gate / Tier</th>
+            <th style="min-width:96px; width:11%;">Status</th>
+            <th style="min-width:280px; width:44%;">Summary</th>
           </tr>
         </thead>
         <tbody id="checklistBody"></tbody>
       </table>
+      </div>
     </section>
   </div>
 </main>
@@ -806,15 +851,36 @@ let BREP_RUNNING = false;
 let TOAST = null;
 
 const METRIC_OPTIONS = [
-  ["", "(Manual / Unlinked)"],
-  ["cfd_cda_cm2", "cfd_cda_cm2  [OpenFOAM Cd·A cm²]"],
-  ["top_speed_tethered_mps", "top_speed_tethered_mps  [m/s]"],
-  ["cruise_endurance_min", "cruise_endurance_min  [min]"],
-  ["dry_mass_kg", "dry_mass_kg  [kg]"],
-  ["fea_first_mode_hz", "fea_first_mode_hz  [CalculiX f₁ Hz]"],
-  ["bom_total_usd", "bom_total_usd  [USD]"],
-  ["thermal_sub_ic_c", "thermal_sub_ic_c  [°C]"],
+  ["", "(Unlinked / Manual)"],
+  ["cfd_cda_cm2", "CFD Drag Cd·A (cm²)"],
+  ["top_speed_tethered_mps", "Top Speed (m/s)"],
+  ["cruise_endurance_min", "Endurance (min)"],
+  ["dry_mass_kg", "Dry Mass (kg)"],
+  ["fea_first_mode_hz", "FEA Mode f₁ (Hz)"],
+  ["bom_total_usd", "BOM Cost (USD)"],
+  ["thermal_sub_ic_c", "Submerged IC (°C)"],
 ];
+
+function autoSizeTextarea(el) {
+  if (!el) return;
+  el.style.height = "auto";
+  const minH = el.classList.contains("inline-title") ? 22 : 20;
+  el.style.height = Math.max(minH, el.scrollHeight) + "px";
+}
+function autoSizeAllTextareas() {
+  requestAnimationFrame(() => {
+    document.querySelectorAll("textarea.inline-title, textarea.inline-note").forEach(autoSizeTextarea);
+  });
+}
+function inlineKeydown(ev, el) {
+  if (ev.key === "Enter" && !ev.shiftKey) {
+    ev.preventDefault();
+    el.blur();
+  } else if (ev.key === "Escape") {
+    el.blur();
+  }
+}
+window.addEventListener("resize", () => autoSizeAllTextareas());
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -832,6 +898,7 @@ function switchTab(tab) {
     if (el) el.style.display = (p === tab) ? "block" : "none";
   });
   renderNotices();
+  autoSizeAllTextareas();
 }
 
 function setGroupFilter(grp) {
@@ -931,7 +998,10 @@ function updateCounts() {
   const djCnt = document.getElementById("cnt-joints");
   if (dj.exists) {
     djTab.style.display = "inline-flex";
-    const attention = (dj.unapproved_count || 0) + (dj.modified_count || 0) + (dj.brep_fail_count || 0);
+    const items = dj.items || [];
+    const attention = items.length
+      ? items.filter(j => j.lock_status !== "LOCKED" || j.brep_status === "FAIL").length
+      : Math.min(dj.total || 0, (dj.unapproved_count || 0) + (dj.modified_count || 0) + (dj.brep_fail_count || 0));
     djCnt.textContent = attention > 0 ? `${attention} / ${dj.total}` : `${dj.total}`;
     djCnt.className = attention > 0 ? "cnt alert" : "cnt";
   } else {
@@ -1117,45 +1187,55 @@ function renderOptimizationTargets() {
     }
     const mOpts = METRIC_OPTIONS.map(([k, lbl]) => `<option value="${esc(k)}" ${t.metric_key === k ? "selected" : ""}>${esc(lbl)}</option>`).join("");
     return `<tr>
-      <td style="width:11%;"><button class="src-btn ${isPrim ? 'primary' : 'ai'}" onclick="toggleOptSource(${idx})">${isPrim ? "★ PRIMARY" : "AI-INFERRED"}</button></td>
-      <td style="width:26%;">
-        <input type="text" class="inline-title" value="${esc(t.name)}" onchange="updateOpt(${idx}, 'name', this.value)" />
-        <input type="text" class="inline-note" value="${esc(t.notes || '')}" placeholder="Notes / trade-off guidance..." onchange="updateOpt(${idx}, 'notes', this.value)" />
+      <td><button class="src-btn ${isPrim ? 'primary' : 'ai'}" onclick="toggleOptSource(${idx})">${isPrim ? "★ PRIMARY" : "AI-INFERRED"}</button></td>
+      <td>
+        <textarea rows="1" class="inline-title" oninput="autoSizeTextarea(this)" onkeydown="inlineKeydown(event, this)" onchange="updateOpt(${idx}, 'name', this.value.trim())">${esc(t.name)}</textarea>
+        <textarea rows="1" class="inline-note" placeholder="Notes / trade-off guidance..." oninput="autoSizeTextarea(this)" onkeydown="inlineKeydown(event, this)" onchange="updateOpt(${idx}, 'notes', this.value.trim())">${esc(t.notes || '')}</textarea>
       </td>
-      <td style="width:11%;">
-        <select onchange="updateOpt(${idx}, 'direction', this.value)">
+      <td>
+        <select onchange="updateOpt(${idx}, 'direction', this.value)" style="width:100%;">
           <option value="minimize" ${t.direction === "minimize" ? "selected" : ""}>Minimize ↓</option>
           <option value="maximize" ${t.direction === "maximize" ? "selected" : ""}>Maximize ↑</option>
         </select>
       </td>
-      <td style="width:16%;">
-        <div style="display:flex; gap:4px;">
+      <td>
+        <div class="limit-cell">
           <input type="number" step="any" placeholder="Open" value="${hasRef ? t.reference : ''}" onchange="updateOpt(${idx}, 'reference', this.value)" />
-          <input type="text" value="${esc(t.unit || '')}" placeholder="unit" style="width:52px;" onchange="updateOpt(${idx}, 'unit', this.value)" />
+          <input type="text" value="${esc(t.unit || '')}" placeholder="unit" style="width:54px;" onchange="updateOpt(${idx}, 'unit', this.value)" />
         </div>
       </td>
-      <td style="width:9%;">
-        <select onchange="updateOpt(${idx}, 'priority', this.value)">
+      <td>
+        <select onchange="updateOpt(${idx}, 'priority', this.value)" style="width:100%;">
           <option value="critical" ${t.priority === "critical" ? "selected" : ""}>Critical</option>
           <option value="high" ${t.priority === "high" ? "selected" : ""}>High</option>
           <option value="medium" ${t.priority === "medium" ? "selected" : ""}>Medium</option>
           <option value="low" ${t.priority === "low" ? "selected" : ""}>Low</option>
         </select>
       </td>
-      <td style="width:13%;">
-        <select onchange="updateOpt(${idx}, 'metric_key', this.value)" style="width:100%; font-size:11px;">${mOpts}</select>
+      <td>
+        <select onchange="updateOpt(${idx}, 'metric_key', this.value)" title="${esc(t.metric_key || 'Unlinked manual target')}" style="width:100%; font-family:'Segoe UI',sans-serif; font-size:11.5px;">${mOpts}</select>
       </td>
-      <td style="width:11%;">
-        <div class="mono" style="margin-bottom:2px;">${esc(curTxt)}</div>
+      <td>
+        <div class="mono" style="margin-bottom:3px; color:#f0f0f0;">${esc(curTxt)}</div>
         ${badge}
       </td>
-      <td style="width:3%; text-align:right;"><button class="ibtn del" onclick="removeOpt(${idx})" title="Remove">×</button></td>
+      <td style="text-align:right;"><button class="ibtn del" onclick="removeOpt(${idx})" title="Remove">×</button></td>
     </tr>`;
   }).join("");
-  wrap.innerHTML = `<table>
-    <thead><tr><th>Origin</th><th>Target</th><th>Direction</th><th>Reference (Opt.)</th><th>Priority</th><th>Telemetry</th><th>Current</th><th></th></tr></thead>
+  wrap.innerHTML = `<div class="table-wrap"><table>
+    <thead><tr>
+      <th style="min-width:104px; width:10%;">Origin</th>
+      <th style="min-width:280px; width:29%;">Target</th>
+      <th style="min-width:116px; width:10%;">Direction</th>
+      <th style="min-width:152px; width:14%;">Reference (Opt.)</th>
+      <th style="min-width:96px; width:9%;">Priority</th>
+      <th style="min-width:158px; width:14%;">Telemetry</th>
+      <th style="min-width:118px; width:11%;">Current</th>
+      <th style="min-width:34px; width:3%;"></th>
+    </tr></thead>
     <tbody>${rows}</tbody>
-  </table>`;
+  </table></div>`;
+  autoSizeAllTextareas();
 }
 
 /* ---------------- HARD REQUIREMENTS TREE + INLINE EDITING ---------------- */
@@ -1433,14 +1513,16 @@ function renderReqRow(node, depth, hasKids, allNodes) {
         <div class="tree-cell" style="padding-left:${indentPx}px;">
           ${branchHtml}${caretHtml}
           <div class="tree-text">
-            <input type="text" class="inline-title" value="${esc(node.label)}" onchange="updateBuiltinMeta('${esc(f.path)}', 'label', this.value)" title="Click to rename requirement" />
-            <input type="text" class="inline-note" value="${esc(node.notes)}" placeholder="Add rationale or notes..." onchange="updateBuiltinMeta('${esc(f.path)}', 'notes', this.value)" title="Click to edit rationale/notes" />
+            <textarea rows="1" class="inline-title" oninput="autoSizeTextarea(this)" onkeydown="inlineKeydown(event, this)" onchange="updateBuiltinMeta('${esc(f.path)}', 'label', this.value.trim())" title="Click to rename requirement">${esc(node.label)}</textarea>
+            <textarea rows="1" class="inline-note" placeholder="Add rationale or notes..." oninput="autoSizeTextarea(this)" onkeydown="inlineKeydown(event, this)" onchange="updateBuiltinMeta('${esc(f.path)}', 'notes', this.value.trim())" title="Click to edit rationale/notes">${esc(node.notes)}</textarea>
           </div>
         </div>
       </td>
       <td>
-        <input type="number" step="${f.step || 'any'}" class="${bad ? 'invalid' : ''}" value="${esc(curVal)}" oninput="liveCheckScalar('${esc(f.path)}', this)" onchange="updateScalar('${esc(f.path)}', this.value)" />
-        <span class="mono" style="color:var(--text-dim); margin-left:4px;">${esc(f.unit)}</span>
+        <div class="limit-cell">
+          <input type="number" step="${f.step || 'any'}" class="${bad ? 'invalid' : ''}" value="${esc(curVal)}" oninput="liveCheckScalar('${esc(f.path)}', this)" onchange="updateScalar('${esc(f.path)}', this.value)" />
+          <span class="mono" style="color:var(--text-dim);">${esc(f.unit)}</span>
+        </div>
       </td>
       <td class="mono" style="color:${bad ? 'var(--fail)' : 'var(--text-dim)'};">${esc(boundTxt)}</td>
       <td><span class="${tagCls(lockTxt)}">${esc(lockTxt)}</span></td>
@@ -1471,23 +1553,23 @@ function renderReqRow(node, depth, hasKids, allNodes) {
         <div class="tree-cell" style="padding-left:${indentPx}px;">
           ${branchHtml}${caretHtml}
           <div class="tree-text">
-            <input type="text" class="inline-title" value="${esc(r.name)}" onchange="updateCustomReq(${idx}, 'name', this.value)" />
-            <input type="text" class="inline-note" value="${esc(r.notes || '')}" placeholder="Add rationale or notes..." onchange="updateCustomReq(${idx}, 'notes', this.value)" />
+            <textarea rows="1" class="inline-title" oninput="autoSizeTextarea(this)" onkeydown="inlineKeydown(event, this)" onchange="updateCustomReq(${idx}, 'name', this.value.trim())">${esc(r.name)}</textarea>
+            <textarea rows="1" class="inline-note" placeholder="Add rationale or notes..." oninput="autoSizeTextarea(this)" onkeydown="inlineKeydown(event, this)" onchange="updateCustomReq(${idx}, 'notes', this.value.trim())">${esc(r.notes || '')}</textarea>
           </div>
         </div>
       </td>
       <td>
-        <div style="display:flex; gap:4px; align-items:center;">
-          <select onchange="updateCustomReq(${idx}, 'operator', this.value)" style="width:44px; padding:2px 4px;">
+        <div class="limit-cell">
+          <select onchange="updateCustomReq(${idx}, 'operator', this.value)" style="width:44px; padding:2px 4px; flex-shrink:0;">
             <option value=">=" ${r.operator === ">=" ? "selected" : ""}>≥</option>
             <option value="<=" ${r.operator === "<=" ? "selected" : ""}>≤</option>
             <option value="==" ${r.operator === "==" ? "selected" : ""}>=</option>
           </select>
           <input type="number" step="any" value="${esc(r.value)}" style="width:68px;" onchange="updateCustomReq(${idx}, 'value', this.value)" />
-          <input type="text" value="${esc(r.unit || '')}" placeholder="unit" style="width:44px;" onchange="updateCustomReq(${idx}, 'unit', this.value)" />
+          <input type="text" value="${esc(r.unit || '')}" placeholder="unit" style="width:46px;" onchange="updateCustomReq(${idx}, 'unit', this.value)" />
         </div>
       </td>
-      <td><select onchange="updateCustomReq(${idx}, 'metric_key', this.value)" style="width:100%; font-size:10.5px;">${mOpts}</select></td>
+      <td><select onchange="updateCustomReq(${idx}, 'metric_key', this.value)" title="${esc(r.metric_key || 'Unlinked manual requirement')}" style="width:100%; font-family:'Segoe UI',sans-serif; font-size:11.5px;">${mOpts}</select></td>
       <td>${simTag}</td>
       <td class="mono" style="color:#ffbe85;">${esc(simTxt)}</td>
       <td style="text-align:right;">
@@ -1614,6 +1696,7 @@ function renderFields() {
   }
 
   tbody.innerHTML = html || `<tr><td colspan="7" class="empty-state">No requirements match the current filter.</td></tr>`;
+  autoSizeAllTextareas();
 }
 
 /* ---------------- CONTROL MODES (DOMAIN-SCOPED + ADD/EDIT/REMOVE) ---------------- */
@@ -1769,24 +1852,31 @@ function renderModes() {
       : "";
 
     const titleCell = isCustom
-      ? `<input type="text" class="inline-title" value="${esc(rec.title)}" onchange="updateCustomMode('${esc(mid)}', 'title', this.value)" />
-         <input type="text" class="inline-note" value="${esc(rec.notes || '')}" placeholder="Describe mode behavior or failsafe..." onchange="updateCustomMode('${esc(mid)}', 'notes', this.value)" />`
+      ? `<textarea rows="1" class="inline-title" oninput="autoSizeTextarea(this)" onkeydown="inlineKeydown(event, this)" onchange="updateCustomMode('${esc(mid)}', 'title', this.value.trim())">${esc(rec.title)}</textarea>
+         <textarea rows="1" class="inline-note" placeholder="Describe mode behavior or failsafe..." oninput="autoSizeTextarea(this)" onkeydown="inlineKeydown(event, this)" onchange="updateCustomMode('${esc(mid)}', 'notes', this.value.trim())">${esc(rec.notes || '')}</textarea>`
       : `<div class="lbl">${esc(rec.title)}</div>
          <div class="sub mono">${esc(mid)}${rec.failure_hint && missing.length ? " — " + esc(rec.failure_hint) : ""}</div>`;
 
     return `<tr class="${isCustom ? 'custom-row' : ''}">
-      <td style="width:11%;"><button class="src-btn ${isPrim ? 'primary' : 'ai'}" onclick="toggleModeSource('${esc(mid)}')">${isPrim ? "★ PRIMARY" : "AI-INFERRED"}</button></td>
-      <td style="width:39%;">${titleCell}</td>
-      <td style="width:32%;"><div class="chip-wrap">${chips || '<span class="sub">None (manual / open-loop)</span>'}${addSensorSel}</div></td>
-      <td style="width:13%;">${stBadge}</td>
-      <td style="width:5%; text-align:right;"><button class="ibtn del" onclick="removeMode('${esc(mid)}')" title="Remove mode">×</button></td>
+      <td><button class="src-btn ${isPrim ? 'primary' : 'ai'}" onclick="toggleModeSource('${esc(mid)}')">${isPrim ? "★ PRIMARY" : "AI-INFERRED"}</button></td>
+      <td>${titleCell}</td>
+      <td><div class="chip-wrap">${chips || '<span class="sub">None (manual / open-loop)</span>'}${addSensorSel}</div></td>
+      <td>${stBadge}</td>
+      <td style="text-align:right;"><button class="ibtn del" onclick="removeMode('${esc(mid)}')" title="Remove mode">×</button></td>
     </tr>`;
   }).join("");
 
-  wrap.innerHTML = `<table>
-    <thead><tr><th>Origin</th><th>Control / Safety Mode</th><th>Required Physical BOM Sensors</th><th>BOM Status</th><th></th></tr></thead>
+  wrap.innerHTML = `<div class="table-wrap"><table>
+    <thead><tr>
+      <th style="min-width:104px; width:11%;">Origin</th>
+      <th style="min-width:260px; width:39%;">Control / Safety Mode</th>
+      <th style="min-width:220px; width:32%;">Required Physical BOM Sensors</th>
+      <th style="min-width:115px; width:13%;">BOM Status</th>
+      <th style="min-width:36px; width:5%;"></th>
+    </tr></thead>
     <tbody>${rows}</tbody>
-  </table>`;
+  </table></div>`;
+  autoSizeAllTextareas();
 }
 
 /* ---------------- DECLARED JOINTS QUARANTINE ---------------- */
@@ -2046,19 +2136,19 @@ function renderDeclaredJoints() {
     </tr>`;
   }).join("");
 
-  wrap.innerHTML = `<table>
+  wrap.innerHTML = `<div class="table-wrap"><table>
     <thead>
       <tr>
-        <th style="width:3%; text-align:center;">✓</th>
-        <th style="width:10%;">Lock</th>
-        <th style="width:31%;">Joint (Parent ↔ Child) &amp; Mechanism</th>
-        <th style="width:18%;">Force Source</th>
-        <th style="width:33%;">3D B-Rep &amp; Physics Proof</th>
-        <th style="width:5%; text-align:right;"></th>
+        <th style="min-width:34px; width:3%; text-align:center;">✓</th>
+        <th style="min-width:104px; width:10%;">Lock</th>
+        <th style="min-width:260px; width:31%;">Joint (Parent ↔ Child) &amp; Mechanism</th>
+        <th style="min-width:150px; width:18%;">Force Source</th>
+        <th style="min-width:280px; width:33%;">3D B-Rep &amp; Physics Proof</th>
+        <th style="min-width:38px; width:5%; text-align:right;"></th>
       </tr>
     </thead>
     <tbody>${rows}</tbody>
-  </table>`;
+  </table></div>`;
 }
 
 /* ---------------- HARNESS & CHECKLIST ---------------- */
