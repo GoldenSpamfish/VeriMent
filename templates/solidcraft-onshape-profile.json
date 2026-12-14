@@ -1,0 +1,338 @@
+{
+  "format": "solidcraft-profile/1",
+  "name": "Onshape Based",
+  "preferences": {
+    "browser_bodies_folders": "never",
+    "browser_eye_left": false,
+    "browser_scroll_wheel": "automatic",
+    "center_arc_follows_cursor": true,
+    "color_vision": "off",
+    "command_search_centred": false,
+    "design_reopen_views": false,
+    "design_reuse_views": true,
+    "design_sub_tab_render": true,
+    "design_sub_tab_sheets": true,
+    "design_views_as_tabs": false,
+    "dialog_buttons": "bottom",
+    "direct_interaction": false,
+    "escape_twice_finishes_sketch": true,
+    "free_orbit": false,
+    "free_orbit_key": "none",
+    "free_orbit_upright": false,
+    "hidden_toolbar_tabs": [],
+    "hide_constraint_glyphs_zoomed_out": true,
+    "history_in_browser": false,
+    "history_play_button": true,
+    "history_sketches": "in_order",
+    "home_fit_size": 1.0,
+    "invert_navigator_arrows": false,
+    "keep_hover_while_navigating": true,
+    "keep_work_on_tab_switch": false,
+    "keyboard_profile": "solidcraft",
+    "language": "system",
+    "layout": "compact",
+    "line_drag_draws_one": false,
+    "line_hover_tangent_arc": false,
+    "live_panel_drag_preview": true,
+    "logo_accent": false,
+    "look_at_anim": true,
+    "look_at_speed": 1.0,
+    "manipulator_free_alt": true,
+    "maya_horizontal_zoom": true,
+    "middle_double_click": "fit",
+    "mouse_gestures": {
+      "enabled": false,
+      "wheels": {}
+    },
+    "nav": "solidworks",
+    "nav_bridge_enabled": false,
+    "nav_bridge_port": 8765,
+    "nav_button_map": {},
+    "navigation_bar": {
+      "edge": "bottom",
+      "idle": "fade",
+      "labels": "icons",
+      "position": "centre",
+      "size": "regular",
+      "slot_options": {},
+      "slots": [
+        "orbit",
+        "pan",
+        "zoom",
+        "separator",
+        "fit",
+        "look_at",
+        "home",
+        "separator",
+        "selection_mode",
+        "visual_style",
+        "display"
+      ]
+    },
+    "navigator_fit": false,
+    "navigator_style": "axes",
+    "navigator_turn_around": true,
+    "orbit_around": "view_centre",
+    "orbit_reverse": false,
+    "origin_plane_names": "xyz",
+    "pan_reverse_x": false,
+    "pan_reverse_y": false,
+    "persistent_ribbon_pressed": true,
+    "prefer_free_sketch_points": true,
+    "project_options_dialog": true,
+    "quick_measure": true,
+    "radial_context_menu": false,
+    "ribbon_click_ends_tool": true,
+    "ribbon_icon_grid": false,
+    "ribbon_labels": false,
+    "ribbon_menus_follow_hover": false,
+    "ribbon_menus_skip_pinned": false,
+    "ribbon_reveal": false,
+    "ribbon_tabs_only": false,
+    "right_drag_orbits": false,
+    "roll_key": "none",
+    "select_other_hidden": true,
+    "selection_shift_add_only": false,
+    "shortcut_again_ends_tool": true,
+    "shortcut_cycles_modes": false,
+    "show_design_view_switcher": false,
+    "show_selected_hidden_edges": false,
+    "sketch_align_points": false,
+    "sketch_auto_dimensions": false,
+    "sketch_auto_locate": false,
+    "sketch_conflict_colour": true,
+    "sketch_construction_lines": true,
+    "sketch_exit_view": "keep",
+    "sketch_face_activates_part": false,
+    "sketch_open_look_at": true,
+    "sketch_recent_snap": false,
+    "sketch_snap_to_visible_grid": true,
+    "sketch_state_icons": true,
+    "sketch_tab_always": false,
+    "sketch_tracking_guides": true,
+    "sketch_tracking_points": true,
+    "smooth_wheel_zoom": true,
+    "status_bar": false,
+    "suppress_sketch_snap": {
+      "alt": true,
+      "ctrl": true,
+      "shift": false
+    },
+    "theme": "onyx",
+    "theme_day": "light",
+    "theme_follow": "",
+    "theme_night": "dark",
+    "theme_options": {
+      "onyx": {
+        "accent": "silver",
+        "blur": 9.0,
+        "contrast": "soft",
+        "foreground_colours": "vibrant",
+        "opacity": 60.0
+      }
+    },
+    "timeline_origin_bodies": true,
+    "toast_place": "corner",
+    "trackpad_pan": true,
+    "trackpad_twist_rolls": false,
+    "trackpad_twist_turns": false,
+    "trackpad_zoom_modifier": "off",
+    "ui_font": "",
+    "ui_scale": 1.0,
+    "view_confirm_corner": false,
+    "viewport_analysis_status": true,
+    "viewport_background": null,
+    "viewport_section_status": true,
+    "viewport_status_details": true,
+    "viewport_status_summary": true,
+    "viewport_theme": "theme",
+    "wheel_zoom_speed": 1.0,
+    "zoom_reverse": true,
+    "zoom_stop_at_model": false,
+    "zoom_to_cursor": true
+  },
+  "shortcuts": {
+    "appearance.assign": "",
+    "browser.toggle_planes": "P",
+    "browser.toggle_reference": "Shift+P",
+    "component.insert_design": "I",
+    "inspect.continuity": "Shift+D",
+    "inspect.curvature_comb": "Shift+C",
+    "inspect.measure": "OpenBracket",
+    "inspect.section": "Shift+X",
+    "joint.create": "M",
+    "joint.origin": "Ctrl+M",
+    "select.clear": "Space",
+    "sketch.arc.tangent": "Shift+A",
+    "sketch.arc.three_point": "A",
+    "sketch.constraint.coincident": "I",
+    "sketch.constraint.concentric": "Shift+O",
+    "sketch.constraint.curvature": "Shift+U",
+    "sketch.constraint.equal": "E",
+    "sketch.constraint.fix": "Shift+J",
+    "sketch.constraint.horizontal_vertical": [
+      "H",
+      "V"
+    ],
+    "sketch.constraint.midpoint": "Shift+M",
+    "sketch.constraint.parallel": "B",
+    "sketch.constraint.perpendicular": "Shift+L",
+    "sketch.constraint.symmetry": "Shift+Q",
+    "sketch.constraint.tangent": "T",
+    "sketch.construction": "Q",
+    "sketch.create": "Shift+S",
+    "sketch.extend": "X",
+    "sketch.fillet": "Shift+F",
+    "sketch.move": "",
+    "sketch.point": "Shift+S",
+    "sketch.project": "U",
+    "sketch.rectangle.center": "R",
+    "sketch.rectangle.two_point": "G",
+    "sketch.transform": "",
+    "sketch.trim": "M",
+    "solid.extrude": "Shift+E",
+    "solid.fillet": "Shift+F",
+    "solid.hole": "",
+    "solid.move": "",
+    "solid.press_pull": "",
+    "solid.revolve": "Shift+W",
+    "ui.palette": [
+      "S",
+      "Alt+C"
+    ],
+    "ui.toggle_visibility": [
+      "Y",
+      "Shift+Y"
+    ],
+    "view.back": "Shift+2",
+    "view.bottom": "Shift+6",
+    "view.fit": [
+      "F",
+      "End"
+    ],
+    "view.front": [
+      "Shift+1",
+      "Shift+Exclamationmark"
+    ],
+    "view.isometric": "Shift+7",
+    "view.left": "Shift+3",
+    "view.next_tab": [
+      "Ctrl+Space",
+      "Ctrl+Tab"
+    ],
+    "view.normal_to": "N",
+    "view.right": "Shift+4",
+    "view.save": "Shift+V",
+    "view.tool.zoom": "W",
+    "view.top": "Shift+5"
+  },
+  "favourites": [],
+  "toolbar": {
+    "app_bar": {
+      "items": [
+        {
+          "id": "documents",
+          "shown": true,
+          "zone": "start"
+        },
+        {
+          "id": "home",
+          "shown": true,
+          "zone": "start"
+        },
+        {
+          "id": "separator:1",
+          "shown": true,
+          "zone": "start"
+        },
+        {
+          "id": "file",
+          "shown": true,
+          "zone": "start"
+        },
+        {
+          "id": "save",
+          "shown": true,
+          "zone": "start"
+        },
+        {
+          "id": "undo",
+          "shown": true,
+          "zone": "start"
+        },
+        {
+          "id": "redo",
+          "shown": true,
+          "zone": "start"
+        },
+        {
+          "id": "separator:2",
+          "shown": true,
+          "zone": "start"
+        },
+        {
+          "id": "donate",
+          "shown": true,
+          "zone": "end"
+        },
+        {
+          "id": "discord",
+          "shown": true,
+          "zone": "end"
+        },
+        {
+          "id": "assistant",
+          "shown": true,
+          "zone": "end"
+        },
+        {
+          "id": "search",
+          "shown": true,
+          "zone": "end"
+        },
+        {
+          "id": "settings",
+          "shown": true,
+          "zone": "end"
+        },
+        {
+          "id": "help",
+          "shown": true,
+          "zone": "end"
+        },
+        {
+          "id": "report",
+          "shown": true,
+          "zone": "end"
+        },
+        {
+          "id": "version",
+          "shown": true,
+          "zone": "end"
+        }
+      ],
+      "version": 2
+    },
+    "gallery_buttons": {},
+    "panels": {},
+    "quick_access": [],
+    "version": 4
+  },
+  "themes": [],
+  "view_navigator": {
+    "arrows": true,
+    "home": true,
+    "texture": "themed"
+  },
+  "panel_layout": {
+    "selected": "solidcraft.classic",
+    "version": 2,
+    "workspaces": {
+      "solidcraft.classic": "{\"format\":\"solidcraft.panel-layout\",\"layout\":{\"columns\":[{\"id\":\"panel-column-browser\",\"width\":365.5999755859375,\"zone\":\"left\"},{\"id\":\"panel-column-render-browser\",\"width\":266.0,\"zone\":\"left\"},{\"id\":\"panel-column-assistant\",\"width\":352.7999267578125,\"zone\":\"right\"},{\"id\":\"panel-column-render-inspector\",\"width\":305.0,\"zone\":\"right\"}],\"instances\":[{\"id\":\"browser\",\"kind\":\"solidcraft.browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":365.5999755859375,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"section-1\",\"section_index\":1,\"size\":{\"height\":266.10626220703125,\"width\":365.5999755859375},\"tab_index\":0,\"weight\":0.2358233630657196},\"requested_open\":true},{\"id\":\"history\",\"kind\":\"solidcraft.history\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":365.5999755859375,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-browser\",\"section_index\":0,\"size\":{\"height\":459.70623779296875,\"width\":365.5999755859375},\"tab_index\":0,\"weight\":0.430843323469162},\"requested_open\":true},{\"id\":\"assistant\",\"kind\":\"solidcraft.assistant\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-assistant\",\"column_index\":0,\"column_width\":352.7999267578125,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-assistant\",\"section_index\":4,\"size\":{\"height\":320.0,\"width\":352.7999267578125},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"render-browser\",\"kind\":\"solidcraft.render_browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-browser\",\"section_index\":2,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-library\",\"kind\":\"solidcraft.render_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-library\",\"section_index\":3,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-inspector\",\"kind\":\"solidcraft.render_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"column_index\":1,\"column_width\":305.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-render-inspector\",\"section_index\":4,\"size\":{\"height\":320.0,\"width\":305.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-shots\",\"kind\":\"solidcraft.render_shots\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-render-shots\",\"section_index\":5,\"size\":{\"height\":44.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"sketch-options\",\"kind\":\"solidcraft.sketch_options\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"origin\":{\"x\":1089.199951171875,\"y\":197.60003662109375},\"type\":\"floating\"},\"section\":\"panel-sketch-options\",\"section_index\":6,\"size\":{\"height\":503.20001220703125,\"width\":305.199951171875},\"tab_index\":0,\"weight\":320.0},\"requested_open\":true},{\"id\":\"bom\",\"kind\":\"solidcraft.bom\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-bom\",\"column_index\":2,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-bom\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"drawing-sheets\",\"kind\":\"solidcraft.drawing_sheets\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-drawing-sheets\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":0.3333333432674408},\"requested_open\":false},{\"id\":\"drawing-inspector\",\"kind\":\"solidcraft.drawing_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-drawing-inspector\",\"column_index\":2,\"column_width\":320.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-drawing-inspector\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":320.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"timeline-2d\",\"kind\":\"solidcraft.timeline_2d\",\"memory\":{\"collapsed\":true,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-timeline-2d\",\"section_index\":7,\"size\":{\"height\":266.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"parts-library\",\"kind\":\"solidcraft.parts_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":365.5999755859375,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-browser\",\"section_index\":0,\"size\":{\"height\":459.70623779296875,\"width\":365.5999755859375},\"tab_index\":1,\"weight\":0.430843323469162},\"requested_open\":false}],\"sections\":[{\"active\":\"history\",\"collapsed\":false,\"column\":\"panel-column-browser\",\"id\":\"panel-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":459.70623779296875,\"width\":365.5999755859375},\"tabs\":[\"history\"],\"weight\":0.430843323469162},{\"active\":\"browser\",\"collapsed\":false,\"column\":\"panel-column-browser\",\"id\":\"section-1\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":266.10626220703125,\"width\":365.5999755859375},\"tabs\":[\"browser\"],\"weight\":0.2358233630657196},{\"active\":\"render-browser\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-browser\"],\"weight\":1.0},{\"active\":\"render-library\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-library\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-library\"],\"weight\":1.0},{\"active\":\"render-inspector\",\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"id\":\"panel-render-inspector\",\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"size\":{\"height\":320.0,\"width\":305.0},\"tabs\":[\"render-inspector\"],\"weight\":1.0},{\"active\":\"render-shots\",\"collapsed\":false,\"column\":null,\"id\":\"panel-render-shots\",\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"size\":{\"height\":44.0,\"width\":250.0},\"tabs\":[\"render-shots\"],\"weight\":1.0},{\"active\":\"sketch-options\",\"collapsed\":false,\"column\":null,\"id\":\"panel-sketch-options\",\"location\":{\"origin\":{\"x\":1089.199951171875,\"y\":197.60003662109375},\"type\":\"floating\"},\"size\":{\"height\":503.20001220703125,\"width\":305.199951171875},\"tabs\":[\"sketch-options\"],\"weight\":320.0}],\"version\":2,\"workspace\":\"solidcraft.classic\"},\"quarantine\":[],\"retained_data\":{},\"section_order\":[\"panel-browser\",\"section-1\",\"panel-render-browser\",\"panel-render-library\",\"panel-render-inspector\",\"panel-render-shots\",\"panel-sketch-options\"],\"section_snapshots\":{},\"version\":2}",
+      "solidcraft.modelling": "{\"format\":\"solidcraft.panel-layout\",\"layout\":{\"columns\":[{\"id\":\"panel-column-browser\",\"width\":250.0,\"zone\":\"left\"},{\"id\":\"panel-column-render-browser\",\"width\":266.0,\"zone\":\"left\"},{\"id\":\"panel-column-render-inspector\",\"width\":305.0,\"zone\":\"right\"},{\"id\":\"panel-column-sketch-options\",\"width\":250.0,\"zone\":\"right\"}],\"instances\":[{\"id\":\"browser\",\"kind\":\"solidcraft.browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-browser\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"history\",\"kind\":\"solidcraft.history\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-history\",\"section_index\":5,\"size\":{\"height\":44.0,\"width\":130.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"assistant\",\"kind\":\"solidcraft.assistant\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-assistant\",\"column_index\":0,\"column_width\":380.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-assistant\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":380.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"render-browser\",\"kind\":\"solidcraft.render_browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-browser\",\"section_index\":1,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-library\",\"kind\":\"solidcraft.render_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-library\",\"section_index\":2,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-inspector\",\"kind\":\"solidcraft.render_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"column_index\":0,\"column_width\":305.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-render-inspector\",\"section_index\":3,\"size\":{\"height\":320.0,\"width\":305.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-shots\",\"kind\":\"solidcraft.render_shots\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-render-shots\",\"section_index\":6,\"size\":{\"height\":44.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"sketch-options\",\"kind\":\"solidcraft.sketch_options\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-sketch-options\",\"column_index\":1,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-sketch-options\",\"section_index\":4,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"bom\",\"kind\":\"solidcraft.bom\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-bom\",\"column_index\":2,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-bom\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"drawing-sheets\",\"kind\":\"solidcraft.drawing_sheets\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-drawing-sheets\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"drawing-inspector\",\"kind\":\"solidcraft.drawing_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-drawing-inspector\",\"column_index\":2,\"column_width\":320.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-drawing-inspector\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":320.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"timeline-2d\",\"kind\":\"solidcraft.timeline_2d\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-timeline-2d\",\"section_index\":7,\"size\":{\"height\":266.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"parts-library\",\"kind\":\"solidcraft.parts_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-parts-library\",\"column_index\":0,\"column_width\":324.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-parts-library\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":324.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false}],\"sections\":[{\"active\":\"browser\",\"collapsed\":false,\"column\":\"panel-column-browser\",\"id\":\"panel-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":250.0},\"tabs\":[\"browser\"],\"weight\":1.0},{\"active\":\"render-browser\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-browser\"],\"weight\":1.0},{\"active\":\"render-library\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-library\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-library\"],\"weight\":1.0},{\"active\":\"render-inspector\",\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"id\":\"panel-render-inspector\",\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"size\":{\"height\":320.0,\"width\":305.0},\"tabs\":[\"render-inspector\"],\"weight\":1.0},{\"active\":\"sketch-options\",\"collapsed\":false,\"column\":\"panel-column-sketch-options\",\"id\":\"panel-sketch-options\",\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"size\":{\"height\":320.0,\"width\":250.0},\"tabs\":[\"sketch-options\"],\"weight\":1.0},{\"active\":\"history\",\"collapsed\":false,\"column\":null,\"id\":\"panel-history\",\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"size\":{\"height\":44.0,\"width\":130.0},\"tabs\":[\"history\"],\"weight\":1.0},{\"active\":\"render-shots\",\"collapsed\":false,\"column\":null,\"id\":\"panel-render-shots\",\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"size\":{\"height\":44.0,\"width\":250.0},\"tabs\":[\"render-shots\"],\"weight\":1.0}],\"version\":2,\"workspace\":\"solidcraft.modelling\"},\"quarantine\":[],\"retained_data\":{},\"section_order\":[\"panel-browser\",\"panel-render-browser\",\"panel-render-library\",\"panel-render-inspector\",\"panel-sketch-options\",\"panel-history\",\"panel-render-shots\"],\"section_snapshots\":{},\"version\":2}",
+      "solidcraft.render": "{\"format\":\"solidcraft.panel-layout\",\"layout\":{\"columns\":[{\"id\":\"panel-column-browser\",\"width\":250.0,\"zone\":\"left\"},{\"id\":\"panel-column-render-browser\",\"width\":266.0,\"zone\":\"left\"},{\"id\":\"panel-column-render-inspector\",\"width\":305.0,\"zone\":\"right\"},{\"id\":\"panel-column-sketch-options\",\"width\":250.0,\"zone\":\"right\"}],\"instances\":[{\"id\":\"browser\",\"kind\":\"solidcraft.browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-browser\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"history\",\"kind\":\"solidcraft.history\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-history\",\"section_index\":5,\"size\":{\"height\":44.0,\"width\":130.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"assistant\",\"kind\":\"solidcraft.assistant\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-assistant\",\"column_index\":0,\"column_width\":380.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-assistant\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":380.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"render-browser\",\"kind\":\"solidcraft.render_browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-browser\",\"section_index\":1,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-library\",\"kind\":\"solidcraft.render_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-library\",\"section_index\":2,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-inspector\",\"kind\":\"solidcraft.render_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"column_index\":0,\"column_width\":305.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-render-inspector\",\"section_index\":3,\"size\":{\"height\":320.0,\"width\":305.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-shots\",\"kind\":\"solidcraft.render_shots\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-render-shots\",\"section_index\":6,\"size\":{\"height\":44.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"sketch-options\",\"kind\":\"solidcraft.sketch_options\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-sketch-options\",\"column_index\":1,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-sketch-options\",\"section_index\":4,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"bom\",\"kind\":\"solidcraft.bom\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-bom\",\"column_index\":2,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-bom\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"drawing-sheets\",\"kind\":\"solidcraft.drawing_sheets\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-drawing-sheets\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"drawing-inspector\",\"kind\":\"solidcraft.drawing_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-drawing-inspector\",\"column_index\":2,\"column_width\":320.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-drawing-inspector\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":320.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"timeline-2d\",\"kind\":\"solidcraft.timeline_2d\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-timeline-2d\",\"section_index\":7,\"size\":{\"height\":266.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"parts-library\",\"kind\":\"solidcraft.parts_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-parts-library\",\"column_index\":0,\"column_width\":324.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-parts-library\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":324.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false}],\"sections\":[{\"active\":\"browser\",\"collapsed\":false,\"column\":\"panel-column-browser\",\"id\":\"panel-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":250.0},\"tabs\":[\"browser\"],\"weight\":1.0},{\"active\":\"render-browser\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-browser\"],\"weight\":1.0},{\"active\":\"render-library\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-library\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-library\"],\"weight\":1.0},{\"active\":\"render-inspector\",\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"id\":\"panel-render-inspector\",\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"size\":{\"height\":320.0,\"width\":305.0},\"tabs\":[\"render-inspector\"],\"weight\":1.0},{\"active\":\"sketch-options\",\"collapsed\":false,\"column\":\"panel-column-sketch-options\",\"id\":\"panel-sketch-options\",\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"size\":{\"height\":320.0,\"width\":250.0},\"tabs\":[\"sketch-options\"],\"weight\":1.0},{\"active\":\"history\",\"collapsed\":false,\"column\":null,\"id\":\"panel-history\",\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"size\":{\"height\":44.0,\"width\":130.0},\"tabs\":[\"history\"],\"weight\":1.0},{\"active\":\"render-shots\",\"collapsed\":false,\"column\":null,\"id\":\"panel-render-shots\",\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"size\":{\"height\":44.0,\"width\":250.0},\"tabs\":[\"render-shots\"],\"weight\":1.0}],\"version\":2,\"workspace\":\"solidcraft.render\"},\"quarantine\":[],\"retained_data\":{},\"section_order\":[\"panel-browser\",\"panel-render-browser\",\"panel-render-library\",\"panel-render-inspector\",\"panel-sketch-options\",\"panel-history\",\"panel-render-shots\"],\"section_snapshots\":{},\"version\":2}",
+      "solidcraft.review": "{\"format\":\"solidcraft.panel-layout\",\"layout\":{\"columns\":[{\"id\":\"panel-column-browser\",\"width\":250.0,\"zone\":\"left\"},{\"id\":\"panel-column-render-browser\",\"width\":266.0,\"zone\":\"left\"},{\"id\":\"panel-column-render-inspector\",\"width\":305.0,\"zone\":\"right\"},{\"id\":\"panel-column-sketch-options\",\"width\":250.0,\"zone\":\"right\"}],\"instances\":[{\"id\":\"browser\",\"kind\":\"solidcraft.browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-browser\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"history\",\"kind\":\"solidcraft.history\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-history\",\"section_index\":5,\"size\":{\"height\":44.0,\"width\":130.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"assistant\",\"kind\":\"solidcraft.assistant\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-assistant\",\"column_index\":0,\"column_width\":380.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-assistant\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":380.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"render-browser\",\"kind\":\"solidcraft.render_browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-browser\",\"section_index\":1,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-library\",\"kind\":\"solidcraft.render_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-library\",\"section_index\":2,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-inspector\",\"kind\":\"solidcraft.render_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"column_index\":0,\"column_width\":305.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-render-inspector\",\"section_index\":3,\"size\":{\"height\":320.0,\"width\":305.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-shots\",\"kind\":\"solidcraft.render_shots\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-render-shots\",\"section_index\":6,\"size\":{\"height\":44.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"sketch-options\",\"kind\":\"solidcraft.sketch_options\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-sketch-options\",\"column_index\":1,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-sketch-options\",\"section_index\":4,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"bom\",\"kind\":\"solidcraft.bom\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-bom\",\"column_index\":2,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-bom\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"drawing-sheets\",\"kind\":\"solidcraft.drawing_sheets\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-drawing-sheets\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"drawing-inspector\",\"kind\":\"solidcraft.drawing_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-drawing-inspector\",\"column_index\":2,\"column_width\":320.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-drawing-inspector\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":320.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"timeline-2d\",\"kind\":\"solidcraft.timeline_2d\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-timeline-2d\",\"section_index\":7,\"size\":{\"height\":266.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"parts-library\",\"kind\":\"solidcraft.parts_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-parts-library\",\"column_index\":0,\"column_width\":324.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-parts-library\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":324.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false}],\"sections\":[{\"active\":\"browser\",\"collapsed\":false,\"column\":\"panel-column-browser\",\"id\":\"panel-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":250.0},\"tabs\":[\"browser\"],\"weight\":1.0},{\"active\":\"render-browser\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-browser\"],\"weight\":1.0},{\"active\":\"render-library\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-library\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-library\"],\"weight\":1.0},{\"active\":\"render-inspector\",\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"id\":\"panel-render-inspector\",\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"size\":{\"height\":320.0,\"width\":305.0},\"tabs\":[\"render-inspector\"],\"weight\":1.0},{\"active\":\"sketch-options\",\"collapsed\":false,\"column\":\"panel-column-sketch-options\",\"id\":\"panel-sketch-options\",\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"size\":{\"height\":320.0,\"width\":250.0},\"tabs\":[\"sketch-options\"],\"weight\":1.0},{\"active\":\"history\",\"collapsed\":false,\"column\":null,\"id\":\"panel-history\",\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"size\":{\"height\":44.0,\"width\":130.0},\"tabs\":[\"history\"],\"weight\":1.0},{\"active\":\"render-shots\",\"collapsed\":false,\"column\":null,\"id\":\"panel-render-shots\",\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"size\":{\"height\":44.0,\"width\":250.0},\"tabs\":[\"render-shots\"],\"weight\":1.0}],\"version\":2,\"workspace\":\"solidcraft.review\"},\"quarantine\":[],\"retained_data\":{},\"section_order\":[\"panel-browser\",\"panel-render-browser\",\"panel-render-library\",\"panel-render-inspector\",\"panel-sketch-options\",\"panel-history\",\"panel-render-shots\"],\"section_snapshots\":{},\"version\":2}",
+      "solidcraft.sketch": "{\"format\":\"solidcraft.panel-layout\",\"layout\":{\"columns\":[{\"id\":\"panel-column-browser\",\"width\":250.0,\"zone\":\"left\"},{\"id\":\"panel-column-render-browser\",\"width\":266.0,\"zone\":\"left\"},{\"id\":\"panel-column-render-inspector\",\"width\":305.0,\"zone\":\"right\"},{\"id\":\"panel-column-sketch-options\",\"width\":250.0,\"zone\":\"right\"}],\"instances\":[{\"id\":\"browser\",\"kind\":\"solidcraft.browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-browser\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"history\",\"kind\":\"solidcraft.history\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-history\",\"section_index\":5,\"size\":{\"height\":44.0,\"width\":130.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"assistant\",\"kind\":\"solidcraft.assistant\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-assistant\",\"column_index\":0,\"column_width\":380.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-assistant\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":380.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"render-browser\",\"kind\":\"solidcraft.render_browser\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-browser\",\"section_index\":1,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-library\",\"kind\":\"solidcraft.render_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"column_index\":1,\"column_width\":266.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-render-library\",\"section_index\":2,\"size\":{\"height\":320.0,\"width\":266.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-inspector\",\"kind\":\"solidcraft.render_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"column_index\":0,\"column_width\":305.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-render-inspector\",\"section_index\":3,\"size\":{\"height\":320.0,\"width\":305.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"render-shots\",\"kind\":\"solidcraft.render_shots\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-render-shots\",\"section_index\":6,\"size\":{\"height\":44.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"sketch-options\",\"kind\":\"solidcraft.sketch_options\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-sketch-options\",\"column_index\":1,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-sketch-options\",\"section_index\":4,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":true},{\"id\":\"bom\",\"kind\":\"solidcraft.bom\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-bom\",\"column_index\":2,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-bom\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"drawing-sheets\",\"kind\":\"solidcraft.drawing_sheets\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-browser\",\"column_index\":0,\"column_width\":250.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-drawing-sheets\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"drawing-inspector\",\"kind\":\"solidcraft.drawing_inspector\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-drawing-inspector\",\"column_index\":2,\"column_width\":320.0,\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"section\":\"panel-drawing-inspector\",\"section_index\":7,\"size\":{\"height\":320.0,\"width\":320.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"timeline-2d\",\"kind\":\"solidcraft.timeline_2d\",\"memory\":{\"collapsed\":false,\"column\":null,\"column_index\":0,\"column_width\":null,\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"section\":\"panel-timeline-2d\",\"section_index\":7,\"size\":{\"height\":266.0,\"width\":250.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false},{\"id\":\"parts-library\",\"kind\":\"solidcraft.parts_library\",\"memory\":{\"collapsed\":false,\"column\":\"panel-column-parts-library\",\"column_index\":0,\"column_width\":324.0,\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"section\":\"panel-parts-library\",\"section_index\":0,\"size\":{\"height\":320.0,\"width\":324.0},\"tab_index\":0,\"weight\":1.0},\"requested_open\":false}],\"sections\":[{\"active\":\"browser\",\"collapsed\":false,\"column\":\"panel-column-browser\",\"id\":\"panel-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":250.0},\"tabs\":[\"browser\"],\"weight\":1.0},{\"active\":\"render-browser\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-browser\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-browser\"],\"weight\":1.0},{\"active\":\"render-library\",\"collapsed\":false,\"column\":\"panel-column-render-browser\",\"id\":\"panel-render-library\",\"location\":{\"type\":\"dock\",\"zone\":\"left\"},\"size\":{\"height\":320.0,\"width\":266.0},\"tabs\":[\"render-library\"],\"weight\":1.0},{\"active\":\"render-inspector\",\"collapsed\":false,\"column\":\"panel-column-render-inspector\",\"id\":\"panel-render-inspector\",\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"size\":{\"height\":320.0,\"width\":305.0},\"tabs\":[\"render-inspector\"],\"weight\":1.0},{\"active\":\"sketch-options\",\"collapsed\":false,\"column\":\"panel-column-sketch-options\",\"id\":\"panel-sketch-options\",\"location\":{\"type\":\"dock\",\"zone\":\"right\"},\"size\":{\"height\":320.0,\"width\":250.0},\"tabs\":[\"sketch-options\"],\"weight\":1.0},{\"active\":\"history\",\"collapsed\":false,\"column\":null,\"id\":\"panel-history\",\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"size\":{\"height\":44.0,\"width\":130.0},\"tabs\":[\"history\"],\"weight\":1.0},{\"active\":\"render-shots\",\"collapsed\":false,\"column\":null,\"id\":\"panel-render-shots\",\"location\":{\"type\":\"dock\",\"zone\":\"bottom\"},\"size\":{\"height\":44.0,\"width\":250.0},\"tabs\":[\"render-shots\"],\"weight\":1.0}],\"version\":2,\"workspace\":\"solidcraft.sketch\"},\"quarantine\":[],\"retained_data\":{},\"section_order\":[\"panel-browser\",\"panel-render-browser\",\"panel-render-library\",\"panel-render-inspector\",\"panel-sketch-options\",\"panel-history\",\"panel-render-shots\"],\"section_snapshots\":{},\"version\":2}"
+    }
+  }
+}
