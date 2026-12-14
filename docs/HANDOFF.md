@@ -4,10 +4,10 @@ Use this guide when moving **VeriMent** to a new computer or handing maintenance
 
 ---
 
-## 1. Current State Snapshot (`v0.8.0+`)
+## 1. Current State Snapshot (`v0.9.0`)
 
 - **Repository:** `https://github.com/GoldenSpamfish/VeriMent` (`main` branch, 100% self-contained — **the legacy `Antigravity-CAD` repo is fully absorbed and retired**; you do *not* need to clone or copy `Antigravity-CAD` to the new machine).
-- **Verified Baseline:** **50 / 50 tests passing** (`46` core multi-physics, anti-reward-hacking, emulation, CAD-adapter, and v0.8 promotion tests + `4` live SolidCraft CAD engine regression tests in `tests/test_solidcraft_cad.py`).
+- **Verified Baseline:** **57 / 57 tests passing** (`53` core multi-physics, anti-reward-hacking, emulation, CAD-adapter, v0.8 & v0.9 promotion tests + `4` live SolidCraft CAD engine regression tests in `tests/test_solidcraft_cad.py`).
 - **What Lives in This Repo vs. Separate Project Repos:**
   - **In `VeriMent` (Git-tracked):** Core orchestrator (`env_core/`), Requirements Studio (`env-reqs`), Readiness Dossier (`env-grade`), domain-agnostic physics/DFM/EMI/thermal/propeller/seam solvers (`solvers/`), pluggable CAD adapters (`cad_adapters/solidcraft/` + `cad_adapters/step_stl.py` + `antigravity_cad/` compatibility shim), generic firmware/MCU emulation scaffolding (`emulation/`), vendor tolerance/material/compatibility libraries (`library/`), agent rules & skills (`AGENTS.md`, `CLAUDE.md`, `plugin/`, `.claude/skills/`), and docs (`docs/HOW_IT_WORKS.md`, `docs/DESIGN_PLAYBOOK.md`).
   - **Outside `VeriMent` (move separately):** Individual hardware project repos (e.g., `Squid/`, `Quadrinator/`, etc.) containing their own `cad/`, `eda/`, `firmware/`, `domains/`, `sim/`, `system.yaml`, `requirements.lock.json`, and `PROJECT_STATE.md`.
@@ -77,12 +77,9 @@ uv pip install --python ..\MyProject\.venv\Scripts\python.exe -e .
 
 ## 3. Immediate Backlog for the Next Agent (`PROMOTION_QUEUE.md`)
 
-Check **[PROMOTION_QUEUE.md](../PROMOTION_QUEUE.md)** first — it is the authoritative cross-chat handoff ledger. As of this handoff, **4 open items** are queued:
+Check **[PROMOTION_QUEUE.md](../PROMOTION_QUEUE.md)** first — it is the authoritative cross-chat handoff ledger. As of `v0.9.0`, all software/solver promotions are cleared; only **1 hardware-blocked item** remains open:
 
-1. **`env-reqs` Windows Port Collision Guard** *(quick win)*: Prevent a second `env-reqs` instance on Windows from binding an occupied port (`8775`) while browser requests route to an older instance; fail-fast or auto-select the next free port (`8776+`) with a clear banner.
-2. **`library/software_stacks/compatibility_db.yaml` Klipper & Multi-MCU Additions** *(quick win)*: Add `btt_skr_pico`, add `adc` bus to existing Klipper MCUs (`btt_octopus_pro_h723`), add `ads1220_load_cell`, and mark `usb_camera_uvc` as `klipper: supported`.
-3. **Core WebGL B-Rep CAD Mesh Pipeline (`env_core/stl_cache.py`)**: Add shared `export_webgl_cad_bundle()` using native SolidCraft B-Rep chordal export (`chord = 0.04–0.12 mm`, verified watertight/manifold, zero voxel decimation) + area-weighted `38°` crease-angle normals + opaque back-face-culled WebGL rendering.
-4. **Bench Coupon Calibration Records** *(hardware-blocked)*: Record measured ASA `E_z`, bolted-clamp friction `mu`, and sealed-tube thermal resistance in `calibration/records/` once physical coupons are tested.
+1. **Bench Coupon Calibration Records** *(hardware-blocked)*: Record measured ASA `E_z`, bolted-clamp friction `mu`, and sealed-tube thermal resistance in `calibration/records/` once physical coupons are tested.
 
 ---
 

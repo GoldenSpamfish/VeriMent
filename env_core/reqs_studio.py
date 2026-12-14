@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import socket
 import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -1583,11 +1584,74 @@ def print_requirements_cli(manifest_path: Path) -> int:
 # 4. Local Interactive Web Server (`env-reqs`)
 # ==============================================================================
 
+class _ExclusiveThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """ThreadingHTTPServer that prevents Windows dual-bind silent port hijacking."""
+
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            except OSError:
+                pass
+        super().server_bind()
+
+
+def _is_port_listening(host: str, port: int, timeout: float = 0.20) -> bool:
+    """Active TCP connect probe catching older servers bound with SO_REUSEADDR on Windows."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def bind_requirements_server(
+    host: str,
+    port: int,
+    handler_cls: Any,
+    *,
+    auto_port: bool = True,
+    max_tries: int = 25,
+) -> Tuple[http.server.ThreadingHTTPServer, int, Optional[int]]:
+    """Bind Requirements Studio exclusively, probing active listeners & stepping to free port if occupied.
+
+    Returns:
+        (httpd, bound_port, occupied_requested_port_or_None)
+    """
+    attempts = range(port, port + max_tries) if auto_port else [port]
+    occupied_original: Optional[int] = None
+    last_err: Optional[Exception] = None
+
+    for cand in attempts:
+        if _is_port_listening(host, cand):
+            if cand == port:
+                occupied_original = port
+            last_err = OSError(f"Port {cand} on {host} is already listening (another server is active).")
+            continue
+        try:
+            httpd = _ExclusiveThreadingHTTPServer((host, cand), handler_cls)
+            return httpd, cand, occupied_original
+        except OSError as exc:
+            if cand == port:
+                occupied_original = port
+            last_err = exc
+            continue
+
+    raise OSError(
+        f"Could not bind Requirements Studio on {host}:{port}"
+        + (f"..{port + max_tries - 1}" if auto_port else " (--strict-port)")
+        + f": {last_err}"
+    )
+
+
 def launch_requirements_studio(
     manifest_path: Path,
     *,
     port: int = 8775,
     open_browser: bool = True,
+    auto_port: bool = True,
 ) -> None:
     """Launch the local interactive Requirements & Spec Studio in the default browser."""
     mp = Path(manifest_path).resolve()
@@ -1711,9 +1775,14 @@ def launch_requirements_studio(
         def log_message(self, format: str, *args: Any) -> None:
             return
 
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), _Handler)
-    url = f"http://127.0.0.1:{port}/"
-    print(f"\n=== Antigravity Requirements & Spec Studio ===")
+    httpd, bound_port, occupied_port = bind_requirements_server(
+        "127.0.0.1", port, _Handler, auto_port=auto_port
+    )
+    url = f"http://127.0.0.1:{bound_port}/"
+    print(f"\n=== VeriMent Requirements & Spec Studio ===")
+    if occupied_port is not None:
+        print(f"  [PORT GUARD] Port {occupied_port} was already occupied by another process!")
+        print(f"               Auto-selected free port {bound_port} to prevent Windows port-sharing collision.")
     print(f"  Project  : {mp}")
     print(f"  Studio   : {url}")
     print("  Features : Visual editing, live safety-floor guards, latest sim readout, comment-safe save + SHA-256 lock")

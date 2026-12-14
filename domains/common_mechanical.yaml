@@ -25,6 +25,14 @@ checks:
     required: true
     rationale: Subjects the design to immutable stacked off-nominal perturbations (+10C thermal, aged 20% SoC brownout, 115% depth/ovality, 1024-sample lot-drift tolerances, compound emergency fault).
 
+  - id: sys.independent_adversarial_critic
+    title: Independent Adversarial Hardware Critic Gate (Read-Only Subagent)
+    discipline: assembly
+    tier: 1
+    gate: gate1_cdr
+    required: true
+    rationale: Mandatory fresh read-only independent critic review hunting fail-open test harnesses, missing mechanisms, thermal clearances, mass-BC errors, and skewed CFD meshes before hardware spend (0 open CRITICAL required).
+
   - id: mech.sketch_hygiene
     title: Sketch Hygiene (0 Fix / 0 DOF / 0 Custom Planes)
     discipline: dfm

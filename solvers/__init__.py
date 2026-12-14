@@ -15,6 +15,7 @@ def load_all_solvers() -> None:
     from solvers import pressure_hull         # noqa: F401
     from solvers import software_stack_audit  # noqa: F401
     from solvers import integrity_audit       # noqa: F401
+    from solvers import adversarial_critic_gate  # noqa: F401
     from solvers import stress_holdout        # noqa: F401
 
     try:

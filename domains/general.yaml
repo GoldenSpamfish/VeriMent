@@ -16,3 +16,11 @@ checks:
     gate: gate1_cdr
     required: false
     rationale: Rejects stale CAD/KiCad JSON reports predating source edits and cross-checks system.yaml against real artifacts.
+
+  - id: sys.independent_adversarial_critic
+    title: Independent Adversarial Hardware Critic Gate (Read-Only Subagent)
+    discipline: assembly
+    tier: 1
+    gate: gate1_cdr
+    required: false
+    rationale: Mandatory fresh read-only independent critic review hunting fail-open harnesses, missing mechanisms, thermal clearances, and mass-BC discrepancies before Gate-1 hardware spend.

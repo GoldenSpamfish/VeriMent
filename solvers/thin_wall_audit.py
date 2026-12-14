@@ -81,6 +81,11 @@ DEFAULT_POLICY: Dict[str, Any] = {
     "sharp_corner_max_deg": 125.0,
     "min_sharp_cluster_mm": 28.0,
     "sharp_corner_warn_len_mm": 450.0,
+    "check_flat_ceilings": True,
+    "flat_ceiling_nz_max": -0.95,
+    "flat_ceiling_bed_z_tol_mm": 0.40,
+    "flat_ceiling_warn_mm2": 400.0,
+    "flat_ceiling_fail_mm2": 2000.0,
     "stl_quality": "standard",
 }
 
@@ -332,10 +337,44 @@ def analyze_mesh(
     n_fail = int(fail_mask.sum())
     n_warn = int(warn_mask.sum())
 
+    # ------------------------------------------------------------------
+    # 3. Unsupported Horizontal Flat-Ceiling FDM Overhang Audit (n_z < -0.95 above build bed)
+    # ------------------------------------------------------------------
+    flat_ceil_area_mm2 = 0.0
+    flat_ceil_hotspots: List[Dict[str, Any]] = []
+    fc_warn_mm2 = float(pol.get("flat_ceiling_warn_mm2", 400.0))
+    fc_fail_mm2 = float(pol.get("flat_ceiling_fail_mm2", 2000.0))
+    if bool(pol.get("check_flat_ceilings", True)) and len(mesh.faces) > 0:
+        nz_max = float(pol.get("flat_ceiling_nz_max", -0.95))
+        bed_tol = float(pol.get("flat_ceiling_bed_z_tol_mm", 0.40))
+        z_bed = float(mesh.bounds[0][2])
+        f_cents = mesh.triangles_center
+        f_norms = mesh.face_normals
+        f_areas = mesh.area_faces
+        ceil_mask = (f_norms[:, 2] < nz_max) & (f_cents[:, 2] > (z_bed + bed_tol))
+        if np.any(ceil_mask):
+            flat_ceil_area_mm2 = float(np.sum(f_areas[ceil_mask]))
+            # Group downward flat faces by elevation Z band (~0.5mm tolerance) for actionable hotspots
+            c_pts = f_cents[ceil_mask]
+            c_areas = f_areas[ceil_mask]
+            z_bins = np.round(c_pts[:, 2] * 2.0) / 2.0
+            by_z: Dict[float, Tuple[float, np.ndarray]] = {}
+            for z_val in np.unique(z_bins):
+                zm = z_bins == z_val
+                a_sum = float(np.sum(c_areas[zm]))
+                ctr = np.average(c_pts[zm], axis=0, weights=np.maximum(c_areas[zm], 1e-9))
+                by_z[float(z_val)] = (a_sum, ctr)
+            for zv, (a_sum, ctr) in sorted(by_z.items(), key=lambda kv: -kv[1][0])[:5]:
+                flat_ceil_hotspots.append({
+                    "area_mm2": round(a_sum, 1),
+                    "z_mm": round(zv, 2),
+                    "xyz_mm": [round(float(x), 1) for x in ctr],
+                })
+
     status = "PASS"
-    if n_crit > 0 or n_fail >= fail_min_hits or knife_len_mm > knife_fail_len:
+    if n_crit > 0 or n_fail >= fail_min_hits or knife_len_mm > knife_fail_len or flat_ceil_area_mm2 >= fc_fail_mm2:
         status = "FAIL"
-    elif n_warn >= warn_min_hits or knife_len_mm > knife_warn_len or major_sharp_len_mm > sharp_warn_len:
+    elif n_warn >= warn_min_hits or knife_len_mm > knife_warn_len or major_sharp_len_mm > sharp_warn_len or flat_ceil_area_mm2 >= fc_warn_mm2:
         status = "WARN"
 
     return {
@@ -358,6 +397,8 @@ def analyze_mesh(
         "exposed_sharp_total_len_mm": round(sharp_exp_len_mm, 1),
         "major_sharp_edge_len_mm": major_sharp_len_mm,
         "major_exposed_sharp_edges": major_sharp_clusters[:6],
+        "flat_ceiling_area_mm2": round(flat_ceil_area_mm2, 1),
+        "flat_ceiling_hotspots": flat_ceil_hotspots,
     }
 
 
@@ -642,12 +683,15 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         if float(p["knife_edge_total_len_mm"]) > k_fail:
             ke = p["knife_edge_hotspots"][0] if p["knife_edge_hotspots"] else {}
             reasons.append(f"knife_edges={p['knife_edge_total_len_mm']:.1f}mm (sharpest {ke.get('min_val', 0):.1f}° @ {ke.get('xyz_mm')})")
+        if float(p.get("flat_ceiling_area_mm2", 0.0)) >= float(pol.get("flat_ceiling_fail_mm2", 2000.0)):
+            fc0 = (p.get("flat_ceiling_hotspots") or [{}])[0]
+            reasons.append(f"unsupported_flat_ceiling={p['flat_ceiling_area_mm2']:.0f}mm² (n_z<-0.95 @ Z={fc0.get('z_mm')}mm)")
         culprits.append(
             Culprit(
                 entity=p["body"],
                 message="; ".join(reasons),
                 severity=Status.FAIL,
-                suggested_fix="Thicken local wall to >= 2.0 mm, eliminate shallow grazing Boolean cuts, and add rolling fillets (R >= 1.5 mm).",
+                suggested_fix="Thicken local wall to >= 2.0 mm, chamfer/split unsupported flat ceilings (45° bridge or print-orientation flip), and add rolling fillets (R >= 1.5 mm).",
             )
         )
     for p in warn_parts[:6]:
@@ -658,6 +702,9 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             reasons.append(f"minor knife_edge={p['knife_edge_total_len_mm']:.1f}mm")
         if float(p["major_sharp_edge_len_mm"]) > float(pol["sharp_corner_warn_len_mm"]):
             reasons.append(f"unfilleted sharp exterior ridges={p['major_sharp_edge_len_mm']:.0f}mm")
+        if float(p.get("flat_ceiling_area_mm2", 0.0)) >= float(pol.get("flat_ceiling_warn_mm2", 400.0)):
+            fc0 = (p.get("flat_ceiling_hotspots") or [{}])[0]
+            reasons.append(f"flat_ceiling_overhang={p['flat_ceiling_area_mm2']:.0f}mm² @ Z={fc0.get('z_mm')}mm")
         culprits.append(
             Culprit(
                 entity=p["body"],

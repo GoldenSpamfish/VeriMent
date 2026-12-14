@@ -358,7 +358,8 @@ def cmd_lock(argv: list[str] | None = None) -> int:
 def cmd_reqs(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Open the Interactive Requirements & Optimization Targets Studio (or print CLI summary).")
     ap.add_argument("manifest", help="Path to project system.yaml (or project directory)")
-    ap.add_argument("--port", type=int, default=8775, help="Local HTTP port for the Requirements Studio web UI")
+    ap.add_argument("--port", type=int, default=8775, help="Local HTTP port for the Requirements Studio web UI (auto-steps if occupied)")
+    ap.add_argument("--strict-port", action="store_true", help="Fail immediately instead of picking the next free port if --port is occupied")
     ap.add_argument("--cli", action="store_true", help="Print a clean formatted summary table in the terminal instead of launching the web UI")
     ap.add_argument("--no-browser", action="store_true", help="Start the local web server without auto-opening a browser window")
     args = ap.parse_args(argv)
@@ -370,7 +371,12 @@ def cmd_reqs(argv: list[str] | None = None) -> int:
         mp = mp / "system.yaml"
     if args.cli:
         return print_requirements_cli(mp)
-    launch_requirements_studio(mp, port=args.port, open_browser=not args.no_browser)
+    launch_requirements_studio(
+        mp,
+        port=args.port,
+        open_browser=not args.no_browser,
+        auto_port=not args.strict_port,
+    )
     return 0
 
 

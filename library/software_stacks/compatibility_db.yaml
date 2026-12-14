@@ -71,7 +71,7 @@ controllers:
     name: "BIGTREETECH Octopus Pro v1.1 (STM32H723, 8-Stepper)"
     vin_min_v: 12.0
     vin_max_v: 28.0
-    buses: [spi, uart, can, i2c, pwm, gpio, usb, stepper_tmc]
+    buses: [spi, uart, can, i2c, pwm, gpio, usb, adc, stepper_tmc]
     i2c_buses: 1
     onboard_sensors: []
     has_onboard_compass: false
@@ -83,6 +83,27 @@ controllers:
       marlin:
         supported: true
         target_name: "BOARD_BTT_OCTOPUS_PRO_V1_1"
+        min_version: "2.1.2"
+      ardusub:
+        supported: false
+
+  btt_skr_pico:
+    name: "BIGTREETECH SKR Pico v1.0 (RP2040, 4-Stepper TMC2209)"
+    vin_min_v: 12.0
+    vin_max_v: 28.0
+    buses: [spi, uart, i2c, pwm, gpio, usb, adc, stepper_tmc]
+    i2c_buses: 1
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      klipper:
+        supported: true
+        target_name: "rp2040"
+        min_version: "0.11.0"
+        note: "Native Klipper RP2040 USB/UART MCU (supports multi-MCU printer arrays alongside host SBC)."
+      marlin:
+        supported: true
+        target_name: "BOARD_BTT_SKR_PICO"
         min_version: "2.1.2"
       ardusub:
         supported: false
@@ -282,12 +303,23 @@ peripherals:
       px4: {status: supported}
 
   usb_camera_uvc:
-    name: "Low-Light USB UVC Subsea Camera (to Companion Pi 5)"
+    name: "USB UVC Camera (Companion SBC / Crowsnest / BlueOS)"
     bus: usb
     observes: [pilot_video_feed]
     requires_wet_penetrator: false
     drivers:
       ardusub: {status: supported, note: "Native BlueOS video stream over Fathom-X Ethernet."}
+      klipper: {status: supported, note: "Native Klipper host / Crowsnest / Moonraker UVC video stream."}
+
+  ads1220_load_cell:
+    name: "TI ADS1220 24-bit SPI Load-Cell ADC (Strain-Gauge Bed Z-Probe)"
+    bus: spi
+    observes: [bed_z_height]
+    requires_wet_penetrator: false
+    drivers:
+      klipper: {status: supported, note: "Native Klipper load_cell / load_cell_probe SPI ADS1220 driver."}
+      arduino_avr: {status: supported}
+      custom_rtos: {status: supported}
 
   bltouch_z_probe:
     name: "Bed-Leveling Z Probe (BLTouch / Inductive / Eddy)"

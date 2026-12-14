@@ -1,0 +1,67 @@
+---
+name: adversarial-hardware-critic
+description: Mandatory default Gate-1 CDR read-only independent adversarial design review. Dispatches a fresh read-only critic subagent with zero authoring bias to hunt fail-open test harnesses, hidden collisions, thermal clearances, missing real mechanisms, understated FEA mass BCs, skewed CFD meshes, and unsupported flat FDM ceilings before recommending hardware spend.
+---
+
+# Independent Adversarial Hardware Critic (Default Gate-1 CDR Gate)
+
+Deterministic verification scripts catch known mathematical bugs, but they **cannot** catch:
+- Silent fail-open verification scripts (e.g., an interference check script that reads an empty key and prints `0 collisions`),
+- Missing real physical mechanisms (e.g., a gearless drive mount, a leadscrew with no thrust bearing resting on a rubber spider, an uncooled electronics cavity),
+- Real-world clearance & thermal traps (e.g., an FDM cooling duct sitting below the nozzle tip or `0.5 mm` from a `300 °C` heater block),
+- Stale/partial FEA or CFD setups (e.g., `2×` understated moving mass in FEA BCs, loosened local deflection limits, or failed `checkMesh` skewness `>= 4.0`),
+- Giant unsupported horizontal FDM ceilings (`n_z < -0.95`) that pass thin-wall thickness checks.
+
+**Therefore, running a fresh, read-only Independent Adversarial Hardware Critic subagent is a MANDATORY DEFAULT Gate-1 CDR step (`sys.independent_adversarial_critic`) before recommending ANY hardware purchase.**
+
+---
+
+## Step 1 — Dispatch a Fresh Read-Only Critic Subagent
+
+Invoke a **read-only** subagent (`research` or read-only `self` with no edit tools) that has **zero shared conversation history** with the authoring session. Give it this exact mission brief:
+
+> You are an adversarial, skeptical Principal Hardware Design Critic performing a Gate-1 CDR teardown of `<project_root>`.
+> **Assume every green PASS report could be stale, partial, or fail-open until proven from raw source files.**
+> Do NOT modify any design files. Audit the real source files directly (`cad/*.sc`, `manufacturing/`, `fea/`, `cfd/`, `eda/`, `firmware/`, `system.yaml`, `requirements.lock.json`, and custom `sim/` verification scripts):
+> 1. **Verification Harness Integrity:** Inspect custom verification/interference/FEA/CFD scripts for fail-open traps (`eval_design(..., commands=...)`, missing positive-control canaries, `budget_exceeded`, single-module retention hiding cross-seam collisions, loosened local limits vs `system.yaml`).
+> 2. **Physical Mechanism Completeness:** Confirm every load-bearing and kinematic subsystem has real modeled hardware (thrust bearings/shoulders, drive gears/belts/pins, fastener preload paths, real tool access `>= 40 mm` in the full shared assembly).
+> 3. **Clearance & Thermal Reality:** Measure exact Z/radial clearances between hot parts (`>= 150 °C` hotends, motors, ESCs) and polymers, nozzle-to-duct/probe clearances, wire bend radii, and moving-envelope clashes.
+> 4. **Manufacturability & Printability:** Check flat horizontal FDM ceilings (`n_z < -0.95`), SendCutSend bend radii/flange lengths against fresh `.step` files, and CNC accessibility.
+> 5. **FEA & CFD Physics Sanity:** Verify FEA applied loads/moving mass match full CAD mass budgets, and inspect raw `log.checkMesh` (`0` failed checks, `Max skewness < 4.0`).
+>
+> Return a structured `CRITICAL` / `MAJOR` / `MINOR` defect ledger with **exact `file`, `location` (line number or 3D `XYZ` mm coordinates), and quantitative `evidence`** for every finding.
+
+---
+
+## Step 2 — Record the Structured Ledger (`reports/adversarial_critic_ledger.json`)
+
+Write the critic's unmodified findings to `<project_root>/reports/adversarial_critic_ledger.json` using this exact schema (ingested automatically by `sys.independent_adversarial_critic` in `env-grade`):
+
+```json
+{
+  "reviewer_mode": "independent_read_only_subagent",
+  "reviewed_at_utc": "2026-12-13T18:00:00Z",
+  "scope": ["cad", "fea", "cfd", "eda", "firmware", "system.yaml"],
+  "findings": [
+    {
+      "id": "CRIT-01",
+      "severity": "CRITICAL",
+      "category": "interference",
+      "summary": "Part cooling duct sits -0.09 mm below nozzle tip and 0.49 mm from 300 C heater block",
+      "file": "cad/toolhead.sc",
+      "location": "XYZ=(12.4, -8.1, -0.09) mm",
+      "evidence": "inspect.measure Duct_Outlet z_min=-0.09 mm vs Nozzle_Tip z_min=0.00 mm",
+      "suggested_fix": "Raise duct outlet >= 1.5 mm above nozzle tip and maintain >= 3.0 mm radial clearance to hotend.",
+      "status": "OPEN"
+    }
+  ]
+}
+```
+
+---
+
+## Step 3 — Gate-1 GO Criteria (Strict)
+
+- **`0` open `CRITICAL` findings** required for Gate-1 GO (`env-grade` automatically marks `sys.independent_adversarial_critic` as `FAIL` if any `CRITICAL` is `OPEN`, if `reviewer_mode != "independent_read_only_subagent"`, or if the ledger predates newer CAD/EDA/`system.yaml` edits!).
+- After fixing `CRITICAL` defects in CAD/EDA/FEA/CFD, **re-run the independent read-only critic** on the updated files to mark fixed findings `RESOLVED` (never silently edit `OPEN` -> `RESOLVED` without re-verification!).
+- Any `WAIVED_BY_HUMAN` entry requires explicit user approval in chat.

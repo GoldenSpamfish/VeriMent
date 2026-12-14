@@ -5,8 +5,9 @@ You are working with **VeriMent**, an all-in-one, domain-agnostic hardware engin
 ## Mandatory Reading Before Designing or Grading
 1. **Start of any new hardware project or major redesign:** Read `docs/DESIGN_PLAYBOOK.md` and `.claude/skills/veriment-design-playbook/SKILL.md` for the engineering priority ladder and hard-won failure-mode checklists.
 2. **Grading designs or fixing Dossier blockers:** Read `.claude/skills/hardware-verification-loop/SKILL.md`.
-3. **Editing SolidCraft `.sc` CAD files:** Read `.claude/skills/solidcraft-cad-engineering/SKILL.md` and `.claude/skills/solidcraft-bottom-up/SKILL.md` (and always check `agcad-collab status <file.sc>` before touching an existing `.sc` file!).
-4. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, minimal dark-orange UI standard, and skim-first responses).
+3. **Mandatory Default Gate-1 Pre-Spend Review:** Before recommending any hardware purchase, read `.claude/skills/adversarial-hardware-critic/SKILL.md` and dispatch a fresh read-only critic subagent to write `reports/adversarial_critic_ledger.json` (`0` open `CRITICAL` required by `sys.independent_adversarial_critic`).
+4. **Editing SolidCraft `.sc` CAD files:** Read `.claude/skills/solidcraft-cad-engineering/SKILL.md` and `.claude/skills/solidcraft-bottom-up/SKILL.md` (and always check `agcad-collab status <file.sc>` before touching an existing `.sc` file!).
+5. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, minimal dark-orange UI standard, and skim-first responses).
 
 ## Quick CLI Commands (from VeriMent `.venv`)
 ```bash

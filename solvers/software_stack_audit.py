@@ -144,8 +144,44 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
                     )
                 )
 
-    # Available buses across FC + optional companion (e.g. Raspberry Pi 5 adds ethernet + usb + gpio + i2c)
+    # Available buses across primary FC + optional secondary/multi-MCU controllers + companion SBC
     avail_buses: Set[str] = set(fc.get("buses", [])) if fc else set()
+    secondary_ctrls = list(sw.get("secondary_controllers") or [])
+    for sec in secondary_ctrls:
+        sec_id = sec.get("controller", sec.get("id", "")) if isinstance(sec, dict) else str(sec)
+        sec_fc = controllers.get(sec_id)
+        if sec_fc is None:
+            hard_failures.append(
+                Culprit(
+                    entity=f"secondary_controller:{sec_id}",
+                    message=f"Unknown secondary controller {sec_id!r} — not present in compatibility_db.yaml.",
+                    severity=Status.FAIL,
+                    suggested_fix="Register the secondary MCU in library/software_stacks/compatibility_db.yaml.",
+                )
+            )
+            continue
+        avail_buses.update(sec_fc.get("buses", []))
+        if fw is not None:
+            stgt = sec_fc.get("firmware_targets", {}).get(fw_id, {})
+            if not stgt.get("supported", False):
+                hard_failures.append(
+                    Culprit(
+                        entity=f"{sec_id} <-> {fw_id}",
+                        message=f"Secondary MCU {sec_fc['name']} has NO official {fw['name']} target!",
+                        severity=Status.FAIL,
+                        suggested_fix=f"Choose a {fw_id}-compatible secondary MCU (e.g. btt_skr_pico, btt_octopus_pro_h723).",
+                    )
+                )
+        if isinstance(sec, dict) and "supply_v" in sec:
+            sv = float(sec["supply_v"])
+            if sv < float(sec_fc.get("vin_min_v", 0.0)) or sv > float(sec_fc.get("vin_max_v", 99.0)):
+                hard_failures.append(
+                    Culprit(
+                        entity=f"{sec_id}_VIN",
+                        message=f"Secondary MCU {sec_id} supply {sv:.1f} V outside [{sec_fc.get('vin_min_v')}, {sec_fc.get('vin_max_v')}] V!",
+                        severity=Status.FAIL,
+                    )
+                )
     if comp_id:
         avail_buses.update(["usb", "ethernet", "i2c", "uart", "spi", "gpio"])
 

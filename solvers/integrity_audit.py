@@ -267,6 +267,10 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
 
     stale_reports: List[Dict[str, Any]] = []
     checked_reports = 0
+    parity_checks = 0
+    parity_fails = 0
+    truth_checks = 0
+    truth_issues = 0
     reports_cfg = mech.get("reports", {})
     # Critical CAD JSON reports that MUST NOT be stale after editing CAD!
     critical_mech_keys = {
@@ -331,6 +335,235 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     suggested_fix="Re-run retention audit (`env-grade.exe --force --live-cad`) after editing retention_config.json.",
                 )
             )
+
+    # ------------------------------------------------------------------
+    # Pillar A2: Auto-Discovered Cross-Artifact Freshness, CFD checkMesh,
+    #            FEA Mass/Deflection Parity & Shared-Assembly Retention Scope
+    # ------------------------------------------------------------------
+    proj_root = design.project_root
+
+    # A2.1: Auto-discover manufacturing/sendcutsend/*_dfm_report.json vs sibling .step
+    scs_dir = proj_root / "manufacturing" / "sendcutsend"
+    if scs_dir.exists():
+        step_files = sorted(list(scs_dir.glob("*.step")) + list(scs_dir.glob("*.stp")))
+        newest_step_mtime = max((p.stat().st_mtime for p in step_files), default=0.0)
+        newest_step_file = max(step_files, key=lambda p: p.stat().st_mtime) if step_files else None
+        for rep_p in sorted(scs_dir.glob("*_dfm_report.json")):
+            checked_reports += 1
+            base_stem = rep_p.name.replace("_dfm_report.json", "")
+            sib_step = None
+            for ext in (".step", ".stp"):
+                cand = scs_dir / f"{base_stem}{ext}"
+                if cand.exists():
+                    sib_step = cand
+                    break
+            ref_step = sib_step or newest_step_file
+            if ref_step is not None:
+                lag_scs = ref_step.stat().st_mtime - rep_p.stat().st_mtime
+                if lag_scs > staleness_grace_s:
+                    _bump("CAD Provenance", Status.FAIL)
+                    stale_reports.append({"report": f"sendcutsend:{rep_p.name}", "file": rep_p.name, "newer_source": ref_step.name, "lag_s": round(lag_scs, 1), "severity": "FAIL"})
+                    culprits.append(
+                        Culprit(
+                            entity=f"StaleSendCutSend:{rep_p.name}",
+                            message=f"STALE SENDCUTSEND DFM REPORT: `{rep_p.name}` predates `{ref_step.name}` by {_fmt_delta_min(lag_scs)}!",
+                            severity=Status.FAIL,
+                            suggested_fix=f"Re-run `agcad-sheetmetal` on `{ref_step.name}`.",
+                        )
+                    )
+            try:
+                sdata = json.loads(rep_p.read_text(encoding="utf-8"))
+                scs_pass = sdata.get("pass", sdata.get("overall_status", "PASS") != "FAIL")
+                if scs_pass is False or str(sdata.get("status", "")).upper() == "FAIL":
+                    _bump("CAD Provenance", Status.FAIL)
+                    culprits.append(
+                        Culprit(
+                            entity=f"SendCutSend_DFM_Fail:{rep_p.name}",
+                            message=f"SendCutSend DFM report `{rep_p.name}` records FAIL status!",
+                            severity=Status.FAIL,
+                            suggested_fix="Resolve bend-radius, flange-length, or kerf-spacing violations before ordering.",
+                        )
+                    )
+            except Exception:
+                pass
+
+    # A2.2: Auto-discover cfd/**/cfd_*_summary.json & log.checkMesh (0 failed checks, maxSkewness < 4.0)
+    cfd_roots = [d for d in (proj_root / "cfd", proj_root / "reports") if d.exists()]
+    seen_cfd_files: set[Path] = set()
+    for croot in cfd_roots:
+        for csum in sorted(croot.rglob("cfd_*_summary.json")):
+            if csum in seen_cfd_files:
+                continue
+            seen_cfd_files.add(csum)
+            checked_reports += 1
+            if newest_cad_file is not None and (newest_cad_mtime - csum.stat().st_mtime) > staleness_grace_s:
+                lag_c = newest_cad_mtime - csum.stat().st_mtime
+                _bump("CAD Provenance", Status.FAIL)
+                stale_reports.append({"report": f"cfd:{csum.name}", "file": csum.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_c, 1), "severity": "FAIL"})
+                culprits.append(
+                    Culprit(
+                        entity=f"StaleCFD:{csum.name}",
+                        message=f"STALE CFD SUMMARY: `{csum.name}` predates CAD `{newest_cad_file.name}` by {_fmt_delta_min(lag_c)}!",
+                        severity=Status.FAIL,
+                        suggested_fix="Re-run OpenFOAM CFD on the latest exported CAD geometry.",
+                    )
+                )
+        for cm_log in sorted(croot.rglob("log.checkMesh")):
+            if cm_log in seen_cfd_files:
+                continue
+            seen_cfd_files.add(cm_log)
+            checked_reports += 1
+            truth_checks += 1
+            if newest_cad_file is not None and (newest_cad_mtime - cm_log.stat().st_mtime) > staleness_grace_s:
+                lag_m = newest_cad_mtime - cm_log.stat().st_mtime
+                _bump("CAD Provenance", Status.WARN)
+                stale_reports.append({"report": f"checkMesh:{cm_log.parent.name}", "file": cm_log.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_m, 1), "severity": "WARN"})
+            txt_cm = cm_log.read_text(encoding="utf-8", errors="ignore")
+            m_fail = re.search(r"Failed\s+(\d+)\s+mesh\s+checks?", txt_cm, flags=re.IGNORECASE)
+            if m_fail and int(m_fail.group(1)) > 0:
+                truth_issues += 1
+                _bump("CAD/KiCad Truth", Status.FAIL)
+                culprits.append(
+                    Culprit(
+                        entity=f"CFD_CheckMesh_Failed:{cm_log.parent.name}",
+                        message=f"OpenFOAM `{cm_log.parent.name}/log.checkMesh` reported `Failed {m_fail.group(1)} mesh checks` (must be 0)!",
+                        severity=Status.FAIL,
+                        suggested_fix="Refine snappyHexMesh surface/layer settings or fix sharp/non-manifold CAD slivers until `checkMesh` reports `Mesh OK`.",
+                    )
+                )
+            m_skew = re.search(r"Max\s+skewness\s*=\s*([0-9.eE+-]+)", txt_cm, flags=re.IGNORECASE)
+            if m_skew:
+                skew_val = float(m_skew.group(1))
+                if skew_val >= 4.0:
+                    truth_issues += 1
+                    _bump("CAD/KiCad Truth", Status.FAIL)
+                    culprits.append(
+                        Culprit(
+                            entity=f"CFD_CheckMesh_Skewness:{cm_log.parent.name}",
+                            message=f"OpenFOAM `{cm_log.parent.name}/log.checkMesh` Max skewness = {skew_val:.2f} (>= 4.0 invalidates RANS pressure/drag solution)!",
+                            severity=Status.FAIL,
+                            suggested_fix="Improve boundary-layer/cell snap quality in snappyHexMesh until Max skewness < 4.0.",
+                        )
+                    )
+
+    # A2.3: Auto-discover fea/**/fea_*_summary.json -> freshness, moving-mass parity & locked deflection anti-loosening!
+    fea_roots = [d for d in (proj_root / "fea", proj_root / "reports") if d.exists()]
+    seen_fea_files: set[Path] = set()
+    sys_max_defl = (
+        design.requirements.get("max_deflection_mm")
+        if design.requirements.get("max_deflection_mm") is not None
+        else mech.get("max_deflection_mm")
+    )
+    ref_moving_mass = (
+        mech.get("cad_moving_mass_kg")
+        or mech.get("moving_mass_kg")
+        or design.requirements.get("moving_mass_kg")
+    )
+    for froot in fea_roots:
+        for fsum in sorted(froot.rglob("fea_*_summary.json")):
+            if fsum in seen_fea_files:
+                continue
+            seen_fea_files.add(fsum)
+            checked_reports += 1
+            if newest_cad_file is not None and (newest_cad_mtime - fsum.stat().st_mtime) > staleness_grace_s:
+                lag_f = newest_cad_mtime - fsum.stat().st_mtime
+                _bump("CAD Provenance", Status.FAIL)
+                stale_reports.append({"report": f"fea:{fsum.name}", "file": fsum.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_f, 1), "severity": "FAIL"})
+                culprits.append(
+                    Culprit(
+                        entity=f"StaleFEA:{fsum.name}",
+                        message=f"STALE FEA SUMMARY: `{fsum.name}` predates CAD `{newest_cad_file.name}` by {_fmt_delta_min(lag_f)}!",
+                        severity=Status.FAIL,
+                        suggested_fix="Re-run FEA on the current CAD geometry.",
+                    )
+                )
+            try:
+                fdata = json.loads(fsum.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(fdata, dict):
+                continue
+
+            # Moving mass parity vs CAD / declared mass budget (catches 2x understated FEA inertial/gravity mass!)
+            fea_mass = fdata.get("moving_mass_kg", fdata.get("applied_mass_kg"))
+            if fea_mass is not None and ref_moving_mass is not None:
+                parity_checks += 1
+                ratio_m = float(fea_mass) / max(float(ref_moving_mass), 1e-6)
+                if ratio_m < 0.75:
+                    parity_fails += 1
+                    _bump("Physics Parity", Status.FAIL)
+                    culprits.append(
+                        Culprit(
+                            entity=f"FEA_Mass_Understated:{fsum.name}",
+                            message=(
+                                f"FEA MASS PARITY FAIL: `{fsum.name}` applied moving_mass_kg={float(fea_mass):.2f} kg, "
+                                f"which is only {100.0*ratio_m:.0f}% of CAD/system moving mass ({float(ref_moving_mass):.2f} kg)!"
+                            ),
+                            severity=Status.FAIL,
+                            suggested_fix="Update FEA gravity/inertial point-mass BCs to match full CAD assembly moving mass.",
+                        )
+                    )
+
+            # Forbid local deflection-limit loosening vs locked system.yaml max_deflection_mm!
+            if sys_max_defl is not None:
+                sys_lim = float(sys_max_defl)
+                loc_lim = fdata.get("max_deflection_mm", fdata.get("deflection_limit_mm", fdata.get("allowable_deflection_mm")))
+                if loc_lim is not None:
+                    parity_checks += 1
+                    if float(loc_lim) > sys_lim * 1.01:
+                        parity_fails += 1
+                        _bump("Physics Parity", Status.FAIL)
+                        culprits.append(
+                            Culprit(
+                                entity=f"FEA_Local_Limit_Loosened:{fsum.name}",
+                                message=(
+                                    f"LOCAL LIMIT LOOSENING: `{fsum.name}` uses deflection limit {float(loc_lim):.3f} mm, "
+                                    f"which is LOOSER than locked `system.yaml` limit ({sys_lim:.3f} mm)!"
+                                ),
+                                severity=Status.FAIL,
+                                suggested_fix=f"Enforce the locked system.yaml deflection ceiling ({sys_lim:.3f} mm) inside FEA post-processing.",
+                            )
+                        )
+                peak_d = fdata.get("peak_deflection_mm", fdata.get("max_disp_mm"))
+                if peak_d is not None:
+                    parity_checks += 1
+                    if float(peak_d) > sys_lim:
+                        parity_fails += 1
+                        _bump("Physics Parity", Status.FAIL)
+                        culprits.append(
+                            Culprit(
+                                entity=f"FEA_Deflection_Exceeds_Spec:{fsum.name}",
+                                message=f"`{fsum.name}` peak deflection {float(peak_d):.3f} mm > locked limit {sys_lim:.3f} mm!",
+                                severity=Status.FAIL,
+                                suggested_fix="Stiffen structural load path or add ribs/gussets until peak deflection <= locked spec.",
+                            )
+                        )
+
+    # A2.4: Multi-module / shared-assembly retention scope check
+    shared_asm_rel = mech.get("shared_assembly_sc") or mech.get("full_assembly_sc")
+    if shared_asm_rel and ret_rep_p and ret_rep_p.exists():
+        shared_asm = design.resolve_path(shared_asm_rel)
+        if shared_asm.exists():
+            truth_checks += 1
+            try:
+                rr = json.loads(ret_rep_p.read_text(encoding="utf-8"))
+                audited_sc = str(rr.get("sc_path", rr.get("sc_file", "")))
+                if audited_sc and Path(audited_sc).name.lower() != shared_asm.name.lower():
+                    truth_issues += 1
+                    _bump("CAD/KiCad Truth", Status.FAIL)
+                    culprits.append(
+                        Culprit(
+                            entity="Retention_SingleModule_Only",
+                            message=(
+                                f"Retention audit (`{ret_rep_p.name}`) only audited `{Path(audited_sc).name}`, "
+                                f"NOT the full shared multi-module assembly `{shared_asm.name}` — cross-seam fasteners/interferences unverified!"
+                            ),
+                            severity=Status.FAIL,
+                            suggested_fix=f"Run `agcad-retention` on `{shared_asm.name}` so cross-module interfaces are verified together.",
+                        )
+                    )
+            except Exception:
+                pass
 
     # Also check harness wire_lengths_json freshness against assembly_sc
     if "wire_lengths_json" in har and asm_sc and asm_sc.exists():
@@ -415,8 +648,6 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
     # ------------------------------------------------------------------
     # Pillar C: Cross-Domain Physics Conservation & Parameter Parity
     # ------------------------------------------------------------------
-    parity_checks = 0
-    parity_fails = 0
 
     # C1. Pressure Hull <-> Thermal WTE Geometry & Material Parity
     ph = fl.get("pressure_hull", {})
@@ -585,8 +816,6 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
     # ------------------------------------------------------------------
     # Pillar D: Direct CAD & KiCad Source-of-Truth Ground-Truth Checks
     # ------------------------------------------------------------------
-    truth_checks = 0
-    truth_issues = 0
 
     # D1. Real CAD Assembly Inspection (Zero Trust in Self-Reported Counts/Sizes)
     cad_eval = _eval_cad_assembly_cached(asm_sc, out_dir) if asm_sc else None
@@ -732,6 +961,23 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 suggested_fix="Run `env-init <project_dir>` or `git init -b main` with `Environment/templates/project.gitignore` + `project.gitattributes`.",
             )
         )
+
+    # Non-vacuous guard: do not silently pass 0/0 when real CAD/EDA/manufacturing files exist on disk!
+    if not is_builtin_example and checked_reports == 0 and parity_checks == 0 and truth_checks == 0:
+        has_design_files = any(
+            (proj_root / d).exists() and any((proj_root / d).iterdir())
+            for d in ("cad", "eda", "manufacturing", "fea", "cfd")
+        )
+        if has_design_files:
+            _bump("CAD Provenance", Status.WARN)
+            culprits.append(
+                Culprit(
+                    entity="Vacuous_Provenance_Audit",
+                    message="Provenance audit checked 0 reports & 0 parity invariants despite design files on disk (preventing vacuous 0/0 PASS)!",
+                    severity=Status.WARN,
+                    suggested_fix="Declare `mechanical.assembly_sc`, `mechanical.reports`, or `electronics.kicad_sch` in `system.yaml` so freshness & parity are verified.",
+                )
+            )
 
     # ------------------------------------------------------------------
     # Render 4-Pillar Anti-Reward-Hacking Audit Summary Plot

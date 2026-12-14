@@ -216,27 +216,77 @@ class SolidCraftAdapter(CADAdapter):
             )
 
         # ------------------------------------------------------------------
-        # 3. Fastener Mate Continuity
+        # 3. Fastener Mate Continuity & Fail-Closed Interference Canary
         # ------------------------------------------------------------------
         mate_path = design.resolve_path(reports_cfg["mate_check"]) if "mate_check" in reports_cfg else None
+        asm_sc = design.resolve_path(mech["assembly_sc"]) if "assembly_sc" in mech else None
+        interf_res: Optional[Dict[str, Any]] = None
+        interf_culprits: List[Culprit] = []
+        if live_mode and asm_sc and asm_sc.exists() and find_solidcraft_cli():
+            try:
+                from cad_adapters.solidcraft.engine import sc_client as SC
+
+                interf_res = SC.check_interference(
+                    asm_sc,
+                    thresh_mm3=float(mech.get("interference_thresh_mm3", 0.05)),
+                    run_canary=True,
+                )
+                if not interf_res["pass"]:
+                    interf_culprits.append(
+                        Culprit(
+                            entity=asm_sc.name,
+                            message=f"Live fail-closed B-Rep interference check found {interf_res['filtered_hits']} collision(s) >= {interf_res['thresh_mm3']} mm³ (canary verified)!",
+                            severity=Status.FAIL,
+                            suggested_fix="Resolve solid B-Rep overlaps in CAD before Gate-1 sign-off.",
+                        )
+                    )
+            except Exception as exc:
+                interf_culprits.append(
+                    Culprit(
+                        entity="BRep_Interference_Canary",
+                        message=f"Fail-closed interference / positive-control canary check failed: {exc}",
+                        severity=Status.FAIL,
+                        suggested_fix="Verify solidcraft-cli `inspect.interference` completes without `budget_exceeded`.",
+                    )
+                )
+
         if mate_path and mate_path.exists():
             mdata = _load_json(mate_path) or {}
             fails = int(mdata.get("failures_count", 0))
             ifaces = int(mdata.get("interfaces_checked", 0))
+            if bool(mdata.get("budget_exceeded", False)):
+                fails += 1
+                interf_culprits.append(
+                    Culprit(
+                        entity=mate_path.name,
+                        message="Mate/interference report flagged `budget_exceeded=True` (partial sweep rejected fail-closed!).",
+                        severity=Status.FAIL,
+                    )
+                )
+            total_fails = fails + len(interf_culprits)
+            canary_tag = " | canary=VERIFIED" if (interf_res and interf_res.get("canary_verified")) else ""
             cards.append(
                 GradeCard(
                     check_id="mech.mate_continuity",
                     title="Fastener Mate Continuity & Actuator Orientation",
                     discipline="assembly",
                     tier=Tier.T1_LIVE_GEOM,
-                    status=Status.PASS if fails == 0 else Status.FAIL,
-                    summary=f"Checked {ifaces} bolted mating interfaces across {len(mdata.get('target_bodies', []))} bodies — {fails} floating gaps or blind mating faces.",
+                    status=Status.PASS if total_fails == 0 else Status.FAIL,
+                    summary=f"Checked {ifaces} bolted mating interfaces across {len(mdata.get('target_bodies', []))} bodies — {fails} mate failures{canary_tag}.",
                     solver="cad_adapters.solidcraft.mate_check",
-                    margin=1.0 if fails == 0 else -1.0,
+                    margin=1.0 if total_fails == 0 else -float(total_fails),
                     metrics=[
                         Metric("Interfaces Checked", ifaces),
                         Metric("Mate Failures", fails, "", "0", 1.0 if fails == 0 else -1.0, Status.PASS if fails == 0 else Status.FAIL),
+                        Metric(
+                            "Live Interference Canary",
+                            "PASS" if (interf_res and interf_res.get("pass") and interf_res.get("canary_verified")) else ("FAIL" if interf_culprits else "CACHED"),
+                            "",
+                            "PASS",
+                            status=Status.FAIL if interf_culprits else Status.PASS,
+                        ),
                     ],
+                    culprits=interf_culprits,
                 )
             )
 
@@ -344,7 +394,7 @@ class SolidCraftAdapter(CADAdapter):
             )
 
         # ------------------------------------------------------------------
-        # 5. Assembly Sequence & Visual Storyboard
+        # 5. Assembly Sequence & Visual Storyboard (with Fail-Closed Interference Check)
         # ------------------------------------------------------------------
         asm_gif = design.resolve_path(reports_cfg["assembly_gif"]) if "assembly_gif" in reports_cfg else None
         asm_sb = design.resolve_path(reports_cfg["assembly_storyboard"]) if "assembly_storyboard" in reports_cfg else None
@@ -352,16 +402,27 @@ class SolidCraftAdapter(CADAdapter):
             arts = [ArtifactRef("Assembly Sequence Animation", str(asm_gif), "gif")]
             if asm_sb and asm_sb.exists():
                 arts.append(ArtifactRef("Assembly Storyboard", str(asm_sb), "image"))
+            asm_status = Status.FAIL if interf_culprits else Status.PASS
+            asm_summary = (
+                "Verified modular assembly sequence with 0 static B-Rep collisions (positive-control canary verified)."
+                if (interf_res and interf_res.get("canary_verified") and not interf_culprits)
+                else (
+                    f"BLOCKED: Fail-closed B-Rep interference check caught {len(interf_culprits)} issue(s)!"
+                    if interf_culprits
+                    else "Verified modular assembly sequence storyboard (run `--live-cad` for positive-control interference canary)."
+                )
+            )
             cards.append(
                 GradeCard(
                     check_id="mech.assembly_sequence",
                     title="Autonomous Disassembly & Tool-Clearance Plan",
                     discipline="assembly",
                     tier=Tier.T1_LIVE_GEOM,
-                    status=Status.PASS,
-                    summary="Verified modular assembly sequence with 0 static B-Rep collisions and unobstructed tool access.",
+                    status=asm_status,
+                    summary=asm_summary,
                     solver="cad_adapters.solidcraft.assembly_planner",
-                    margin=1.0,
+                    margin=1.0 if asm_status == Status.PASS else -1.0,
+                    culprits=list(interf_culprits),
                     artifacts=arts,
                 )
             )

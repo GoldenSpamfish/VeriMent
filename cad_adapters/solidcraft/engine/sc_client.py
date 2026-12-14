@@ -152,16 +152,25 @@ def eval_design(
     timeout: int = 300,
     sc_exe: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Evaluate a `.sc` design (optionally with extra commands and `--param` overrides) via `solidcraft-cli eval`."""
+    """Evaluate a `.sc` design (optionally with `--param` overrides) via `solidcraft-cli eval`.
+
+    FAIL-CLOSED GUARD: Passing `commands` (e.g., `inspect.interference`, `inspect.measure`)
+    raises `ValueError` because `solidcraft-cli eval` NEVER returns `command_results` in its
+    JSON output — silently dropping inspection hits and failing open with 0 collisions!
+    Use `run_script(commands, in_file=target, results=True)` or `check_interference(target)` instead.
+    """
+    if commands:
+        cmd_names = [str(c.get("command", "?")) if isinstance(c, dict) else str(c) for c in commands[:4]]
+        raise ValueError(
+            f"eval_design() does NOT return `command_results` from `solidcraft-cli eval` "
+            f"(passing commands={cmd_names} silently fails open with 0 inspection hits!). "
+            f"Use `sc_client.run_script(commands, in_file=target, results=True)` or "
+            f"`sc_client.check_interference(target)` instead."
+        )
     exe = sc_exe or SC_EXE
     with tempfile.TemporaryDirectory(prefix="agcad_eval_") as td:
         json_out = Path(td) / "eval.json"
-        if commands:
-            script_path = Path(td) / "script.json"
-            script_path.write_text(json.dumps({"commands": list(commands)}, indent=2), encoding="utf-8")
-            args = [exe, "eval", str(script_path), "--in", str(target), "--json-out", str(json_out)]
-        else:
-            args = [exe, "eval", str(target), "--json-out", str(json_out)]
+        args = [exe, "eval", str(target), "--json-out", str(json_out)]
         for k, v in (params or {}).items():
             args.extend(["--param", f"{k}={v}"])
 
@@ -172,6 +181,129 @@ def eval_design(
                 f"{proc.stderr.strip()} | {proc.stdout.strip()[:800]}"
             )
         return json.loads(json_out.read_text(encoding="utf-8"))
+
+
+_INTERFERENCE_CANARY_CACHE: Dict[str, bool] = {}
+
+
+def _validate_interference_payload(res: Any) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Fail-closed validation of `run_script([cmd('inspect.interference')], ..., results=True)` payload."""
+    if not isinstance(res, list) or len(res) == 0 or not isinstance(res[0], dict):
+        raise RuntimeError(
+            f"inspect.interference returned unexpected payload type ({type(res).__name__}); "
+            f"expected non-empty list[dict] (fail-closed)!"
+        )
+    item = res[0]
+    if "interferences" in item and isinstance(item["interferences"], list):
+        raw_hits = item["interferences"]
+    elif "overlaps" in item and isinstance(item["overlaps"], list):
+        raw_hits = item["overlaps"]
+    else:
+        raise RuntimeError(
+            f"inspect.interference response missing 'interferences'/'overlaps' key "
+            f"(keys={sorted(item.keys())}) — rejecting fail-open result!"
+        )
+    if bool(item.get("budget_exceeded", False)):
+        raise RuntimeError(
+            "inspect.interference hit SolidCraft solver `budget_exceeded=True` — "
+            "partial collision sweep rejected (fail-closed)!"
+        )
+    return raw_hits, item
+
+
+def verify_interference_canary(*, sc_exe: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
+    """Positive-control canary proving `inspect.interference` detects a known 500 mm³ overlap.
+
+    Prevents silent fail-open harness regressions where a broken CLI flag or response schema
+    reports 0 interferences on every assembly.
+    """
+    exe = sc_exe or SC_EXE
+    if not force and _INTERFERENCE_CANARY_CACHE.get(exe):
+        return {"passed": True, "cached": True, "overlap_mm3": 500.0}
+
+    with tempfile.TemporaryDirectory(prefix="agcad_canary_") as td:
+        canary_sc = Path(td) / "interference_canary.sc"
+        cmds = [
+            new_component("Canary", grounded=True),
+            cmd("sketch.create", plane="XY", name="BoxA_Sk"),
+            cmd("sketch.rectangle.two_point", p0=[0.0, 0.0], p1=[10.0, 10.0]),
+            cmd("sketch.finish"),
+            cmd("solid.extrude", distance="10 mm", operation="new", body_name="Canary_BoxA", name="BoxA_Ext"),
+            cmd("sketch.create", plane="XY", name="BoxB_Sk"),
+            cmd("sketch.rectangle.two_point", p0=[5.0, 0.0], p1=[15.0, 10.0]),
+            cmd("sketch.finish"),
+            cmd("solid.extrude", distance="10 mm", operation="new", body_name="Canary_BoxB", name="BoxB_Ext"),
+        ]
+        run_script(cmds, save_file=canary_sc, backup=False, track_baseline=False, sc_exe=exe, timeout=120)
+        res = run_script([cmd("inspect.interference")], in_file=canary_sc, results=True, sc_exe=exe, timeout=120)
+        hits, _ = _validate_interference_payload(res)
+        max_vol = max((float(h.get("volume_mm3", h.get("volume", 0.0))) for h in hits), default=0.0)
+        if len(hits) < 1 or max_vol < 400.0:
+            raise RuntimeError(
+                f"POSITIVE-CONTROL INTERFERENCE CANARY FAILED: expected >=1 hit (~500 mm³), "
+                f"got {len(hits)} hit(s) (max_vol={max_vol:.1f} mm³) — interference engine is failing open!"
+            )
+        _INTERFERENCE_CANARY_CACHE[exe] = True
+        return {"passed": True, "cached": False, "hits": len(hits), "overlap_mm3": round(max_vol, 2)}
+
+
+def check_interference(
+    sc_path: Union[str, Path],
+    *,
+    bodies: Optional[Sequence[str]] = None,
+    thresh_mm3: float = 0.05,
+    ignore_pairs: Optional[Sequence[Tuple[str, str]]] = None,
+    params: Optional[Dict[str, str]] = None,
+    timeout: int = 300,
+    sc_exe: Optional[str] = None,
+    run_canary: bool = False,
+) -> Dict[str, Any]:
+    """Fail-closed B-Rep solid interference check via `solidcraft-cli run --in <file> --results`.
+
+    Asserts `isinstance(res, list)`, `"interferences"` (or `"overlaps"`) present in `res[0]`,
+    and `not budget_exceeded`. Optionally executes the positive-control 500 mm³ overlap canary.
+    """
+    canary_info: Optional[Dict[str, Any]] = None
+    if run_canary:
+        canary_info = verify_interference_canary(sc_exe=sc_exe)
+
+    icmd = cmd("inspect.interference", bodies=list(bodies) if bodies else None)
+    res = run_script(
+        [icmd],
+        in_file=sc_path,
+        params=params,
+        results=True,
+        timeout=timeout,
+        sc_exe=sc_exe,
+    )
+    raw_hits, raw_meta = _validate_interference_payload(res)
+
+    ign = {tuple(sorted((str(a), str(b)))) for a, b in (ignore_pairs or ())}
+    filtered: List[Dict[str, Any]] = []
+    for h in raw_hits:
+        vol = float(h.get("volume_mm3", h.get("volume", 0.0)))
+        if vol < float(thresh_mm3):
+            continue
+        ba = str(h.get("body_a", h.get("bodyA", h.get("a", ""))))
+        bb = str(h.get("body_b", h.get("bodyB", h.get("b", ""))))
+        if tuple(sorted((ba, bb))) in ign:
+            continue
+        filtered.append(h)
+
+    return {
+        "sc_path": str(sc_path),
+        "pass": len(filtered) == 0,
+        "total_raw_hits": len(raw_hits),
+        "filtered_hits": len(filtered),
+        "thresh_mm3": float(thresh_mm3),
+        "budget_exceeded": False,
+        "canary_verified": bool(canary_info and canary_info.get("passed")),
+        "interferences": filtered,
+        "meta": {k: v for k, v in raw_meta.items() if k not in ("interferences", "overlaps")},
+    }
+
+
+run_interference = check_interference
 
 
 def exec_live(

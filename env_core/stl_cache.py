@@ -1,23 +1,61 @@
-"""Shared Content-Hashed SolidCraft STL Cache (`env_core.stl_cache`).
+"""Shared Content-Hashed SolidCraft STL Cache & WebGL B-Rep CAD Mesh Pipeline (`env_core.stl_cache`).
 
 Prevents redundant `solidcraft-cli` tessellation across `thin_wall_audit`, `dfm_lint`,
-`cavity_audit`, `openfoam_drag`, and `calculix_fea` by caching exported per-body STL
-meshes under `<project_root>/.stl_cache/` keyed by the exact SHA-256 content hash of
-each `.sc` file and export quality.
+`cavity_audit`, `openfoam_drag`, `calculix_fea`, and WebGL visualizers by caching exported
+per-body STL meshes under `<project_root>/.stl_cache/` keyed by exact SHA-256 content hash
+and export quality / analytical B-Rep chordal tolerance (`chord`).
+
+WebGL B-Rep CAD Pipeline (`export_webgl_cad_bundle`):
+  - NEVER uses voxel / vertex-grid clustering decimation (which collapses thin walls and
+    creates non-manifold / inverted triangles).
+  - Exports directly from analytical B-Rep via `solidcraft-cli`'s native `file.export`
+    `"chord"` parameter (`0.04–0.12 mm` per body).
+  - Verifies strict manifold & outward-winding invariants (`bnd=0`, `>2=0`, `wind=0`, `svol>0`).
+  - Computes area-weighted crease-angle (`38°`) vertex normals so machined/printed chamfers
+    stay sharp while curved lofts/cylinders shade smoothly.
+  - Emits opaque (`alpha=1.0`, `BLEND=false`, `CULL_FACE=BACK`) 3-point Blinn-Phong studio
+    rendering metadata for WebGL visualizers.
 """
 
 from __future__ import annotations
 
+import base64
+from collections import defaultdict
 import hashlib
 import json
+import math
 import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+import numpy as np
 import trimesh
+
+
+WEBGL_STUDIO_RENDER_SPEC: Dict[str, Any] = {
+    "opaque_solid_defaults": {
+        "alpha": 1.0,
+        "blend": False,
+        "cull_face": True,
+        "cull_mode": "BACK",
+        "depth_test": True,
+        "depth_write": True,
+    },
+    "lighting": {
+        "model": "blinn_phong_3point_studio",
+        "ambient": [0.16, 0.16, 0.17],
+        "shininess": 42.0,
+        "specular_strength": 0.28,
+        "lights": [
+            {"name": "key", "dir": [0.55, 0.72, 0.42], "color": [1.0, 0.98, 0.95], "intensity": 0.88},
+            {"name": "fill", "dir": [-0.65, 0.35, 0.67], "color": [0.78, 0.84, 0.94], "intensity": 0.40},
+            {"name": "rim", "dir": [-0.25, -0.82, 0.52], "color": [1.0, 0.72, 0.52], "intensity": 0.36},
+        ],
+    },
+}
 
 
 def _safe_body_stem(body_name: str) -> str:
@@ -104,34 +142,55 @@ def get_cached_sc_stls(
     cache_root: Path,
     *,
     quality: str = "standard",
+    chord: Optional[float] = None,
+    chord_by_body: Optional[Dict[str, float]] = None,
     sc_exe: Optional[str] = None,
 ) -> Dict[str, Path]:
-    """Return `{body_name: stl_path}` from shared content-hashed STL cache, exporting ONLY missing bodies."""
+    """Return `{body_name: stl_path}` from shared content-hashed STL cache, exporting ONLY missing bodies.
+
+    When `chord` (or `chord_by_body[body]`) is provided (e.g. `0.04–0.12` mm), exports directly using
+    `solidcraft-cli`'s analytical B-Rep `"chord"` parameter instead of coarse presets or destructive
+    post-hoc decimation.
+    """
     sc_path = Path(sc_path).resolve()
     sha = file_content_sha256(sc_path)
-    bucket = Path(cache_root).resolve() / f"{sc_path.stem}_{sha}_{quality}"
-    bucket.mkdir(parents=True, exist_ok=True)
-
     wanted = [str(b) for b in dict.fromkeys(body_names)]
-    path_for = {b: bucket / f"{_safe_body_stem(b)}.stl" for b in wanted}
+
+    def _chord_for(b: str) -> Optional[float]:
+        if chord_by_body and b in chord_by_body:
+            return float(chord_by_body[b])
+        if chord is not None:
+            return float(chord)
+        return None
+
+    path_for: Dict[str, Path] = {}
+    for b in wanted:
+        ch = _chord_for(b)
+        tag = f"chord_{ch:.4f}mm".replace(".", "p") if ch is not None else quality
+        bucket = Path(cache_root).resolve() / f"{sc_path.stem}_{sha}_{tag}"
+        bucket.mkdir(parents=True, exist_ok=True)
+        path_for[b] = bucket / f"{_safe_body_stem(b)}.stl"
+
     missing = [b for b in wanted if not path_for[b].exists()]
 
     if missing:
         exe = sc_exe or find_solidcraft_cli()
         if not exe:
             raise RuntimeError("solidcraft-cli not found on PATH; cannot export `.sc` bodies to STL.")
-        cmds = [
-            {
-                "command": "file.export",
-                "params": {
-                    "path": str(path_for[b]),
-                    "format": "stl",
-                    "quality": quality,
-                    "bodies": [b],
-                },
+        cmds = []
+        for b in missing:
+            ch = _chord_for(b)
+            params: Dict[str, Any] = {
+                "path": str(path_for[b]),
+                "format": "stl",
+                "bodies": [b],
             }
-            for b in missing
-        ]
+            if ch is not None:
+                params["chord"] = float(ch)
+            else:
+                params["quality"] = quality
+            cmds.append({"command": "file.export", "params": params})
+
         with tempfile.TemporaryDirectory(prefix="env_sc_exp_") as td:
             script_path = Path(td) / f"export_{sc_path.stem}.json"
             script_path.write_text(json.dumps({"commands": cmds}, indent=2), encoding="utf-8")
@@ -155,10 +214,20 @@ def load_cached_sc_meshes(
     cache_root: Path,
     *,
     quality: str = "standard",
+    chord: Optional[float] = None,
+    chord_by_body: Optional[Dict[str, float]] = None,
     sc_exe: Optional[str] = None,
 ) -> Dict[str, trimesh.Trimesh]:
     """Load `{body_name: trimesh.Trimesh}` via the shared content-hashed STL cache."""
-    stl_map = get_cached_sc_stls(sc_path, body_names, cache_root, quality=quality, sc_exe=sc_exe)
+    stl_map = get_cached_sc_stls(
+        sc_path,
+        body_names,
+        cache_root,
+        quality=quality,
+        chord=chord,
+        chord_by_body=chord_by_body,
+        sc_exe=sc_exe,
+    )
     out: Dict[str, trimesh.Trimesh] = {}
     for bname, stl_p in stl_map.items():
         m = trimesh.load(str(stl_p), force="mesh")
@@ -167,3 +236,269 @@ def load_cached_sc_meshes(
         if isinstance(m, trimesh.Trimesh) and len(m.faces) > 0:
             out[bname] = m
     return out
+
+
+# ==============================================================================
+# Analytical B-Rep WebGL Mesh Verification, Crease Normals & Bundle Packing
+# ==============================================================================
+
+
+def verify_mesh_manifold_winding(mesh: trimesh.Trimesh) -> Dict[str, Any]:
+    """Verify strict watertight manifold & outward-winding invariants (`bnd=0, >2=0, wind=0, svol>0`).
+
+    Pure numpy edge topology audit — catches voxel-decimation damage, open cracks,
+    non-manifold pinched edges, and inverted triangles.
+    """
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    if len(faces) == 0 or len(verts) == 0:
+        return {
+            "boundary_edges": 0,
+            "non_manifold_edges": 0,
+            "winding_errors": 0,
+            "signed_volume_mm3": 0.0,
+            "valid": False,
+        }
+
+    # Build directed edges (F*3, 2)
+    e01 = faces[:, [0, 1]]
+    e12 = faces[:, [1, 2]]
+    e20 = faces[:, [2, 0]]
+    dir_edges = np.vstack([e01, e12, e20])
+    # Undirected key: (min(u,v), max(u,v))
+    u_min = np.minimum(dir_edges[:, 0], dir_edges[:, 1])
+    u_max = np.maximum(dir_edges[:, 0], dir_edges[:, 1])
+    is_fwd = dir_edges[:, 0] < dir_edges[:, 1]
+
+    # Encode edge pairs into single int64 keys for fast vectorized counting
+    n_v = int(len(verts)) + 1
+    undir_keys = u_min * n_v + u_max
+    uniq_keys, inv_idx, counts = np.unique(undir_keys, return_inverse=True, return_counts=True)
+
+    boundary_edges = int(np.sum(counts == 1))
+    non_manifold_edges = int(np.sum(counts > 2))
+
+    # For manifold interior edges (count == 2), consistent winding requires exactly 1 forward & 1 backward!
+    fwd_sums = np.bincount(inv_idx, weights=is_fwd.astype(np.int64), minlength=len(uniq_keys))
+    interior_mask = counts == 2
+    winding_errors = int(np.sum(interior_mask & (fwd_sums != 1)))
+
+    # Signed volume: sum(dot(v0, cross(v1, v2))) / 6
+    v0 = verts[faces[:, 0]]
+    v1 = verts[faces[:, 1]]
+    v2 = verts[faces[:, 2]]
+    signed_vol = float(np.sum(np.einsum("ij,ij->i", v0, np.cross(v1, v2))) / 6.0)
+
+    valid = (
+        boundary_edges == 0
+        and non_manifold_edges == 0
+        and winding_errors == 0
+        and signed_vol > 0.0
+    )
+    return {
+        "boundary_edges": boundary_edges,
+        "non_manifold_edges": non_manifold_edges,
+        "winding_errors": winding_errors,
+        "signed_volume_mm3": round(signed_vol, 3),
+        "valid": bool(valid),
+    }
+
+
+def compute_crease_normals(
+    mesh: trimesh.Trimesh,
+    crease_angle_deg: float = 38.0,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Compute unindexed triangle `(positions_f32, normals_f32)` with area-weighted crease-angle vertex normals.
+
+    Adjacent faces meeting at `<= crease_angle_deg` smooth-blend proportionally to face area,
+    while sharp machined/printed edges (`> crease_angle_deg`) remain crisp with zero shading bleed.
+    """
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    if len(faces) == 0:
+        empty = np.zeros((0, 3), dtype=np.float32)
+        return empty, empty
+
+    v0 = verts[faces[:, 0]]
+    v1 = verts[faces[:, 1]]
+    v2 = verts[faces[:, 2]]
+    cross = np.cross(v1 - v0, v2 - v0)
+    dbl_area = np.linalg.norm(cross, axis=1)
+    safe_len = np.maximum(dbl_area, 1e-12)
+    f_normals = cross / safe_len[:, None]
+    w_normals = cross * 0.5  # area-weighted normal = 0.5 * cross(e1, e2)!
+
+    cos_thresh = math.cos(math.radians(float(crease_angle_deg)))
+
+    # Vertex -> incident face list
+    v_to_faces: Dict[int, List[int]] = defaultdict(list)
+    for fi in range(len(faces)):
+        a, b, c = int(faces[fi, 0]), int(faces[fi, 1]), int(faces[fi, 2])
+        v_to_faces[a].append(fi)
+        v_to_faces[b].append(fi)
+        v_to_faces[c].append(fi)
+
+    out_pos = np.empty((len(faces) * 3, 3), dtype=np.float32)
+    out_nrm = np.empty((len(faces) * 3, 3), dtype=np.float32)
+
+    for fi in range(len(faces)):
+        nf = f_normals[fi]
+        base = fi * 3
+        for corner in range(3):
+            vi = int(faces[fi, corner])
+            out_pos[base + corner] = verts[vi]
+            inc = v_to_faces[vi]
+            if len(inc) == 1:
+                out_nrm[base + corner] = nf
+                continue
+            acc = np.zeros(3, dtype=np.float64)
+            for fj in inc:
+                if float(np.dot(nf, f_normals[fj])) >= cos_thresh:
+                    acc += w_normals[fj]
+            al = float(np.linalg.norm(acc))
+            out_nrm[base + corner] = (acc / al) if al > 1e-12 else nf
+
+    return out_pos, out_nrm
+
+
+def pack_webgl_mesh(
+    mesh: trimesh.Trimesh,
+    *,
+    name: str = "Part",
+    crease_angle_deg: float = 38.0,
+    color_rgb: Optional[Sequence[float]] = None,
+    alpha: float = 1.0,
+    auto_fix_winding: bool = True,
+    strict_manifold: bool = False,
+) -> Dict[str, Any]:
+    """Verify manifold/winding invariants and pack one solid CAD mesh for opaque WebGL rendering."""
+    work = mesh.copy()
+    topo = verify_mesh_manifold_winding(work)
+    if auto_fix_winding and topo["signed_volume_mm3"] < 0.0 and topo["winding_errors"] == 0:
+        work.invert()
+        topo = verify_mesh_manifold_winding(work)
+
+    if strict_manifold and not topo["valid"]:
+        raise ValueError(
+            f"CAD mesh `{name}` failed WebGL B-Rep manifold/winding proof: "
+            f"bnd={topo['boundary_edges']}, >2={topo['non_manifold_edges']}, "
+            f"wind={topo['winding_errors']}, svol={topo['signed_volume_mm3']} mm^3"
+        )
+
+    pos_f32, nrm_f32 = compute_crease_normals(work, crease_angle_deg=crease_angle_deg)
+    bmin = np.min(pos_f32, axis=0).tolist() if len(pos_f32) else [0.0, 0.0, 0.0]
+    bmax = np.max(pos_f32, axis=0).tolist() if len(pos_f32) else [0.0, 0.0, 0.0]
+
+    rgb = [float(c) for c in (color_rgb if color_rgb is not None else [0.74, 0.76, 0.80])]
+    if any(c > 1.0 for c in rgb):
+        rgb = [round(c / 255.0, 4) for c in rgb]
+
+    return {
+        "name": name,
+        "triangle_count": int(len(work.faces)),
+        "vertex_count": int(len(pos_f32)),
+        "crease_angle_deg": float(crease_angle_deg),
+        "color_rgb": rgb[:3],
+        "alpha": float(alpha),
+        "opaque": float(alpha) >= 0.999,
+        "bbox_min_mm": [round(float(x), 3) for x in bmin],
+        "bbox_max_mm": [round(float(x), 3) for x in bmax],
+        "topology": topo,
+        "positions_b64": base64.b64encode(np.ascontiguousarray(pos_f32, dtype="<f4").tobytes()).decode("ascii"),
+        "normals_b64": base64.b64encode(np.ascontiguousarray(nrm_f32, dtype="<f4").tobytes()).decode("ascii"),
+    }
+
+
+def export_webgl_cad_bundle(
+    source: Union[Path, str, Dict[str, trimesh.Trimesh]],
+    body_specs: Optional[Sequence[Union[str, Dict[str, Any]]]] = None,
+    *,
+    cache_root: Optional[Path] = None,
+    out_json: Optional[Path] = None,
+    default_chord_mm: float = 0.08,
+    crease_angle_deg: float = 38.0,
+    strict_manifold: bool = False,
+    sc_exe: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Export analytical B-Rep CAD bodies to a verified, crease-shaded, opaque WebGL bundle.
+
+    Accepts either:
+      - A SolidCraft `.sc` path (exports via `solidcraft-cli` native analytical `chord` parameter,
+        clamped within `[0.01, 0.50]` mm, default `0.08 mm` — NEVER voxel clustering decimation!), OR
+      - An in-memory `{body_name: trimesh.Trimesh}` mapping (universal STEP/STL/test path).
+    """
+    chord_clamped = max(0.01, min(0.50, float(default_chord_mm)))
+    specs_map: Dict[str, Dict[str, Any]] = {}
+    if body_specs:
+        for item in body_specs:
+            if isinstance(item, str):
+                specs_map[item] = {"name": item, "chord_mm": chord_clamped}
+            elif isinstance(item, dict) and item.get("name"):
+                nm = str(item["name"])
+                specs_map[nm] = dict(item)
+                specs_map[nm].setdefault("chord_mm", chord_clamped)
+
+    meshes_by_name: Dict[str, trimesh.Trimesh]
+    source_label: str
+    if isinstance(source, dict):
+        source_label = "in_memory_meshes"
+        if specs_map:
+            meshes_by_name = {nm: source[nm] for nm in specs_map if nm in source}
+        else:
+            meshes_by_name = dict(source)
+            for nm in meshes_by_name:
+                specs_map[nm] = {"name": nm, "chord_mm": chord_clamped}
+    else:
+        sc_path = Path(source).resolve()
+        source_label = sc_path.name
+        croot = Path(cache_root).resolve() if cache_root else (sc_path.parent / ".stl_cache")
+        if not specs_map:
+            for nm in discover_sc_bodies(sc_path, cache_root=croot, sc_exe=sc_exe):
+                specs_map[nm] = {"name": nm, "chord_mm": chord_clamped}
+        chord_by_body = {
+            nm: max(0.01, min(0.50, float(sp.get("chord_mm", chord_clamped))))
+            for nm, sp in specs_map.items()
+        }
+        meshes_by_name = load_cached_sc_meshes(
+            sc_path,
+            list(specs_map.keys()),
+            croot,
+            chord_by_body=chord_by_body,
+            sc_exe=sc_exe,
+        )
+
+    packed_bodies: List[Dict[str, Any]] = []
+    all_valid = True
+    total_tris = 0
+    for nm, mesh in meshes_by_name.items():
+        sp = specs_map.get(nm, {})
+        entry = pack_webgl_mesh(
+            mesh,
+            name=nm,
+            crease_angle_deg=float(sp.get("crease_angle_deg", crease_angle_deg)),
+            color_rgb=sp.get("color_rgb"),
+            alpha=float(sp.get("alpha", 1.0)),
+            strict_manifold=strict_manifold,
+        )
+        entry["chord_mm"] = float(sp.get("chord_mm", chord_clamped))
+        if not entry["topology"]["valid"]:
+            all_valid = False
+        total_tris += entry["triangle_count"]
+        packed_bodies.append(entry)
+
+    bundle = {
+        "schema": "veriment.webgl_cad_bundle.v1",
+        "source": source_label,
+        "tessellation_mode": "analytical_brep_chord",
+        "crease_angle_deg": float(crease_angle_deg),
+        "all_manifold_outward": all_valid,
+        "body_count": len(packed_bodies),
+        "total_triangles": total_tris,
+        "render_spec": WEBGL_STUDIO_RENDER_SPEC,
+        "bodies": packed_bodies,
+    }
+    if out_json is not None:
+        op = Path(out_json).resolve()
+        op.parent.mkdir(parents=True, exist_ok=True)
+        op.write_text(json.dumps(bundle, indent=2), encoding="utf-8")
+    return bundle
