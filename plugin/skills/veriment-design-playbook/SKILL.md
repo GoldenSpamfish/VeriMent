@@ -48,7 +48,7 @@ Always lock **global constraints and interfaces** before detailing local geometr
 - **Tube/Collar Clamps:** An unbroken `360°` rigid cylinder cannot clamp, and a 2-piece clamshell whose halves touch at `0.00 mm` bottoms out before compressing! Always model either a `0.5–0.8 mm` (`>= 0.20 mm` min) open preload seam across the entire split plane (+ explicit `clamp_fasteners` and optional EPDM liner `μ ≈ 0.45`) OR a 1-piece collar with a full radial relief slit kerf.
 - **No Unbacked `declared_joints`:** Smooth slip-fit rings, blind nose/aft caps, and `> 50 g` adhesive mounts fail VeriMent's 6-direction B-Rep escape & mass-cap proofs. Design positive shoulders, captive nuts, or bolts from day 1.
 - **Kinematic Alignment:** Never mate two tight round dowel holes across printed/sheet-metal parts — use **1 round datum bore + 1 perpendicular slot** (`slot_half_xy_mm`) so manufacturing tolerances never jam assembly.
-- **FDM Printability & Strength:** Flat zero-support print bed (`<= 45°` overhangs), walls `>= 1.5–2.0 mm`, avoid `< 38°` knife-edges, respect Z-layer interlayer peel weakness (`~50–70%` of XY strength), and respect real HDT (`PLA-CF <= 60°C`, `PETG <= 69°C`, `ASA <= 95°C`).
+- **FDM Printability & Strength:** Flat bed datum (`<= 45°` on precision functional mating surfaces), walls `>= 1.5–2.0 mm`, avoid `< 38°` knife-edges, respect Z-layer interlayer peel weakness (`~50–70%` of XY strength), and respect real HDT (`PLA-CF <= 60°C`, `PETG <= 69°C`, `ASA <= 95°C`). **Skeletonization Exception (`Onshape Lighten` Style):** On dual-nozzle/supported printers (e.g. Bambu H2D), ignore the overhang checker for weight-reduction skeletonization pockets — offset the real outer face edge inward (`>= 4–6 mm`), divide with an isogrid or full-chord Warren-truss bars (`>= 3–4 mm` ribs), cut-extrude the pocket spaces between the bars inside the offset edge, then fillet all sharp pocket corners (`R2.5–4 mm`), fillet blind pocket inner floors (`R1.5 mm`), and chamfer outer pocket rims (`0.5 mm`).
 - **SendCutSend Sheet Metal:** `±1°` bend error shifts hole positions by `L · sin(1°)` — slot perpendicular holes on bent flanges and keep holes `>= Die_Width / 2` from bend tangents.
 - **CNC Pockets:** Round internal vertical corners (`>= R_endmill + 0.5 mm`) and minimize `±X/±Y/±Z` setup flips.
 
@@ -56,6 +56,7 @@ Always lock **global constraints and interfaces** before detailing local geometr
 - **20% SoC Aged-Battery Brownout:** Size wire gauge, connectors, and fuses for `1.4×` aged pack ESR, `80 °C` copper, and peak burst current.
 - **Board `VIN_MAX` & Isolation:** Check every controller's absolute max input voltage — feed logic/FCs from regulated bucks, never raw high-cell-count traction packs.
 - **EMI & Surge Clamping:** Include LC input filtering (check Middlebrook `Z_out << Z_in`), TVS surge clamps for hot-plug/regen spikes, twisted high-current pairs away from magnetometers, and zero I2C address collisions.
+- **Build-Ready Wiring Workbenches:** Load `wiring-diagram-workbench` (`templates/wiring_workbench.template.html`) for all system/subsystem wiring diagrams — white `#ffffff` schematic canvas in dark-orange chrome, visible connectors + pin flags + crimp/solder callouts on every wire end, multi-sheet layering with `×N` module toggles, smooth rounded bundles, searchable Crimp & Cut Schedule, and headless PNG visual QA.
 - **Strict Sensor Observability:** Never design a control mode whose feedback state isn't observed by a real BOM sensor (`sw.stack_compatibility_and_observability`).
 - **Safety Watchdogs in Emulation:** Verify ESC boot-neutral arming gates, endstop homing, and thermistor-open/short heater cutoffs in `emulation/` before energizing Gate-2 hardware.
 
@@ -65,4 +66,5 @@ Always lock **global constraints and interfaces** before detailing local geometr
 - **Never** loosen locked specs, tamper with `requirements.lock.json`, silence KiCad ERC/DRC waivers, or keep stale CAD/EDA reports.
 - Read full deep-dive reference at `docs/DESIGN_PLAYBOOK.md` whenever tackling nuanced cross-domain trade-offs.
 - In multi-chat projects, read/update `PROJECT_STATE.md` and run `env-grade system.yaml --discipline <scope> --force`.
-- Always report results **skim-first**: 1-line verdict + visual → 3–5 bullet deltas → compact table → 1–2 crisp decisions.
+- **Always deliver a Visual Review Walkthrough `.md` artifact** after every CAD/hardware iteration or verification/simulation run: embed rendered views & hatched cross-sections, explain what changed and why in plain 3D language, and include simulation/verification plots & metric tables when applicable.
+- Always keep direct chat replies **skim-first**: 1-line verdict + link to walkthrough/visual → 3–5 bullet deltas → compact table → 1–2 crisp decisions.

@@ -149,8 +149,14 @@ Every editable structural sketch MUST pass `python -m antigravity_cad.sketch_aud
    - Never break a chamfer or fillet abruptly at a curved corner (`CHAMFER_CHAIN_BREAK` / `INCONSISTENT_PARTIAL_FILLET`). Use `chamfer_edges(..., distance=0.5, tangent_chain=True)` on continuous exterior loops (`0.5 mm` chamfer or uniform `R1.5–R3.0 mm` fillet) while leaving the flat print-bed bottom face sharp for bed adhesion.
 4. **Matched Mating Outer Corners (`MATING_CORNER_MISMATCH`):**
    - Whenever two clamped or flush-mating parts share an aligned exterior wall, give BOTH mating parts the exact same exterior corner radius (e.g. `R3.0 mm` on both halves of a split clamp).
-5. **Onshape `Lighten`-Style CNC Truss Pocketing:**
-   - Keep constant outer borders (`>= 4.0 mm`), uniform internal rib widths (`>= 3.0 mm`), `R3.0–R4.0 mm` pocket corner fillets, `R1.5 mm` floor fillets, and `0.5–0.8 mm` rim chamfers. Never pocket closer than `4.0 mm` to a bolt bore or through a load-bearing neck.
+5. **Onshape `Lighten`-Style Truss & Isogrid Skeletonization (Standard Practice — Ignore Overhang Checker on Pockets!):**
+   - For structural skeletonization / weight-reduction pockets (especially on multi-material / dual-nozzle printers like Bambu H2D where support is trivial and pocket overhangs do not affect functional tolerances), **IGNORE the 45° overhang print checker on skeletonization pockets** — never distort clean structural trusses into awkward floating 45° chevron/diamond cutouts!
+   - **Exact `Lighten` Recipe:**
+     1. **Offset the real outer boundary** of the part/surface inward by a constant border (`>= 4.0–6.0 mm`, preserving bolt/rail keep-outs) so the perimeter chord follows the real part silhouette cleanly.
+     2. **Overlay an isogrid OR Warren-truss dividing bars** (`>= 3.0–4.0 mm` uniform rib width) spanning all the way from chord to chord across the full offset region.
+     3. **Cut-extrude the pocket spaces outside the bars and inside the offset boundary** (blind with a solid back web or through-pocket where appropriate) so every triangular/trapezoidal pocket hugs the real offset perimeter cleanly like Onshape's `Lighten` feature with dividing lines.
+     4. **Three-stage edge finish:** Fillet all **sharp inner pocket corners** (`R2.5–R4.0 mm`), fillet the **inner pocket floor-to-wall junction** (`R1.5 mm` on blind pockets), and add a crisp small **outer rim chamfer** (`0.5 mm`, `tangent_chain=True`) around every pocket opening!
+   - Never pocket closer than `4.0 mm` to a bolt bore or through a primary load-bearing neck.
 6. **Fastener Walls & Split Clamp Seam Gaps:**
    - Clearance holes: `>= 1.5 mm` radial wall all around (`360°`).
    - Direct-tap M3 holes (`Ø2.8 mm` bore, `>= 9 mm` thread engagement): `>= 2.2 mm` radial wall all around.
@@ -224,3 +230,4 @@ For ALL user-facing CAD screenshots, visual guides, exploded views, and cross-se
   - Translucent glass/enclosure overlays (`bodies=["Glass:opacity=0.45,color=#9ed2f5"]`), and
   - True hatched CAD cross-sections (`section="y=15,flip"`).
 - Always visually inspect every rendered PNG via `read_file` before presenting it to the user, and keep user summaries visual and in plain 3D natural language rather than code/coordinate/verification dumps.
+- **Mandatory Visual Review Walkthrough (`.md` Artifact):** After every blockout, CAD iteration, or verification/simulation run, ALWAYS generate (or update) a user-facing Markdown walkthrough artifact embedding the rendered views (hero, isolated changed parts, and hatched cross-sections — copied into the artifact directory before embedding), a clear plain-language description of what changed and why, and applicable simulation/verification plots and metric tables (FEA, CFD, stroke/interference, assembleability, retention, DFM, critic status).

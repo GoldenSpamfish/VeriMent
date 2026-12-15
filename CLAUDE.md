@@ -7,7 +7,8 @@ You are working with **VeriMent**, an all-in-one, domain-agnostic hardware engin
 2. **Grading designs or fixing Dossier blockers:** Read `.claude/skills/hardware-verification-loop/SKILL.md`.
 3. **Mandatory Default Gate-1 Pre-Spend Review:** Before recommending any hardware purchase, read `.claude/skills/adversarial-hardware-critic/SKILL.md` and dispatch a fresh read-only critic subagent to write `reports/adversarial_critic_ledger.json` (`0` open `CRITICAL` required by `sys.independent_adversarial_critic`).
 4. **Editing SolidCraft `.sc` CAD files:** Read `.claude/skills/solidcraft-cad-engineering/SKILL.md` and `.claude/skills/solidcraft-bottom-up/SKILL.md` (and always check `agcad-collab status <file.sc>` before touching an existing `.sc` file!).
-5. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, minimal dark-orange UI standard, and skim-first responses).
+5. **Creating or updating system wiring diagrams:** Read `.claude/skills/wiring-diagram-workbench/SKILL.md` and clone `templates/wiring_workbench.template.html` (pure white `#ffffff` schematic canvas inside dark-orange chrome, visible physical connectors + pin labels + crimp/solder tags on every end, multi-sheet layering with `×N` module delta toggle, smooth rounded orthogonal gutters + compact Bezier sleeved bundles, searchable Crimp & Cut Schedule, and mandatory headless visual QA).
+6. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, UI standards, and skim-first responses).
 
 ## Quick CLI Commands (from VeriMent `.venv`)
 ```bash
@@ -38,7 +39,7 @@ env-backends                                        # Inspect local backends & C
 - `cad_adapters/` — Pluggable CAD layer: `solidcraft/` (bundled first-class B-Rep suite + `antigravity_cad` compat shim) and `step_stl.py` (universal Fusion/FreeCAD/Onshape/SolidWorks/build123d exports). See `cad_adapters/CONTRIBUTING.md`.
 - `emulation/` — Domain-agnostic emulation scaffolding: `ardupilot_lockstep.py`, `px4_bridge.py`, `mavlink_bridge.py`, `dataflash_log.py`, and `mcu_harness.py` (Arduino/STM32/3D-printer virtual MCU bus).
 - `solvers/` — Reusable physics & anti-gamification solvers (`thin_wall_audit`, `retention_joint_proof`, `analysis_situs_cnc`, `tolerance_sim`, `eda_kicad`, `harness_power`, `thermal_enclosure`, `pressure_hull`, `software_stack_audit`, `integrity_audit`, `stress_holdout`, `calculix_fea`, `openfoam_drag`).
-- **Project-specific domains & dynamics belong inside each project** (`<project>/domains/*.yaml` + `<project>/sim/*.py`, wired via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml`) — NEVER hardcode vehicle-specific code into `VeriMent` core.
+- **Project-specific domains & dynamics belong inside each project** (`<project>/domains/*.yaml` + `<project>/sim/*.py`, wired via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml`) — NEVER hardcode vehicle-specific code into `VeriMent` core. Log reusable needs in `PROMOTION_QUEUE.md` as `[DRAFT / UNTESTED]` and promote to `[READY / TESTED]` with **Source** & **Test Evidence** once tested.
 
 ## Testing Changes Inside VeriMent
 ```bash

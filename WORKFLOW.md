@@ -65,7 +65,13 @@ Run separate chats for **Mechanical**, **Electrical**, and **Software** inside t
 - Use `env-grade system.yaml --discipline <scope>` so each chat writes its own `subsystem_<scope>.html` without overwriting `readiness_dossier.html` or tripping on another subsystem's unfinished work.
 - Never edit VeriMent core solvers ad-hoc from a project chat — put project-specific physics in `<project>/sim/*.py` (`project.solver_plugins`) and append reusable solver needs to `PROMOTION_QUEUE.md`.
 
-## Skim-First Reporting
-1. **1-line verdict + visual/blockout**
+## Mandatory Visual Walkthrough (`.md` Artifact) & Skim-First Reporting
+After **every** CAD/hardware design iteration, blockout, or verification/simulation pass, always create (or update) a user-facing Markdown walkthrough artifact containing:
+- **Embedded views:** Hero 3/4, isolated part shots, and hatched cross-sections proving each changed joint, clearance, or mechanism.
+- **Description of changes:** Clear plain-language summary of what changed, why, and remaining trade-offs/risks.
+- **Simulations & verification (when applicable):** Embedded FEA, CFD, thermal, tolerance, kinematic, assembleability, retention, and critic plots/tables (with honest status of any stale or blocked runs).
+
+Keep the direct chat reply skim-first and point to the artifact:
+1. **1-line verdict + link to the visual `.md` walkthrough**
 2. **3–5 short bullet deltas** (what changed, key risk or decision needed)
 3. **Compact table** (metric | value | limit | status) — exhaustive logs stay in artifacts/dossiers.

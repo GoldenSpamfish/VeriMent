@@ -1,20 +1,32 @@
-# Environment Promotion Queue (Cross-Chat Handoff Ledger)
+# VeriMent Promotion Queue (Cross-Chat Handoff Ledger)
 
-**Purpose:** Decouples base-project AI chats (`Squid/`, `AutoScope/`, future `Printer/`, `Rocket/`)
-from `Environment/` maintenance chats without needing shared chat history.
+**Purpose:** Decouples base-project AI chats (`Squid/`, `Quadrinator/`, `AutoScope/`, future `Printer/`, `Rocket/`)
+from `VeriMent/` core maintenance chats & automated promotion evaluations without needing shared chat history.
 
-## How It Works
-- **When working inside a Base Project chat (`Squid/`, etc.):**
-  - If you need a project-specific physics quirk right now (like a custom tether model or launch rail), put it in `<project>/sim/` and load it via `force_plugins` in `<project>/system.yaml`.
-  - If you discover a **bug in `Environment/`**, a **missing reusable solver**, a **new failure mode**, or a **physical calibration insight**, do **NOT** hack `Environment/` ad-hoc mid-CAD-edit. Append a concise item under **Open Items** below.
-- **When working inside an `Environment/` chat:**
-  - Pull items from **Open Items**, implement them cleanly with unit tests (`pytest`), log the change in `CHANGELOG.md`, and move the item to **Promoted / Closed**.
+## How It Works (Tested-Promotion Protocol)
+- **When working inside a Base Project chat (`Squid/`, `Quadrinator/`, etc.):**
+  - If you need a project-specific physics quirk right now (like a custom tether model or launch rail), put it in `<project>/sim/` and load it via `project.solver_plugins` in `<project>/system.yaml`.
+  - If you discover a **bug in `VeriMent/`**, a **missing reusable solver**, a **new failure mode**, or a **physical calibration insight**, do **NOT** hack `VeriMent/` ad-hoc mid-project. Append a concise item under **Open Items** below using one of these explicit readiness tags:
+    - **`[DRAFT / UNTESTED]`** — Idea, observation, or unverified workaround logged mid-project. **Skipped by automatic promotion** until verified.
+    - **`[BLOCKED / AWAITING HARDWARE]`** — Waiting on physical coupons, bench testing, or hardware delivery. **Skipped** until measured data exists on disk.
+    - **`[READY / TESTED]`** — **Eligible for automatic evaluation & implementation.** Only apply this tag *after* the behavior/prototype/fix has been tested in a project or on physical hardware, and include:
+      - **Source:** originating project & relevant file paths (e.g., `Squid/sim/...`)
+      - **Test Evidence:** concrete verification on disk (passing command/test output, `env-grade` check, log/report path, or `calibration/records/*.yaml`)
+    - **`[NEEDS REVIEW]`** — Set by the evaluator when an item fails architecture checks, lacks verifiable test evidence, or needs a human design decision (includes an `Eval note:`).
+- **Automated / Maintainer Evaluation Gate (for `[READY / TESTED]` items):**
+  1. **Verify Test Evidence:** Confirm the cited source files, test results, logs, or bench measurements actually exist and back the claim.
+  2. **Evaluate Core Fit:** Confirm the change is 100% domain-agnostic & personal-path-free, genuinely reusable across multiple hardware domains, adds zero optional C-extension geometry deps (`rtree`/`pyembree`/`shapely`), and preserves all anti-reward-hacking invariants.
+  3. **Implement & Verify:** Implement cleanly in `VeriMent/`, add focused unit tests in `tests/`, pass the full `pytest -v tests/` suite with zero regressions, log the change in `CHANGELOG.md`, re-sync `plugin/` to `~/.gemini/config/plugins/veriment` if agent rules/skills changed, and move the item to **Promoted / Closed**.
 
 ---
 
 ## Open Items
 
-- [ ] **[Squid / Bench Coupon — Awaiting Physical Hardware]** Record measured physical coupon results for ASA orthotropic `E_z`, bolted-clamp friction `mu`, and sealed-tube thermal resistance in `calibration/records/` once printed/assembled coupons are tested (structured calibration schema template promoted in `templates/bench_coupon_record.yaml`).
+- [ ] **[READY / TESTED] [Core / Autonomous Choppy & Misaligned Geometry-Transition Auditor (`audit_transitions.py`)]** Add a fast, blind, domain-agnostic 3D mesh seam-continuity & transition auditor (extending `solvers/seam_protrusion_audit.py` or `solvers/thin_wall_audit.py`) using pure `numpy` + `trimesh` (zero optional C-extension deps like `rtree`/`shapely`, `0.5–4.9 s` per STL up to ~1M edges, zero hardcoded coordinates) that detects 4 boolean/loft transition defect classes frequently missed by far-away hero renders: (1) `MISALIGNED_STEP_CRESCENT` (parallel concave crease `< -25°` paired within `0.12–2.2 mm` of a convex cliff `> +48°` — catches exposed loft end-cap shelves & offset boolean steps), (2) `ACUTE_GRAZING_PINCH` (deep concave V-groove `< -105°` where a loft emerges obliquely through a curved wall), (3) `CHOPPY_SLIVER_PATCH` (high-aspect-ratio thin planar remnant strip, compactness `< 0.14`, avg width `< 1.8 mm`, span `>= 4 mm` touching concave+convex creases), and (4) `SHARP_UNFILLETED_ROOT` (long continuous sharp concave junction `>= 10 mm`, `< -65°` missing a structural fillet — optionally exempting declared datum lips/counterbores).
+  - **Source:** `Quadrinator/cad/audit_transitions.py`
+  - **Test Evidence:** Blindly detected every single user-flagged Rev 6.5 transition defect on `Quadrinator/manufacturing/stl/01_crossing_lower_pacf.stl` (`1.54 s` on Rev 6.5: `29` `MISALIGNED_STEP_CRESCENT`, `8` `ACUTE_GRAZING_PINCH` incl. `-130.4°` top-plate neck & `-109.7°` aero-wing grooves, `8` `CHOPPY_SLIVER_PATCH` incl. all 6 `Z=40.5` aero-wing crescents `0.29–1.18 mm`, `10` `SHARP_UNFILLETED_ROOT` incl. `61.4 mm` unfilleted top-plate neck & `42.1 mm` brow cut-in), and quantified the Rev 6.6 clean-sheet organic fix (`4.89 s` on `971,106` edges: `MISALIGNED_STEP_CRESCENT 29 -> 11`, `ACUTE_GRAZING_PINCH 8 -> 2`, `CHOPPY_SLIVER_PATCH 8 -> 3` with zero aero-wing crescents, `SHARP_UNFILLETED_ROOT 10 -> 1` leaving only the intentional MGN9C datum lip; `01_fan_shroud_2510.stl` in `0.47 s`: `CHOPPY_SLIVER_PATCH = 0`).
+
+- [ ] **[BLOCKED / AWAITING HARDWARE] [Squid / Bench Coupon]** Record measured physical coupon results for ASA orthotropic `E_z`, bolted-clamp friction `mu`, and sealed-tube thermal resistance in `calibration/records/` once printed/assembled coupons are tested (structured calibration schema template promoted in `templates/bench_coupon_record.yaml`).
 
 ---
 

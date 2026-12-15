@@ -2,7 +2,7 @@
   "name": "veriment",
   "displayName": "VeriMent",
   "version": "0.9.0",
-  "description": "Domain-agnostic multi-physics hardware verification, pluggable CAD adapters (SolidCraft + STEP/STL), generic ArduPilot/PX4/MCU emulation scaffolding, anti-reward-hacking Readiness Dossiers, and hardware design playbooks.",
+  "description": "Domain-agnostic multi-physics hardware verification, pluggable CAD adapters (SolidCraft + STEP/STL), build-ready interactive wiring workbenches, generic ArduPilot/PX4/MCU emulation scaffolding, anti-reward-hacking Readiness Dossiers, and hardware design playbooks.",
   "author": "VeriMent",
   "repository": "https://github.com/GoldenSpamfish/VeriMent",
   "suggestedPrompts": [
