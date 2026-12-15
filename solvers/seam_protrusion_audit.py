@@ -1,4 +1,4 @@
-"""Gate-1 CAD Seam-Protrusion, Void-Intrusion & Macro Contact-Sheet Auditor (`mech.seam_protrusion_and_macro_audit`).
+"""Gate-1 CAD Seam-Protrusion, Geometry-Transition, Void-Intrusion & Macro Contact-Sheet Auditor (`mech.seam_protrusion_and_macro_audit`).
 
 Catches geometric defects that pass watertightness and solid-interference checks yet hide at
 10–15 pixels in wide hero renders:
@@ -14,17 +14,32 @@ Catches geometric defects that pass watertightness and solid-interference checks
     4. FEA Non-BC Stress-Notch Spike Auto-Flagging (`FEA_NOTCH_SPIKE`): ingests `.npz` or
        `.json` nodal von Mises stress fields and flags sharp re-entrant seam singularities
        where `vm_max / vm_p99 > 2.5x` outside declared boundary-condition nodes.
+    5. Blind Geometry-Transition & Seam-Continuity Audit (`audit_mesh_transitions`, zero
+       hardcoded coordinates, `cKDTree` + `csgraph` accelerated):
+       - `MISALIGNED_STEP_CRESCENT`: parallel concave crease (`< -25°`) paired within
+         `0.12–2.2 mm` of a convex cliff (`> +48°`) — catches exposed loft end-cap shelves
+         and offset boolean steps.
+       - `ACUTE_GRAZING_PINCH`: deep concave V-groove (`< -105°`, valley `< 75°`) where a
+         loft emerges obliquely at a grazing angle through a curved wall.
+       - `CHOPPY_SLIVER_PATCH`: high-aspect-ratio thin planar remnant strip (compactness
+         `< 0.14`, avg width `< 1.8 mm`, span `>= 4.0 mm`) touching both a concave crease
+         and a convex cliff.
+       - `SHARP_UNFILLETED_ROOT`: long continuous sharp concave junction (`>= 10 mm`,
+         `< -65°`) missing a structural fillet, optionally exempting declared datum lips
+         or counterbores (always transparently recorded in `exempted_sharp_roots`).
 
   Layer 2 — Automated 6-Tile Macro Seam Contact Sheet (Minimal Dark Engineering Style):
     Renders a crisp 2x3 close-up sheet (`distance ≈ 3 × feature size`) aimed directly at
-    every flagged protrusion, void intrusion, FEA hotspot, and configured boolean seam for
-    1-call visual review.
+    every flagged protrusion, void intrusion, FEA hotspot, transition defect, and configured
+    boolean seam for 1-call visual review.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -33,6 +48,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 import numpy as np
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 import trimesh
 
 from env_core.registry import REGISTRY
@@ -45,6 +63,45 @@ _TEXT = "#e5e5e5"
 _MUTED = "#a3a3a3"
 _ACCENT_ORANGE = "#f26c1d"
 _DANGER_RED = "#ef4444"
+
+DEFAULT_TRANSITION_POLICY: Dict[str, Any] = {
+    # 1. MISALIGNED_STEP_CRESCENT
+    "step_conc_deg": -25.0,
+    "step_conv_deg": 48.0,
+    "step_min_mm": 0.12,
+    "step_max_mm": 2.20,
+    "step_min_edge_mm": 0.12,
+    "step_parallel_cos": 0.78,
+    "step_perp_cos_max": 0.65,
+    "step_cluster_radius_mm": 6.5,
+    "step_min_cluster_len_mm": 3.0,
+    # 2. ACUTE_GRAZING_PINCH
+    "pinch_conc_deg": -105.0,
+    "pinch_min_edge_mm": 0.10,
+    "pinch_cluster_radius_mm": 6.0,
+    "pinch_min_cluster_len_mm": 1.5,
+    # 3. CHOPPY_SLIVER_PATCH
+    "sliver_flat_tol_deg": 2.0,
+    "sliver_conc_deg": -25.0,
+    "sliver_conv_deg": 50.0,
+    "sliver_min_area_mm2": 0.8,
+    "sliver_max_area_mm2": 45.0,
+    "sliver_max_compactness": 0.14,
+    "sliver_max_avg_width_mm": 1.8,
+    "sliver_min_span_mm": 4.0,
+    # 4. SHARP_UNFILLETED_ROOT
+    "sharp_root_deg": -65.0,
+    "sharp_root_min_edge_mm": 0.10,
+    "sharp_root_min_len_mm": 10.0,
+    "sharp_root_min_span_mm": 9.5,
+    # Reporting / hard-gate controls
+    "max_reported_per_class": 10,
+    "strict_transitions": False,
+    "max_step_crescents": None,
+    "max_grazing_pinches": None,
+    "max_sliver_patches": None,
+    "max_sharp_roots": None,
+}
 
 
 def _axis_frame(axis_spec: Any) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -176,6 +233,423 @@ def _check_fea_notch_spike(spec: Dict[str, Any], base_dir: Optional[Path] = None
         "passed": ratio <= limit,
         "detail": f"non-BC peak/p99 = {ratio:.2f}x ({vm_max:.1f} / {vm_p99:.1f} MPa, limit {limit:.1f}x)",
     }
+
+
+def _cluster_edge_hits(
+    hits: List[Tuple[np.ndarray, float, float, float, float, int, int]],
+    radius_mm: float = 6.5,
+) -> List[Dict[str, Any]]:
+    """Greedy spatial clustering of edge hits using O(1) running centroid updates."""
+    clusters: List[Dict[str, Any]] = []
+    r2 = radius_mm * radius_mm
+    for pt, w, ca, va, el, f0, f1 in hits:
+        placed = False
+        for cl in clusters:
+            d = pt - cl["ctr"]
+            if float(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < r2:
+                cl["count"] += 1
+                cl["sum_pt"] = cl["sum_pt"] + pt
+                cl["ctr"] = cl["sum_pt"] / cl["count"]
+                cl["w_min"] = min(cl["w_min"], w)
+                cl["w_max"] = max(cl["w_max"], w)
+                cl["ca_min"] = min(cl["ca_min"], ca)
+                cl["va_max"] = max(cl["va_max"], va)
+                cl["len"] += el
+                cl["faces"].add(f0)
+                cl["faces"].add(f1)
+                placed = True
+                break
+        if not placed:
+            clusters.append(
+                {
+                    "count": 1,
+                    "sum_pt": pt.copy(),
+                    "ctr": pt.copy(),
+                    "w_min": w,
+                    "w_max": w,
+                    "ca_min": ca,
+                    "va_max": va,
+                    "len": el,
+                    "faces": {f0, f1},
+                }
+            )
+    clusters.sort(key=lambda x: x["len"], reverse=True)
+    return clusters
+
+
+def _match_exempt_root_zone(pts: np.ndarray, zones: Sequence[Dict[str, Any]]) -> Optional[str]:
+    """Return zone name if >= 80% of chain edge midpoints lie inside a declared exempt datum zone."""
+    if not zones or len(pts) == 0:
+        return None
+    for idx, z in enumerate(zones):
+        if not isinstance(z, dict):
+            continue
+        zname = str(z.get("name") or f"ExemptZone_{idx + 1}")
+        kind = str(z.get("kind") or ("plane" if "coord_mm" in z else "box")).strip().lower()
+        if kind == "plane":
+            axis = str(z.get("axis", "Z")).strip().upper().lstrip("+-")
+            ax_i = {"X": 0, "Y": 1, "Z": 2}.get(axis, 2)
+            coord = float(z.get("coord_mm", 0.0))
+            tol = float(z.get("tol_mm", 1.0))
+            inside = np.abs(pts[:, ax_i] - coord) <= tol
+        elif kind == "cylinder":
+            e_ax, e_u, e_v = _axis_frame(z.get("axis", "Z"))
+            orig = np.asarray(z.get("axis_origin_mm", [0.0, 0.0, 0.0]), dtype=np.float64)
+            rel = pts - orig
+            s_p = rel @ e_ax
+            r_p = np.hypot(rel @ e_u, rel @ e_v)
+            s0, s1 = [float(x) for x in z.get("axis_range_mm", [-1e9, 1e9])]
+            r_lim = float(z.get("radius_mm", 5.0))
+            inside = (s_p >= s0) & (s_p <= s1) & (r_p <= r_lim)
+        else:
+            bmin = np.asarray(z.get("min_mm", [0.0, 0.0, 0.0]), dtype=np.float64)
+            bmax = np.asarray(z.get("max_mm", [0.0, 0.0, 0.0]), dtype=np.float64)
+            inside = np.all((pts >= bmin) & (pts <= bmax), axis=1)
+        if float(np.mean(inside)) >= 0.80:
+            return zname
+    return None
+
+
+def audit_mesh_transitions(
+    mesh: trimesh.Trimesh,
+    policy: Optional[Dict[str, Any]] = None,
+    *,
+    exempt_root_zones: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Blind, zero-coordinate 3D mesh seam-continuity & boolean/loft transition auditor.
+
+    Pure `numpy` + `scipy` (`cKDTree` + `csgraph`) + `trimesh` with zero optional C-extension
+    geometry dependencies (`rtree`, `pyembree`, `shapely`). Detects four transition defect classes:
+      1. `MISALIGNED_STEP_CRESCENT`
+      2. `ACUTE_GRAZING_PINCH`
+      3. `CHOPPY_SLIVER_PATCH`
+      4. `SHARP_UNFILLETED_ROOT` (with optional transparent `exempt_root_zones` filtering)
+    """
+    t0 = time.perf_counter()
+    pol: Dict[str, Any] = {**DEFAULT_TRANSITION_POLICY, **(policy or {})}
+    zones: List[Dict[str, Any]] = list(exempt_root_zones or [])
+
+    adj = np.asarray(mesh.face_adjacency, dtype=np.int64)
+    edges = np.asarray(mesh.face_adjacency_edges, dtype=np.int64)
+    n_f = int(len(mesh.faces))
+    if len(adj) == 0 or n_f == 0:
+        return {
+            "elapsed_s": round(time.perf_counter() - t0, 3),
+            "edges_scanned": 0,
+            "counts": {
+                "misaligned_step_crescents": 0,
+                "acute_grazing_pinches": 0,
+                "choppy_sliver_patches": 0,
+                "sharp_unfilleted_roots": 0,
+                "exempted_sharp_roots": 0,
+            },
+            "misaligned_step_crescents": [],
+            "acute_grazing_pinches": [],
+            "choppy_sliver_patches": [],
+            "sharp_unfilleted_roots": [],
+            "exempted_sharp_roots": [],
+            "_flagged_faces": {},
+        }
+
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    norms = np.asarray(mesh.face_normals, dtype=np.float64)
+    cents = np.asarray(mesh.triangles_center, dtype=np.float64)
+    f_areas = np.asarray(mesh.area_faces, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+
+    n0 = norms[adj[:, 0]]
+    n1 = norms[adj[:, 1]]
+    v0 = verts[edges[:, 0]]
+    v1 = verts[edges[:, 1]]
+    evec = v1 - v0
+    elen = np.linalg.norm(evec, axis=1)
+    ehat = evec / np.maximum(elen[:, None], 1e-12)
+    mid = 0.5 * (v0 + v1)
+
+    c0 = cents[adj[:, 0]]
+    c1 = cents[adj[:, 1]]
+    # (c1 - c0) . n0 > 0 => faces fold TOWARD each other (CONCAVE); < 0 => CONVEX
+    sign = np.where(np.einsum("ij,ij->i", c1 - c0, n0) > 0.0, -1.0, 1.0)
+    cos_a = np.clip(np.einsum("ij,ij->i", n0, n1), -1.0, 1.0)
+    ang_deg = sign * np.degrees(np.arccos(cos_a))
+
+    flagged_faces: Dict[str, np.ndarray] = {}
+
+    # --- 1. MISALIGNED_STEP_CRESCENT (cKDTree-accelerated concave crease + parallel convex cliff) ---
+    step_conc_deg = float(pol["step_conc_deg"])
+    step_conv_deg = float(pol["step_conv_deg"])
+    step_min_mm = float(pol["step_min_mm"])
+    step_max_mm = float(pol["step_max_mm"])
+    step_min_edge = float(pol["step_min_edge_mm"])
+    step_par_cos = float(pol["step_parallel_cos"])
+    step_perp_max = float(pol["step_perp_cos_max"])
+
+    conc_idx = np.where((ang_deg < step_conc_deg) & (elen > step_min_edge))[0]
+    conv_idx = np.where((ang_deg > step_conv_deg) & (elen > step_min_edge))[0]
+
+    step_hits: List[Tuple[np.ndarray, float, float, float, float, int, int]] = []
+    if len(conc_idx) > 0 and len(conv_idx) > 0:
+        conc_mid = mid[conc_idx]
+        conc_dir = ehat[conc_idx]
+        conc_ang = ang_deg[conc_idx]
+        conc_len = elen[conc_idx]
+        conv_mid = mid[conv_idx]
+        conv_dir = ehat[conv_idx]
+        conv_ang = ang_deg[conv_idx]
+
+        tree = cKDTree(conv_mid)
+        nbrs_all = tree.query_ball_point(conc_mid, r=step_max_mm)
+        for i, nbrs in enumerate(nbrs_all):
+            if not nbrs:
+                continue
+            nb = np.asarray(nbrs, dtype=np.int64)
+            dv = conv_mid[nb] - conc_mid[i]
+            d = np.linalg.norm(dv, axis=1)
+            par = np.abs(conv_dir[nb] @ conc_dir[i])
+            dhat = dv / np.maximum(d[:, None], 1e-12)
+            perp = np.abs(dhat @ conc_dir[i])
+            mask = (d >= step_min_mm) & (d <= step_max_mm) & (par >= step_par_cos) & (perp <= step_perp_max)
+            if np.any(mask):
+                valid_pos = np.where(mask)[0]
+                best_k = int(valid_pos[int(np.argmin(d[valid_pos]))])
+                j_conv = int(nb[best_k])
+                ei = int(conc_idx[i])
+                step_hits.append(
+                    (
+                        conc_mid[i],
+                        float(d[best_k]),
+                        float(conc_ang[i]),
+                        float(conv_ang[j_conv]),
+                        float(conc_len[i]),
+                        int(adj[ei, 0]),
+                        int(adj[ei, 1]),
+                    )
+                )
+
+    step_clusters = [
+        c
+        for c in _cluster_edge_hits(step_hits, radius_mm=float(pol["step_cluster_radius_mm"]))
+        if c["len"] >= float(pol["step_min_cluster_len_mm"])
+    ]
+    if step_clusters:
+        s_faces = sorted({f for c in step_clusters for f in c["faces"]})
+        flagged_faces["MISALIGNED_STEP_CRESCENT"] = np.asarray(s_faces, dtype=np.int64)
+
+    # --- 2. ACUTE_GRAZING_PINCH (Deep concave V-groove < -105 deg, valley < 75 deg) ---
+    pinch_idx = np.where(
+        (ang_deg < float(pol["pinch_conc_deg"])) & (elen > float(pol["pinch_min_edge_mm"]))
+    )[0]
+    pinch_hits = [
+        (mid[i], 0.0, float(ang_deg[i]), 0.0, float(elen[i]), int(adj[i, 0]), int(adj[i, 1]))
+        for i in pinch_idx
+    ]
+    pinch_clusters = [
+        c
+        for c in _cluster_edge_hits(pinch_hits, radius_mm=float(pol["pinch_cluster_radius_mm"]))
+        if c["len"] >= float(pol["pinch_min_cluster_len_mm"])
+    ]
+    if pinch_clusters:
+        p_faces = sorted({f for c in pinch_clusters for f in c["faces"]})
+        flagged_faces["ACUTE_GRAZING_PINCH"] = np.asarray(p_faces, dtype=np.int64)
+
+    # --- 3. SHARP_UNFILLETED_ROOT (Connected sharp concave edge chains < -65 deg, len >= 10 mm) ---
+    sharp_idx = np.where(
+        (ang_deg < float(pol["sharp_root_deg"])) & (elen > float(pol["sharp_root_min_edge_mm"]))
+    )[0]
+    sharp_chains: List[Dict[str, Any]] = []
+    exempt_chains: List[Dict[str, Any]] = []
+    sharp_face_set: set[int] = set()
+    if len(sharp_idx) > 0:
+        se = edges[sharp_idx]
+        # Map unique vertices appearing in sharp edges to 0..K-1 and run csgraph connected_components
+        uniq_v, inv_v = np.unique(se, return_inverse=True)
+        inv_pairs = inv_v.reshape(-1, 2)
+        n_v_sub = len(uniq_v)
+        r_s = np.concatenate([inv_pairs[:, 0], inv_pairs[:, 1]])
+        c_s = np.concatenate([inv_pairs[:, 1], inv_pairs[:, 0]])
+        v_graph = csr_matrix((np.ones(len(r_s), dtype=np.int8), (r_s, c_s)), shape=(n_v_sub, n_v_sub))
+        n_scomp, v_labels = connected_components(v_graph, directed=False)
+        edge_comp = v_labels[inv_pairs[:, 0]]
+
+        order = np.argsort(edge_comp)
+        sorted_comp = edge_comp[order]
+        splits = np.flatnonzero(np.diff(sorted_comp)) + 1
+        groups = np.split(order, splits)
+
+        min_root_len = float(pol["sharp_root_min_len_mm"])
+        min_root_span = float(pol["sharp_root_min_span_mm"])
+        for grp in groups:
+            eis = sharp_idx[grp]
+            tot_len = float(np.sum(elen[eis]))
+            if tot_len < min_root_len:
+                continue
+            pts = mid[eis]
+            end_pts = verts[edges[eis].ravel()]
+            bbox = np.ptp(end_pts, axis=0)
+            # Filter tiny circular bolt counterbores (all dims < 9.5 mm); use endpoints so coarse 1-edge roots aren't missed
+            if float(np.max(bbox)) < min_root_span:
+                continue
+            item = {
+                "len_mm": round(tot_len, 1),
+                "min_ang_deg": round(float(np.min(ang_deg[eis])), 1),
+                "span_mm": [round(float(x), 1) for x in bbox],
+                "ctr": [round(float(x), 1) for x in np.mean(pts, axis=0)],
+                "n_edges": int(len(eis)),
+            }
+            matched_zone = _match_exempt_root_zone(pts, zones)
+            if matched_zone is not None:
+                item["exempt_zone"] = matched_zone
+                exempt_chains.append(item)
+            else:
+                sharp_chains.append(item)
+                for f0, f1 in adj[eis]:
+                    sharp_face_set.add(int(f0))
+                    sharp_face_set.add(int(f1))
+
+    sharp_chains.sort(key=lambda x: x["len_mm"], reverse=True)
+    exempt_chains.sort(key=lambda x: x["len_mm"], reverse=True)
+    if sharp_face_set:
+        flagged_faces["SHARP_UNFILLETED_ROOT"] = np.asarray(sorted(sharp_face_set), dtype=np.int64)
+
+    # --- 4. CHOPPY_SLIVER_PATCH (csgraph-accelerated coplanar thin strip touching concave + convex creases) ---
+    flat_mask = np.abs(ang_deg) < float(pol["sliver_flat_tol_deg"])
+    conc_f_mask = ang_deg < float(pol["sliver_conc_deg"])
+    conv_f_mask = ang_deg > float(pol["sliver_conv_deg"])
+
+    conc_faces = np.zeros(n_f, dtype=bool)
+    if np.any(conc_f_mask):
+        conc_faces[adj[conc_f_mask, 0]] = True
+        conc_faces[adj[conc_f_mask, 1]] = True
+    conv_faces = np.zeros(n_f, dtype=bool)
+    if np.any(conv_f_mask):
+        conv_faces[adj[conv_f_mask, 0]] = True
+        conv_faces[adj[conv_f_mask, 1]] = True
+
+    flat_pairs = adj[flat_mask]
+    if len(flat_pairs) > 0:
+        rf = np.concatenate([flat_pairs[:, 0], flat_pairs[:, 1]])
+        cf = np.concatenate([flat_pairs[:, 1], flat_pairs[:, 0]])
+        f_graph = csr_matrix((np.ones(len(rf), dtype=np.int8), (rf, cf)), shape=(n_f, n_f))
+        n_fcomp, f_labels = connected_components(f_graph, directed=False)
+    else:
+        n_fcomp = n_f
+        f_labels = np.arange(n_f, dtype=np.int32)
+
+    comp_conc = np.bincount(f_labels, weights=conc_faces.astype(np.int32), minlength=n_fcomp) > 0
+    comp_conv = np.bincount(f_labels, weights=conv_faces.astype(np.int32), minlength=n_fcomp) > 0
+    comp_area = np.bincount(f_labels, weights=f_areas, minlength=n_fcomp)
+
+    sliver_min_a = float(pol["sliver_min_area_mm2"])
+    sliver_max_a = float(pol["sliver_max_area_mm2"])
+    sliver_max_comp = float(pol["sliver_max_compactness"])
+    sliver_max_w = float(pol["sliver_max_avg_width_mm"])
+    sliver_min_span = float(pol["sliver_min_span_mm"])
+
+    cand_comps = np.where(
+        comp_conc & comp_conv & (comp_area >= sliver_min_a) & (comp_area <= sliver_max_a)
+    )[0]
+
+    sliver_patches: List[Dict[str, Any]] = []
+    sliver_face_chunks: List[np.ndarray] = []
+    if len(cand_comps) > 0:
+        cand_set = np.isin(f_labels, cand_comps)
+        cand_f_idx = np.where(cand_set)[0]
+        cand_f_lbl = f_labels[cand_f_idx]
+        ord_c = np.argsort(cand_f_lbl)
+        cand_f_idx = cand_f_idx[ord_c]
+        cand_f_lbl = cand_f_lbl[ord_c]
+        c_splits = np.flatnonzero(np.diff(cand_f_lbl)) + 1
+        c_groups = np.split(cand_f_idx, c_splits)
+
+        for comp_f in c_groups:
+            area = float(np.sum(f_areas[comp_f]))
+            tris_c = faces[comp_f]
+            e_all = np.vstack([tris_c[:, [0, 1]], tris_c[:, [1, 2]], tris_c[:, [2, 0]]])
+            e_sorted = np.sort(e_all, axis=1)
+            # Vectorized boundary edge extraction (edges appearing exactly once in component)
+            uniq_e, cnts_e = np.unique(e_sorted, axis=0, return_counts=True)
+            bnd_e = uniq_e[cnts_e == 1]
+            if len(bnd_e) == 0:
+                continue
+            perim = float(np.sum(np.linalg.norm(verts[bnd_e[:, 1]] - verts[bnd_e[:, 0]], axis=1)))
+            if perim <= 1e-6:
+                continue
+            compactness = 4.0 * math.pi * area / (perim * perim)
+            avg_w = 2.0 * area / perim
+            pts = cents[comp_f]
+            patch_verts = verts[np.unique(tris_c)]
+            span = float(np.linalg.norm(np.ptp(patch_verts, axis=0)))
+            if compactness < sliver_max_comp and avg_w < sliver_max_w and span >= sliver_min_span:
+                sliver_face_chunks.append(comp_f)
+                sliver_patches.append(
+                    {
+                        "area_mm2": round(area, 2),
+                        "perim_mm": round(perim, 1),
+                        "avg_width_mm": round(avg_w, 2),
+                        "compactness": round(compactness, 3),
+                        "span_mm": round(span, 1),
+                        "ctr": [round(float(x), 1) for x in np.mean(pts, axis=0)],
+                        "n_faces": int(len(comp_f)),
+                    }
+                )
+    sliver_patches.sort(key=lambda x: x["span_mm"], reverse=True)
+    if sliver_face_chunks:
+        flagged_faces["CHOPPY_SLIVER_PATCH"] = np.unique(np.concatenate(sliver_face_chunks))
+
+    dt = time.perf_counter() - t0
+    step_out = [
+        {
+            "len_mm": round(cl["len"], 1),
+            "step_w_mm": [round(cl["w_min"], 2), round(cl["w_max"], 2)],
+            "min_conc_deg": round(cl["ca_min"], 1),
+            "max_conv_deg": round(cl["va_max"], 1),
+            "ctr": [round(float(x), 1) for x in cl["ctr"]],
+            "n_edges": int(cl["count"]),
+        }
+        for cl in step_clusters
+    ]
+    pinch_out = [
+        {
+            "len_mm": round(cl["len"], 1),
+            "min_conc_deg": round(cl["ca_min"], 1),
+            "ctr": [round(float(x), 1) for x in cl["ctr"]],
+            "n_edges": int(cl["count"]),
+        }
+        for cl in pinch_clusters
+    ]
+
+    return {
+        "elapsed_s": round(dt, 3),
+        "edges_scanned": int(len(edges)),
+        "counts": {
+            "misaligned_step_crescents": len(step_out),
+            "acute_grazing_pinches": len(pinch_out),
+            "choppy_sliver_patches": len(sliver_patches),
+            "sharp_unfilleted_roots": len(sharp_chains),
+            "exempted_sharp_roots": len(exempt_chains),
+        },
+        "misaligned_step_crescents": step_out,
+        "acute_grazing_pinches": pinch_out,
+        "choppy_sliver_patches": sliver_patches,
+        "sharp_unfilleted_roots": sharp_chains,
+        "exempted_sharp_roots": exempt_chains,
+        "_flagged_faces": flagged_faces,
+    }
+
+
+def audit_transitions_file(
+    mesh_path: Path,
+    policy: Optional[Dict[str, Any]] = None,
+    *,
+    exempt_root_zones: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Tuple[trimesh.Trimesh, Dict[str, Any]]:
+    """Load an STL/3MF/OBJ mesh from disk and run `audit_mesh_transitions`."""
+    loaded = trimesh.load(str(mesh_path), force="mesh")
+    if isinstance(loaded, trimesh.Scene):
+        loaded = trimesh.util.concatenate(list(loaded.geometry.values()))
+    res = audit_mesh_transitions(loaded, policy=policy, exempt_root_zones=exempt_root_zones)
+    res["file"] = Path(mesh_path).name
+    return loaded, res
 
 
 def audit_mesh_seams(
@@ -391,6 +865,112 @@ def audit_mesh_seams(
             "suggested_fix": "Inspect the macro contact sheet at this seam coordinate and add a generous root fillet / smooth loft transition to remove the sharp re-entrant notch.",
         })
 
+    # ------------------------------------------------------------------
+    # 5. Blind Geometry-Transition & Seam-Continuity Audit (4 classes)
+    # ------------------------------------------------------------------
+    transitions_clean: Optional[Dict[str, Any]] = None
+    if bool(cfg.get("check_transitions", True)):
+        t_pol = {**DEFAULT_TRANSITION_POLICY, **(cfg.get("transition_policy") or {})}
+        if "strict_transitions" in cfg:
+            t_pol["strict_transitions"] = bool(cfg["strict_transitions"])
+        for k_lim in ("max_step_crescents", "max_grazing_pinches", "max_sliver_patches", "max_sharp_roots"):
+            if k_lim in cfg and cfg[k_lim] is not None:
+                t_pol[k_lim] = int(cfg[k_lim])
+
+        exempt_zones: List[Dict[str, Any]] = []
+        if isinstance(cfg.get("exempt_root_zones"), list):
+            exempt_zones.extend(z for z in cfg["exempt_root_zones"] if isinstance(z, dict))
+        if isinstance(cfg.get("exempt_planes"), list):
+            for ep in cfg["exempt_planes"]:
+                if isinstance(ep, dict):
+                    exempt_zones.append({"kind": "plane", **ep})
+
+        t_res = audit_mesh_transitions(mesh, policy=t_pol, exempt_root_zones=exempt_zones)
+        for fk, farr in (t_res.get("_flagged_faces") or {}).items():
+            if len(farr) > 0:
+                flagged_faces[fk] = farr
+
+        strict_t = bool(t_pol.get("strict_transitions", False))
+        max_rep = max(1, int(t_pol.get("max_reported_per_class", 10)))
+
+        def _class_sev(count: int, lim_key: str) -> str:
+            lim = t_pol.get(lim_key)
+            if strict_t and count > 0:
+                return "FAIL"
+            if lim is not None and count > int(lim):
+                return "FAIL"
+            return "WARN"
+
+        sliver_list = t_res["choppy_sliver_patches"]
+        if sliver_list:
+            sev = _class_sev(len(sliver_list), "max_sliver_patches")
+            for p in sliver_list[:max_rep]:
+                defects.append({
+                    "code": "CHOPPY_SLIVER_PATCH",
+                    "severity": sev,
+                    "area_mm2": p["area_mm2"],
+                    "point_mm": p["ctr"],
+                    "feature_size_mm": round(max(4.5, min(14.0, p["span_mm"] * 0.85)), 1),
+                    "message": (
+                        f"Choppy thin sliver patch ({p['span_mm']:.1f} mm span, avg width {p['avg_width_mm']:.2f} mm, "
+                        f"area {p['area_mm2']:.2f} mm², compactness {p['compactness']:.3f}) at {p['ctr']} mm."
+                    ),
+                    "suggested_fix": "Re-align intersecting loft/boolean cross-sections so the joining wall blends cleanly without a planar step sliver.",
+                })
+
+        pinch_list = t_res["acute_grazing_pinches"]
+        if pinch_list:
+            sev = _class_sev(len(pinch_list), "max_grazing_pinches")
+            for c in pinch_list[:max_rep]:
+                defects.append({
+                    "code": "ACUTE_GRAZING_PINCH",
+                    "severity": sev,
+                    "point_mm": c["ctr"],
+                    "feature_size_mm": round(max(4.5, min(14.0, c["len_mm"] * 1.1)), 1),
+                    "message": (
+                        f"Acute grazing V-pinch groove (min dihedral {c['min_conc_deg']:.1f}°, len {c['len_mm']:.1f} mm) "
+                        f"at {c['ctr']} mm — oblique loft emergence crease."
+                    ),
+                    "suggested_fix": "Increase entry angle into the curved wall or seat the loft smoothly into a blended collar/fillet.",
+                })
+
+        step_list = t_res["misaligned_step_crescents"]
+        if step_list:
+            sev = _class_sev(len(step_list), "max_step_crescents")
+            for c in step_list[:max_rep]:
+                defects.append({
+                    "code": "MISALIGNED_STEP_CRESCENT",
+                    "severity": sev,
+                    "point_mm": c["ctr"],
+                    "feature_size_mm": round(max(5.0, min(16.0, c["len_mm"] * 0.65)), 1),
+                    "message": (
+                        f"Parallel concave+convex step shelf (len {c['len_mm']:.1f} mm, width {c['step_w_mm'][0]:.2f}..{c['step_w_mm'][1]:.2f} mm, "
+                        f"conc {c['min_conc_deg']:.1f}° / conv {c['max_conv_deg']:+.1f}°) at {c['ctr']} mm."
+                    ),
+                    "suggested_fix": "Match loft/extrude cross-section profiles flush at the boolean boundary or bridge with a smooth fillet/chamfer.",
+                })
+
+        root_list = t_res["sharp_unfilleted_roots"]
+        if root_list:
+            sev = _class_sev(len(root_list), "max_sharp_roots")
+            for ch in root_list[:max_rep]:
+                defects.append({
+                    "code": "SHARP_UNFILLETED_ROOT",
+                    "severity": sev,
+                    "point_mm": ch["ctr"],
+                    "feature_size_mm": round(max(6.0, min(18.0, ch["len_mm"] * 0.45)), 1),
+                    "message": (
+                        f"Long sharp unfilleted concave root (len {ch['len_mm']:.1f} mm, min angle {ch['min_ang_deg']:.1f}°, "
+                        f"span {ch['span_mm']} mm) at {ch['ctr']} mm."
+                    ),
+                    "suggested_fix": "Add a structural root fillet (e.g., R1.5–R3.0 mm) along the concave junction, or declare intentional datum lips in `exempt_root_zones`.",
+                })
+
+        transitions_clean = {k: v for k, v in t_res.items() if not k.startswith("_")}
+
+    fail_defects = [d for d in defects if d["severity"] == "FAIL"]
+    warn_defects = [d for d in defects if d["severity"] != "FAIL"]
+
     return {
         "name": name,
         "watertight": bool(mesh.is_watertight),
@@ -402,8 +982,11 @@ def audit_mesh_seams(
         "exposed_root_cap_faces": int(len(root_cap_idx)),
         "pocket_checks": pocket_results,
         "fea_notch_check": fea_check,
+        "transitions": transitions_clean,
         "defects": defects,
-        "passed": len([d for d in defects if d["severity"] == "FAIL"]) == 0,
+        "fail_count": len(fail_defects),
+        "warn_count": len(warn_defects),
+        "passed": len(fail_defects) == 0,
         "_flagged_faces": flagged_faces,
     }
 
@@ -439,18 +1022,27 @@ def render_macro_seam_contact_sheet(
     for arr in flagged_map.values():
         all_flag_set.update(int(i) for i in arr)
 
-    # Assemble up to 6 macro camera targets (flagged defects FIRST!)
+    # Assemble up to 6 macro camera targets (FAIL defects first, then WARN transition defects!)
     targets: List[Dict[str, Any]] = []
-    for d in audit_res.get("defects", []):
+    ordered_defects = sorted(
+        audit_res.get("defects", []),
+        key=lambda d: (0 if d.get("severity") == "FAIL" else 1),
+    )
+    for d in ordered_defects:
+        if len(targets) >= 6:
+            break
         pt = np.asarray(d.get("point_mm", bbox_ctr), dtype=np.float64)
         fsize = max(3.5, float(d.get("feature_size_mm", 6.0)))
+        is_fail = d.get("severity") == "FAIL"
+        tag = "[DEFECT]" if is_fail else "[WARN]"
         targets.append({
-            "label": f"[DEFECT] {d['code']}",
+            "label": f"{tag} {d['code']}",
             "point": pt,
             "half_box": max(5.0, 1.5 * fsize),  # 3x feature size full view width!
             "elev": 22.0,
             "azim": 38.0 + 35.0 * len(targets),
-            "is_defect": True,
+            "is_defect": is_fail,
+            "is_warn": not is_fail,
         })
 
     for mt in (cfg.get("macro_targets") or []):
@@ -498,8 +1090,17 @@ def render_macro_seam_contact_sheet(
 
     fig = plt.figure(figsize=(13.5, 8.6), dpi=140)
     fig.patch.set_facecolor(_BG_CANVAS)
-    verdict_txt = "PASS — 0 SEAM DEFECTS" if audit_res["passed"] else f"FAIL — {len(audit_res['defects'])} SEAM DEFECT(S)"
-    verdict_col = "#22c55e" if audit_res["passed"] else _DANGER_RED
+    n_fail_sheet = len([d for d in audit_res.get("defects", []) if d.get("severity") == "FAIL"])
+    n_warn_sheet = len([d for d in audit_res.get("defects", []) if d.get("severity") != "FAIL"])
+    if n_fail_sheet > 0:
+        verdict_txt = f"FAIL — {n_fail_sheet} SEAM DEFECT(S)" + (f" | {n_warn_sheet} WARN(S)" if n_warn_sheet else "")
+        verdict_col = _DANGER_RED
+    elif n_warn_sheet > 0:
+        verdict_txt = f"WARN — 0 HARD FAIL(S) | {n_warn_sheet} TRANSITION FLAG(S)"
+        verdict_col = _ACCENT_ORANGE
+    else:
+        verdict_txt = "PASS — 0 SEAM / TRANSITION DEFECTS"
+        verdict_col = "#22c55e"
     fig.suptitle(
         f"MACRO SEAM CONTACT SHEET: {audit_res['name']}  |  {verdict_txt}",
         color=verdict_col,
@@ -570,7 +1171,7 @@ def render_macro_seam_contact_sheet(
         ax.zaxis.pane.set_edgecolor(_BORDER)
         ax.tick_params(colors=_MUTED, labelsize=6.8, pad=1)
         ax.grid(True, color=_BORDER, alpha=0.35)
-        t_col = _DANGER_RED if tgt["is_defect"] else _TEXT
+        t_col = _DANGER_RED if tgt["is_defect"] else (_ACCENT_ORANGE if tgt.get("is_warn") else _TEXT)
         ax.set_title(
             f"{tgt['label']}\n@ ({pt[0]:.1f}, {pt[1]:.1f}, {pt[2]:.1f}) mm | FOV {2*hb:.0f} mm",
             color=t_col,
@@ -625,6 +1226,7 @@ def run_seam_protrusion_audit(design: DesignIR, out_dir: Path) -> List[GradeCard
     metrics: List[Metric] = []
     summaries: List[Dict[str, Any]] = []
     total_defects = 0
+    total_warnings = 0
 
     for idx, spec in enumerate(targets):
         name = str(spec.get("name") or spec.get("body") or f"SeamTarget_{idx + 1}")
@@ -652,7 +1254,9 @@ def run_seam_protrusion_audit(design: DesignIR, out_dir: Path) -> List[GradeCard
         summaries.append(res_clean)
 
         n_def = len([d for d in res["defects"] if d["severity"] == "FAIL"])
+        n_warn = len([d for d in res["defects"] if d["severity"] != "FAIL"])
         total_defects += n_def
+        total_warnings += n_warn
         for d in res["defects"]:
             culprits.append(
                 Culprit(
@@ -683,29 +1287,168 @@ def run_seam_protrusion_audit(design: DesignIR, out_dir: Path) -> List[GradeCard
                     Status.PASS if res["exposed_root_cap_area_mm2"] < float(spec.get("root_cap_min_area_mm2", 0.40)) else Status.FAIL,
                 )
             )
+        tr = res.get("transitions")
+        if isinstance(tr, dict):
+            tc = tr.get("counts") or {}
+            tr_tot = (
+                int(tc.get("misaligned_step_crescents", 0))
+                + int(tc.get("acute_grazing_pinches", 0))
+                + int(tc.get("choppy_sliver_patches", 0))
+                + int(tc.get("sharp_unfilleted_roots", 0))
+            )
+            tr_fail = any(
+                d["severity"] == "FAIL"
+                and d["code"] in (
+                    "MISALIGNED_STEP_CRESCENT",
+                    "ACUTE_GRAZING_PINCH",
+                    "CHOPPY_SLIVER_PATCH",
+                    "SHARP_UNFILLETED_ROOT",
+                )
+                for d in res["defects"]
+            )
+            metrics.append(
+                Metric(
+                    f"{name} Transition Flags",
+                    tr_tot,
+                    "flags",
+                    f"step={tc.get('misaligned_step_crescents', 0)}, pinch={tc.get('acute_grazing_pinches', 0)}, sliver={tc.get('choppy_sliver_patches', 0)}, root={tc.get('sharp_unfilleted_roots', 0)}",
+                    None,
+                    Status.FAIL if tr_fail else (Status.WARN if tr_tot > 0 else Status.PASS),
+                )
+            )
 
     rep_path = out_dir / "seam_protrusion_audit.json"
-    rep_path.write_text(json.dumps({"targets": summaries, "total_defects": total_defects}, indent=2), encoding="utf-8")
+    rep_path.write_text(
+        json.dumps(
+            {"targets": summaries, "total_defects": total_defects, "total_warnings": total_warnings},
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     artifacts.append(ArtifactRef("Seam Protrusion Audit JSON", str(rep_path), "json"))
 
-    status = Status.PASS if total_defects == 0 else Status.FAIL
+    status = Status.FAIL if total_defects > 0 else (Status.WARN if total_warnings > 0 else Status.PASS)
     return [
         GradeCard(
             check_id="mech.seam_protrusion_and_macro_audit",
-            title="3D Seam-Protrusion, Void-Intrusion & Macro Contact-Sheet Audit",
+            title="3D Seam-Protrusion, Geometry-Transition & Macro Contact-Sheet Audit",
             discipline="dfm",
             tier=Tier.T1_LIVE_GEOM,
             status=status,
             summary=(
-                f"Audited {len(summaries)} part(s): {total_defects} seam/protrusion/notch defect(s) detected; "
+                f"Audited {len(summaries)} part(s): {total_defects} hard defect(s), {total_warnings} transition flag(s); "
                 f"generated 6-tile macro close-up contact sheet(s) for visual review."
             ),
             solver="env.seam_protrusion_audit",
             margin=1.0 if total_defects == 0 else -float(total_defects),
-            confidence_note="Deterministic 3D inward-normal, keepout-void, envelope & FEA notch-ratio invariants + 3x-feature macro views.",
+            confidence_note="Deterministic 3D inward-normal, keepout-void, envelope, FEA notch-ratio & blind 4-class geometry-transition invariants + 3x-feature macro views.",
             metrics=metrics,
             culprits=culprits,
             artifacts=artifacts,
-            raw={"targets": summaries, "total_defects": total_defects},
+            raw={"targets": summaries, "total_defects": total_defects, "total_warnings": total_warnings},
         )
     ]
+
+
+def format_transition_report(res: Dict[str, Any], top_n: int = 10) -> str:
+    """Format a concise human-readable terminal summary of `audit_mesh_transitions` results."""
+    fname = res.get("file", "mesh")
+    lines = [
+        f"=== Transition & Seam Continuity Audit: {fname} ({res['edges_scanned']} edges in {res['elapsed_s']:.2f}s) ===",
+        f"\n[1] MISALIGNED_STEP_CRESCENT ({len(res['misaligned_step_crescents'])} clusters):",
+    ]
+    for i, c in enumerate(res["misaligned_step_crescents"][:top_n], 1):
+        lines.append(
+            f"  #{i:2d}: len={c['len_mm']:5.1f}mm | step_w={c['step_w_mm'][0]:.2f}..{c['step_w_mm'][1]:.2f}mm "
+            f"| conc={c['min_conc_deg']:6.1f}deg conv={c['max_conv_deg']:+5.1f}deg | W={c['ctr']}"
+        )
+    lines.append(f"\n[2] ACUTE_GRAZING_PINCH ({len(res['acute_grazing_pinches'])} clusters):")
+    for i, c in enumerate(res["acute_grazing_pinches"][:top_n], 1):
+        lines.append(f"  #{i:2d}: len={c['len_mm']:5.1f}mm | min_ang={c['min_conc_deg']:6.1f}deg | W={c['ctr']}")
+    lines.append(f"\n[3] CHOPPY_SLIVER_PATCH ({len(res['choppy_sliver_patches'])} patches):")
+    for i, p in enumerate(res["choppy_sliver_patches"][:top_n], 1):
+        lines.append(
+            f"  #{i:2d}: span={p['span_mm']:5.1f}mm | avg_w={p['avg_width_mm']:.2f}mm "
+            f"| area={p['area_mm2']:5.2f}mm² | compact={p['compactness']:.3f} | W={p['ctr']}"
+        )
+    lines.append(f"\n[4] SHARP_UNFILLETED_ROOT ({len(res['sharp_unfilleted_roots'])} chains):")
+    for i, ch in enumerate(res["sharp_unfilleted_roots"][:top_n], 1):
+        lines.append(
+            f"  #{i:2d}: len={ch['len_mm']:5.1f}mm | min_ang={ch['min_ang_deg']:6.1f}deg "
+            f"| span={ch['span_mm']} | W={ch['ctr']}"
+        )
+    if res.get("exempted_sharp_roots"):
+        lines.append(f"\n[EXEMPT] Declared datum-lip sharp roots ({len(res['exempted_sharp_roots'])} chains):")
+        for i, ch in enumerate(res["exempted_sharp_roots"][:top_n], 1):
+            lines.append(
+                f"  #{i:2d}: zone={ch.get('exempt_zone')} | len={ch['len_mm']:5.1f}mm | W={ch['ctr']}"
+            )
+    return "\n".join(lines)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Blind 3D mesh geometry-transition & seam-continuity auditor (4 defect classes + optional 6-tile macro sheet)."
+    )
+    ap.add_argument("mesh", type=Path, help="Path to .stl / .3mf / .obj mesh file")
+    ap.add_argument("--json", type=Path, default=None, help="Optional path to save JSON report")
+    ap.add_argument("--sheet", type=Path, default=None, help="Optional path to render 6-tile dark-orange macro close-up PNG")
+    ap.add_argument("--strict", action="store_true", help="Exit non-zero if any transition defect is found")
+    ap.add_argument("--max-steps", type=int, default=None, help="Fail threshold for MISALIGNED_STEP_CRESCENT clusters")
+    ap.add_argument("--max-pinches", type=int, default=None, help="Fail threshold for ACUTE_GRAZING_PINCH clusters")
+    ap.add_argument("--max-slivers", type=int, default=None, help="Fail threshold for CHOPPY_SLIVER_PATCH patches")
+    ap.add_argument("--max-roots", type=int, default=None, help="Fail threshold for SHARP_UNFILLETED_ROOT chains")
+    ap.add_argument("--top", type=int, default=10, help="Max findings printed per class")
+    args = ap.parse_args(list(argv) if argv is not None else None)
+
+    mesh, res = audit_transitions_file(args.mesh)
+    print(format_transition_report(res, top_n=args.top))
+
+    clean = {k: v for k, v in res.items() if not k.startswith("_")}
+    if args.json is not None:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+        print(f"\nJSON  -> {args.json}")
+
+    spec_sheet: Dict[str, Any] = {
+        "name": args.mesh.stem,
+        "check_transitions": True,
+        "strict_transitions": bool(args.strict),
+    }
+    if args.max_steps is not None:
+        spec_sheet["max_step_crescents"] = args.max_steps
+    if args.max_pinches is not None:
+        spec_sheet["max_grazing_pinches"] = args.max_pinches
+    if args.max_slivers is not None:
+        spec_sheet["max_sliver_patches"] = args.max_slivers
+    if args.max_roots is not None:
+        spec_sheet["max_sharp_roots"] = args.max_roots
+
+    if args.sheet is not None:
+        seam_res = audit_mesh_seams(mesh, spec_sheet)
+        render_macro_seam_contact_sheet(mesh, seam_res, args.sheet, spec=spec_sheet)
+        print(f"Sheet -> {args.sheet}")
+
+    counts = res["counts"]
+    failed = False
+    if args.strict and (
+        counts["misaligned_step_crescents"]
+        + counts["acute_grazing_pinches"]
+        + counts["choppy_sliver_patches"]
+        + counts["sharp_unfilleted_roots"]
+        > 0
+    ):
+        failed = True
+    if args.max_steps is not None and counts["misaligned_step_crescents"] > args.max_steps:
+        failed = True
+    if args.max_pinches is not None and counts["acute_grazing_pinches"] > args.max_pinches:
+        failed = True
+    if args.max_slivers is not None and counts["choppy_sliver_patches"] > args.max_slivers:
+        failed = True
+    if args.max_roots is not None and counts["sharp_unfilleted_roots"] > args.max_roots:
+        failed = True
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

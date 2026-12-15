@@ -35,6 +35,7 @@ env-grade system.yaml --force --open
 env-grade system.yaml --force --live-cad --open      # Re-runs live CAD B-Rep checks
 
 # Standalone multi-physics & emulation solvers
+env-transitions <part.stl> [--sheet macro.png] [--strict] # Blind 4-class geometry-transition & seam audit
 env-tolerance system.yaml --samples 128              # Monte Carlo + MuJoCo bind check
 env-fea system.yaml --modes 6                        # Tier-2 CalculiX static & modal FEA (Docker)
 env-cfd system.yaml --speed 2.5 --mesh standard      # Tier-2 OpenFOAM RANS external drag (Docker)

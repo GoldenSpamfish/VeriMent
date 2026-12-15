@@ -468,5 +468,11 @@ def cmd_prop(argv: list[str] | None = None) -> int:
     return 0 if mat["n_pass"] > 0 else 1
 
 
+def cmd_transitions(argv: list[str] | None = None) -> int:
+    from solvers.seam_protrusion_audit import main as transitions_main
+
+    return int(transitions_main(argv))
+
+
 if __name__ == "__main__":
     sys.exit(cmd_grade())

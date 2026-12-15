@@ -38,6 +38,7 @@ env-lock = "env_core.cli:cmd_lock"
 env-reqs = "env_core.cli:cmd_reqs"
 env-init = "env_core.cli:cmd_init"
 env-prop = "env_core.cli:cmd_prop"
+env-transitions = "env_core.cli:cmd_transitions"
 
 # Bundled SolidCraft CAD adapter utilities (cad_adapters/solidcraft/engine)
 agcad-collab = "cad_adapters.solidcraft.engine.collab:main"
