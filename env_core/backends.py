@@ -51,9 +51,10 @@ def _detect_wsl_distro() -> Optional[str]:
 def probe_backends() -> Dict[str, BackendProbe]:
     probes: Dict[str, BackendProbe] = {}
 
-    # SolidCraft CLI (native Windows)
-    sc_default = Path(r"C:\Program Files\SolidCraft\solidcraft-cli.exe")
-    sc_path = shutil.which("solidcraft-cli") or (str(sc_default) if sc_default.exists() else None)
+    # SolidCraft CLI (native Windows — PATH, SOLIDCRAFT_EXE, %LOCALAPPDATA%\Programs\SolidCraft, or Program Files)
+    from env_core.stl_cache import find_solidcraft_cli
+
+    sc_path = find_solidcraft_cli()
     probes["solidcraft"] = BackendProbe(
         name="SolidCraft CLI",
         available=bool(sc_path),

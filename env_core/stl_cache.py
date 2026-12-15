@@ -24,6 +24,7 @@ from collections import defaultdict
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -68,9 +69,17 @@ def _safe_body_stem(body_name: str) -> str:
 
 
 def find_solidcraft_cli() -> Optional[str]:
+    env_exe = os.environ.get("SOLIDCRAFT_EXE")
+    if env_exe and Path(env_exe).exists():
+        return env_exe
     found = shutil.which("solidcraft-cli")
     if found:
         return found
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        user_win = Path(local_app) / "Programs" / "SolidCraft" / "solidcraft-cli.exe"
+        if user_win.exists():
+            return str(user_win)
     default_win = Path(r"C:\Program Files\SolidCraft\solidcraft-cli.exe")
     if default_win.exists():
         return str(default_win)

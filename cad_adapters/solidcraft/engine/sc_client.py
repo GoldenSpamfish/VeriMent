@@ -24,6 +24,11 @@ def resolve_solidcraft_exe() -> str:
     found = shutil.which("solidcraft-cli")
     if found:
         return found
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        user_win = Path(local_app) / "Programs" / "SolidCraft" / "solidcraft-cli.exe"
+        if user_win.exists():
+            return str(user_win)
     default_win = r"C:\Program Files\SolidCraft\solidcraft-cli.exe"
     return default_win
 

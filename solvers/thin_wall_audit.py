@@ -403,13 +403,8 @@ def analyze_mesh(
 
 
 def _find_solidcraft_cli() -> Optional[str]:
-    found = shutil.which("solidcraft-cli")
-    if found:
-        return found
-    default_win = Path(r"C:\Program Files\SolidCraft\solidcraft-cli.exe")
-    if default_win.exists():
-        return str(default_win)
-    return None
+    from env_core.stl_cache import find_solidcraft_cli
+    return find_solidcraft_cli()
 
 
 def _discover_sc_bodies(sc_exe: str, sc_path: Path) -> List[str]:
