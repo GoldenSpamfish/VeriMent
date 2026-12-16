@@ -19,9 +19,12 @@ Modules:
   - `sheetmetal_dfm`: 9-gate SendCutSend sheet-metal DFM auditor, analytical ISO-10303-21 STEP B-Rep
     unfolder, 2D flat-pattern DXF exporter/validator, and annotated pre-flight drawing renderer.
   - `verify_design`: Multi-gate B-Rep, kinematic sweep, fastener tool-clearance, and full-suite verifier.
+  - `wiring_cutout`: SolidCraft studio gradient-to-alpha cutout stripper, sub-pixel connector pin/cavity
+    & 2D grid/bright-screw centroid detectors, visual verification grid renderer, and offline WebP
+    data-URI packager for Mode-B Pin-Mapped All-CAD wiring diagrams.
 """
 
 from . import sc_client
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 __all__ = ["sc_client", "__version__"]
