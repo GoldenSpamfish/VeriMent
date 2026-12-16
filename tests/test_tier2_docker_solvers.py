@@ -112,16 +112,8 @@ def test_calculix_analytical_cantilever_beam_static_and_modal(tmp_path: Path) ->
     assert abs(res["first_mode_hz"] - f1_exact) / f1_exact < 0.03
     assert len(res["modes"]) == 6
     assert Path(res["plot_path"]).exists()
+    assert Path(res["report_path"]).exists()
 
     card = build_calculix_grade_card(res)
     assert card.check_id == "mech.fea_heavy_modal"
     assert card.status == Status.PASS
-    assert res["dataflash_valid"] is True
-    assert res["dataflash_packets"] >= 50
-    assert Path(res["dataflash_path"]).exists()
-    assert Path(res["plot_path"]).exists()
-    assert Path(res["report_path"]).exists()
-
-    card = build_sitl_grade_card(design, res)
-    assert card.check_id == "rov.firmware_sitl"
-    assert card.status != Status.FAIL
