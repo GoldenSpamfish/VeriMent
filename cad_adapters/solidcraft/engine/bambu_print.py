@@ -32,7 +32,15 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+import zipfile
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from cad_adapters.solidcraft.engine.bambu_tunnel import (
+    BambuTunnelError,
+    BambuTunnelSession,
+    connect_tunnel_6000,
+    upload_tunnel_6000,
+)
 
 
 MODEL_NAMES: Dict[str, str] = {
@@ -511,21 +519,145 @@ def fetch_status(ip: str, serial: str, access_code: str, wait_s: float = 5.0) ->
     return state
 
 
+def build_ams_mapping2(ams_mapping: Sequence[int]) -> List[Dict[str, int]]:
+    """Convert flat Bambu tray indices (`0..15` AMS, `254`/`255` external) to H2D `ams_mapping2` entries."""
+    out: List[Dict[str, int]] = []
+    for raw in ams_mapping:
+        tray = int(raw)
+        if tray in (254, 255):
+            out.append({"ams_id": 255, "slot_id": 254})
+        elif tray < 0:
+            out.append({"ams_id": 255, "slot_id": 255})
+        else:
+            out.append({"ams_id": tray // 4, "slot_id": tray % 4})
+    return out
+
+
+def build_project_file_payload(
+    remote_3mf_name: str,
+    *,
+    storage: str = "sdcard",
+    plate_idx: int = 1,
+    ams_mapping: Optional[Sequence[int]] = None,
+    ams_mapping2: Optional[List[Dict[str, int]]] = None,
+    use_ams: bool = True,
+    bed_type: str = "auto",
+    bed_leveling: bool = True,
+    timelapse: bool = False,
+    subtask_name: Optional[str] = None,
+    sequence_id: str = "1001",
+) -> Dict[str, Any]:
+    """Build the MQTT `project_file` JSON payload for classic SD/FTPS or H2D eMMC (`brtc://emmc/...`)."""
+    rel_path = remote_3mf_name.lstrip("/")
+    stor = storage.strip().lower()
+    if stor not in ("sdcard", "ftp", "emmc", "internal"):
+        raise ValueError(f"Unsupported storage mode {storage!r} (expected 'sdcard' or 'emmc')")
+    is_emmc = stor in ("emmc", "internal")
+
+    resolved_map = list(ams_mapping) if ams_mapping is not None else ([0] if use_ams else [254])
+    url = f"brtc://emmc/{rel_path}" if is_emmc else f"ftp:///{rel_path}"
+    md5_val = "from_sd_card" if is_emmc else ""
+    pr_obj: Dict[str, Any] = {
+        "sequence_id": str(sequence_id),
+        "command": "project_file",
+        "param": f"Metadata/plate_{plate_idx}.gcode",
+        "project_id": "0",
+        "profile_id": "0",
+        "task_id": "0",
+        "subtask_id": "0",
+        "subtask_name": subtask_name or pathlib.Path(rel_path).stem,
+        "file": "",
+        "url": url,
+        "md5": md5_val,
+        "timelapse": timelapse,
+        "bed_type": bed_type,
+        "bed_levelling": bed_leveling,
+        "flow_cali": False,
+        "vibration_cali": False,
+        "layer_inspect": False,
+        "use_ams": use_ams,
+        "ams_mapping": resolved_map,
+    }
+    if is_emmc:
+        pr_obj["auto_bed_leveling"] = 2 if bed_leveling else 0
+        pr_obj["ams_mapping2"] = ams_mapping2 if ams_mapping2 is not None else build_ams_mapping2(resolved_map)
+        pr_obj["skip_objects"] = None
+    elif ams_mapping2 is not None:
+        pr_obj["ams_mapping2"] = ams_mapping2
+    return {"print": pr_obj}
+
+
+def upload_print_file(
+    ip: str,
+    serial: str,
+    access_code: str,
+    local_file: pathlib.Path,
+    remote_name: Optional[str] = None,
+    *,
+    storage: str = "auto",
+    remote_dir: str = "/",
+    printer_state: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str]:
+    """Upload a `.gcode.3mf` via FTPS (`sdcard`) or TLS `:6000` (`emmc`), returning `(remote_path, storage_used)`.
+
+    In `storage='auto'` mode, checks printer MQTT `sdcard` status (routing directly to TLS `:6000` eMMC when
+    `sdcard` is `False`, e.g. H2D with no USB flash drive) and falls back from FTPS `553`/connection errors to
+    TLS `:6000` eMMC automatically.
+    """
+    stor = storage.strip().lower()
+    if stor not in ("auto", "emmc", "internal", "sdcard", "ftp"):
+        raise ValueError(f"Unsupported storage mode {storage!r} (expected auto, emmc, or sdcard)")
+
+    if stor in ("emmc", "internal"):
+        rname = upload_tunnel_6000(ip, access_code, local_file, remote_name=remote_name, storage="emmc", serial=serial)
+        return rname, "emmc"
+
+    if stor in ("sdcard", "ftp"):
+        rpath = upload_ftps(ip, access_code, local_file, remote_name=remote_name, remote_dir=remote_dir)
+        return rpath, "sdcard"
+
+    # Auto-detect: prefer eMMC immediately if printer telemetry reports `sdcard: False`
+    state = printer_state
+    if state is None:
+        try:
+            state = fetch_status(ip, serial, access_code, wait_s=3.5)
+        except Exception:
+            state = {}
+    pr = (state or {}).get("print") or {}
+    if pr.get("sdcard") is False:
+        rname = upload_tunnel_6000(ip, access_code, local_file, remote_name=remote_name, storage="emmc", serial=serial)
+        return rname, "emmc"
+
+    try:
+        rpath = upload_ftps(ip, access_code, local_file, remote_name=remote_name, remote_dir=remote_dir)
+        return rpath, "sdcard"
+    except (ftplib.error_perm, OSError) as ftps_err:
+        if _port_open(ip, 6000, timeout=1.5):
+            rname = upload_tunnel_6000(ip, access_code, local_file, remote_name=remote_name, storage="emmc", serial=serial)
+            return rname, "emmc"
+        raise ftps_err
+
+
 def start_print_mqtt(
     ip: str,
     serial: str,
     access_code: str,
     remote_3mf_name: str,
     *,
+    storage: str = "sdcard",
     plate_idx: int = 1,
     ams_mapping: Optional[List[int]] = None,
+    ams_mapping2: Optional[List[Dict[str, int]]] = None,
     use_ams: bool = True,
+    bed_type: str = "auto",
     bed_leveling: bool = True,
     timelapse: bool = False,
+    subtask_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Send MQTT `project_file` command to start printing an already-uploaded `.3mf`."""
     reply: Dict[str, Any] = {}
     got_reply = threading.Event()
+    seq_id = "1001"
 
     def _on_msg(c, userdata, msg):
         try:
@@ -533,36 +665,25 @@ def start_print_mqtt(
         except Exception:
             return
         pr = payload.get("print", {})
-        if pr.get("command") == "project_file" or pr.get("sequence_id") == "1001":
+        if pr.get("command") == "project_file" or str(pr.get("sequence_id", "")) == seq_id:
             reply.update(pr)
             got_reply.set()
 
-    rel_path = remote_3mf_name.lstrip("/")
+    cmd_obj = build_project_file_payload(
+        remote_3mf_name,
+        storage=storage,
+        plate_idx=plate_idx,
+        ams_mapping=ams_mapping,
+        ams_mapping2=ams_mapping2,
+        use_ams=use_ams,
+        bed_type=bed_type,
+        bed_leveling=bed_leveling,
+        timelapse=timelapse,
+        subtask_name=subtask_name,
+        sequence_id=seq_id,
+    )
     client = _connect_mqtt(ip, serial, access_code, _on_msg)
     try:
-        cmd_obj = {
-            "print": {
-                "sequence_id": "1001",
-                "command": "project_file",
-                "param": f"Metadata/plate_{plate_idx}.gcode",
-                "project_id": "0",
-                "profile_id": "0",
-                "task_id": "0",
-                "subtask_id": "0",
-                "subtask_name": pathlib.Path(rel_path).stem,
-                "file": "",
-                "url": f"ftp:///{rel_path}",
-                "md5": "",
-                "timelapse": timelapse,
-                "bed_type": "auto",
-                "bed_levelling": bed_leveling,
-                "flow_cali": False,
-                "vibration_cali": False,
-                "layer_inspect": False,
-                "use_ams": use_ams,
-                "ams_mapping": ams_mapping if ams_mapping is not None else [0],
-            }
-        }
         client.publish(f"device/{serial}/request", json.dumps(cmd_obj))
         got_reply.wait(timeout=8.0)
     finally:
@@ -600,6 +721,157 @@ def _find_bambu_studio() -> Tuple[pathlib.Path, pathlib.Path]:
     return bs_exe, bs_root
 
 
+_PRESET_META_KEYS = frozenset({"name", "instantiation", "type", "from", "include", "inherits"})
+
+
+def _build_preset_index(bs_root: pathlib.Path, kind: str) -> Dict[str, Dict[str, Any]]:
+    idx: Dict[str, Dict[str, Any]] = {}
+    bases = [bs_root / "system/BBL" / kind]
+    user_root = bs_root / "user"
+    if user_root.exists():
+        for udir in user_root.iterdir():
+            if udir.is_dir() and (udir / kind).exists():
+                bases.append(udir / kind)
+    for base in bases:
+        if base.exists():
+            for p in sorted(base.glob("*.json")):
+                try:
+                    d = json.loads(p.read_text(encoding="utf-8"))
+                    idx[d.get("name") or p.stem] = d
+                except Exception:
+                    pass
+    return idx
+
+
+def resolve_bambu_preset(bs_root: pathlib.Path, name: str, kind: str) -> Dict[str, Any]:
+    """Resolve full Bambu Studio `inherits` chain, `"include"` templates, and sibling machine G-code templates.
+
+    Matches Bambu Studio's precedence: for each preset from root ancestor to leaf, merges any
+    referenced `"include"` template JSONs (plus sibling `<name> template *.json` G-code files
+    for `kind == 'machine'`), then overlays the preset's own explicit keys on top.
+    """
+    idx = _build_preset_index(bs_root, kind)
+    if name not in idx:
+        sample = [k for k in sorted(idx.keys()) if any(tok.lower() in k.lower() for tok in name.split()[:2])][:8]
+        raise RuntimeError(
+            f"Bambu Studio {kind} preset {name!r} not found under {bs_root}. Similar presets: {sample}"
+        )
+
+    seen: set[str] = set()
+    chain: List[Tuple[str, Dict[str, Any]]] = []
+    cur: Optional[str] = name
+    while cur and cur not in seen and cur in idx:
+        seen.add(cur)
+        d = idx[cur]
+        chain.append((cur, d))
+        cur = d.get("inherits")
+
+    merged: Dict[str, Any] = {}
+
+    def _merge_template(tname: str, visited_inc: set[str]) -> None:
+        if tname in visited_inc or tname not in idx:
+            return
+        visited_inc.add(tname)
+        tdict = idx[tname]
+        for sub_inc in tdict.get("include") or []:
+            if isinstance(sub_inc, str):
+                _merge_template(sub_inc, visited_inc)
+        for gk, gv in tdict.items():
+            if gk not in _PRESET_META_KEYS and gv not in (None, ""):
+                merged[gk] = gv
+
+    for pname, d in reversed(chain):
+        visited_inc: set[str] = set()
+        for inc_name in d.get("include") or []:
+            if isinstance(inc_name, str):
+                _merge_template(inc_name, visited_inc)
+        if kind == "machine":
+            prefix = f"{pname} template "
+            for tname in sorted(idx.keys()):
+                if tname.startswith(prefix):
+                    _merge_template(tname, visited_inc)
+        merged.update(d)
+
+    merged["type"] = kind
+    merged["from"] = "system"
+    merged.pop("inherits", None)
+    merged.pop("include", None)
+    return merged
+
+
+def resolve_printer_model_id(bs_root: pathlib.Path, m_cfg: Dict[str, Any]) -> Optional[str]:
+    """Resolve the Bambu `printer_model_id` (e.g. `'O1D'` for H2D) from Bambu Studio machine_model metadata."""
+    pmodel = str(m_cfg.get("printer_model") or "").strip()
+    if pmodel:
+        model_json = bs_root / "system/BBL/machine" / f"{pmodel}.json"
+        if model_json.exists():
+            try:
+                doc = json.loads(model_json.read_text(encoding="utf-8"))
+                mid = str(doc.get("model_id") or "").strip()
+                if mid:
+                    return mid
+            except Exception:
+                pass
+        idx = _build_preset_index(bs_root, "machine")
+        doc = idx.get(pmodel)
+        if isinstance(doc, dict) and str(doc.get("model_id") or "").strip():
+            return str(doc["model_id"]).strip()
+
+    # Fallback: longest-name match against MODEL_NAMES (ensures 'H2D Pro' matches before 'H2D')
+    haystack = pmodel or str(m_cfg.get("name") or "")
+    for code, friendly in sorted(MODEL_NAMES.items(), key=lambda kv: len(kv[1]), reverse=True):
+        if friendly and (haystack == friendly or haystack.startswith(f"{friendly} ")):
+            return code
+    return None
+
+
+def patch_gcode_3mf_model_id(gcode_3mf: pathlib.Path, model_id: str) -> bool:
+    """Patch empty `key="printer_model_id" value=""` in `Metadata/slice_info.config` to `model_id`."""
+    if not model_id:
+        return False
+    target = 'key="printer_model_id" value=""'
+    replacement = f'key="printer_model_id" value="{model_id}"'
+    with zipfile.ZipFile(gcode_3mf, "r") as zin:
+        if "Metadata/slice_info.config" not in zin.namelist():
+            return False
+        raw_si = zin.read("Metadata/slice_info.config").decode("utf-8", errors="replace")
+        if target not in raw_si:
+            return False
+
+    tmp_out = gcode_3mf.with_name(f".{gcode_3mf.stem}_modelid_tmp{gcode_3mf.suffix}")
+    try:
+        with zipfile.ZipFile(gcode_3mf, "r") as zin, zipfile.ZipFile(
+            tmp_out, "w", compression=zipfile.ZIP_DEFLATED
+        ) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "Metadata/slice_info.config":
+                    data = data.decode("utf-8", errors="replace").replace(target, replacement).encode("utf-8")
+                zout.writestr(item, data)
+        tmp_out.replace(gcode_3mf)
+    finally:
+        if tmp_out.exists():
+            try:
+                tmp_out.unlink()
+            except OSError:
+                pass
+    return True
+
+
+def _filament_requests_chamber_temp(f_cfg: Dict[str, Any]) -> bool:
+    """Return True if a filament preset declares a positive target chamber temperature."""
+    for key in ("chamber_temperatures", "chamber_temperature"):
+        val = f_cfg.get(key)
+        vals = val if isinstance(val, list) else ([val] if val is not None else [])
+        for v in vals:
+            try:
+                if float(v) > 0.0:
+                    return True
+            except (TypeError, ValueError):
+                continue
+    return False
+
+
 def slice_for_bambu(
     input_path: pathlib.Path,
     out_3mf: pathlib.Path,
@@ -609,8 +881,15 @@ def slice_for_bambu(
     process: Optional[str] = None,
     filament: Optional[str] = None,
     bed_type: Optional[str] = None,
+    brim_type: Optional[str] = None,
+    activate_chamber: Optional[bool] = None,
 ) -> pathlib.Path:
-    """Slice an `.stl` or `.sc` (optionally isolating `body`) using Bambu Studio CLI."""
+    """Slice an `.stl`, `.3mf`, or `.sc` (optionally isolating `body`) using Bambu Studio CLI.
+
+    Automatically merges sibling/included H2D G-code template JSONs, activates chamber heating
+    when supported by the machine and requested by the filament (or `activate_chamber=True`),
+    and patches empty `printer_model_id` in `Metadata/slice_info.config` (e.g. `'O1D'` for H2D).
+    """
     defaults = load_bambu_settings()
     machine = machine or defaults["machine"]
     process = process or defaults["process"]
@@ -621,50 +900,26 @@ def slice_for_bambu(
     if not bs_exe.exists():
         raise RuntimeError(f"Bambu Studio executable not found at {bs_exe} (set BAMBU_STUDIO_EXE to override).")
 
-    def _build_index(kind: str) -> Dict[str, Dict[str, Any]]:
-        idx: Dict[str, Dict[str, Any]] = {}
-        bases = [bs_root / "system/BBL" / kind]
-        user_root = bs_root / "user"
-        if user_root.exists():
-            for udir in user_root.iterdir():
-                if udir.is_dir() and (udir / kind).exists():
-                    bases.append(udir / kind)
-        for base in bases:
-            if base.exists():
-                for p in base.glob("*.json"):
-                    try:
-                        d = json.loads(p.read_text(encoding="utf-8"))
-                        idx[d.get("name") or p.stem] = d
-                    except Exception:
-                        pass
-        return idx
-
-    def _resolve(name: str, kind: str) -> Dict[str, Any]:
-        idx = _build_index(kind)
-        if name not in idx:
-            sample = [k for k in sorted(idx.keys()) if any(tok.lower() in k.lower() for tok in name.split()[:2])][:8]
-            raise RuntimeError(
-                f"Bambu Studio {kind} preset {name!r} not found under {bs_root}. Similar presets: {sample}"
-            )
-        seen, chain, cur = set(), [], name
-        while cur and cur not in seen and cur in idx:
-            seen.add(cur)
-            d = idx[cur]
-            chain.append(d)
-            cur = d.get("inherits")
-        merged: Dict[str, Any] = {}
-        for d in reversed(chain):
-            merged.update(d)
-        merged["type"] = kind
-        merged["from"] = "system"
-        merged.pop("inherits", None)
-        return merged
-
-    m_cfg = _resolve(machine, "machine")
-    p_cfg = _resolve(process, "process")
-    f_cfg = _resolve(filament, "filament")
+    m_cfg = resolve_bambu_preset(bs_root, machine, "machine")
+    p_cfg = resolve_bambu_preset(bs_root, process, "process")
+    f_cfg = resolve_bambu_preset(bs_root, filament, "filament")
     m_cfg["curr_bed_type"] = bed_type
     p_cfg["curr_bed_type"] = bed_type
+    if brim_type:
+        p_cfg["brim_type"] = brim_type
+
+    model_id = resolve_printer_model_id(bs_root, m_cfg)
+    supports_chamber = (
+        str(m_cfg.get("support_chamber_temp_control", "")).strip() == "1"
+        or (model_id or "") in ("O1D", "O1D2", "O1DP", "O1S", "O1C", "O1C2", "C13")
+    )
+    if activate_chamber is True or (
+        activate_chamber is None and supports_chamber and _filament_requests_chamber_temp(f_cfg)
+    ):
+        m_cfg["support_chamber_temp_control"] = "1"
+        f_cfg["activate_chamber_temp_control"] = ["1"]
+    elif activate_chamber is False:
+        f_cfg["activate_chamber_temp_control"] = ["0"]
 
     with tempfile.TemporaryDirectory(prefix="agcad_slice_") as td:
         tdp = pathlib.Path(td)
@@ -707,6 +962,9 @@ def slice_for_bambu(
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError(f"Bambu Studio CLI slice failed (rc={res.returncode}): {res.stderr[-600:]}")
+
+    if model_id and out_3mf.exists():
+        patch_gcode_3mf_model_id(out_3mf, model_id)
     return out_3mf
 
 
@@ -889,7 +1147,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_cam.add_argument("--out", required=True, type=pathlib.Path)
     p_cam.add_argument("--protocol", choices=["auto", "rtsps", "p1"], default="auto")
 
-    p_sl = sub.add_parser("slice", help="Slice an STL or .sc body with Bambu Studio CLI")
+    p_sl = sub.add_parser("slice", help="Slice an STL, 3MF, or .sc body with Bambu Studio CLI")
     p_sl.add_argument("input", type=pathlib.Path)
     p_sl.add_argument("--body", default=None)
     p_sl.add_argument("--out", required=True, type=pathlib.Path)
@@ -897,12 +1155,17 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_sl.add_argument("--filament", default=None, help="Bambu Studio filament preset (default: BAMBU_FILAMENT)")
     p_sl.add_argument("--process", default=None, help="Bambu Studio process preset (default: BAMBU_PROCESS)")
     p_sl.add_argument("--bed-type", default=None, help="Build plate type (default: BAMBU_BED_TYPE or Textured PEI Plate)")
+    p_sl.add_argument("--brim-type", default=None, help="Optional brim override (e.g. no_brim, outer_only)")
+    p_sl.add_argument("--chamber", choices=["auto", "on", "off"], default="auto", help="Active chamber heating control")
 
-    p_pr = sub.add_parser("print", help="Upload a sliced .gcode.3mf via FTPS and start printing via MQTT")
+    p_pr = sub.add_parser("print", help="Upload a sliced .gcode.3mf (FTPS or TLS :6000 eMMC) and start printing via MQTT")
     p_pr.add_argument("file", type=pathlib.Path)
     p_pr.add_argument("--ams-tray", type=int, default=None, help="AMS slot index (0-15)")
     p_pr.add_argument("--external", action="store_true", help="Use external spool (no AMS)")
-    p_pr.add_argument("--remote-dir", default="/", help="FTPS upload directory (default: /; e.g. /cache)")
+    p_pr.add_argument("--storage", choices=["auto", "emmc", "sdcard"], default="auto", help="Upload target storage (default: auto)")
+    p_pr.add_argument("--bed-type", default="auto", help="MQTT bed_type (e.g. auto, textured_plate)")
+    p_pr.add_argument("--subtask-name", default=None, help="Optional display name for the print job")
+    p_pr.add_argument("--remote-dir", default="/", help="FTPS upload directory when using sdcard (default: /; e.g. /cache)")
     p_pr.add_argument("--no-leveling", action="store_true")
 
     args = ap.parse_args(argv)
@@ -919,6 +1182,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         return
 
     if args.cmd == "slice":
+        ch_opt = None if args.chamber == "auto" else (args.chamber == "on")
         out = slice_for_bambu(
             args.input,
             args.out,
@@ -927,6 +1191,8 @@ def main(argv: Optional[List[str]] = None) -> None:
             filament=args.filament,
             process=args.process,
             bed_type=args.bed_type,
+            brim_type=args.brim_type,
+            activate_chamber=ch_opt,
         )
         print("Sliced:", out)
         return
@@ -939,8 +1205,16 @@ def main(argv: Optional[List[str]] = None) -> None:
         out = capture_camera_frame(ip, code, args.out, protocol=args.protocol)
         print(f"Captured chamber frame ({out.stat().st_size} bytes) -> {out}")
     elif args.cmd == "print":
-        rname = upload_ftps(ip, code, args.file, remote_dir=args.remote_dir)
-        print(f"Uploaded via FTPS -> /{rname}")
+        rname, storage_used = upload_print_file(
+            ip,
+            serial,
+            code,
+            args.file,
+            storage=args.storage,
+            remote_dir=args.remote_dir,
+        )
+        proto_label = "TLS :6000 (emmc)" if storage_used == "emmc" else "FTPS (sdcard)"
+        print(f"Uploaded via {proto_label} -> {rname}")
         use_ams = not args.external
         ams_map = [args.ams_tray] if args.ams_tray is not None else ([254] if args.external else [0])
         rep = start_print_mqtt(
@@ -948,9 +1222,12 @@ def main(argv: Optional[List[str]] = None) -> None:
             serial,
             code,
             rname,
+            storage=storage_used,
             ams_mapping=ams_map,
             use_ams=use_ams,
+            bed_type=args.bed_type,
             bed_leveling=not args.no_leveling,
+            subtask_name=args.subtask_name,
         )
         print("MQTT print reply:", json.dumps(rep))
 
