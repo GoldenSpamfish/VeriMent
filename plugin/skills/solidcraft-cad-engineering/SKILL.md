@@ -206,7 +206,17 @@ python -m antigravity_cad.assembly_planner design.sc --manifest manifest.json \
 # 7. Unified 5-Gate B-Rep + Full-Suite Verifier (static/slew/gear-360/tool-access/param-swap + Tools 1-6)
 python -m antigravity_cad.verify_design design.sc --manifest manifest.json --context none \
     --full-suite --fea-loadcases loadcase.json --artifact-dir reports/suite --out reports/verify.json
+# 8. Visual Geometry QA & Two-Speed Non-Blocking Autonomous Gate (`env-visual-qa` & `env-cad-gate`)
+env-visual-qa --project . --out-dir reports/visual_qa --aesthetic-sheet --waive-flat-ceilings
+env-cad-gate check --project . --out-dir reports/unsupervised_qa --aesthetic-sheet --max-retries 3
+env-cad-gate checkpoint --out-dir reports/unsupervised_qa --artifact-dir <ArtifactDir> --round 1 --grace-seconds 60
+env-cad-gate steer --out-dir reports/unsupervised_qa --freeze <part> --note "<taste directive>"
 ```
+
+### Mandatory FDM Craftsmanship Rules (Buildplate Chamfers & Onshape-`Lighten` Pockets)
+- **ZERO Buildplate-Touching Fillets:** NEVER place fillets on edges bordering an FDM part's buildplate face (produces 70–85° first-layer overhang curling and elephant's foot). ALWAYS finish buildplate-touching edges with a crisp **`0.4–0.6 mm` 45° chamfer** (`tangent_chain=True`), reserving rolling fillets for non-buildplate exterior/interior edges.
+- **Onshape-`Lighten` Warren-Truss Skeletonization:** Offset the outer perimeter of the structural face cleanly inward (`>= 4–6 mm`), divide the pocket area with full-chord Warren-truss struts (generous strut width & depth, low triangle density — never lonely small round holes in thick flat slabs), cut-extrude the spaces between struts, fillet all sharp interior triangle corners (`R2.5–4.5 mm`) and blind pocket floors (`R1.5 mm`), and finish outer pocket rims with a `0.5 mm` chamfer.
+- **Two-Speed Non-Blocking Visual Check-Ins (`workflows/unsupervised_cad_loop.py`):** During multi-round autonomous CAD loops (`single_round_mode=True`), always publish fresh studio-clay/ortho/hero renders via `env-cad-gate checkpoint` so the user stays looped in via chat without opening SolidCraft. Use **`0 s` wait** (continue immediately!) on confident progress updates, and **`60 s` max** (`schedule(DurationSeconds=60, TimerCondition="any")`) ONLY when an open architectural trade-off (`pending_decisions > 0`) exists, auto-applying reversible `auto_default` choices if AFK.
 
 Do **not** declare a CAD design ready for printing or machining until:
 - `sketch_audit` reports `PASS` (`bad_fix=0`, `dof!=0=0`, `axis_aligned_custom_planes=0`, `root_sketches=0`, `origin_dims=0` on new parts),

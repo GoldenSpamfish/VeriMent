@@ -339,12 +339,17 @@ def analyze_mesh(
 
     # ------------------------------------------------------------------
     # 3. Unsupported Horizontal Flat-Ceiling FDM Overhang Audit (n_z < -0.95 above build bed)
+    #    Automatically exempted for non-FDM sheet-metal & CNC metal parts (e.g., `02_scs_*`, `*_cnc`).
     # ------------------------------------------------------------------
+    non_fdm = is_non_fdm_part(body_name, str(pol.get("_source_file", "")), pol)
     flat_ceil_area_mm2 = 0.0
     flat_ceil_hotspots: List[Dict[str, Any]] = []
     fc_warn_mm2 = float(pol.get("flat_ceiling_warn_mm2", 400.0))
     fc_fail_mm2 = float(pol.get("flat_ceiling_fail_mm2", 2000.0))
-    if bool(pol.get("check_flat_ceilings", True)) and len(mesh.faces) > 0:
+    run_flat_ceil = bool(pol.get("check_flat_ceilings", True)) and (
+        (not non_fdm) or bool(pol.get("force_fdm_flat_ceiling", False))
+    )
+    if run_flat_ceil and len(mesh.faces) > 0:
         nz_max = float(pol.get("flat_ceiling_nz_max", -0.95))
         bed_tol = float(pol.get("flat_ceiling_bed_z_tol_mm", 0.40))
         z_bed = float(mesh.bounds[0][2])
@@ -399,6 +404,8 @@ def analyze_mesh(
         "major_exposed_sharp_edges": major_sharp_clusters[:6],
         "flat_ceiling_area_mm2": round(flat_ceil_area_mm2, 1),
         "flat_ceiling_hotspots": flat_ceil_hotspots,
+        "process": "non_fdm_metal" if non_fdm else "fdm",
+        "flat_ceiling_exempted": bool(non_fdm and not pol.get("force_fdm_flat_ceiling", False)),
     }
 
 
@@ -450,6 +457,26 @@ def _should_ignore_body(name: str, ignore_prefixes: Sequence[str], ignore_bodies
     if name in ignore_bodies:
         return True
     return any(name.startswith(pref) for pref in ignore_prefixes)
+
+
+_NON_FDM_PREFIXES = ("02_scs_", "scs_", "sheetmetal_", "cnc_")
+_NON_FDM_TOKENS = ("_scs_", "sheetmetal", "sheet_metal", "_cnc", "_machined", "_al5052", "_al6061", "_al7075", "_titanium")
+
+
+def is_non_fdm_part(body_name: str, source_file: str = "", policy: Optional[Dict[str, Any]] = None) -> bool:
+    """Return True if a body/file is sheet-metal or CNC metal (exempt from FDM flat-ceiling checks)."""
+    pol = policy or {}
+    if body_name in set(pol.get("non_fdm_bodies") or ()):
+        return True
+    custom_prefs = tuple(str(p).lower() for p in (pol.get("non_fdm_prefixes") or ()))
+    for txt in (body_name.lower(), Path(source_file).stem.lower() if source_file else ""):
+        if not txt:
+            continue
+        if any(txt.startswith(p) for p in _NON_FDM_PREFIXES + custom_prefs):
+            return True
+        if any(tok in txt for tok in _NON_FDM_TOKENS):
+            return True
+    return False
 
 
 def _plot_audit_summary(parts: List[Dict[str, Any]], policy: Dict[str, Any], out_png: Path) -> None:
@@ -596,7 +623,8 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         per_body_cache_paths: Dict[str, Path] = {}
         for bname in all_bodies:
             total_bodies_checked += 1
-            bkey = hashlib.sha256(f"{sc_sha}:{bname}:{pol_sig}".encode("utf-8")).hexdigest()[:16]
+            non_fdm = is_non_fdm_part(bname, sc_path.name, pol)
+            bkey = hashlib.sha256(f"{sc_sha}:{bname}:{pol_sig}:{'metal' if non_fdm else 'fdm'}".encode("utf-8")).hexdigest()[:16]
             cfile = cache_dir / f"{bname}_{bkey}.json"
             per_body_cache_paths[bname] = cfile
             if cfile.exists():
@@ -623,7 +651,8 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 mesh = trimesh.load(str(stl_p), force="mesh")
                 if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
                     continue
-                res = analyze_mesh(mesh, bname, mating_planes_map.get(bname, ()), pol)
+                part_pol = {**pol, "_source_file": sc_path.name}
+                res = analyze_mesh(mesh, bname, mating_planes_map.get(bname, ()), part_pol)
                 res["source_file"] = sc_path.name
                 per_body_cache_paths[bname].write_text(json.dumps(res, indent=2), encoding="utf-8")
                 part_results.append(res)
@@ -635,7 +664,8 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             continue
         total_bodies_checked += 1
         stl_sha = file_content_sha256(stl_path)
-        bkey = hashlib.sha256(f"{stl_sha}:{bname}:{pol_sig}".encode("utf-8")).hexdigest()[:16]
+        non_fdm = is_non_fdm_part(bname, stl_path.name, pol)
+        bkey = hashlib.sha256(f"{stl_sha}:{bname}:{pol_sig}:{'metal' if non_fdm else 'fdm'}".encode("utf-8")).hexdigest()[:16]
         cfile = cache_dir / f"{bname}_{bkey}.json"
         if cfile.exists():
             try:
@@ -646,7 +676,8 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 pass
         mesh = trimesh.load(str(stl_path), force="mesh")
         if isinstance(mesh, trimesh.Trimesh) and len(mesh.faces) > 0:
-            res = analyze_mesh(mesh, bname, mating_planes_map.get(bname, ()), pol)
+            part_pol = {**pol, "_source_file": stl_path.name}
+            res = analyze_mesh(mesh, bname, mating_planes_map.get(bname, ()), part_pol)
             res["source_file"] = stl_path.name
             cfile.write_text(json.dumps(res, indent=2), encoding="utf-8")
             part_results.append(res)

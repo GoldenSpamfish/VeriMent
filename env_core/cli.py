@@ -474,5 +474,23 @@ def cmd_transitions(argv: list[str] | None = None) -> int:
     return int(transitions_main(argv))
 
 
+def cmd_visual_qa(argv: list[str] | None = None) -> int:
+    from solvers.visual_geometry_qa import main as visual_qa_main
+
+    return int(visual_qa_main(argv))
+
+
+def cmd_cad_gate(argv: list[str] | None = None) -> int:
+    from solvers.unsupervised_cad_gate import main as cad_gate_main
+
+    return int(cad_gate_main(argv))
+
+
+def cmd_camera_fov(argv: list[str] | None = None) -> int:
+    from solvers.camera_fov_audit import main as camera_fov_main
+
+    return int(camera_fov_main(argv))
+
+
 if __name__ == "__main__":
     sys.exit(cmd_grade())

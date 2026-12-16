@@ -638,13 +638,13 @@ def check_holes_and_slots(
             if not any(float(np.dot(pn, qn)) > 0.99 for qn, _ in uniq_planes):
                 uniq_planes.append((pn, tg))
 
-        # Pocket corner signature:
-        #   - arc < 155 deg (area_frac < 0.43)
-        #   - meets TWO tangent planar pocket walls (tangency > 0.92) at NON-parallel angle (dot > -0.95)!
-        #   - Notice: a stadium slot has dot(n1, n2) == -1.00 (anti-parallel!), and a breached hole
-        #     meets the outer housing face at a sharp non-tangent angle (tangency < 0.85)!
+        # Pocket corner signature (including acute 25°-45° Onshape-Lighten Warren-truss triangle vertices!):
+        #   - arc < 208 deg (area_frac < 0.58; standard 90° pocket corner is 0.25, 30° Warren apex is ~0.42..0.52)
+        #   - meets TWO tangent planar pocket walls (tangency > 0.90) at NON-parallel angle (dot > -0.95)!
+        #   - Notice: a stadium slot has dot(n1, n2) == -1.00 (anti-parallel!), and a breached circular bore
+        #     meets the outer housing face at a sharp non-tangent angle (tangency < 0.85, len(non_tangent) >= 1)!
         is_pocket_corner = False
-        if area_frac < 0.44 and len(uniq_planes) >= 2:
+        if area_frac < 0.58 and len(uniq_planes) >= 2:
             tangent_planes = [pn for pn, tg in uniq_planes if tg > 0.90]
             non_tangent = [pn for pn, tg in uniq_planes if tg <= 0.85]
             if len(tangent_planes) >= 2 and len(non_tangent) == 0:
@@ -732,6 +732,7 @@ def check_holes_and_slots(
         s_max: float,
         center_3d: np.ndarray,
         base_pts_2d: List[Tuple[np.ndarray, np.ndarray]],  # list of (surface_pt_perp, outward_unit_dir)
+        area_frac: float = 1.0,
     ) -> None:
         dia = 2.0 * radius
         # Large horn/cable cutouts (R > 6.5 mm, dia > 13 mm) are not fastener holes:
@@ -838,6 +839,11 @@ def check_holes_and_slots(
             # Skip large openings (>13 mm dia horn/cable cutouts) unless fastener-sized
             return
 
+        # Open acute Warren-truss pocket corner fillet (< 194° concave arc, R >= 2.5 mm, <= 62% enclosed)
+        # is NOT a closed 360° circular fastener bore; breached fastener bores have area_frac >= 0.65 or dia < 5 mm!
+        if kind.startswith("circular") and area_frac < 0.54 and enclosed_pct <= 62.0 and dia >= 5.0:
+            return
+
         if breached_count > 0:
             # Compute centroid of breached perimeter points
             b_idx = np.nonzero(breached_mask)[0]
@@ -899,6 +905,7 @@ def check_holes_and_slots(
             s_max=el["s_max"],
             center_3d=el["org_perp"] + s_mid * ax,
             base_pts_2d=base_pts,
+            area_frac=float(el.get("area_frac", 1.0)),
         )
 
     # Audit every stadium slot (BOTH semicircular end-caps + BOTH straight sidewalls!)

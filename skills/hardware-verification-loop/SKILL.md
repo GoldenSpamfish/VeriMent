@@ -34,7 +34,11 @@ env-grade system.yaml --check mech.thin_wall_sharp_edges --body Bracket_A --forc
 env-grade system.yaml --force --open
 env-grade system.yaml --force --live-cad --open      # Re-runs live CAD B-Rep checks
 
-# Standalone multi-physics & emulation solvers
+# Standalone multi-physics, visual QA & emulation solvers
+env-transitions <part.stl> [--sheet macro.png] [--strict] # Blind 4-class geometry-transition & seam audit
+env-visual-qa --project . --out-dir reports/visual_qa --aesthetic-sheet # Unified 8-detector visual pathology + studio-clay sheets
+env-cad-gate check|checkpoint|steer|decisions|record-vision --out-dir reports/qa # Stateful regression-guarded commit gate & 0s/60s check-in loop
+env-camera-fov --mesh asm.stl --origin x,y,z --aim-dir dx,dy,dz --target-z Z --target-bounds x0,x1,y0,y1 # 3D camera line-of-sight & occlusion raycast
 env-tolerance system.yaml --samples 128              # Monte Carlo + MuJoCo bind check
 env-fea system.yaml --modes 6                        # Tier-2 CalculiX static & modal FEA (Docker)
 env-cfd system.yaml --speed 2.5 --mesh standard      # Tier-2 OpenFOAM RANS external drag (Docker)
