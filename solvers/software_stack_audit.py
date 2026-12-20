@@ -29,8 +29,37 @@ ENV_ROOT = Path(__file__).resolve().parent.parent
 COMPAT_DB_PATH = ENV_ROOT / "library" / "software_stacks" / "compatibility_db.yaml"
 
 
-def load_compatibility_db() -> Dict[str, Any]:
-    return yaml.safe_load(COMPAT_DB_PATH.read_text(encoding="utf-8")) or {}
+def _deep_merge_compat(base: Dict[str, Any], ext: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(base)
+    for k, v in (ext or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge_compat(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load_compatibility_db(project_root: Optional[Path] = None) -> Dict[str, Any]:
+    base = yaml.safe_load(COMPAT_DB_PATH.read_text(encoding="utf-8")) or {}
+    overlay_dirs: List[Path] = []
+    try:
+        from env_core.user_profile import get_personal_workspace_dir
+
+        overlay_dirs.append(get_personal_workspace_dir() / "software_stacks")
+    except Exception:
+        pass
+    if project_root is not None:
+        overlay_dirs.append(Path(project_root) / "software_stacks")
+    for sdir in overlay_dirs:
+        if sdir.exists():
+            for yp in sorted(sdir.glob("*.yaml")):
+                try:
+                    ext = yaml.safe_load(yp.read_text(encoding="utf-8")) or {}
+                    if isinstance(ext, dict):
+                        base = _deep_merge_compat(base, ext)
+                except Exception:
+                    pass
+    return base
 
 
 def _ver_tuple(v: str) -> Tuple[int, ...]:
@@ -61,7 +90,7 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
             "peripheral_results": [],
         }
 
-    db = load_compatibility_db()
+    db = load_compatibility_db(project_root=design.project_root)
     controllers = db.get("controllers", {})
     firmwares = db.get("firmwares", {})
     peripherals_db = db.get("peripherals", {})

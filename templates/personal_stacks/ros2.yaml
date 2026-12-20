@@ -1,0 +1,9 @@
+# Personal Repo Software Stack Extension: ROS 2 Robotics Middleware
+# Stored in your personal Veriment workspace (`software_stacks/ros2.yaml`).
+
+firmwares:
+  ros2_control:
+    name: "ROS 2 Control / Micro-ROS Robotics Stack"
+    sitl_engine: "mcu_sim"
+    stock_frames: [custom, differential_drive, arm_6dof]
+    note: "Personal stack: ROS 2 Jazzy/Humble + Micro-ROS hardware interfaces."

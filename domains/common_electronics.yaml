@@ -17,6 +17,14 @@ checks:
     required: true
     rationale: Zero electrical rule violations, unconnected nets, clearance faults, or silkscreen/copper errors before fab.
 
+  - id: elec.pcb_power_thermal
+    title: Multi-Layer PCB DC IR-Drop, 2.5D Thermal & HV Creepage/Clearance
+    discipline: power
+    tier: 1
+    gate: gate1_cdr
+    required: false
+    rationale: Extracts real tracks, vias, pads, and filled zones from .kicad_pcb to verify IR drop, via current crowding, coupled 2.5D electro-thermal rise, switching hot-loop L, and IPC-2221B / IEC 62368-1 HV clearance.
+
   - id: elec.harness_power_flow
     title: Harness Power Flow, Voltage Drop & Fuse Coordination
     discipline: power
@@ -42,12 +50,12 @@ checks:
     rationale: Prevents compute throttling, regulator shutdown, and FDM sled softening during bench air soak and operating missions.
 
   - id: elec.pcb_3d_em_si
-    title: Full-Wave 3D PCB SI / PI / Radiated EMI (openEMS / Palace)
+    title: 2D FEM EM, Signal Integrity, Crosstalk, Eye/TDR & PDN Audit
     discipline: emi
-    tier: 2
+    tier: 1
     gate: gate1_cdr
     required: false
-    rationale: Full-wave verification for high-speed differential pairs, RF/PLC coupling, and radiated emissions.
+    rationale: Geometry-extracted 2D Laplace FEM impedance, return-path continuity, via stub resonance, NEXT/FEXT crosstalk, live ngspice Eye/TDR, and multi-rail PDN target impedance.
 
   - id: sw.firmware_sitl
     title: Firmware-in-the-Loop / Virtual-MCU Emulation (ArduPilot / PX4 / MCU)

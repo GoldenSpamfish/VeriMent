@@ -1,0 +1,10 @@
+# Personal Repo Software Stack Extension: PX4 Autopilot
+# Stored in your personal Veriment workspace (`software_stacks/px4.yaml`).
+
+firmwares:
+  px4:
+    name: "PX4 Autopilot"
+    sitl_engine: "px4_sitl"
+    stock_frames: [vectored_6dof, quad_x, hex_x]
+    stock_pitch_to_dive_mode: false
+    note: "Personal stack: PX4 HIL_SENSOR / HIL_ACTUATOR_CONTROLS lockstep."

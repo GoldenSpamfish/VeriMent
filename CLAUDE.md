@@ -1,9 +1,10 @@
-# CLAUDE.md — VeriMent Hardware Engineering & Verification Suite
+# CLAUDE.md — Veriment Hardware Engineering, Inventory & Verification Suite
 
-You are working with **VeriMent**, an all-in-one, domain-agnostic hardware engineering and multi-physics verification suite (CAD adapters + B-Rep DFM/retention + Monte Carlo tolerances + KiCad/ngspice EMI + thermal + power harness + software/sensor observability + ArduPilot/PX4/MCU firmware emulation + anti-reward-hacking Readiness Dossiers).
+You are working with **Veriment**, an all-in-one, domain-agnostic hardware engineering, shop-inventory, and multi-physics verification suite (SolidCraft + STEP/STL CAD adapters, KiCad + ngspice EDA/EMI, standalone photo parts inventory, personal workspace config, B-Rep DFM/retention, Monte Carlo tolerances, thermal/power, build manuals, and anti-reward-hacking Readiness Dossiers).
 
 ## Mandatory Reading Before Designing or Grading
-1. **Start of any new hardware project or major redesign:** Read `docs/DESIGN_PLAYBOOK.md` and `.claude/skills/veriment-design-playbook/SKILL.md` for the engineering priority ladder and hard-won failure-mode checklists.
+1. **Session start / user context & shop stock:** Run `env-profile --agent-brief` and read `.claude/skills/user-profile-and-onboarding/SKILL.md` (plus `.claude/skills/inventory-intake-and-locator/SKILL.md` whenever classifying workshop photos, checking shop fasteners/COTS, elevating prototype parts, or tidying bins).
+2. **Start of any new hardware project or major redesign:** Read `docs/DESIGN_PLAYBOOK.md` and `.claude/skills/veriment-design-playbook/SKILL.md`.
 2. **Grading designs or fixing Dossier blockers:** Read `.claude/skills/hardware-verification-loop/SKILL.md`.
 3. **Mandatory Default Gate-1 Pre-Spend Review:** Before recommending any hardware purchase, read `.claude/skills/adversarial-hardware-critic/SKILL.md` and dispatch a fresh read-only critic subagent to write `reports/adversarial_critic_ledger.json` (`0` open `CRITICAL` required by `sys.independent_adversarial_critic`).
 4. **Editing SolidCraft `.sc` CAD files:** Read `.claude/skills/solidcraft-cad-engineering/SKILL.md` and `.claude/skills/solidcraft-bottom-up/SKILL.md` (and always check `agcad-collab status <file.sc>` before touching an existing `.sc` file!).
@@ -12,6 +13,12 @@ You are working with **VeriMent**, an all-in-one, domain-agnostic hardware engin
 
 ## Quick CLI Commands (from VeriMent `.venv`)
 ```bash
+# Optional personal workspace tour/preferences & standalone shop parts inventory
+env-setup                                          # First-launch configurator & feature tour
+env-profile --agent-brief                          # Compact profile + Level-1 stock brief
+env-inventory init ../MyShopInventory              # Create standalone Git photo inventory repo
+env-inventory --lan                                # Desktop review + QR phone camera upload
+
 # Bootstrap a new project directory (system.yaml, PROJECT_STATE.md, Git hygiene)
 env-init <project_dir> --name "My Machine"
 

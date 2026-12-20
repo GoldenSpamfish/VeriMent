@@ -1,4 +1,4 @@
-"""Project-agnostic SolidCraft 0.49.1+ CLI & live bridge + native parametric CAD builders.
+"""Project-agnostic SolidCraft 0.49.1–0.68.0+ hybrid engine, CLI/Warm-MCP bridge & CAD builders.
 
 Configure the SolidCraft CLI binary via the `SOLIDCRAFT_EXE` environment variable, PATH lookup
 (`solidcraft-cli`), or the default Windows install path `C:\\Program Files\\SolidCraft\\solidcraft-cli.exe`.
@@ -6,12 +6,18 @@ Configure the SolidCraft CLI binary via the `SOLIDCRAFT_EXE` environment variabl
 
 from __future__ import annotations
 
+import atexit
+import base64
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import time
+import urllib.request
+import weakref
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -34,6 +40,50 @@ def resolve_solidcraft_exe() -> str:
 
 
 SC_EXE = resolve_solidcraft_exe()
+
+_SC_VERSION_CACHE: Dict[str, Tuple[int, int, int]] = {}
+
+
+def parse_solidcraft_version(version_text: str) -> Tuple[int, int, int]:
+    """Parse a semantic version tuple `(major, minor, patch)` from `solidcraft-cli --version`."""
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", version_text or "")
+    if not m:
+        return (0, 0, 0)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def get_solidcraft_version(sc_exe: Optional[str] = None) -> Tuple[int, int, int]:
+    """Return cached `(major, minor, patch)` version of the installed `solidcraft-cli`, or `(0, 0, 0)`."""
+    exe = sc_exe or SC_EXE
+    cached = _SC_VERSION_CACHE.get(exe)
+    if cached is not None:
+        return cached
+    ver = (0, 0, 0)
+    try:
+        proc = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10)
+        txt = f"{proc.stdout or ''}\n{proc.stderr or ''}"
+        ver = parse_solidcraft_version(txt)
+    except Exception:
+        ver = (0, 0, 0)
+    _SC_VERSION_CACHE[exe] = ver
+    return ver
+
+
+def supports_068(sc_exe: Optional[str] = None) -> bool:
+    """Return True when installed `solidcraft-cli` is >= 0.68.0 (Warm HTTP MCP, Code Mode, G2, --transparent)."""
+    return get_solidcraft_version(sc_exe) >= (0, 68, 0)
+
+
+def textconv(target: Union[str, Path], *, timeout: int = 60, sc_exe: Optional[str] = None) -> str:
+    """Dump a `.sc`/`.json`/`.scdwg` design as deterministic readable text via `solidcraft-cli textconv`."""
+    exe = sc_exe or SC_EXE
+    proc = subprocess.run([exe, "textconv", str(target)], capture_output=True, text=True, timeout=timeout)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"solidcraft-cli textconv failed (rc={proc.returncode}): "
+            f"{proc.stderr.strip()} | {proc.stdout.strip()[:400]}"
+        )
+    return proc.stdout
 
 # Generic realistic material palette (RGB 0..255)
 COLOR_ENAMEL_WHITE = [236, 233, 225]
@@ -90,7 +140,7 @@ def run_script(
     exe = sc_exe or SC_EXE
     save_path = Path(save_file).resolve() if save_file is not None else None
     if save_path is not None:
-        from antigravity_cad import collab
+        from . import collab
 
         collab.guard_before_save(
             save_path,
@@ -135,7 +185,7 @@ def run_script(
                 f"JSON_OUT: {json.dumps(out_data)[:1000]}"
             )
         if save_path is not None and track_baseline:
-            from antigravity_cad import collab, history
+            from . import collab, history
 
             collab.record_agent_save(
                 save_path,
@@ -256,6 +306,12 @@ def check_interference(
     sc_path: Union[str, Path],
     *,
     bodies: Optional[Sequence[str]] = None,
+    against: Optional[Union[Sequence[str], str]] = None,
+    skip_within: Optional[str] = None,
+    exclude_pairs: Optional[Sequence[Sequence[str]]] = None,
+    budget_s: Optional[float] = None,
+    ignore_thread_engagement: Optional[bool] = None,
+    fail_on_unchecked: bool = False,
     thresh_mm3: float = 0.05,
     ignore_pairs: Optional[Sequence[Tuple[str, str]]] = None,
     params: Optional[Dict[str, str]] = None,
@@ -267,22 +323,57 @@ def check_interference(
 
     Asserts `isinstance(res, list)`, `"interferences"` (or `"overlaps"`) present in `res[0]`,
     and `not budget_exceeded`. Optionally executes the positive-control 500 mm³ overlap canary.
+    Supports SolidCraft 0.68.0+ scoping parameters (`against`, `skip_within`, `exclude_pairs`,
+    `budget_s`, `ignore_thread_engagement`) and surfaces `unchecked` pairs cleanly.
     """
     canary_info: Optional[Dict[str, Any]] = None
     if run_canary:
         canary_info = verify_interference_canary(sc_exe=sc_exe)
 
-    icmd = cmd("inspect.interference", bodies=list(bodies) if bodies else None)
+    against_val: Any = None
+    if against is not None:
+        against_val = against if isinstance(against, str) else list(against)
+    icmd = cmd(
+        "inspect.interference",
+        bodies=list(bodies) if bodies else None,
+        against=against_val,
+        skip_within=skip_within,
+        exclude_pairs=[list(p) for p in exclude_pairs] if exclude_pairs else None,
+        budget_s=float(budget_s) if budget_s is not None else None,
+        ignore_thread_engagement=ignore_thread_engagement,
+    )
+    eff_timeout = max(int(timeout), int(math.ceil(budget_s)) + 60) if budget_s is not None else timeout
     res = run_script(
         [icmd],
         in_file=sc_path,
         params=params,
         results=True,
-        timeout=timeout,
+        timeout=eff_timeout,
         sc_exe=sc_exe,
     )
     raw_hits, raw_meta = _validate_interference_payload(res)
+    return _format_interference_result(
+        str(sc_path),
+        raw_hits,
+        raw_meta,
+        thresh_mm3=thresh_mm3,
+        ignore_pairs=ignore_pairs,
+        canary_verified=bool(canary_info and canary_info.get("passed")),
+        fail_on_unchecked=fail_on_unchecked,
+    )
 
+
+def _format_interference_result(
+    sc_label: str,
+    raw_hits: List[Dict[str, Any]],
+    raw_meta: Dict[str, Any],
+    *,
+    thresh_mm3: float = 0.05,
+    ignore_pairs: Optional[Sequence[Tuple[str, str]]] = None,
+    canary_verified: bool = False,
+    fail_on_unchecked: bool = False,
+) -> Dict[str, Any]:
+    """Filter raw `inspect.interference` hits and enforce unchecked guards consistently."""
     ign = {tuple(sorted((str(a), str(b)))) for a, b in (ignore_pairs or ())}
     filtered: List[Dict[str, Any]] = []
     for h in raw_hits:
@@ -295,20 +386,656 @@ def check_interference(
             continue
         filtered.append(h)
 
+    unchecked = list(raw_meta.get("unchecked") or [])
+    if fail_on_unchecked and unchecked:
+        raise RuntimeError(
+            f"inspect.interference reported {len(unchecked)} unchecked pair(s) (fail_on_unchecked=True): "
+            f"{unchecked[:3]}"
+        )
+
     return {
-        "sc_path": str(sc_path),
+        "sc_path": sc_label,
         "pass": len(filtered) == 0,
         "total_raw_hits": len(raw_hits),
         "filtered_hits": len(filtered),
         "thresh_mm3": float(thresh_mm3),
         "budget_exceeded": False,
-        "canary_verified": bool(canary_info and canary_info.get("passed")),
+        "canary_verified": canary_verified,
+        "unchecked": unchecked,
+        "unchecked_count": len(unchecked),
         "interferences": filtered,
         "meta": {k: v for k, v in raw_meta.items() if k not in ("interferences", "overlaps")},
     }
 
 
 run_interference = check_interference
+
+
+# ------------------------------------------------------------------------------
+# Persistent Warm Streamable HTTP MCP + Code Mode Session (SolidCraft 0.68.0+)
+# ------------------------------------------------------------------------------
+
+def _parse_mcp_http_payload(raw: str) -> Dict[str, Any]:
+    """Parse either direct JSON or SSE (`data: {...}`) MCP HTTP response."""
+    stripped = raw.lstrip()
+    if stripped.startswith("{"):
+        return json.loads(stripped)
+    data: Dict[str, Any] = {}
+    for line in raw.splitlines():
+        if line.startswith("data: "):
+            cand = line[6:].strip()
+            if cand.startswith("{"):
+                data = json.loads(cand)
+    return data
+
+
+def _extract_mcp_result(rpc_data: Dict[str, Any], *, raise_on_error: bool = True) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Return `(unwrapped_dict, raw_result_envelope)` from a JSON-RPC `tools/call` reply."""
+    if "error" in rpc_data and rpc_data["error"] is not None:
+        raise RuntimeError(f"MCP JSON-RPC error: {rpc_data['error']}")
+    raw_res = rpc_data.get("result")
+    if not isinstance(raw_res, dict):
+        return ({"raw": raw_res}, {})
+    is_err = bool(raw_res.get("isError", False))
+
+    sc_data = raw_res.get("structuredContent")
+    if sc_data is None and isinstance(raw_res.get("content"), list):
+        texts = [c.get("text", "") for c in raw_res["content"] if c.get("type") == "text"]
+        joined = "\n".join(t for t in texts if t)
+        if joined:
+            try:
+                sc_data = json.loads(joined)
+            except Exception:
+                sc_data = {"text": joined}
+    if isinstance(sc_data, dict) and "result" in sc_data:
+        inner = sc_data["result"]
+        if isinstance(inner, dict):
+            payload = inner
+        else:
+            payload = {"value": inner, "text": str(inner)}
+    elif isinstance(sc_data, dict):
+        payload = sc_data
+    else:
+        payload = {"value": sc_data}
+
+    if is_err and raise_on_error:
+        msg = payload.get("text") or payload.get("value") or payload.get("message") or json.dumps(payload)[:500]
+        raise RuntimeError(f"SolidCraft MCP tool error: {msg}")
+    return payload, raw_res
+
+
+def _cleanup_weak_session(ref: "weakref.ref[SolidCraftSession]") -> None:
+    sess = ref()
+    if sess is not None:
+        sess.close()
+
+
+class SolidCraftSession:
+    """Zero-dependency persistent warm Streamable HTTP MCP + Code Mode session (SolidCraft 0.68.0+).
+
+    Eliminates per-call CLI process & `.sc` cold load overhead (`~12s` -> `20–990ms`), exposes
+    native `body_topology`, atomic TypeScript `run_script(dry_run=True)` probing (`run_ts`,
+    `probe_fillets`), warm GPU screenshots, and enforces `agcad-collab` human-edit safety on save.
+    """
+
+    def __init__(
+        self,
+        in_file: Optional[Union[str, Path]] = None,
+        *,
+        connect: Optional[str] = None,
+        connect_token: Optional[str] = None,
+        param_check: str = "strict",
+        step_mode: bool = False,
+        compact: bool = True,
+        render_gpu: bool = True,
+        allow_any_path: bool = True,
+        allow_paths: Optional[Sequence[Union[str, Path]]] = None,
+        boot_timeout: float = 45.0,
+        sc_exe: Optional[str] = None,
+    ) -> None:
+        self.sc_exe = sc_exe or SC_EXE
+        self._closed = False
+        self._req_id = 0
+        self._session_id: Optional[str] = None
+        self._opened_file: Optional[Path] = Path(in_file).resolve() if in_file is not None else None
+        self.boot_ms: float = 0.0
+        self.last_call_ms: float = 0.0
+        self.last_call_bytes: int = 0
+
+        self._td = tempfile.TemporaryDirectory(prefix="agcad_mcp_")
+        info_file = Path(self._td.name) / "http_info.json"
+
+        args: List[str] = [self.sc_exe, "mcp"]
+        if connect:
+            args.extend(["--connect", connect])
+            if connect_token:
+                args.extend(["--token", connect_token])
+        else:
+            args.append("--headless")
+            if in_file is not None:
+                args.extend(["--in", str(self._opened_file)])
+        args.extend([
+            "--http", "127.0.0.1:0",
+            "--http-info-file", str(info_file),
+            "--param-check", param_check,
+            "--structured",
+        ])
+        if compact:
+            args.append("--compact")
+        if step_mode:
+            args.append("--step-mode")
+        if render_gpu:
+            args.append("--render-gpu")
+        if allow_paths:
+            for ap in allow_paths:
+                args.extend(["--allow-path", str(Path(ap).resolve())])
+        elif allow_any_path:
+            args.append("--allow-any-path")
+
+        t0 = time.perf_counter()
+        self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.perf_counter() + float(boot_timeout)
+            while not info_file.exists() or info_file.stat().st_size == 0:
+                if self.proc.poll() is not None:
+                    err_txt = self.proc.stderr.read() if self.proc.stderr else ""
+                    raise RuntimeError(f"solidcraft-cli mcp exited early (rc={self.proc.returncode}): {err_txt.strip()}")
+                if time.perf_counter() > deadline:
+                    raise TimeoutError(f"Timed out after {boot_timeout:.1f}s waiting for MCP info file {info_file}")
+                time.sleep(0.04)
+            info = json.loads(info_file.read_text(encoding="utf-8"))
+            self.url: str = info["url"]
+            self.token: str = info["token"]
+            self.boot_ms = (time.perf_counter() - t0) * 1000.0
+            self._init_handshake()
+        except Exception:
+            self.close()
+            raise
+
+        self._atexit_cb = lambda ref=weakref.ref(self): _cleanup_weak_session(ref)
+        atexit.register(self._atexit_cb)
+
+    def _headers(self) -> Dict[str, str]:
+        hdrs = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {self.token}",
+        }
+        if self._session_id:
+            hdrs["Mcp-Session-Id"] = self._session_id
+        return hdrs
+
+    def _rpc(self, method: str, params: Optional[Dict[str, Any]] = None, *, timeout: float = 120.0) -> Dict[str, Any]:
+        if self._closed:
+            raise RuntimeError("SolidCraftSession is already closed")
+        self._req_id += 1
+        payload: Dict[str, Any] = {"jsonrpc": "2.0", "id": self._req_id, "method": method}
+        if params is not None:
+            payload["params"] = params
+        req = urllib.request.Request(
+            self.url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=self._headers(),
+            method="POST",
+        )
+        t0 = time.perf_counter()
+        with urllib.request.urlopen(req, timeout=float(timeout)) as resp:
+            raw = resp.read().decode("utf-8")
+            if not self._session_id:
+                self._session_id = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
+        self.last_call_ms = (time.perf_counter() - t0) * 1000.0
+        self.last_call_bytes = len(raw)
+        return _parse_mcp_http_payload(raw)
+
+    def _init_handshake(self) -> None:
+        self._rpc(
+            "initialize",
+            {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "veriment-sc-session", "version": "0.9.4"},
+            },
+            timeout=30.0,
+        )
+        notif = urllib.request.Request(
+            self.url,
+            data=json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode("utf-8"),
+            headers=self._headers(),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(notif, timeout=10.0):
+                pass
+        except Exception:
+            pass
+
+    def list_tools(self) -> List[str]:
+        """List MCP tool names advertised on this warm session."""
+        res = self._rpc("tools/list", {})
+        return [t["name"] for t in res.get("result", {}).get("tools", [])]
+
+    def call_tool(
+        self,
+        name: str,
+        arguments: Optional[Dict[str, Any]] = None,
+        *,
+        timeout: float = 120.0,
+        raw_response: bool = False,
+        raise_on_error: bool = True,
+    ) -> Dict[str, Any]:
+        """Call an MCP tool by name and return its unwrapped result (or raw envelope if requested)."""
+        rpc_data = self._rpc("tools/call", {"name": name, "arguments": arguments or {}}, timeout=timeout)
+        payload, raw_res = _extract_mcp_result(rpc_data, raise_on_error=raise_on_error)
+        return raw_res if raw_response else payload
+
+    def inspect_design(
+        self,
+        *,
+        measure: bool = False,
+        sketches: bool = False,
+        bodies: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
+        """Fast in-memory inspection of active timeline, bodies, params, and sketches."""
+        args: Dict[str, Any] = {"measure": measure, "sketches": sketches}
+        if bodies is not None:
+            args["bodies"] = list(bodies)
+        return self.call_tool("inspect_design", args)
+
+    def measure(
+        self,
+        *,
+        summary: bool = True,
+        body: Optional[str] = None,
+        bodies: Optional[Sequence[str]] = None,
+        names_only: bool = False,
+    ) -> Dict[str, Any]:
+        """Measure active bodies' volume, face count, and world bounding boxes."""
+        args: Dict[str, Any] = {"summary": summary, "names_only": names_only}
+        if body is not None:
+            args["body"] = body
+        if bodies is not None:
+            args["bodies"] = list(bodies)
+        return self.call_tool("measure", args)
+
+    def body_topology(
+        self,
+        body: str,
+        *,
+        edges: Optional[Dict[str, float]] = None,
+        face_normal: Optional[Sequence[float]] = None,
+        faces: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Query exact live B-Rep faces and named edges of `body`."""
+        args: Dict[str, Any] = {"body": body}
+        if edges is not None:
+            args["edges"] = dict(edges)
+        if face_normal is not None:
+            args["face_normal"] = [float(v) for v in face_normal]
+        if faces is not None:
+            args["faces"] = faces
+        return self.call_tool("body_topology", args)
+
+    def find_edges(
+        self,
+        body: str,
+        *,
+        min_length: Optional[float] = None,
+        max_length: Optional[float] = None,
+        x_range: Optional[Tuple[float, float]] = None,
+        y_range: Optional[Tuple[float, float]] = None,
+        z_range: Optional[Tuple[float, float]] = None,
+        name_contains: Optional[str] = None,
+        near: Optional[Sequence[float]] = None,
+        radius: Optional[float] = None,
+    ) -> List[Dict[str, Any]]:
+        """Filter a body's live B-Rep edges by length, coordinate box, name substring, or 3D proximity."""
+        edge_filter: Optional[Dict[str, float]] = None
+        if min_length is not None or max_length is not None:
+            edge_filter = {}
+            if min_length is not None:
+                edge_filter["min_length"] = float(min_length)
+            if max_length is not None:
+                edge_filter["max_length"] = float(max_length)
+        topo = self.body_topology(body, edges=edge_filter)
+        edges = list(topo.get("edges") or [])
+        out: List[Dict[str, Any]] = []
+        near_pt = [float(c) for c in near] if near is not None else None
+        for e in edges:
+            mid = e.get("mid") or [0.0, 0.0, 0.0]
+            if x_range and not (x_range[0] <= mid[0] <= x_range[1]):
+                continue
+            if y_range and not (y_range[0] <= mid[1] <= y_range[1]):
+                continue
+            if z_range and not (z_range[0] <= mid[2] <= z_range[1]):
+                continue
+            if name_contains and name_contains not in str(e.get("name", "")):
+                continue
+            dist = None
+            if near_pt is not None:
+                dist = math.sqrt(sum((mid[k] - near_pt[k]) ** 2 for k in range(3)))
+                if radius is not None and dist > float(radius):
+                    continue
+                e = dict(e)
+                e["distance_mm"] = round(dist, 4)
+            out.append(e)
+        if near_pt is not None:
+            out.sort(key=lambda item: float(item.get("distance_mm", 0.0)))
+        else:
+            out.sort(key=lambda item: float(item.get("length", 0.0)))
+        return out
+
+    def call_command(
+        self,
+        command_id: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        delta: Optional[bool] = None,
+        timeout: float = 120.0,
+    ) -> Dict[str, Any]:
+        """Invoke a single SolidCraft command on the active warm design."""
+        args: Dict[str, Any] = {"id": command_id, "params": params or {}}
+        if delta is not None:
+            args["delta"] = bool(delta)
+        return self.call_tool("call_command", args, timeout=timeout)
+
+    def batch(
+        self,
+        commands: Sequence[Cmd],
+        *,
+        coalesce_parameters: bool = False,
+        delta: Optional[bool] = None,
+        timeout: float = 180.0,
+    ) -> Dict[str, Any]:
+        """Execute a list of `{command, params}` dicts in one warm round-trip."""
+        args: Dict[str, Any] = {"commands": list(commands), "coalesce_parameters": bool(coalesce_parameters)}
+        if delta is not None:
+            args["delta"] = bool(delta)
+        return self.call_tool("batch", args, timeout=timeout)
+
+    def run_ts(
+        self,
+        source: str,
+        *,
+        dry_run: bool = False,
+        rollback: bool = True,
+        allow_invalid: bool = False,
+        timeout: float = 180.0,
+    ) -> Dict[str, Any]:
+        """Run SolidCraft 0.68.0 TypeScript Code Mode (`run_script`). Pass `dry_run=True` for atomic rollback trials.
+
+        Note: Never call `edit.checkpoint` inside `source`; SolidCraft rolls back `dry_run=True` runs automatically.
+        """
+        args = {
+            "source": source,
+            "dry_run": bool(dry_run),
+            "rollback": bool(rollback),
+            "allow_invalid": bool(allow_invalid),
+        }
+        return self.call_tool("run_script", args, timeout=timeout, raise_on_error=False)
+
+    def probe_fillets(
+        self,
+        body: str,
+        probes: Sequence[Dict[str, Any]],
+        *,
+        dry_run: bool = True,
+        timeout: float = 180.0,
+    ) -> List[Dict[str, Any]]:
+        """Test multiple `solid.fillet` candidate strategies against `body` with atomic rollback when `dry_run=True`."""
+        results: List[Dict[str, Any]] = []
+        for idx, p in enumerate(probes):
+            params: Dict[str, Any] = {"body": body, "edges": list(p["edges"])}
+            if "radius" in p and p["radius"] is not None:
+                rad = p["radius"]
+                params["radius"] = rad if isinstance(rad, str) else f"{float(rad):.4f} mm"
+            for key in ("type", "fit", "corner", "turn", "tangent_chain", "flip", "smooth", "start", "knots", "mid", "setbacks"):
+                if key in p and p[key] is not None:
+                    params[key] = p[key]
+            for len_key in ("radius2", "distance", "distance2"):
+                if len_key in p and p[len_key] is not None:
+                    lv = p[len_key]
+                    params[len_key] = lv if isinstance(lv, str) else f"{float(lv):.4f} mm"
+            params["name"] = p.get("name") or f"Probe_{idx + 1}"
+
+            ts = f"const r = solid.fillet({json.dumps(params)}); ({{r}});"
+            t0 = time.perf_counter()
+            res = self.run_ts(ts, dry_run=dry_run, timeout=timeout)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            ok = bool(res.get("ok", False))
+            val = res.get("value") if isinstance(res.get("value"), dict) else {}
+            r_obj = val.get("r") if isinstance(val.get("r"), dict) else {}
+            err_obj = res.get("error") if isinstance(res.get("error"), dict) else {}
+            results.append({
+                "label": p.get("label") or params["name"],
+                "ok": ok,
+                "ms": round(dt_ms, 1),
+                "radius_applied": r_obj.get("radius_applied"),
+                "radii_applied": r_obj.get("radii_applied"),
+                "error": err_obj.get("message") or res.get("text"),
+                "params": params,
+            })
+        return results
+
+    def open_design(self, path: Union[str, Path], *, timeout: float = 180.0) -> Dict[str, Any]:
+        """Switch the active warm session to another `.sc`/`.json`/`.step` design via `doc.open`."""
+        resolved = Path(path).resolve()
+        res = self.call_command("doc.open", {"path": str(resolved)}, timeout=timeout)
+        self._opened_file = resolved
+        return res
+
+    def save_design(
+        self,
+        path: Optional[Union[str, Path]] = None,
+        *,
+        linked_bodies: Optional[bool] = None,
+        cache: Optional[bool] = None,
+        cache_level: Optional[int] = None,
+        format: Optional[str] = None,
+        compression: Optional[str] = None,
+        preview: Optional[bool] = None,
+        also_export: Optional[Sequence[str]] = None,
+        backup: bool = True,
+        force_overwrite: bool = False,
+        track_baseline: bool = True,
+        timeout: float = 180.0,
+    ) -> Dict[str, Any]:
+        """Save the active warm design while enforcing `antigravity_cad.collab` human-edit safety."""
+        target = Path(path).resolve() if path is not None else self._opened_file
+        if target is None:
+            raise ValueError("save_design() requires `path` when session has no active opened file")
+        is_from_scratch = (self._opened_file is None or target != self._opened_file)
+
+        from . import collab, history
+
+        collab.guard_before_save(
+            target,
+            is_from_scratch=is_from_scratch,
+            force_overwrite=force_overwrite,
+            backup=backup,
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        save_params: Dict[str, Any] = {"path": str(target), "overwrite": True}
+        if linked_bodies is not None:
+            save_params["linked_bodies"] = bool(linked_bodies)
+        if cache is not None:
+            save_params["cache"] = bool(cache)
+        if cache_level is not None:
+            save_params["cache_level"] = int(cache_level)
+        if format is not None:
+            save_params["format"] = format
+        if compression is not None:
+            save_params["compression"] = compression
+        if preview is not None:
+            save_params["preview"] = bool(preview)
+        if also_export is not None:
+            save_params["also_export"] = list(also_export)
+
+        res = self.call_command("file.save", save_params, timeout=timeout)
+        self._opened_file = target
+        if track_baseline:
+            collab.record_agent_save(
+                target,
+                tag="agent_build" if is_from_scratch else "agent_incremental",
+                backup_baseline=backup,
+            )
+            try:
+                history.commit_design(target, author="agent", auto_init=True)
+            except Exception:
+                pass
+        return res
+
+    def export_file(
+        self,
+        path: Union[str, Path],
+        *,
+        format: Optional[str] = None,
+        bodies: Optional[Sequence[str]] = None,
+        quality: Optional[str] = None,
+        chord: Optional[float] = None,
+        lay_on_print_faces: Optional[bool] = None,
+        timeout: float = 180.0,
+    ) -> Path:
+        """Export the warm design (STL, STEP, 3MF, OBJ, etc.) directly from memory."""
+        out_p = Path(path).resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        params: Dict[str, Any] = {"path": str(out_p)}
+        if format is not None:
+            params["format"] = format
+        if bodies is not None:
+            params["bodies"] = list(bodies)
+        if quality is not None:
+            params["quality"] = quality
+        if chord is not None:
+            params["chord"] = float(chord)
+        cmd_id = "file.export"
+        if lay_on_print_faces is not None:
+            params["lay_on_print_faces"] = bool(lay_on_print_faces)
+            if format in (None, "stl", "3mf", "3mf-tagged") and chord is None:
+                cmd_id = "file.save_mesh"
+        self.call_command(cmd_id, params, timeout=timeout)
+        return out_p
+
+    def screenshot(
+        self,
+        out_png: Union[str, Path],
+        *,
+        view: Optional[str] = None,
+        camera: Optional[Dict[str, Any]] = None,
+        width: int = 960,
+        height: int = 720,
+        no_grid: bool = True,
+        no_axes: bool = True,
+        labels: Optional[str] = None,
+        source: str = "model",
+        timeout: float = 120.0,
+    ) -> Path:
+        """Capture a fast warm viewport PNG (`79–1,328 ms`) from the active session."""
+        out_p = Path(out_png).resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        args: Dict[str, Any] = {"source": source, "path": str(out_p)}
+        if source == "model":
+            args["width"] = int(width)
+            args["height"] = int(height)
+            args["grid"] = not no_grid
+            args["axes"] = not no_axes
+            if camera is not None:
+                args["camera"] = camera
+            else:
+                args["view"] = view or "iso"
+            if labels is not None:
+                args["labels"] = labels
+
+        raw_res = self.call_tool("screenshot", args, timeout=timeout, raw_response=True)
+        if not out_p.exists() or out_p.stat().st_size == 0:
+            for item in raw_res.get("content", []):
+                if item.get("type") == "image" and item.get("data"):
+                    out_p.write_bytes(base64.b64decode(item["data"]))
+                    break
+        if not out_p.exists() or out_p.stat().st_size == 0:
+            raise RuntimeError(f"Warm MCP screenshot produced no image at {out_p}")
+        return out_p
+
+    def check_interference(
+        self,
+        *,
+        bodies: Optional[Sequence[str]] = None,
+        against: Optional[Union[Sequence[str], str]] = None,
+        skip_within: Optional[str] = None,
+        exclude_pairs: Optional[Sequence[Sequence[str]]] = None,
+        budget_s: Optional[float] = None,
+        ignore_thread_engagement: Optional[bool] = None,
+        fail_on_unchecked: bool = False,
+        thresh_mm3: float = 0.05,
+        ignore_pairs: Optional[Sequence[Tuple[str, str]]] = None,
+        timeout: float = 300.0,
+    ) -> Dict[str, Any]:
+        """Run fail-closed B-Rep `inspect.interference` directly in the warm session."""
+        against_val: Any = None
+        if against is not None:
+            against_val = against if isinstance(against, str) else list(against)
+        params = {
+            k: v
+            for k, v in {
+                "bodies": list(bodies) if bodies else None,
+                "against": against_val,
+                "skip_within": skip_within,
+                "exclude_pairs": [list(p) for p in exclude_pairs] if exclude_pairs else None,
+                "budget_s": float(budget_s) if budget_s is not None else None,
+                "ignore_thread_engagement": ignore_thread_engagement,
+            }.items()
+            if v is not None
+        }
+        eff_timeout = max(float(timeout), float(budget_s) + 60.0) if budget_s is not None else float(timeout)
+        res = self.call_command("inspect.interference", params, timeout=eff_timeout)
+        raw_hits, raw_meta = _validate_interference_payload([res])
+        label = str(self._opened_file) if self._opened_file is not None else "<warm-session>"
+        return _format_interference_result(
+            label,
+            raw_hits,
+            raw_meta,
+            thresh_mm3=thresh_mm3,
+            ignore_pairs=ignore_pairs,
+            fail_on_unchecked=fail_on_unchecked,
+        )
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if getattr(self, "_atexit_cb", None) is not None:
+                atexit.unregister(self._atexit_cb)
+        except Exception:
+            pass
+        proc = getattr(self, "proc", None)
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+        td = getattr(self, "_td", None)
+        if td is not None:
+            try:
+                td.cleanup()
+            except Exception:
+                pass
+
+    def __enter__(self) -> "SolidCraftSession":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
+
+
+def warm_session(in_file: Optional[Union[str, Path]] = None, **kwargs: Any) -> SolidCraftSession:
+    """Open a persistent warm Streamable HTTP MCP + Code Mode session (context-manager friendly)."""
+    return SolidCraftSession(in_file=in_file, **kwargs)
 
 
 def exec_live(
@@ -648,29 +1375,63 @@ def dim_rect_center(
     )
 
 
+def _fmt_mm_expr(v: Optional[Union[float, str]]) -> Optional[str]:
+    if v is None:
+        return None
+    return v if isinstance(v, str) else f"{float(v):.4f} mm"
+
+
 def fillet_edges(
     edges: Sequence[Any],
-    radius: Union[float, str],
+    radius: Optional[Union[float, str]] = None,
     *,
     body: Optional[str] = None,
     tangent_chain: bool = True,
     corner: Optional[str] = None,
     fit: str = "exact",
+    type: Optional[str] = None,
+    turn: Optional[str] = None,
+    distance: Optional[Union[float, str]] = None,
+    distance2: Optional[Union[float, str]] = None,
+    flip: Optional[bool] = None,
+    radius2: Optional[Union[float, str]] = None,
+    start: Optional[Sequence[float]] = None,
+    mid: Optional[Sequence[Any]] = None,
+    smooth: Optional[bool] = None,
+    setbacks: Optional[Sequence[Dict[str, Any]]] = None,
+    radii: Optional[Sequence[Union[float, str]]] = None,
+    knots: Optional[Sequence[float]] = None,
     name: Optional[str] = None,
 ) -> Cmd:
-    """Apply a constant-radius solid fillet (`solid.fillet`).
+    """Apply a solid fillet (`solid.fillet`), supporting SolidCraft 0.68.0 G2/two-distance/swept/fit modes.
 
-    Tip: Pass `corner="rolling"` on intersecting interior fillets to prevent pinched concave junctions!
+    Tip: Pass `corner="rolling"` on intersecting interior fillets, `type="curvature"` (G2) for
+    smooth spline/duct blends, `turn="swept"` for boss wraps, and reserve `fit="reduce"` for
+    interactive discovery (bake clean `fit="exact"` radii into production build scripts).
     """
-    r_expr = radius if isinstance(radius, str) else f"{float(radius):.4f} mm"
+    if radius is None and type != "two_distance":
+        raise ValueError("fillet_edges() requires `radius` unless type='two_distance'")
+
     return cmd(
         "solid.fillet",
         edges=list(edges),
-        radius=r_expr,
+        radius=_fmt_mm_expr(radius),
         body=body,
         tangent_chain=tangent_chain,
         corner=corner,
         fit=fit,
+        type=type,
+        turn=turn,
+        distance=_fmt_mm_expr(distance),
+        distance2=_fmt_mm_expr(distance2),
+        flip=flip,
+        radius2=_fmt_mm_expr(radius2),
+        start=[float(c) for c in start] if start is not None else None,
+        mid=list(mid) if mid is not None else None,
+        smooth=smooth,
+        setbacks=list(setbacks) if setbacks is not None else None,
+        radii=[_fmt_mm_expr(r) for r in radii] if radii is not None else None,
+        knots=[float(k) for k in knots] if knots is not None else None,
         name=name,
     )
 
@@ -681,22 +1442,72 @@ def chamfer_edges(
     *,
     body: Optional[str] = None,
     tangent_chain: bool = True,
+    distance2: Optional[Union[float, str]] = None,
+    angle: Optional[Union[float, str]] = None,
+    flip: Optional[bool] = None,
     name: Optional[str] = None,
 ) -> Cmd:
-    """Apply an equal-distance solid chamfer (`solid.chamfer`).
+    """Apply a solid chamfer (`solid.chamfer`) with optional asymmetric `distance2`, `angle`, and `flip`.
 
     Tip: Always keep `tangent_chain=True` on perimeter edges so chamfers flow smoothly around
     adjacent filleted corners with zero `CHAMFER_CHAIN_BREAK` artifacts!
     """
-    d_expr = distance if isinstance(distance, str) else f"{float(distance):.4f} mm"
+    ang_expr: Optional[str] = None
+    if angle is not None:
+        ang_expr = angle if isinstance(angle, str) else f"{float(angle):.4f} deg"
+
     return cmd(
         "solid.chamfer",
         edges=list(edges),
-        distance=d_expr,
+        distance=_fmt_mm_expr(distance),
+        distance2=_fmt_mm_expr(distance2),
+        angle=ang_expr,
+        flip=flip,
         body=body,
         tangent_chain=tangent_chain,
         name=name,
     )
+
+
+def save_design_cmd(
+    path: Union[str, Path],
+    *,
+    linked_bodies: Optional[bool] = None,
+    cache: Optional[bool] = None,
+    cache_level: Optional[int] = None,
+    format: Optional[str] = None,
+    compression: Optional[str] = None,
+    preview: Optional[bool] = None,
+    overwrite: Optional[bool] = None,
+    also_export: Optional[Sequence[str]] = None,
+) -> Cmd:
+    """Build a `file.save_as` command (pass `linked_bodies=False` on assemblies to keep `.sc` files lean)."""
+    return cmd(
+        "file.save_as",
+        path=str(path),
+        linked_bodies=linked_bodies,
+        cache=cache,
+        cache_level=cache_level,
+        format=format,
+        compression=compression,
+        preview=preview,
+        overwrite=overwrite,
+        also_export=list(also_export) if also_export is not None else None,
+    )
+
+
+def print_face_cmd(body: str, point: Optional[Sequence[float]] = None) -> Cmd:
+    """Mark (or clear) a flat buildplate resting face on `body` via `body.print_face`."""
+    return cmd(
+        "body.print_face",
+        body=body,
+        point=[float(c) for c in point] if point is not None else None,
+    )
+
+
+def intended_contact_cmd(a: str, b: str, reason: str) -> Cmd:
+    """Declare an intentional touching/overlapping pair via `assembly.intended_contact.add`."""
+    return cmd("assembly.intended_contact.add", a=a, b=b, reason=reason)
 
 
 def _signed_dim_cmds(pt_ref: str, x: float, y: float, *, need_x: bool = True, need_y: bool = True) -> List[Cmd]:

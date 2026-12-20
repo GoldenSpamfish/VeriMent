@@ -492,5 +492,104 @@ def cmd_camera_fov(argv: list[str] | None = None) -> int:
     return int(camera_fov_main(argv))
 
 
+def cmd_setup(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Open the Veriment First-Launch Preference Configurator & Feature Tour.")
+    ap.add_argument("--port", type=int, default=8778, help="Local HTTP port (auto-steps if occupied)")
+    ap.add_argument("--strict-port", action="store_true", help="Fail if --port is occupied")
+    ap.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window")
+    ap.add_argument("--tab", default=None, help="Initial tab: tour, skills, software, shop, inventory")
+    args = ap.parse_args(argv)
+
+    from env_core.setup_studio import launch_setup_studio
+
+    launch_setup_studio(
+        port=args.port,
+        open_browser=not args.no_browser,
+        auto_port=not args.strict_port,
+        initial_tab=args.tab,
+    )
+    return 0
+
+
+def cmd_tour(argv: list[str] | None = None) -> int:
+    cli_args = list(sys.argv[1:] if argv is None else argv)
+    return cmd_setup(["--tab", "tour", *cli_args])
+
+
+def cmd_profile(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Manage your Veriment personal workspace & progressive engineer profile.")
+    ap.add_argument("--agent-brief", action="store_true", help="Print compact agent-agnostic profile + stock brief")
+    ap.add_argument("--no-inventory", action="store_true", help="Omit inventory section from --agent-brief")
+    ap.add_argument("--json", action="store_true", help="Emit JSON output where applicable")
+    sub = ap.add_subparsers(dest="subcmd")
+
+    p_init = sub.add_parser("init-workspace", help="Create standalone Git-managed personal workspace repo")
+    p_init.add_argument("directory", nargs="?", default=None, help="Workspace folder (defaults to ~/.veriment/workspace)")
+    p_init.add_argument("--no-git", action="store_true", help="Skip git init")
+
+    p_set = sub.add_parser("set", help="Set a dotted profile field (respecting user_set provenance)")
+    p_set.add_argument("field", help="Dotted profile path (e.g. conventions.units or vendors.preferred)")
+    p_set.add_argument("value", help="Value (JSON/YAML scalar or list, or plain string)")
+    p_set.add_argument("--source", choices=["user_set", "agent_inferred"], default="user_set")
+    p_set.add_argument("--force", action="store_true", help="Overwrite user_set value even when source=agent_inferred")
+
+    p_stack = sub.add_parser("add-stack", help="Install an optional personal firmware stack into your workspace repo")
+    p_stack.add_argument("stack_id", help="Stack ID (e.g. ardupilot, px4, klipper, ros2)")
+
+    sub.add_parser("show", help="Show current personal workspace and profile")
+
+    args = ap.parse_args(argv)
+    import json as _json
+    import yaml as _yaml
+    from env_core.user_profile import (
+        init_personal_workspace,
+        install_personal_stack,
+        load_profile,
+        render_agent_brief,
+        set_profile_field,
+    )
+
+    if args.agent_brief:
+        print(render_agent_brief(load_profile(), include_inventory=not args.no_inventory))
+        return 0
+
+    if args.subcmd == "init-workspace":
+        res = init_personal_workspace(args.directory, init_git=not args.no_git)
+        print(_json.dumps(res, indent=2) if args.json else f"Personal workspace ready -> {res['workspace_dir']} (git={res['has_git']})")
+        return 0
+
+    if args.subcmd == "set":
+        try:
+            parsed_val = _yaml.safe_load(args.value)
+        except Exception:
+            parsed_val = args.value
+        res = set_profile_field(args.field, parsed_val, source=args.source, force=args.force)
+        if args.json:
+            print(_json.dumps(res, indent=2))
+        elif res["updated"]:
+            print(f"Updated {args.field} = {parsed_val!r} ({args.source})")
+        else:
+            print(f"Skipped {args.field}: {res['reason']}")
+        return 0 if res["updated"] else 2
+
+    if args.subcmd == "add-stack":
+        res = install_personal_stack(args.stack_id)
+        print(_json.dumps(res, indent=2) if args.json else f"Installed personal stack '{res['stack_id']}' -> {res['installed_path']}")
+        return 0
+
+    prof = load_profile()
+    if args.json:
+        print(_json.dumps(prof, indent=2))
+    else:
+        print(render_agent_brief(prof, include_inventory=True))
+    return 0
+
+
+def cmd_inventory(argv: list[str] | None = None) -> int:
+    from inventory_core.cli import main as inventory_main
+
+    return int(inventory_main(argv))
+
+
 if __name__ == "__main__":
     sys.exit(cmd_grade())

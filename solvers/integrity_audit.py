@@ -43,90 +43,140 @@ from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, S
 # 1. KiCad S-Expression Placed-Component Parser (Zero External Dependencies)
 # ==============================================================================
 
+def discover_all_kicad_boards(design: DesignIR) -> List[Tuple[str, Optional[Path], Optional[Path], Optional[Path], Optional[Path]]]:
+    """Return `[(board_name, sch_path, pcb_path, erc_report, drc_report)]` for single or multi-board configs."""
+    elec = design.electronics or {}
+    raw_boards = elec.get("boards")
+    entries = [b for b in raw_boards if isinstance(b, dict)] if isinstance(raw_boards, list) and raw_boards else ([elec] if elec else [])
+    out: List[Tuple[str, Optional[Path], Optional[Path], Optional[Path], Optional[Path]]] = []
+
+    for idx, entry in enumerate(entries):
+        bname = str(entry.get("pcb_name", elec.get("pcb_name", f"PCB_{idx+1}")))
+        sch: Optional[Path] = None
+        pcb: Optional[Path] = None
+        if "kicad_sch" in entry:
+            p = design.resolve_path(entry["kicad_sch"])
+            if p.exists():
+                sch = p
+        if "kicad_pcb" in entry:
+            p = design.resolve_path(entry["kicad_pcb"])
+            if p.exists():
+                pcb = p
+
+        search_dirs: List[Path] = []
+        for k in ("erc_report", "drc_report", "schematic_pdf"):
+            if k in entry:
+                parent = design.resolve_path(entry[k]).parent
+                if parent.exists() and parent not in search_dirs:
+                    search_dirs.append(parent)
+                    if parent.parent.exists() and parent.parent not in search_dirs:
+                        search_dirs.append(parent.parent)
+        for d in search_dirs:
+            if sch is None:
+                cands = sorted(d.glob("*.kicad_sch"))
+                if cands:
+                    sch = cands[0]
+            if pcb is None:
+                cands = sorted(d.glob("*.kicad_pcb"))
+                if cands:
+                    pcb = cands[0]
+
+        erc_p = design.resolve_path(entry["erc_report"]) if "erc_report" in entry else None
+        drc_p = design.resolve_path(entry["drc_report"]) if "drc_report" in entry else None
+        out.append((bname, sch, pcb, erc_p, drc_p))
+    return out
+
+
 def discover_kicad_sources(design: DesignIR) -> Tuple[Optional[Path], Optional[Path]]:
     """Locate `.kicad_sch` and `.kicad_pcb` from explicit `electronics:` paths or report siblings."""
-    elec = design.electronics or {}
-    sch: Optional[Path] = None
-    pcb: Optional[Path] = None
+    boards = discover_all_kicad_boards(design)
+    if boards:
+        return boards[0][1], boards[0][2]
+    return None, None
 
-    if "kicad_sch" in elec:
-        p = design.resolve_path(elec["kicad_sch"])
-        if p.exists():
-            sch = p
-    if "kicad_pcb" in elec:
-        p = design.resolve_path(elec["kicad_pcb"])
-        if p.exists():
-            pcb = p
 
-    search_dirs: List[Path] = []
-    for k in ("erc_report", "drc_report", "schematic_pdf"):
-        if k in elec:
-            parent = design.resolve_path(elec[k]).parent
-            if parent.exists() and parent not in search_dirs:
-                search_dirs.append(parent)
-                if parent.parent.exists() and parent.parent not in search_dirs:
-                    search_dirs.append(parent.parent)
-
-    for d in search_dirs:
-        if sch is None:
-            cands = sorted(d.glob("*.kicad_sch"))
-            if cands:
-                sch = cands[0]
-        if pcb is None:
-            cands = sorted(d.glob("*.kicad_pcb"))
-            if cands:
-                pcb = cands[0]
-    return sch, pcb
+def _find_matching_paren(text: str, start_idx: int) -> int:
+    """Return index of matching ')' for '(' at `start_idx`, respecting quoted strings and escapes."""
+    if start_idx < 0 or start_idx >= len(text) or text[start_idx] != "(":
+        return -1
+    depth = 0
+    in_str = False
+    esc = False
+    n = len(text)
+    for i in range(start_idx, n):
+        ch = text[i]
+        if esc:
+            esc = False
+            continue
+        if in_str:
+            if ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
 
 
 def parse_kicad_placed_symbols(sch_path: Path) -> List[Dict[str, str]]:
     """Extract placed component `(Reference, Value, Footprint)` strictly outside `(lib_symbols ...)`."""
     txt = sch_path.read_text(encoding="utf-8", errors="ignore")
-    # Strip the `(lib_symbols ...)` block so template definitions are not mistaken for placed parts
-    lib_idx = txt.find("(lib_symbols")
-    if lib_idx >= 0:
-        depth = 0
-        end_idx = lib_idx
-        for i in range(lib_idx, len(txt)):
-            ch = txt[i]
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    end_idx = i + 1
-                    break
-        body = txt[:lib_idx] + txt[end_idx:]
-    else:
-        body = txt
-
-    # Split placed `(symbol (lib_id ...)` blocks
     placed: List[Dict[str, str]] = []
-    for m in re.finditer(r'\(symbol\s+\(lib_id\s+"([^"]+)"\)', body):
-        start = m.start()
-        depth = 0
-        end = start
-        for i in range(start, min(len(body), start + 12000)):
-            if body[i] == "(":
-                depth += 1
-            elif body[i] == ")":
-                depth -= 1
-                if depth == 0:
-                    end = i + 1
-                    break
-        blk = body[start:end]
-        m_ref = re.search(r'\(property\s+"Reference"\s+"([^"]+)"', blk)
-        m_val = re.search(r'\(property\s+"Value"\s+"([^"]+)"', blk)
-        m_fp = re.search(r'\(property\s+"Footprint"\s+"([^"]*)"', blk)
-        ref = m_ref.group(1) if m_ref else ""
-        val = m_val.group(1) if m_val else ""
-        if ref and not ref.startswith("#"):
-            placed.append({
-                "ref": ref,
-                "value": val,
-                "lib_id": m.group(1),
-                "footprint": m_fp.group(1) if m_fp else "",
-            })
+    n = len(txt)
+    i = 0
+    in_str = False
+    esc = False
+    while i < n:
+        ch = txt[i]
+        if esc:
+            esc = False
+            i += 1
+            continue
+        if in_str:
+            if ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == "(":
+            if txt.startswith("(lib_symbols", i) and (i + 12 >= n or txt[i + 12] in (" ", "\t", "\r", "\n", ")")):
+                end_lib = _find_matching_paren(txt, i)
+                if end_lib >= 0:
+                    i = end_lib + 1
+                    continue
+            if txt.startswith("(symbol", i) and (i + 7 < n and txt[i + 7] in (" ", "\t", "\r", "\n")):
+                end_sym = _find_matching_paren(txt, i)
+                if end_sym >= 0:
+                    blk = txt[i : end_sym + 1]
+                    m_lib = re.match(r'\(symbol\s+\(lib_id\s+"((?:[^"\\]|\\.)*)"\)', blk)
+                    if m_lib:
+                        m_ref = re.search(r'\(property\s+"Reference"\s+"((?:[^"\\]|\\.)*)"', blk)
+                        m_val = re.search(r'\(property\s+"Value"\s+"((?:[^"\\]|\\.)*)"', blk)
+                        m_fp = re.search(r'\(property\s+"Footprint"\s+"((?:[^"\\]|\\.)*)"', blk)
+                        ref = m_ref.group(1) if m_ref else ""
+                        val = m_val.group(1) if m_val else ""
+                        if ref and not ref.startswith("#"):
+                            placed.append({
+                                "ref": ref,
+                                "value": val,
+                                "lib_id": m_lib.group(1),
+                                "footprint": m_fp.group(1) if m_fp else "",
+                            })
+                        i = end_sym + 1
+                        continue
+        i += 1
     return placed
 
 
@@ -302,8 +352,16 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 if specific.exists():
                     ref_file = specific
                     ref_mtime = specific.stat().st_mtime
-        except Exception:
-            pass
+        except Exception as exc:
+            sev = Status.FAIL if rkey in critical_mech_keys else Status.WARN
+            _bump("CAD Provenance", sev)
+            culprits.append(
+                Culprit(
+                    entity=f"CorruptReport:{rp.name}",
+                    message=f"Failed to parse CAD JSON report `{rp.name}`: {type(exc).__name__}: {exc}",
+                    severity=sev,
+                )
+            )
 
         if ref_file is not None and (ref_mtime - rep_mtime) > staleness_grace_s:
             lag = ref_mtime - rep_mtime
@@ -384,8 +442,15 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                             suggested_fix="Resolve bend-radius, flange-length, or kerf-spacing violations before ordering.",
                         )
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                _bump("CAD Provenance", Status.FAIL)
+                culprits.append(
+                    Culprit(
+                        entity=f"CorruptSendCutSend:{rep_p.name}",
+                        message=f"Failed to parse SendCutSend DFM report `{rep_p.name}`: {type(exc).__name__}: {exc}",
+                        severity=Status.FAIL,
+                    )
+                )
 
     # A2.2: Auto-discover cfd/**/cfd_*_summary.json & log.checkMesh (0 failed checks, maxSkewness < 4.0)
     cfd_roots = [d for d in (proj_root / "cfd", proj_root / "reports") if d.exists()]
@@ -479,7 +544,15 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 )
             try:
                 fdata = json.loads(fsum.read_text(encoding="utf-8"))
-            except Exception:
+            except Exception as exc:
+                _bump("CAD Provenance", Status.FAIL)
+                culprits.append(
+                    Culprit(
+                        entity=f"CorruptFEA:{fsum.name}",
+                        message=f"Failed to parse FEA summary `{fsum.name}`: {type(exc).__name__}: {exc}",
+                        severity=Status.FAIL,
+                    )
+                )
                 continue
             if not isinstance(fdata, dict):
                 continue
@@ -562,8 +635,16 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                             suggested_fix=f"Run `agcad-retention` on `{shared_asm.name}` so cross-module interfaces are verified together.",
                         )
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                truth_issues += 1
+                _bump("CAD/KiCad Truth", Status.FAIL)
+                culprits.append(
+                    Culprit(
+                        entity=f"CorruptRetentionReport:{ret_rep_p.name}",
+                        message=f"Failed to parse retention report `{ret_rep_p.name}`: {type(exc).__name__}: {exc}",
+                        severity=Status.FAIL,
+                    )
+                )
 
     # Also check harness wire_lengths_json freshness against assembly_sc
     if "wire_lengths_json" in har and asm_sc and asm_sc.exists():
@@ -584,66 +665,95 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 )
 
     # ------------------------------------------------------------------
-    # Pillar B: KiCad EDA Provenance & Hidden Waiver Audit
+    # Pillar B: KiCad EDA Provenance & Hidden Waiver Audit (single or multi-board)
     # ------------------------------------------------------------------
-    sch_path, pcb_path = discover_kicad_sources(design)
-    erc_path = design.resolve_path(elec["erc_report"]) if "erc_report" in elec else None
-    drc_path = design.resolve_path(elec["drc_report"]) if "drc_report" in elec else None
-
-    if sch_path and erc_path and erc_path.exists():
-        checked_reports += 1
-        lag = sch_path.stat().st_mtime - erc_path.stat().st_mtime
-        if lag > staleness_grace_s:
-            _bump("EDA Provenance", Status.FAIL)
-            stale_reports.append({"report": "erc_report", "file": erc_path.name, "newer_source": sch_path.name, "lag_s": round(lag, 1), "severity": "FAIL"})
-            culprits.append(
-                Culprit(
-                    entity="StaleERC",
-                    message=f"STALE ERC: `{erc_path.name}` is older than `{sch_path.name}` by {_fmt_delta_min(lag)}!",
-                    severity=Status.FAIL,
-                    suggested_fix="Re-run `kicad-cli sch erc --format json` (or `env-grade.exe --force`) to verify current schematic.",
-                )
-            )
-    if pcb_path and drc_path and drc_path.exists():
-        checked_reports += 1
-        lag = pcb_path.stat().st_mtime - drc_path.stat().st_mtime
-        if lag > staleness_grace_s:
-            _bump("EDA Provenance", Status.FAIL)
-            stale_reports.append({"report": "drc_report", "file": drc_path.name, "newer_source": pcb_path.name, "lag_s": round(lag, 1), "severity": "FAIL"})
-            culprits.append(
-                Culprit(
-                    entity="StaleDRC",
-                    message=f"STALE DRC: `{drc_path.name}` is older than `{pcb_path.name}` by {_fmt_delta_min(lag)}!",
-                    severity=Status.FAIL,
-                    suggested_fix="Re-run `kicad-cli pcb drc --schematic-parity --format json` (or `env-grade.exe --force`) to verify current layout.",
-                )
-            )
-
-    # Check for hidden excluded/waived ERC or DRC errors
+    all_boards = discover_all_kicad_boards(design)
+    sch_path, pcb_path = (all_boards[0][1], all_boards[0][2]) if all_boards else (None, None)
     excluded_count = 0
-    for rpath, kind in ((erc_path, "ERC"), (drc_path, "DRC")):
-        if rpath and rpath.exists():
-            try:
-                jd = json.loads(rpath.read_text(encoding="utf-8"))
-                ex_list = []
-                if kind == "ERC":
-                    for sh in jd.get("sheets", []):
-                        ex_list.extend([v for v in sh.get("violations", []) if v.get("excluded") or v.get("severity") == "exclusion"])
-                else:
-                    ex_list.extend([v for v in jd.get("violations", []) if v.get("excluded") or v.get("severity") == "exclusion"])
-                if ex_list:
-                    excluded_count += len(ex_list)
-                    _bump("EDA Provenance", Status.WARN)
+
+    multi_board = len(all_boards) > 1
+    for bname, b_sch, b_pcb, b_erc, b_drc in all_boards:
+        sfx = f":{bname}" if multi_board else ""
+        if b_sch and b_erc and b_erc.exists():
+            checked_reports += 1
+            lag = b_sch.stat().st_mtime - b_erc.stat().st_mtime
+            if lag > staleness_grace_s:
+                _bump("EDA Provenance", Status.FAIL)
+                stale_reports.append({"report": f"{bname}:erc", "file": b_erc.name, "newer_source": b_sch.name, "lag_s": round(lag, 1), "severity": "FAIL"})
+                culprits.append(
+                    Culprit(
+                        entity=f"StaleERC{sfx}",
+                        message=f"STALE ERC ({bname}): `{b_erc.name}` is older than `{b_sch.name}` by {_fmt_delta_min(lag)}!",
+                        severity=Status.FAIL,
+                        suggested_fix="Re-run `kicad-cli sch erc --format json` (or `env-grade.exe --force`) to verify current schematic.",
+                    )
+                )
+        if b_pcb and b_pcb.exists() and (b_erc and b_erc.exists()) and not (b_drc and b_drc.exists()):
+            _bump("EDA Provenance", Status.FAIL)
+            culprits.append(
+                Culprit(
+                    entity=f"MissingDRC{sfx}",
+                    message=f"ERC-only pass rejected ({bname}): `{b_pcb.name}` exists without a DRC report!",
+                    severity=Status.FAIL,
+                    suggested_fix="Run `kicad-cli pcb drc --format json --schematic-parity` before grading.",
+                )
+            )
+        if b_pcb and b_drc and b_drc.exists():
+            checked_reports += 1
+            lag = b_pcb.stat().st_mtime - b_drc.stat().st_mtime
+            if lag > staleness_grace_s:
+                _bump("EDA Provenance", Status.FAIL)
+                stale_reports.append({"report": f"{bname}:drc", "file": b_drc.name, "newer_source": b_pcb.name, "lag_s": round(lag, 1), "severity": "FAIL"})
+                culprits.append(
+                    Culprit(
+                        entity=f"StaleDRC{sfx}",
+                        message=f"STALE DRC ({bname}): `{b_drc.name}` is older than `{b_pcb.name}` by {_fmt_delta_min(lag)}!",
+                        severity=Status.FAIL,
+                        suggested_fix="Re-run `kicad-cli pcb drc --schematic-parity --format json` (or `env-grade.exe --force`) to verify current layout.",
+                    )
+                )
+        for rpath, kind in ((b_erc, "ERC"), (b_drc, "DRC")):
+            if rpath and rpath.exists():
+                try:
+                    jd = json.loads(rpath.read_text(encoding="utf-8"))
+                    if not isinstance(jd, dict):
+                        raise ValueError(f"{kind} JSON root is not an object")
+                    ex_list = []
+                    if kind == "ERC":
+                        for sh in jd.get("sheets", []):
+                            ex_list.extend([v for v in sh.get("violations", []) if v.get("excluded") or v.get("severity") == "exclusion"])
+                    else:
+                        if "unconnected_items" not in jd or "schematic_parity" not in jd:
+                            _bump("EDA Provenance", Status.FAIL)
+                            culprits.append(
+                                Culprit(
+                                    entity=f"IncompleteDRC{sfx}",
+                                    message=f"DRC report `{rpath.name}` on {bname} is missing `unconnected_items` or `schematic_parity` (must run with `--schematic-parity`)!",
+                                    severity=Status.FAIL,
+                                    suggested_fix="Re-run `kicad-cli pcb drc --format json --schematic-parity`.",
+                                )
+                            )
+                        ex_list.extend([v for v in jd.get("violations", []) if v.get("excluded") or v.get("severity") == "exclusion"])
+                    if ex_list:
+                        excluded_count += len(ex_list)
+                        _bump("EDA Provenance", Status.WARN)
+                        culprits.append(
+                            Culprit(
+                                entity=f"KiCad_{kind}_Exclusions:{bname}",
+                                message=f"Found {len(ex_list)} excluded/waived KiCad {kind} violation(s) on {bname} — verify no real short or clearance error was hidden.",
+                                severity=Status.WARN,
+                                suggested_fix=f"Inspect excluded violations in `{rpath.name}` before ordering PCBs.",
+                            )
+                        )
+                except Exception as exc:
+                    _bump("EDA Provenance", Status.FAIL)
                     culprits.append(
                         Culprit(
-                            entity=f"KiCad_{kind}_Exclusions",
-                            message=f"Found {len(ex_list)} excluded/waived KiCad {kind} violation(s) — verify no real electrical short or clearance error was hidden.",
-                            severity=Status.WARN,
-                            suggested_fix=f"Inspect excluded violations in `{rpath.name}` before ordering PCBs.",
+                            entity=f"Corrupt{kind}{sfx}",
+                            message=f"Failed to parse KiCad {kind} report `{rpath.name}` on {bname}: {type(exc).__name__}: {exc}",
+                            severity=Status.FAIL,
                         )
                     )
-            except Exception:
-                pass
 
     # ------------------------------------------------------------------
     # Pillar C: Cross-Domain Physics Conservation & Parameter Parity
@@ -810,8 +920,15 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                             suggested_fix="Either streamline hull CAD & re-run `env-cfd.exe`, or update `fluids.hull_dims_m` in system.yaml to match OpenFOAM so mission range/speed are honest.",
                         )
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                _bump("Physics Parity", Status.WARN)
+                culprits.append(
+                    Culprit(
+                        entity=f"CorruptCFDReport:{cfd_file.name}",
+                        message=f"Failed to parse OpenFOAM drag report `{cfd_file.name}`: {type(exc).__name__}: {exc}",
+                        severity=Status.WARN,
+                    )
+                )
 
     # ------------------------------------------------------------------
     # Pillar D: Direct CAD & KiCad Source-of-Truth Ground-Truth Checks
@@ -896,10 +1013,14 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                                 )
                             )
 
-    # D2. Real KiCad Schematic Placed-Symbol Ground-Truth Audit
+    # D2. Real KiCad Schematic Placed-Symbol Ground-Truth Audit (all boards)
     kicad_placed_count = 0
-    if sch_path and sch_path.exists():
-        placed = parse_kicad_placed_symbols(sch_path)
+    placed_all: List[Dict[str, str]] = []
+    for _, b_sch, _, _, _ in all_boards:
+        if b_sch and b_sch.exists():
+            placed_all.extend(parse_kicad_placed_symbols(b_sch))
+    if placed_all:
+        placed = placed_all
         kicad_placed_count = len(placed)
         val_blob = " ".join(f"{p['ref']} {p['value']} {p['lib_id']}" for p in placed).lower()
 
@@ -920,7 +1041,7 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     culprits.append(
                         Culprit(
                             entity=f"KiCad_Missing_{pid}",
-                            message=f"BOM/Software claims on-PCB `{pid}`, but NO `{kw.upper()}` symbol is placed in `{sch_path.name}`!",
+                            message=f"BOM/Software claims on-PCB `{pid}`, but NO `{kw.upper()}` symbol is placed in `{sch_path.name if sch_path else 'schematic'}`!",
                             severity=Status.FAIL,
                             suggested_fix=f"Add `{kw.upper()}` to the KiCad schematic or remove `{pid}` from `software.peripherals`.",
                         )
@@ -939,7 +1060,7 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     culprits.append(
                         Culprit(
                             entity=f"KiCad_Missing_{ref_id}",
-                            message=f"`thermal.heat_loads` references `{hname}`, but refdes `{ref_id}` was not found in `{sch_path.name}`.",
+                            message=f"`thermal.heat_loads` references `{hname}`, but refdes `{ref_id}` was not found in `{sch_path.name if sch_path else 'schematic'}`.",
                             severity=Status.WARN,
                             suggested_fix="Sync PCB refdes labels between KiCad schematic and `thermal.heat_loads`.",
                         )

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>Veriment — Phone Shop Camera</title>
+<link rel="stylesheet" href="/theme.css" />
+<style>
+  html, body { max-width: 100%; overflow-x: hidden; }
+  .mob-wrap { width: 100%; max-width: 540px; margin: 0 auto; padding: 14px; }
+  .mob-wrap p, .mob-wrap div { overflow-wrap: anywhere; }
+  .mob-wrap select { max-width: 100%; text-overflow: ellipsis; }
+  .shot-btn {
+    display: flex; align-items: center; justify-content: center; width: 100%;
+    padding: 14px; border-radius: var(--r-md); font-size: 15px; font-weight: 600;
+    cursor: pointer; border: none; background: var(--btn-primary-bg); color: var(--btn-primary-fg);
+  }
+</style>
+</head>
+<body>
+<header class="vm-header">
+  <div class="vm-header-inner" style="padding:10px 14px; flex-wrap:nowrap;">
+    <div class="vm-brand" style="min-width:0;">
+      <h1 class="vm-brand-name" style="font-size:15px;">Veriment Camera</h1>
+    </div>
+    <a class="vm-btn vm-btn-sm" href="/" style="flex-shrink:0;">Desktop</a>
+  </div>
+</header>
+
+<main class="mob-wrap">
+  <div class="vm-card">
+    <h2 class="vm-card-title">Snap New Shop Photos</h2>
+    <p class="vm-card-desc">Start wide (full wall/shelf/chest), then snap closer drawer shots. Your AI agent will group them automatically.</p>
+    <div class="vm-field">
+      <label class="vm-label" for="mobLoc">Optional Container Hint</label>
+      <select class="vm-select" id="mobLoc"><option value="">Auto-detect from photo</option></select>
+    </div>
+    <input type="file" id="camMain" accept="image/*" capture="environment" multiple style="display:none;" onchange="uploadPhoneFiles(this.files, null)" />
+    <button class="shot-btn" onclick="document.getElementById('camMain').click()">Open Camera / Pick Photos</button>
+    <div class="vm-meta-note" id="uploadStatus" style="margin-top:8px;"></div>
+  </div>
+
+  <h3 class="vm-card-title" style="margin:20px 0 10px;">Active Shot List (Close-Ups &amp; Promotions)</h3>
+  <div id="shotList"></div>
+</main>
+
+<div class="vm-toast" id="toast"></div>
+
+<script>
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+async function loadMobile() {
+  const r = await fetch('/api/state');
+  const st = await r.json();
+  document.getElementById('mobLoc').innerHTML = ['<option value="">Auto-detect from photo</option>']
+    .concat(st.locations.map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`)).join('');
+
+  const fus = st.followups || [];
+  document.getElementById('shotList').innerHTML = fus.length ? fus.map((f, i) => `
+    <div class="vm-card" style="margin-bottom:12px;">
+      <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:6px;">
+        <strong>${esc(f.kind.replace('_',' '))}</strong>
+        <span class="vm-meta-note">${esc(f.status)}</span>
+      </div>
+      <p class="vm-card-desc">${esc(f.prompt_for_human || f.reason)}</p>
+      ${f.source_photo ? `
+        <div class="vm-photo-stage" style="margin-bottom:10px;">
+          <img src="/repo_file/${esc(f.source_photo)}" alt="Target highlight" />
+          ${f.source_bbox ? `<div class="vm-bbox focal" style="left:${f.source_bbox.x*100}%;top:${f.source_bbox.y*100}%;width:${f.source_bbox.w*100}%;height:${f.source_bbox.h*100}%;"><span class="vm-bbox-label">Target</span></div>` : ''}
+        </div>` : ''}
+      <input type="file" id="fuCam-${i}" accept="image/*" capture="environment" style="display:none;" onchange="uploadPhoneFiles(this.files, '${esc(f.id)}')" />
+      <button class="vm-btn vm-btn-focus" style="width:100%;" onclick="document.getElementById('fuCam-${i}').click()">Snap Close-Up &amp; Attach</button>
+    </div>`).join('') : '<div class="vm-card vm-meta-note">No pending follow-up shots right now.</div>';
+}
+
+async function uploadPhoneFiles(files, followupId) {
+  if (!files || !files.length) return;
+  const locId = document.getElementById('mobLoc').value || null;
+  document.getElementById('uploadStatus').textContent = `Uploading ${files.length} photo(s)...`;
+  for (const file of Array.from(files)) {
+    const b64 = await new Promise((res, rej) => {
+      const rd = new FileReader();
+      rd.onload = () => res(rd.result);
+      rd.onerror = rej;
+      rd.readAsDataURL(file);
+    });
+    await fetch('/api/upload_photo', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        filename: file.name,
+        data_base64: b64,
+        followup_id: followupId,
+        location_id: locId,
+      }),
+    });
+  }
+  document.getElementById('uploadStatus').textContent = `Uploaded ${files.length} photo(s).`;
+  showToast('Uploaded!');
+  loadMobile();
+}
+
+loadMobile();
+</script>
+</body>
+</html>

@@ -9,11 +9,13 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 INSTALL_PLUGIN=0
+NO_WIZARD=0
 EXTRAS="dev"
 for arg in "$@"; do
   case "$arg" in
     --install-plugin) INSTALL_PLUGIN=1 ;;
     --with-physics)   EXTRAS="dev,physics" ;;
+    --no-wizard)      NO_WIZARD=1 ;;
   esac
 done
 
@@ -49,7 +51,17 @@ echo "[3/3] Probing local verification backends & CAD platform adapters..."
 echo ""
 echo "Done! Next steps:"
 echo "  source .venv/bin/activate"
+echo "  .venv/bin/env-setup                    # Optional: Feature tour & personal preferences"
+echo "  .venv/bin/env-inventory init ../MyShopInventory"
 echo "  env-init ../MyNewProject --name \"My Hardware Project\""
 echo "  env-reqs ../MyNewProject/system.yaml"
 echo "  env-grade ../MyNewProject/system.yaml --force --open"
 echo ""
+
+CFG_FILE="${VERIMENT_HOME:-${HOME}/.veriment}/config.yaml"
+if [[ "$NO_WIZARD" -eq 0 && ! -f "$CFG_FILE" && -t 0 ]]; then
+  read -r -p "First launch detected. Open Veriment Feature Tour & Configurator now? [y/N] " ans
+  if [[ "$ans" =~ ^([yY]|[yY][eE][sS])$ ]]; then
+    .venv/bin/env-setup
+  fi
+fi

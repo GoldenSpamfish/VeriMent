@@ -1,15 +1,18 @@
-# VeriMent — Domain-Agnostic Hardware Engineering & Verification Suite
+# Veriment — Domain-Agnostic Hardware Engineering, Inventory & Verification Suite
 
-**One self-contained repository** for AI-assisted mechanical, electrical, thermal, fluid, and embedded firmware engineering (designed for **Antigravity** and **Claude Code**).
+**One self-contained repository** for AI-assisted mechanical, electrical, thermal, fluid, fabrication, and shop-inventory engineering (agent-agnostic — ready out of the box for **Antigravity**, **Claude Code**, and CLI agents).
 
-> **New to VeriMent?** Start with **[How VeriMent Works (Visual Human Guide)](docs/HOW_IT_WORKS.md)** — a 3-minute conceptual overview with real before/after DFM, tolerance, FEA, CFD, EMI, and SITL examples.
+> **New to Veriment?**
+> - **[Getting Started & "What Can I Ask?" Quick Guide](docs/GETTING_STARTED.md)** — 2-minute tour, starter prompts, and real examples (**Quadrinator**, **AutoScope**, **Project Squid**).
+> - **[How Veriment Works (Visual Technical Guide)](docs/HOW_IT_WORKS.md)** — deep look at DFM, tolerance stackup, FEA, CFD, and EMI checks.
+> - Launch the local interactive tour & preference configurator anytime with **`env-setup`** (or **`env-tour`**).
 
-VeriMent combines:
-- **Pluggable CAD Platform Adapters (`cad_adapters/`):** Ships with a bundled first-class **SolidCraft (`.sc`)** B-Rep verification & modeling suite (`cad_adapters/solidcraft/` + `agcad-*` CLIs + skills) **and** a universal **STEP / STL** adapter (`cad_adapters/step_stl.py`) compatible with Fusion 360, FreeCAD, Onshape, SolidWorks, and build123d — structured cleanly so contributors can add new CAD platforms ([cad_adapters/CONTRIBUTING.md](cad_adapters/CONTRIBUTING.md)).
-- **Domain-Agnostic Multi-Physics Verification (`solvers/`):** 3D ray-cast thin-wall & knife-edge audit, CAD seam-protrusion & 6-tile macro contact-sheet audit, 6-DOF retention & B-Rep declared-joint anti-gamification gate (incl. captive shear/drive pins), OCCT 6-axis CNC machinability, Monte Carlo tolerance stackup (+ MuJoCo bind check), KiCad 10 live ERC/DRC + live `ngspice.dll` EMI/SI, power harness brownout/fusing, shrouded/conduction-bridged thermal soak, pressure-vessel buckling, software/sensor observability, CalculiX continuum/modal FEA, OpenFOAM RANS drag, and ducted/open propeller/rotor BEMT + modal lab (`env-prop`).
-- **Generic Firmware & MCU Emulation Scaffolding (`emulation/`):** Reusable **ArduPilot SITL** (UDP JSON lockstep for Copter/Plane/Rover/Sub + MAVLink v2 + DataFlash `.BIN`), **PX4 SITL** (`HIL_SENSOR`/`HIL_ACTUATOR_CONTROLS`), and **Virtual-MCU / Arduino / 3D-Printer** (`VirtualMCUBus` ready for SimulAVR, Renode, QEMU, or Klipper `linux_mcu`). Domain-specific vehicle plants & mission stacks stay inside individual project repos via `project.domain_blueprint` + `project.solver_plugins`.
-- **Anti-Reward-Hacking & Interactive Requirements Studio (`env-reqs` / `env-grade`):** Cryptographic `requirements.lock.json`, hard physics safety floors, staleness & phantom-IC detection, adversarial off-nominal stress holdouts, and a minimal dark-orange web studio for hard specs, optimization targets, and declared-joint human sign-off.
-- **Battle-Tested Agent Playbooks (`docs/DESIGN_PLAYBOOK.md`, `AGENTS.md`, `CLAUDE.md`, `plugin/`, `.claude/skills/`):** Ready-to-use engineering priority ladder and hard-won failure-mode checklists for both **Antigravity** and **Claude Code**.
+Veriment combines:
+- **Core CAD & EDA Ready Out of the Box (`cad_adapters/`):** Ships with first-class **SolidCraft (`.sc`)** modeling/DFM/Bambu print integration (`cad_adapters/solidcraft/` + `agcad-*`), **KiCad 8–10** live ERC/DRC + `ngspice` EMI/SI, **and** a universal **STEP / STL** bridge (`cad_adapters/step_stl.py`) for Fusion 360, FreeCAD, Onshape, SolidWorks, and build123d ([cad_adapters/CONTRIBUTING.md](cad_adapters/CONTRIBUTING.md)).
+- **Domain-Agnostic Multi-Physics Verification (`solvers/`):** 3D ray-cast thin-wall & knife-edge audit, CAD seam-protrusion & 6-tile macro contact-sheet audit, 6-DOF retention & B-Rep declared-joint anti-gamification gate, OCCT 6-axis CNC machinability, Monte Carlo tolerance stackup (+ MuJoCo bind check), KiCad ERC/DRC + live `ngspice.dll` EMI/SI, power harness brownout/fusing, thermal soak, pressure-vessel buckling, CalculiX continuum/modal FEA, OpenFOAM RANS drag, and propeller BEMT lab (`env-prop`).
+- **Photo-First Shop Inventory & Visual Locator (`env-inventory`):** Standalone Git-managed workshop inventory outside Veriment (`inventory_core/`, `inventory_adapters/`). Walk around with your phone (QR LAN upload), let your agent organize shelves/chests/drawers top-down, enforce conservative Level 1–4 reuse tiers (safely informing fasteners without blindly designing around mystery scrap motors), cooperatively elevate `prototype_only` hardware to `known_cots` via highlighted photo overlays, clear clutter with data-driven housekeeping, or sync with CSV / Excel `.xlsx` / Google Sheets / InvenTree / Homebox.
+- **First-Launch Configurator & Personal Workspace (`env-setup`, `env-profile`):** Optional progressive engineer profile (`~/.veriment/workspace/profile.yaml`), skill matrix, vendor/equipment defaults, workspace integration hooks (Google Drive, MS Office, Confluence, Notion), and personal-repo firmware/robotics stacks (`ArduPilot`, `PX4`, `Klipper`, `ROS 2`).
+- **Anti-Reward-Hacking & Illustrated Build Manuals (`env-reqs`, `env-grade`, `agcad-plan`):** Cryptographic `requirements.lock.json`, Go/No-Go Readiness Dossiers, pin-mapped All-CAD wiring workbenches, and exploded GIF/storyboard assembly instructions.
 
 ---
 
@@ -70,20 +73,25 @@ source .venv/bin/activate
 See **[WORKFLOW.md](WORKFLOW.md)** for the 4-phase conversational loop and **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** for the complete engineering priority ladder.
 
 ```bash
-# 1. Bootstrap a clean project folder (system.yaml, PROJECT_STATE.md, Git hygiene)
+# 1. Optional one-time personal setup, feature tour & standalone workshop inventory
+env-setup                                    # Interactive tour, profile, vendors & tool hooks
+env-inventory init ../MyShopInventory        # Standalone Git-managed photo parts repo
+env-inventory --lan                          # Desktop review + QR phone camera upload
+
+# 2. Bootstrap a clean project folder (system.yaml, PROJECT_STATE.md, Git hygiene)
 env-init ../MyMachine --name "My Hardware Project"
 
-# 2. Edit requirements, optimization targets & declared-joint approvals in the browser UI
+# 3. Edit requirements, optimization targets & declared-joint approvals in the browser UI
 env-reqs ../MyMachine/system.yaml
 
-# 3. Fast subsystem-scoped checks during parallel Mechanical / Electrical / Software chats
+# 4. Fast subsystem-scoped checks during parallel Mechanical / Electrical / Software chats
 env-grade ../MyMachine/system.yaml --discipline mechanical --force
 env-grade ../MyMachine/system.yaml --discipline electronics thermal --force
 
-# 4. Full Gate-1 Go/No-Go Readiness Dossier
+# 5. Full Gate-1 Go/No-Go Readiness Dossier
 env-grade ../MyMachine/system.yaml --force --live-cad --open
 
-# 5. Standalone multi-physics & emulation runs
+# 6. Standalone multi-physics & optional personal-stack emulation runs
 env-tolerance ../MyMachine/system.yaml --samples 128
 env-fea ../MyMachine/system.yaml --modes 6
 env-cfd ../MyMachine/system.yaml --mesh standard
@@ -97,13 +105,14 @@ env-sitl ../MyMachine/system.yaml
 
 | Path | Purpose |
 | :--- | :--- |
-| `env_core/` | `DesignIR` (`system.yaml`), `GradeCard` contract, composable `coverage.py`, `registry.py` (with `project.solver_plugins` loader), `requirements_lock.py`, `reqs_studio.py` + `reqs_ui.html`, `dossier.py`, `stl_cache.py`. |
-| `cad_adapters/` | Pluggable CAD interface (`base.py`), universal `step_stl.py`, bundled `solidcraft/` B-Rep engine + adapter, and [CONTRIBUTING.md](cad_adapters/CONTRIBUTING.md). |
-| `emulation/` | Reusable firmware & hardware emulation scaffolding (`ardupilot_lockstep.py`, `px4_bridge.py`, `mavlink_bridge.py`, `dataflash_log.py`, `mcu_harness.py`, `sitl_solver.py`, [README.md](emulation/README.md)). |
+| `env_core/` | `DesignIR` (`system.yaml`), `GradeCard` contract, `user_profile.py` + `setup_studio.py` (`env-setup`, `env-profile`, `env-tour`), `local_server.py`, `qr_svg.py`, `ui_theme.css`, `reqs_studio.py`, `dossier.py`, `stl_cache.py`. |
+| `inventory_core/` & `inventory_adapters/` | Standalone Git-managed photo parts inventory (`env-inventory`), top-down classifier ingest, cooperative COTS elevation, housekeeping declutter engine, visual overlay breadcrumbs, LAN phone upload, and adapters (`native_git`, `csv_sheets`, `inventree`, `homebox`). |
+| `cad_adapters/` | Pluggable CAD interface (`base.py`), universal `step_stl.py`, bundled `solidcraft/` B-Rep engine + Bambu printing + assembly manuals (`agcad-plan`, `agcad-bambu`), and [CONTRIBUTING.md](cad_adapters/CONTRIBUTING.md). |
+| `emulation/` | Optional generic firmware & MCU emulation scaffolding (`ardupilot_lockstep.py`, `px4_bridge.py`, `mavlink_bridge.py`, `dataflash_log.py`, `mcu_harness.py`, `sitl_solver.py`, [README.md](emulation/README.md)); autopilot/printer stacks install per-user via `env-profile add-stack`. |
 | `solvers/` | Domain-agnostic physics, DFM, CNC, retention-proof, tolerance, EDA/EMI, thermal, pressure-vessel, observability, FEA, CFD, and adversarial stress solvers. |
 | `domains/` | Composable `general.yaml` base + `common_mechanical.yaml`, `common_electronics.yaml`, and example domain packs (`multi_axis_printer.yaml`, `pressure_fed_rocket.yaml`). |
-| `library/` | Vendor manufacturing tolerance cards (**Bambu Lab ASA/PETG/PLA-CF**, **SendCutSend laser/bend ±1°**, **CNC ISO 2768-m**), materials, components, and controller↔firmware↔sensor compatibility DB. |
-| `docs/` | Visual conceptual guide (**[HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)**), deep engineering playbook (**[DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)**), and machine/agent handoff (**[HANDOFF.md](docs/HANDOFF.md)**). |
+| `library/` | Vendor manufacturing tolerance cards (**Bambu Lab ASA/PETG/PLA-CF**, **SendCutSend laser/bend ±1°**, **CNC ISO 2768-m**), materials, components, and controller↔firmware↔sensor compatibility DB (extensible from `~/.veriment/workspace/software_stacks/`). |
+| `docs/` | Quickstart (**[GETTING_STARTED.md](docs/GETTING_STARTED.md)**), visual conceptual guide (**[HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)**), deep playbook (**[DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)**), and agent handoff (**[HANDOFF.md](docs/HANDOFF.md)**). |
 | `plugin/` & `.claude/` | First-class agent rules & skills for **Antigravity** (`plugin/`) and **Claude Code** (`CLAUDE.md` + `.claude/skills/`). |
 | `examples/` & `templates/` | `general_starter.yaml`, `reference_mechatronic_system.yaml`, `autonomous_drone.yaml`, `PROJECT_STATE.md`, `bench_coupon_record.yaml`, `fea_loadcase.template.json`, `verify_manifest.template.json`. |
 | `scripts/` | One-command setup (`setup.ps1`, `setup.sh`) and live SolidCraft save-watcher (`watch_cad.ps1`). |

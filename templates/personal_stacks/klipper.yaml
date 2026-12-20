@@ -1,0 +1,10 @@
+# Personal Repo Software Stack Extension: Klipper 3D Printer / Motion Firmware
+# Stored in your personal Veriment workspace (`software_stacks/klipper.yaml`).
+
+firmwares:
+  klipper:
+    name: "Klipper 3D Printer & Multi-MCU Motion Firmware"
+    sitl_engine: "klipper_host_mcu"
+    stock_frames: [cartesian, corexy, delta, corexz]
+    stock_multiaxis_5dof: false
+    note: "Personal stack: Multi-MCU Klipper host + Moonraker/Crowsnest."

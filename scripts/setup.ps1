@@ -5,7 +5,8 @@
 param(
     [switch]$InstallPlugin,
     [switch]$WithPhysics,
-    [switch]$WithDev
+    [switch]$WithDev,
+    [switch]$NoWizard
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,6 +54,16 @@ Write-Host "[3/3] Probing local verification backends & CAD platform adapters...
 & .\.venv\Scripts\env-backends.exe
 
 Write-Host "`nDone! Activate the environment or run CLIs directly from .\.venv\Scripts\:" -ForegroundColor Green
+Write-Host "  .\.venv\Scripts\env-setup.exe                  # Optional: Feature tour & personal preferences"
+Write-Host "  .\.venv\Scripts\env-inventory.exe init ..\MyShopInventory"
 Write-Host "  .\.venv\Scripts\env-init.exe ..\MyNewProject --name `"My Hardware Project`""
 Write-Host "  .\.venv\Scripts\env-reqs.exe ..\MyNewProject\system.yaml"
 Write-Host "  .\.venv\Scripts\env-grade.exe ..\MyNewProject\system.yaml --force --open`n"
+
+$CfgFile = if ($env:VERIMENT_HOME) { Join-Path $env:VERIMENT_HOME "config.yaml" } else { Join-Path $env:USERPROFILE ".veriment\config.yaml" }
+if (-not $NoWizard -and -not (Test-Path $CfgFile) -and [Environment]::UserInteractive) {
+    $ans = Read-Host "First launch detected. Open Veriment Feature Tour & Preference Configurator now? [y/N]"
+    if ($ans -match '^(y|yes)$') {
+        & .\.venv\Scripts\env-setup.exe
+    }
+}

@@ -1,0 +1,17 @@
+# Personal Repo Software Stack Extension: ArduPilot / ArduSub
+# Stored in your personal Veriment workspace (`software_stacks/ardupilot.yaml`),
+# keeping domain-specific flight/ROV autopilot stacks separate from core Veriment.
+
+firmwares:
+  ardupilot_copter:
+    name: "ArduPilot Copter (Multirotor Flight Stack)"
+    sitl_engine: "ardupilot_sitl"
+    stock_frames: [quad_x, hex_x, octa_x, y6]
+    stock_pitch_to_dive_mode: false
+    note: "Personal stack: ArduPilot Copter UDP JSON lockstep SITL & MAVLink v2."
+  ardusub:
+    name: "ArduSub (ArduPilot Subsea Firmware)"
+    sitl_engine: "ardusub_sitl"
+    stock_frames: [bluerov1, vectored_6dof, vectored_heavy, simplerov_4_vertical]
+    stock_pitch_to_dive_mode: false
+    note: "Personal stack: ArduSub underwater vehicle firmware."

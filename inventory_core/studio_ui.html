@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Veriment — Parts Inventory &amp; Visual Locator</title>
+<link rel="stylesheet" href="/theme.css" />
+<style>
+  .split-2 {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+  .side-photos {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 1020px) {
+    .split-2, .side-photos { grid-template-columns: 1fr; }
+  }
+
+  .item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.1s ease;
+  }
+  .item-row:hover { background: var(--surface-subtle); }
+  .item-row.selected { background: var(--surface-subtle); box-shadow: inset 3px 0 0 var(--focus-accent); }
+  .item-row:last-child { border-bottom: none; }
+
+  .breadcrumb-strip {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .bc-step {
+    flex: 0 0 260px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .bc-step-head {
+    padding: 8px 11px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .drop-zone {
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--r-md);
+    padding: 26px;
+    text-align: center;
+    background: var(--surface-subtle);
+    cursor: pointer;
+    transition: border-color 0.12s ease;
+  }
+  .drop-zone.drag { border-color: var(--focus-accent); background: var(--focus-accent-soft); }
+
+  .hk-card {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 820px) { .hk-card { grid-template-columns: 1fr; } }
+
+  .draw-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 6px;
+  }
+</style>
+</head>
+<body>
+
+<header class="vm-header">
+  <div class="vm-header-inner">
+    <div class="vm-brand">
+      <h1 class="vm-brand-name">Veriment Inventory</h1>
+      <span class="vm-brand-sub" id="repoSummary">Loading...</span>
+    </div>
+    <div class="vm-header-actions">
+      <button class="vm-btn vm-btn-ghost vm-btn-sm" id="themeBtn" onclick="toggleTheme()">Dark mode</button>
+      <a class="vm-btn vm-btn-sm" href="/mobile" target="_blank" rel="noopener">Phone Upload View</a>
+      <button class="vm-btn vm-btn-sm" onclick="gitCommit()">Commit Repo</button>
+    </div>
+  </div>
+</header>
+
+<nav class="vm-nav">
+  <div class="vm-nav-inner">
+    <button class="vm-tab active" data-tab="locate" onclick="switchTab('locate')">Find &amp; Locate <span class="vm-tab-count" id="cntLocate"></span></button>
+    <button class="vm-tab" data-tab="review" onclick="switchTab('review')">Review &amp; Label <span class="vm-tab-count" id="cntReview"></span></button>
+    <button class="vm-tab" data-tab="elevate" onclick="switchTab('elevate')">Follow-Up &amp; Elevate <span class="vm-tab-count" id="cntElevate"></span></button>
+    <button class="vm-tab" data-tab="housekeeping" onclick="switchTab('housekeeping')">Housekeeping <span class="vm-tab-count" id="cntHk"></span></button>
+    <button class="vm-tab" data-tab="intake" onclick="switchTab('intake')">Intake &amp; Sync</button>
+  </div>
+</nav>
+
+<main class="vm-main">
+
+  <!-- TAB 1: Find & Visual Locator -->
+  <section id="panel-locate">
+    <div class="vm-card" style="margin-bottom:16px; padding:14px 16px;">
+      <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+        <input class="vm-input" id="searchQuery" style="flex:1; min-width:220px;" placeholder="Search name, MPN, thread (M3), or location..." oninput="renderLocate()" />
+        <select class="vm-select" id="filterPolicy" style="width:200px;" onchange="renderLocate()">
+          <option value="">All design-use tiers</option>
+          <option value="design_default">Level 1: Design Default</option>
+          <option value="known_cots">Level 2: Known COTS</option>
+          <option value="prototype_only">Level 3: Prototype Only</option>
+          <option value="reference_only">Level 4: Reference Only</option>
+        </select>
+        <select class="vm-select" id="filterLoc" style="width:200px;" onchange="renderLocate()">
+          <option value="">All containers</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="split-2">
+      <div class="vm-card" style="padding:0; overflow:hidden;">
+        <div id="locateList"></div>
+      </div>
+
+      <div class="vm-card" id="locateDetail">
+        <div class="vm-meta-note">Select an item on the left to see its highlighted shelf-to-bin visual locator.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: Side-by-Side Review & Labeling -->
+  <section id="panel-review" style="display:none;">
+    <div class="vm-section-head">
+      <div>
+        <h2 class="vm-h2">Side-by-Side Labeling &amp; Box Editor</h2>
+        <p class="vm-lead">Inspect parent container alongside drawer photo. Click and drag directly on the item photo to adjust its focal highlight box.</p>
+      </div>
+      <div style="display:flex; gap:8px;" id="pendingRunActions"></div>
+    </div>
+
+    <div class="split-2">
+      <div class="vm-card">
+        <div class="side-photos">
+          <div>
+            <div class="vm-label" style="margin-bottom:6px;">Parent Container Context</div>
+            <div class="vm-photo-stage" id="parentPhotoStage">
+              <div style="padding:28px; text-align:center;" class="vm-meta-note">No parent container photo</div>
+            </div>
+          </div>
+          <div>
+            <div class="vm-label" style="margin-bottom:6px;">Drawer / Item Photo (drag to draw box)</div>
+            <div class="vm-photo-stage" id="itemPhotoStage" onmousedown="startBoxDraw(event)" onmousemove="moveBoxDraw(event)" onmouseup="endBoxDraw(event)">
+              <div style="padding:28px; text-align:center;" class="vm-meta-note">Select an item</div>
+            </div>
+            <div class="draw-hint" id="boxCoordsHint"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="vm-card" id="reviewFormCard">
+        <div class="vm-field">
+          <label class="vm-label" for="revSelectItem">Item to Relabel</label>
+          <select class="vm-select" id="revSelectItem" onchange="selectReviewItem(this.value)"></select>
+        </div>
+        <div id="revFields"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: Follow-Up & Cooperative COTS Elevation -->
+  <section id="panel-elevate" style="display:none;">
+    <div class="vm-section-head">
+      <div>
+        <h2 class="vm-h2">Cooperative COTS Elevation &amp; Follow-Ups</h2>
+        <p class="vm-lead">Elevate valuable prototype-only motors, bearings, or boards into verified Known COTS by snapping the nameplate/SN on the highlighted item.</p>
+      </div>
+    </div>
+    <div id="elevateCards" class="vm-grid-2"></div>
+    <h3 class="vm-card-title" style="margin:24px 0 10px;">Open Container &amp; Follow-Up Requests</h3>
+    <div id="followupCards" class="vm-grid-2"></div>
+  </section>
+
+  <!-- TAB 4: Data-Driven Housekeeping -->
+  <section id="panel-housekeeping" style="display:none;">
+    <div class="vm-section-head">
+      <div>
+        <h2 class="vm-h2">Shop Housekeeping Assistant</h2>
+        <p class="vm-lead">Data-backed declutter cues so you don’t have to guess what’s worth keeping vs clearing for shop space.</p>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <select class="vm-select" id="hkFilterLoc" style="width:220px;" onchange="renderHousekeeping()">
+          <option value="">All locations</option>
+        </select>
+        <span class="vm-meta-note" id="hkSessionCount">0 cleared this session</span>
+      </div>
+    </div>
+    <div id="hkContainerSummary" class="vm-chip-group" style="margin-bottom:16px;"></div>
+    <div id="hkQueueWrap"></div>
+  </section>
+
+  <!-- TAB 5: Intake & Sync -->
+  <section id="panel-intake" style="display:none;">
+    <div class="vm-grid-2">
+      <div class="vm-card">
+        <h3 class="vm-card-title">Upload Workshop Photos</h3>
+        <p class="vm-card-desc">Drops straight into <span class="code-ref">inbox/</span>, dedups, compresses web previews, and builds contact sheets for any AI agent.</p>
+        <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+          <strong>Drop workshop photos here or click to choose</strong>
+          <div class="vm-meta-note" style="margin-top:4px;">Supports batch JPEG / PNG / WebP uploads · For narrated walkthrough videos run <span class="code-ref">env-inventory ingest &lt;video.mov&gt;</span></div>
+          <input type="file" id="fileInput" accept="image/*" multiple style="display:none;" onchange="uploadFiles(this.files)" />
+        </div>
+        <div id="pendingRunsList" style="margin-top:14px;"></div>
+      </div>
+
+      <div class="vm-card">
+        <h3 class="vm-card-title">Phone Camera Sync (QR Code)</h3>
+        <p class="vm-card-desc">Open <span class="code-ref">/mobile</span> on your phone over local Wi-Fi (<span class="code-ref">env-inventory --lan</span>) to snap follow-up close-ups directly.</p>
+        <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap;">
+          <img src="/api/qr.svg" alt="Mobile Upload QR" style="width:140px; height:140px; border:1px solid var(--border); border-radius:8px; background:#fff;" />
+          <div>
+            <div class="code-ref" id="mobileUrlTxt"></div>
+            <div class="vm-meta-note" style="margin-top:8px;">If <span class="code-ref">127.0.0.1</span> appears, restart with <span class="code-ref">env-inventory --lan</span> so your phone can reach it.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="vm-grid-2" style="margin-top:16px;">
+      <div class="vm-card">
+        <h3 class="vm-card-title">Optional Part Numbering Scheme</h3>
+        <p class="vm-card-desc">Disabled by default; enable structured or PLM IDs anytime.</p>
+        <div class="vm-grid-2">
+          <select class="vm-select" id="selPnScheme">
+            <option value="none">None (names only)</option>
+            <option value="smart_structured">Smart structured (FAST-M3-001)</option>
+            <option value="sequential_plm">Sequential PLM (PN-100001)</option>
+            <option value="custom_template">Custom template</option>
+          </select>
+          <input class="vm-input" id="inpPnPrefix" placeholder="Prefix (e.g. PN)" />
+        </div>
+        <button class="vm-btn vm-btn-primary vm-btn-sm" style="margin-top:10px;" onclick="savePnSettings()">Apply &amp; Backfill Missing IDs</button>
+      </div>
+
+      <div class="vm-card">
+        <h3 class="vm-card-title">External Inventory &amp; Spreadsheet Adapters</h3>
+        <p class="vm-card-desc">Import/export via <span class="code-ref">env-inventory sync</span> for CSV, Excel <span class="code-ref">.xlsx</span>, Google Sheets, InvenTree, or Homebox.</p>
+        <div id="adaptersList"></div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<div class="vm-toast" id="toast"></div>
+
+<script>
+let STATE = null;
+let SELECTED_ITEM_ID = null;
+let REVIEW_ITEM_ID = null;
+let HK_CLEARED = 0;
+let DRAW_START = null;
+let THEME = 'light';
+
+const POLICY_LABELS = {
+  design_default: 'Level 1 · Design Default',
+  known_cots: 'Level 2 · Known COTS',
+  prototype_only: 'Level 3 · Prototype Only',
+  reference_only: 'Level 4 · Reference Only',
+};
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+function toggleTheme() {
+  THEME = THEME === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', THEME);
+  document.getElementById('themeBtn').textContent = THEME === 'dark' ? 'Light mode' : 'Dark mode';
+}
+
+let ACTIVE_TAB = 'locate';
+function switchTab(tab) {
+  ACTIVE_TAB = tab;
+  document.querySelectorAll('.vm-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  ['locate', 'review', 'elevate', 'housekeeping', 'intake'].forEach(t => {
+    document.getElementById('panel-' + t).style.display = (t === tab) ? '' : 'none';
+  });
+}
+
+async function loadState() {
+  const r = await fetch('/api/state');
+  STATE = await r.json();
+  if (!SELECTED_ITEM_ID && STATE.items.length) SELECTED_ITEM_ID = STATE.items[0].id;
+  if (!REVIEW_ITEM_ID && STATE.items.length) REVIEW_ITEM_ID = STATE.items[0].id;
+  renderAll();
+  const params = new URLSearchParams(window.location.search);
+  const tParam = params.get('theme');
+  if (tParam === 'dark' || tParam === 'light') {
+    THEME = tParam;
+    document.documentElement.setAttribute('data-theme', THEME);
+    document.getElementById('themeBtn').textContent = THEME === 'dark' ? 'Light mode' : 'Dark mode';
+  }
+  const tabParam = params.get('tab');
+  if (tabParam && document.getElementById('panel-' + tabParam)) switchTab(tabParam);
+}
+
+function renderAll() {
+  if (!STATE) return;
+  const s = STATE.summary;
+  document.getElementById('repoSummary').textContent = `${s.total_active} items · ${s.location_count} locations · ${STATE.repo_root}`;
+  document.getElementById('cntLocate').textContent = s.total_active;
+  document.getElementById('cntReview').textContent = STATE.items.length;
+  const elevCount = (STATE.elevation_candidates || []).length + (STATE.followups || []).length;
+  document.getElementById('cntElevate').textContent = elevCount;
+  document.getElementById('cntHk').textContent = STATE.housekeeping.total_candidates;
+
+  // Populate location filters
+  const locOpts = ['<option value="">All locations</option>'].concat(
+    STATE.locations.map(l => `<option value="${esc(l.id)}">${esc(l.name)} (${esc(l.kind)})</option>`)
+  ).join('');
+  ['filterLoc', 'hkFilterLoc'].forEach(id => {
+    const el = document.getElementById(id);
+    const prev = el.value;
+    el.innerHTML = locOpts;
+    el.value = prev;
+  });
+
+  renderLocate();
+  renderReview();
+  renderElevate();
+  renderHousekeeping();
+  renderIntake();
+}
+
+function locChain(locId) {
+  const byId = Object.fromEntries(STATE.locations.map(l => [l.id, l]));
+  const chain = [];
+  const seen = new Set();
+  let cur = locId;
+  while (cur && byId[cur] && !seen.has(cur)) {
+    seen.add(cur);
+    chain.push(byId[cur]);
+    cur = byId[cur].parent_id;
+  }
+  chain.reverse();
+  return chain;
+}
+
+function renderLocate() {
+  const q = document.getElementById('searchQuery').value.trim().toLowerCase();
+  const pol = document.getElementById('filterPolicy').value;
+  const lid = document.getElementById('filterLoc').value;
+
+  const filtered = STATE.items.filter(it => {
+    if (it.lifecycle === 'disposed' || it.lifecycle === 'donate_scrap') return false;
+    if (pol && it.design_policy !== pol) return false;
+    if (lid && !locChain(it.location_id).some(n => n.id === lid)) return false;
+    if (q) {
+      const hay = `${it.name} ${it.mpn} ${it.part_number} ${it.location_path} ${it.notes}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const listEl = document.getElementById('locateList');
+  listEl.innerHTML = filtered.length ? filtered.map(it => `
+    <div class="item-row ${it.id === SELECTED_ITEM_ID ? 'selected' : ''}" onclick="SELECTED_ITEM_ID='${esc(it.id)}';renderLocate();">
+      <div>
+        <strong>${esc(it.name)}</strong> ${it.part_number ? `<span class="code-ref">${esc(it.part_number)}</span>` : ''}
+        <div class="vm-meta-note">${esc(it.location_path)}</div>
+      </div>
+      <div style="text-align:right;">
+        <div class="vm-quiet-tag ${it.design_policy === 'prototype_only' ? 'focal' : ''}">${esc(POLICY_LABELS[it.design_policy] || it.design_policy)}</div>
+        ${it.staleness_warning ? `<div class="vm-meta-note" style="margin-top:3px;">Verify (${it.staleness_days}d)</div>` : ''}
+      </div>
+    </div>
+  `).join('') : '<div style="padding:20px;" class="vm-meta-note">No items match the current filter.</div>';
+
+  const detEl = document.getElementById('locateDetail');
+  const item = STATE.items.find(i => i.id === SELECTED_ITEM_ID) || filtered[0];
+  if (!item) {
+    detEl.innerHTML = '<div class="vm-meta-note">Select an item to inspect its location breadcrumb.</div>';
+    return;
+  }
+
+  const chain = locChain(item.location_id);
+  const steps = [];
+  chain.forEach((node, idx) => {
+    const pPhoto = node.parent_photo || (idx > 0 ? chain[idx - 1].overview_photo : null);
+    if (pPhoto && node.parent_bbox) {
+      steps.push({ title: node.name, sub: node.kind.replace('_', ' '), photo: pPhoto, bbox: node.parent_bbox });
+    }
+  });
+  if (item.photo) {
+    steps.push({ title: item.name, sub: item.location_path, photo: item.photo, bbox: item.bbox });
+  }
+
+  detEl.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:12px; flex-wrap:wrap;">
+      <div>
+        <h3 class="vm-card-title" style="margin-bottom:2px;">${esc(item.name)}</h3>
+        <div class="vm-meta-note">${esc(item.location_path)} · ${esc(POLICY_LABELS[item.design_policy] || item.design_policy)}</div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <a class="vm-btn vm-btn-sm" href="/api/locate_png?item_id=${encodeURIComponent(item.id)}" target="_blank" rel="noopener">Open Locator PNG</a>
+        <button class="vm-btn vm-btn-sm" onclick="REVIEW_ITEM_ID='${esc(item.id)}';switchTab('review');renderReview();">Edit / Relabel</button>
+      </div>
+    </div>
+    ${item.staleness_warning ? `<div class="vm-quiet-tag focal" style="margin-bottom:12px;">${esc(item.staleness_warning)}</div>` : ''}
+    <div class="breadcrumb-strip">
+      ${steps.length ? steps.map((st, idx) => `
+        <div class="bc-step">
+          <div class="bc-step-head">${idx + 1}. ${esc(st.title)}</div>
+          <div class="vm-photo-stage" style="border:none; border-radius:0;">
+            <img src="/repo_file/${esc(st.photo)}" alt="${esc(st.title)}" />
+            ${st.bbox ? `<div class="vm-bbox focal" style="left:${st.bbox.x*100}%;top:${st.bbox.y*100}%;width:${st.bbox.w*100}%;height:${st.bbox.h*100}%;"></div>` : ''}
+          </div>
+        </div>`).join('') : '<div class="vm-meta-note">No photos linked to this item or container yet.</div>'}
+    </div>
+    <div style="margin-top:14px; font-size:13px; color:var(--text-secondary);">
+      ${item.mpn ? `<div><strong>MPN:</strong> <span class="code-ref">${esc(item.mpn)}</span> ${item.manufacturer ? '· ' + esc(item.manufacturer) : ''}</div>` : ''}
+      ${item.quantity !== null && item.quantity !== undefined ? `<div><strong>Quantity:</strong> ${esc(item.quantity)} (${esc(item.quantity_estimate)})</div>` : ''}
+      ${item.notes ? `<div style="margin-top:4px;">${esc(item.notes)}</div>` : ''}
+    </div>`;
+}
+
+function renderReview() {
+  const sel = document.getElementById('revSelectItem');
+  sel.innerHTML = STATE.items.map(i => `<option value="${esc(i.id)}">${esc(i.name)} (${esc(i.location_path)})</option>`).join('');
+  if (REVIEW_ITEM_ID && STATE.items.some(i => i.id === REVIEW_ITEM_ID)) sel.value = REVIEW_ITEM_ID;
+  else if (STATE.items.length) REVIEW_ITEM_ID = sel.value = STATE.items[0].id;
+
+  const pendRuns = STATE.pending_runs || [];
+  document.getElementById('pendingRunActions').innerHTML = pendRuns.length
+    ? `<button class="vm-btn vm-btn-sm" onclick="copyIntakePrompt()">Copy Agent Classification Prompt (${pendRuns.length} run)</button>`
+    : '';
+
+  const item = STATE.items.find(i => i.id === REVIEW_ITEM_ID);
+  const pStage = document.getElementById('parentPhotoStage');
+  const iStage = document.getElementById('itemPhotoStage');
+  const hint = document.getElementById('boxCoordsHint');
+
+  if (!item) {
+    pStage.innerHTML = '<div style="padding:28px;" class="vm-meta-note">No items yet</div>';
+    iStage.innerHTML = '<div style="padding:28px;" class="vm-meta-note">No items yet</div>';
+    document.getElementById('revFields').innerHTML = '<div class="vm-meta-note">Ingest photos or import items first.</div>';
+    return;
+  }
+
+  const chain = locChain(item.location_id);
+  const leafLoc = chain.length ? chain[chain.length - 1] : null;
+  const parentLoc = chain.length > 1 ? chain[chain.length - 2] : null;
+  const parentPhoto = (leafLoc && leafLoc.parent_photo) || (parentLoc && parentLoc.overview_photo) || (leafLoc && leafLoc.overview_photo);
+  const parentBox = leafLoc ? leafLoc.parent_bbox : null;
+
+  pStage.innerHTML = parentPhoto
+    ? `<img src="/repo_file/${esc(parentPhoto)}" alt="Parent container" />` +
+      (parentBox ? `<div class="vm-bbox focal" style="left:${parentBox.x*100}%;top:${parentBox.y*100}%;width:${parentBox.w*100}%;height:${parentBox.h*100}%;"><span class="vm-bbox-label">${esc(leafLoc.name)}</span></div>` : '')
+    : '<div style="padding:28px;" class="vm-meta-note">No parent container photo linked</div>';
+
+  const sameLocItems = STATE.items.filter(other => other.photo && other.photo === item.photo && other.bbox);
+  iStage.innerHTML = item.photo
+    ? `<img src="/repo_file/${esc(item.photo)}" alt="${esc(item.name)}" draggable="false" />` +
+      sameLocItems.map(other => `
+        <div class="vm-bbox ${other.id === item.id ? 'focal' : ''}"
+             onclick="event.stopPropagation();selectReviewItem('${esc(other.id)}')"
+             style="left:${other.bbox.x*100}%;top:${other.bbox.y*100}%;width:${other.bbox.w*100}%;height:${other.bbox.h*100}%;">
+          <span class="vm-bbox-label">${esc(other.name)}</span>
+        </div>`).join('')
+    : '<div style="padding:28px;" class="vm-meta-note">No drawer/item photo linked</div>';
+
+  hint.textContent = item.bbox
+    ? `Box: x=${item.bbox.x}, y=${item.bbox.y}, w=${item.bbox.w}, h=${item.bbox.h}`
+    : 'Drag across photo to create a highlight box.';
+
+  document.getElementById('revFields').innerHTML = `
+    <div class="vm-field"><label class="vm-label">Name</label><input class="vm-input" id="fName" value="${esc(item.name)}" /></div>
+    <div class="vm-grid-2">
+      <div class="vm-field">
+        <label class="vm-label">Design-Use Tier</label>
+        <select class="vm-select" id="fPolicy">
+          ${Object.entries(POLICY_LABELS).map(([k,v]) => `<option value="${k}" ${item.design_policy===k?'selected':''}>${esc(v)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="vm-field">
+        <label class="vm-label">Location Container</label>
+        <select class="vm-select" id="fLoc">
+          <option value="">Unassigned</option>
+          ${STATE.locations.map(l => `<option value="${esc(l.id)}" ${item.location_id===l.id?'selected':''}>${esc(l.name)}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+    <div class="vm-grid-2">
+      <div class="vm-field"><label class="vm-label">MPN / Model</label><input class="vm-input" id="fMpn" value="${esc(item.mpn)}" /></div>
+      <div class="vm-field"><label class="vm-label">Quantity</label><input class="vm-input" type="number" id="fQty" value="${item.quantity ?? ''}" /></div>
+    </div>
+    <div class="vm-field"><label class="vm-label">Notes / Specs</label><input class="vm-input" id="fNotes" value="${esc(item.notes)}" /></div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+      <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="saveReviewItem(true)">Save &amp; Mark Verified</button>
+      ${item.design_policy === 'prototype_only' ? `<button class="vm-btn vm-btn-focus vm-btn-sm" onclick="requestElevation('${esc(item.id)}')">Request Closer Photo to Promote</button>` : ''}
+    </div>`;
+}
+
+function selectReviewItem(id) {
+  REVIEW_ITEM_ID = id;
+  renderReview();
+}
+
+function startBoxDraw(e) {
+  const stage = document.getElementById('itemPhotoStage');
+  const img = stage.querySelector('img');
+  if (!img) return;
+  const r = img.getBoundingClientRect();
+  DRAW_START = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, rect: r };
+}
+function moveBoxDraw(e) {}
+async function endBoxDraw(e) {
+  if (!DRAW_START || !REVIEW_ITEM_ID) return;
+  const r = DRAW_START.rect;
+  const x2 = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  const y2 = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+  const x = Math.min(DRAW_START.x, x2);
+  const y = Math.min(DRAW_START.y, y2);
+  const w = Math.abs(x2 - DRAW_START.x);
+  const h = Math.abs(y2 - DRAW_START.y);
+  DRAW_START = null;
+  if (w < 0.03 || h < 0.03) return;
+  await fetch('/api/item/update', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ id: REVIEW_ITEM_ID, bbox: { x, y, w, h } }),
+  });
+  await loadState();
+  showToast('Updated highlight box');
+}
+
+async function saveReviewItem(markVerified) {
+  const qtyRaw = document.getElementById('fQty').value;
+  const r = await fetch('/api/item/update', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      id: REVIEW_ITEM_ID,
+      name: document.getElementById('fName').value,
+      design_policy: document.getElementById('fPolicy').value,
+      location_id: document.getElementById('fLoc').value || null,
+      mpn: document.getElementById('fMpn').value,
+      quantity: qtyRaw === '' ? null : Number(qtyRaw),
+      notes: document.getElementById('fNotes').value,
+      mark_verified: markVerified,
+    }),
+  });
+  const j = await r.json();
+  STATE = j.state;
+  renderAll();
+  showToast('Saved item');
+}
+
+async function requestElevation(iid) {
+  const r = await fetch('/api/elevation/request', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ item_id: iid }),
+  });
+  const j = await r.json();
+  STATE = j.state;
+  renderAll();
+  showToast('Added to Follow-Up & Elevate shot list');
+}
+
+function renderElevate() {
+  const cands = STATE.elevation_candidates || [];
+  document.getElementById('elevateCards').innerHTML = cands.length ? cands.map(c => {
+    const it = STATE.items.find(x => x.id === c.item_id);
+    const vPhotos = (it && it.verification_photos) || [];
+    return `
+      <div class="vm-card">
+        <div style="display:flex; justify-content:space-between; gap:10px; align-items:flex-start;">
+          <div>
+            <h4 class="vm-card-title">${esc(c.name)}</h4>
+            <div class="vm-meta-note">${esc(c.location)} · ${esc(c.elevation_status)}</div>
+          </div>
+          <a class="vm-btn vm-btn-sm" href="/api/elevation_png?item_id=${encodeURIComponent(c.item_id)}" target="_blank" rel="noopener">Visual Overlay</a>
+        </div>
+        <p class="vm-card-desc" style="margin-top:10px;">${esc(c.suggested_prompt)}</p>
+        ${it && it.photo ? `
+          <div class="vm-photo-stage" style="margin-bottom:12px;">
+            <img src="/repo_file/${esc(it.photo)}" alt="${esc(c.name)}" />
+            ${it.bbox ? `<div class="vm-bbox focal" style="left:${it.bbox.x*100}%;top:${it.bbox.y*100}%;width:${it.bbox.w*100}%;height:${it.bbox.h*100}%;"><span class="vm-bbox-label">Hold up</span></div>` : ''}
+          </div>` : ''}
+        ${vPhotos.length ? `<div class="vm-meta-note" style="margin-bottom:10px;">Close-up uploaded: <a href="/repo_file/${esc(vPhotos[0])}" target="_blank">View photo</a></div>` : ''}
+        <div class="vm-grid-2" style="margin-bottom:8px;">
+          <input class="vm-input" id="elMpn-${esc(c.item_id)}" placeholder="Verified MPN / Model" value="${esc(it?.mpn || '')}" />
+          <input class="vm-input" id="elDs-${esc(c.item_id)}" placeholder="Datasheet URL (optional)" value="${esc(it?.datasheet_url || '')}" />
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="approveElevation('${esc(c.item_id)}')">Promote to Known COTS</button>
+          <button class="vm-btn vm-btn-sm" onclick="requestElevation('${esc(c.item_id)}')">Queue Phone Shot</button>
+        </div>
+      </div>`;
+  }).join('') : '<div class="vm-card vm-meta-note">No prototype-only items queued for promotion right now.</div>';
+
+  const fus = STATE.followups || [];
+  document.getElementById('followupCards').innerHTML = fus.length ? fus.map(f => `
+    <div class="vm-card">
+      <strong>${esc(f.kind.replace('_',' '))}</strong> <span class="vm-meta-note">· ${esc(f.status)}</span>
+      <p class="vm-card-desc" style="margin-top:6px;">${esc(f.prompt_for_human || f.reason)}</p>
+      ${f.source_photo ? `
+        <div class="vm-photo-stage">
+          <img src="/repo_file/${esc(f.source_photo)}" alt="Follow-up context" />
+          ${f.source_bbox ? `<div class="vm-bbox focal" style="left:${f.source_bbox.x*100}%;top:${f.source_bbox.y*100}%;width:${f.source_bbox.w*100}%;height:${f.source_bbox.h*100}%;"></div>` : ''}
+        </div>` : ''}
+    </div>`).join('') : '<div class="vm-card vm-meta-note">All container follow-up photos resolved.</div>';
+}
+
+async function approveElevation(iid) {
+  const mpn = document.getElementById('elMpn-' + iid).value.trim();
+  const ds = document.getElementById('elDs-' + iid).value.trim();
+  const r = await fetch('/api/elevation/approve', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ item_id: iid, mpn, datasheet_url: ds }),
+  });
+  const j = await r.json();
+  if (!r.ok) { showToast(j.error || 'Enter MPN first'); return; }
+  STATE = j.state;
+  renderAll();
+  showToast('Promoted to Known COTS');
+}
+
+function renderHousekeeping() {
+  const lid = document.getElementById('hkFilterLoc').value;
+  document.getElementById('hkSessionCount').textContent = `${HK_CLEARED} decision(s) logged this session`;
+  const hk = STATE.housekeeping || { container_rollups: [], candidates: [] };
+  document.getElementById('hkContainerSummary').innerHTML = (hk.container_rollups || []).map(r =>
+    `<button class="vm-chip ${lid === r.location_id ? 'on' : ''}" onclick="document.getElementById('hkFilterLoc').value='${lid === r.location_id ? '' : esc(r.location_id)}';renderHousekeeping();">${esc(r.location_name)} (${r.count})</button>`
+  ).join('');
+
+  const cands = (hk.candidates || []).filter(c => !lid || locChain(c.location_id).some(n => n.id === lid));
+  document.getElementById('hkQueueWrap').innerHTML = cands.length ? cands.map(c => `
+    <div class="vm-card hk-card">
+      <div>
+        ${c.photo ? `
+          <div class="vm-photo-stage">
+            <img src="/repo_file/${esc(c.photo)}" alt="${esc(c.name)}" />
+            ${c.bbox ? `<div class="vm-bbox focal" style="left:${c.bbox.x*100}%;top:${c.bbox.y*100}%;width:${c.bbox.w*100}%;height:${c.bbox.h*100}%;"></div>` : ''}
+          </div>` : '<div class="vm-meta-note">No photo</div>'}
+      </div>
+      <div>
+        <div style="display:flex; justify-content:space-between; gap:10px;">
+          <h4 class="vm-card-title">${esc(c.name)}</h4>
+          <span class="vm-quiet-tag">Cleanup priority ${c.score}/100</span>
+        </div>
+        <div class="vm-meta-note" style="margin-bottom:8px;">${esc(c.location_name)}</div>
+        <p class="vm-card-desc">${esc(c.rationale)}</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="decideHk('${esc(c.item_id)}','toss_recycle')">Toss / Recycle (T)</button>
+          <button class="vm-btn vm-btn-sm" onclick="decideHk('${esc(c.item_id)}','donate_scrap')">Donate / Scrap Bin (D)</button>
+          <button class="vm-btn vm-btn-sm" onclick="decideHk('${esc(c.item_id)}','keep')">Keep · Snooze 180d (K)</button>
+          <button class="vm-btn vm-btn-focus vm-btn-sm" onclick="decideHk('${esc(c.item_id)}','elevate')">Identify &amp; Elevate (E)</button>
+        </div>
+      </div>
+    </div>`).join('') : '<div class="vm-card vm-meta-note">No declutter candidates in this container. Nice work!</div>';
+}
+
+async function decideHk(iid, dec) {
+  const r = await fetch('/api/housekeeping/decide', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ item_id: iid, decision: dec }),
+  });
+  const j = await r.json();
+  HK_CLEARED += 1;
+  STATE = j.state;
+  renderAll();
+  showToast('Logged housekeeping choice');
+}
+
+function renderIntake() {
+  document.getElementById('mobileUrlTxt').textContent = STATE.mobile_url || '/mobile';
+  const runs = STATE.pending_runs || [];
+  document.getElementById('pendingRunsList').innerHTML = runs.length
+    ? runs.map(r => `<div class="vm-meta-note">Pending run <span class="code-ref">${esc(r.run_id)}</span> (${r.photos.length} photos)</div>`).join('')
+    : '<div class="vm-meta-note">No unclassified photo batches waiting.</div>';
+
+  const pn = (STATE.manifest && STATE.manifest.part_numbering) || {};
+  document.getElementById('selPnScheme').value = pn.scheme || 'none';
+  document.getElementById('inpPnPrefix').value = pn.prefix || 'PN';
+  document.getElementById('adaptersList').innerHTML = (STATE.adapters || []).map(a =>
+    `<div style="padding:7px 0; border-bottom:1px solid var(--border);"><strong>${esc(a.display_name)}</strong><div class="vm-meta-note">${esc(a.description)}</div></div>`
+  ).join('');
+}
+
+async function uploadFiles(fileList) {
+  for (const file of Array.from(fileList)) {
+    const b64 = await new Promise((res, rej) => {
+      const rd = new FileReader();
+      rd.onload = () => res(rd.result);
+      rd.onerror = rej;
+      rd.readAsDataURL(file);
+    });
+    const r = await fetch('/api/upload_photo', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ filename: file.name, data_base64: b64 }),
+    });
+    const j = await r.json();
+    STATE = j.state;
+  }
+  renderAll();
+  showToast(`Uploaded ${fileList.length} photo(s)`);
+}
+
+async function savePnSettings() {
+  const r = await fetch('/api/settings/part_numbering', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      scheme: document.getElementById('selPnScheme').value,
+      prefix: document.getElementById('inpPnPrefix').value.trim() || 'PN',
+      backfill: true,
+    }),
+  });
+  const j = await r.json();
+  STATE = j.state;
+  renderAll();
+  showToast('Updated part numbering');
+}
+
+async function gitCommit() {
+  const r = await fetch('/api/git_commit', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ message: 'Update shop parts inventory via Veriment Studio' }),
+  });
+  const j = await r.json();
+  showToast(j.git.committed ? 'Committed inventory to Git' : (j.git.reason || 'Nothing to commit'));
+}
+
+async function copyIntakePrompt() {
+  const txt = `Inspect pending workshop photos in my inventory repo (${STATE.repo_root}) via \`env-inventory pending --json\`. Classify highest-level containers first (room/shelf/chest -> drawer/bin), keep unverified motors/bearings at prototype_only, create follow-up requests for unclear containers, and apply via \`env-inventory apply-proposal\`.`;
+  await navigator.clipboard.writeText(txt);
+  showToast('Agent intake prompt copied');
+}
+
+const dz = document.getElementById('dropZone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); uploadFiles(e.dataTransfer.files); });
+
+document.addEventListener('keydown', e => {
+  if (ACTIVE_TAB !== 'housekeeping' || !STATE) return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || e.metaKey || e.ctrlKey || e.altKey) return;
+  const lid = document.getElementById('hkFilterLoc').value;
+  const cands = (STATE.housekeeping.candidates || []).filter(c => !lid || locChain(c.location_id).some(n => n.id === lid));
+  if (!cands.length) return;
+  const map = { t: 'toss_recycle', d: 'donate_scrap', k: 'keep', e: 'elevate' };
+  const dec = map[String(e.key || '').toLowerCase()];
+  if (dec) {
+    e.preventDefault();
+    decideHk(cands[0].item_id, dec);
+  }
+});
+
+loadState();
+</script>
+</body>
+</html>

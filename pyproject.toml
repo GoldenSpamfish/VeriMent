@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "veriment"
-version = "0.9.0"
-description = "Domain-agnostic multi-physics hardware verification, anti-reward-hacking, CAD-adapter, tolerance simulation, and firmware emulation suite for AI-assisted engineering."
+version = "0.10.0"
+description = "Domain-agnostic hardware engineering, multi-physics verification, CAD/EDA integration, photo-first parts inventory, and personal workspace suite."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -42,6 +42,10 @@ env-transitions = "env_core.cli:cmd_transitions"
 env-visual-qa = "env_core.cli:cmd_visual_qa"
 env-cad-gate = "env_core.cli:cmd_cad_gate"
 env-camera-fov = "env_core.cli:cmd_camera_fov"
+env-setup = "env_core.cli:cmd_setup"
+env-tour = "env_core.cli:cmd_tour"
+env-profile = "env_core.cli:cmd_profile"
+env-inventory = "env_core.cli:cmd_inventory"
 
 # Bundled SolidCraft CAD adapter utilities (cad_adapters/solidcraft/engine)
 agcad-collab = "cad_adapters.solidcraft.engine.collab:main"
@@ -55,8 +59,9 @@ agcad-retention = "cad_adapters.solidcraft.engine.retention_audit:main"
 agcad-gallery = "cad_adapters.solidcraft.engine.part_gallery:main"
 agcad-cavity = "cad_adapters.solidcraft.engine.cavity_audit:main"
 agcad-sheetmetal = "cad_adapters.solidcraft.engine.sheetmetal_dfm:main"
+agcad-cnc = "cad_adapters.solidcraft.engine.cnc_dfm:main"
 agcad-bambu = "cad_adapters.solidcraft.engine.bambu_print:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["env_core*", "solvers*", "cad_adapters*", "emulation*", "antigravity_cad*"]
+include = ["env_core*", "solvers*", "cad_adapters*", "emulation*", "antigravity_cad*", "inventory_core*", "inventory_adapters*"]

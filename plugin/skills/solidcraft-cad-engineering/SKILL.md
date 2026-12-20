@@ -14,7 +14,7 @@ description: >-
 
 # SolidCraft AI CAD Engineering Playbook (`antigravity_cad`)
 
-Use this skill whenever designing, collaborating on, refactoring, or verifying functional mechanical parts, enclosures, clamps, gear drives, or multi-body assemblies in **SolidCraft `0.49.1+`** using the standalone `antigravity_cad` Python package.
+Use this skill whenever designing, collaborating on, refactoring, or verifying functional mechanical parts, enclosures, clamps, gear drives, or multi-body assemblies in **SolidCraft `0.68.0+` (or `0.49.1+` CLI fallback)** using VeriMent's `antigravity_cad` / `cad_adapters.solidcraft` hybrid engine.
 
 ---
 
@@ -88,6 +88,24 @@ Separate **parametric part modeling** from **component instancing & interactive 
 
 ---
 
+## 1.5. Hybrid SolidCraft `0.68.0` Warm MCP & Code Mode Workflow
+
+Use the **hybrid split** (`SC.warm_session` for fast discovery/previews + deterministic CLI/Python generators for production builds & QA):
+
+1. **Interactive Exploration, Topology Diagnosis & Rapid Previews (`SC.warm_session`):**
+   - Open a persistent Streamable HTTP MCP session (`with sc_client.warm_session("part.sc") as sess:`) — amortizes cold `.sc` boot (`~12–17 s` once) so subsequent `inspect_design` (`~21 ms`), `body_topology` (`~825 ms`), `measure` (`~1 s`), and warm GPU `screenshot()` (`79–1,328 ms`) run `9×–576×` faster.
+   - Use **`sess.body_topology(body)`** / **`sess.find_edges(body, ...)`** to diagnose tiny sliver edges (`< 0.25 mm`) or grazing tangency seams before guessing why a fillet failed.
+   - Use **`sess.probe_fillets(body, [...])`** or **`sess.run_ts(ts, dry_run=True)`** (TypeScript Code Mode with automatic atomic rollback) for sub-second radius/feature probing — **never** call `edit.checkpoint` inside `run_ts` (it is refused because `dry_run=True` already rolls back atomically).
+   - Pass `connect="127.0.0.1:27878"` to `warm_session(...)` when editing live inside the desktop app.
+2. **Production Builds, Parallel Subagents & Fail-Closed QA (Cold CLI + VeriMent Gates):**
+   - Once verified interactively, **bake features into deterministic Python generator scripts** (`sc_client.run_script`) and keep parallel subagents on cold `solidcraft-cli` (an MCP session shares a single live document!).
+   - Always keep `agcad-collab` guards enabled (`save_design()` / `run_script()`), and NEVER replace `agcad-dfm`, `agcad-sketch-audit`, or `thin_wall_audit` with native `inspect.*` alone: SolidCraft `0.68.0` `inspect.thickness` self-throttles to `~96` sample points, `inspect.overhang.report` can stall (`~78 s`) on complex spline lofts, and SolidCraft accepts hole-fillet collisions and partial-fillet breaks silently that `agcad-dfm` catches.
+3. **`0.68.0` Fillet, Interference & Lean Repo Storage Rules:**
+   - Use `fillet_edges(..., type="curvature")` (G2) on organic ducts/lofts and `turn="swept"` around bosses; reserve `fit="reduce"` ONLY for `probe_fillets()` interactive discovery, then bake clean exact radii (`fit="exact"`) into build scripts so rebuilds avoid slow binary searches and micro-slivers.
+   - Pass `save_design_cmd(..., linked_bodies=False)` on linked assemblies to keep `.sc` size small, pass `skip_within="occurrence", budget_s=...` to `check_interference(...)` on large multi-quadrant assemblies, and enable readable `.sc` diffs in Git via `git config diff.solidcraft.textconv "solidcraft-cli textconv"`.
+
+---
+
 ## 2. Mandatory 2-Minute Visual Blockout Gate (STOP & Show User First!)
 
 Never jump directly into fillets, chamfers, fastener details, and lightening pockets before proving macro geometry AND getting user sign-off:
@@ -157,9 +175,9 @@ Every editable structural sketch MUST pass `python -m antigravity_cad.sketch_aud
      3. **Cut-extrude the pocket spaces outside the bars and inside the offset boundary** (blind with a solid back web or through-pocket where appropriate) so every triangular/trapezoidal pocket hugs the real offset perimeter cleanly like Onshape's `Lighten` feature with dividing lines.
      4. **Three-stage edge finish:** Fillet all **sharp inner pocket corners** (`R2.5–R4.0 mm`), fillet the **inner pocket floor-to-wall junction** (`R1.5 mm` on blind pockets), and add a crisp small **outer rim chamfer** (`0.5 mm`, `tangent_chain=True`) around every pocket opening!
    - Never pocket closer than `4.0 mm` to a bolt bore or through a primary load-bearing neck.
-6. **Fastener Walls & Split Clamp Seam Gaps:**
+6. **Fastener Walls, Direct-Tapped Plastic & Split Clamp Seam Gaps:**
    - Clearance holes: `>= 1.5 mm` radial wall all around (`360°`).
-   - Direct-tap M3 holes (`Ø2.8 mm` bore, `>= 9 mm` thread engagement): `>= 2.2 mm` radial wall all around.
+   - **Direct-Tapped M3 into Plastic (Part-Count Reduction):** For **low-cycle, low-load** static mounts (electronics boards, cameras, side panels, static brackets, bearing retainer caps), skip brass heat-set inserts and tap M3 directly into printed ASA / PET-CF / PA-CF using a **`Ø2.70 mm` pilot bore** with **`>= 3–4× Ø` (`9.0–12.0 mm`) thread engagement** and `>= 2.2 mm` radial wall all around. Reserve brass heat-set inserts for high-G linear rails, belt clamps/tensioners, hotends, high-cycle service doors, and M4/M5 structural frame joints.
    - Split clamps: plastic-to-plastic split seam gap MUST be `>= 2.0 mm` (`> 2×` total radial print clearance) so bolt preload clamps the rigid host instead of bottoming out plastic-on-plastic!
 7. **Open Actuator Insertion Corridor:**
    - Leave at least one full open side or split housing so COTS servos/motors slide in cleanly on the bench with zero "ship-in-a-bottle" assembly traps.
@@ -211,7 +229,18 @@ env-visual-qa --project . --out-dir reports/visual_qa --aesthetic-sheet --waive-
 env-cad-gate check --project . --out-dir reports/unsupervised_qa --aesthetic-sheet --max-retries 3
 env-cad-gate checkpoint --out-dir reports/unsupervised_qa --artifact-dir <ArtifactDir> --round 1 --grace-seconds 60
 env-cad-gate steer --out-dir reports/unsupervised_qa --freeze <part> --note "<taste directive>"
+
+# 9. 10-Gate Analytical B-Rep CNC Mill DFM Checker (`agcad-cnc` — MANDATORY for EVERY CNC-machined part!)
+agcad-cnc --step manufacturing/cnc/part.step --material "6061-T6 Aluminum" --taps M3 M4 \
+    --out reports/part_cnc_dfm.json --plot reports/part_cnc_dfm.png
 ```
+
+### Mandatory CNC Milling DFM Rules (`agcad-cnc`, Gates C1–C10)
+- Run `agcad-cnc` on **every** CNC-machined `.step` or `.sc` part (and list CNC `.step` files under `mechanical.cnc.step_files` in `system.yaml` so `env-grade` audits them automatically) until **`CNC ORDER-READY: YES` (`0 CRIT`, `0 FAIL`)**:
+  - **Zero Unmachinable Sharp 3-Way Internal Pocket Corners (`C3`):** Rotating round endmills cannot cut a sharp `90°` internal corner where a floor meets two enclosed walls — either add vertical internal fillets `R >= max(1.5 mm, depth / 6)` or open the step cleanly all the way out through the exterior wall (`2.5D` flat-endmill open shoulder step).
+  - **Safe Endmill Flute Reach (`C4`):** Keep internal corner flute aspect ratio `H / (2R) <= 4.0:1` rec. (`<= 6.0:1` hard max) so standard rigid endmills cut without chatter.
+  - **Hole-to-Wall & Cross-Hole Bridges (`C8`):** Maintain `>= 1.0 mm` solid metal (`>= 1.5 mm` plastic) between every drilled/tapped hole and adjacent walls or perpendicular cross-holes; use exact ISO 75% cut-tap pilot drills (`M3=Ø2.50`, `M4=Ø3.30`, `M5=Ø4.20`).
+  - **Prefer 2.5D Edge-Break Chamfers (`C9`):** Use `0.4–0.5 mm` 45° chamfers on top/bottom edges instead of convex outer fillets that force expensive 3D ball-nose surfacing.
 
 ### Mandatory FDM Craftsmanship Rules (Buildplate Chamfers & Onshape-`Lighten` Pockets)
 - **ZERO Buildplate-Touching Fillets:** NEVER place fillets on edges bordering an FDM part's buildplate face (produces 70–85° first-layer overhang curling and elephant's foot). ALWAYS finish buildplate-touching edges with a crisp **`0.4–0.6 mm` 45° chamfer** (`tangent_chain=True`), reserving rolling fillets for non-buildplate exterior/interior edges.

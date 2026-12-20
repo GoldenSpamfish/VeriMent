@@ -24,9 +24,10 @@ from __future__ import annotations
 import base64
 import io
 import json
+import tempfile
 from collections import deque
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -105,6 +106,82 @@ def strip_studio_gradient(
     dst.parent.mkdir(parents=True, exist_ok=True)
     cropped.save(dst)
     return cropped.size
+
+
+def crop_alpha_png(
+    src_png: str | Path,
+    dst_png: str | Path,
+    *,
+    rotate_ccw: int = 0,
+    pad: int = 4,
+    alpha_thresh: int = 8,
+) -> Tuple[int, int]:
+    """Tightly crop an already-transparent RGBA PNG (e.g. `solidcraft-cli snapshot --transparent`)."""
+    im = Image.open(src_png).convert("RGBA")
+    arr = np.array(im, dtype=np.uint8)
+    h, w = arr.shape[:2]
+    ys, xs = np.where(arr[:, :, 3] > int(alpha_thresh))
+    if len(xs) == 0:
+        raise ValueError(f"crop_alpha_png found no opaque pixels in {src_png} (alpha_thresh={alpha_thresh})")
+
+    y0 = max(0, int(ys.min()) - int(pad))
+    y1 = min(h, int(ys.max()) + 1 + int(pad))
+    x0 = max(0, int(xs.min()) - int(pad))
+    x1 = min(w, int(xs.max()) + 1 + int(pad))
+    cropped = Image.fromarray(arr[y0:y1, x0:x1], mode="RGBA")
+    if rotate_ccw % 360 != 0:
+        cropped = cropped.rotate(rotate_ccw, expand=True)
+
+    dst = Path(dst_png)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    cropped.save(dst)
+    return cropped.size
+
+
+def render_transparent_cutout(
+    sc_path: str | Path,
+    dst_png: str | Path,
+    *,
+    view: Optional[str] = "top",
+    camera: Optional[Dict[str, Any]] = None,
+    width: int = 1600,
+    height: int = 1200,
+    quality: str = "ultra",
+    bodies: Optional[Sequence[str]] = None,
+    commands: Optional[Sequence[Dict[str, Any]]] = None,
+    rotate_ccw: int = 0,
+    pad: int = 4,
+    fallback_tol: float = 16.0,
+    sc_exe: Optional[str] = None,
+) -> Tuple[int, int]:
+    """Render and tightly crop a transparent CAD studio cutout for Mode-B wiring diagrams.
+
+    Uses SolidCraft 0.68.0+ native `snapshot --transparent` when available (zero backdrop halos
+    around white JST housings) and automatically falls back to `strip_studio_gradient` on older builds.
+    """
+    from . import sc_client as sc
+
+    use_native_alpha = sc.supports_068(sc_exe)
+    with tempfile.TemporaryDirectory(prefix="agcad_cutout_") as td:
+        raw_png = Path(td) / "raw_cutout.png"
+        sc.snapshot_cad(
+            sc_path,
+            raw_png,
+            commands=commands,
+            view=None if camera is not None else (view or "top"),
+            camera=camera,
+            width=width,
+            height=height,
+            quality=quality,
+            bodies=bodies,
+            no_grid=True,
+            no_axes=True,
+            transparent=use_native_alpha,
+            sc_exe=sc_exe,
+        )
+        if use_native_alpha:
+            return crop_alpha_png(raw_png, dst_png, rotate_ccw=rotate_ccw, pad=pad)
+        return strip_studio_gradient(raw_png, dst_png, tol=fallback_tol, rotate_ccw=rotate_ccw, pad=pad)
 
 
 def detect_dark_pin_centroids(
@@ -325,6 +402,17 @@ if __name__ == "__main__":
     p_strip.add_argument("--rotate-ccw", type=int, default=0)
     p_strip.add_argument("--pad", type=int, default=4)
 
+    p_cut = sub.add_parser("cutout", help="Render & tightly crop transparent RGBA CAD cutout (native 0.68+ or fallback)")
+    p_cut.add_argument("sc", help="Input SolidCraft .sc design path")
+    p_cut.add_argument("dst", help="Output cropped transparent RGBA PNG")
+    p_cut.add_argument("--view", default="top")
+    p_cut.add_argument("--width", type=int, default=1600)
+    p_cut.add_argument("--height", type=int, default=1200)
+    p_cut.add_argument("--quality", default="ultra")
+    p_cut.add_argument("--bodies", nargs="+", default=None)
+    p_cut.add_argument("--rotate-ccw", type=int, default=0)
+    p_cut.add_argument("--pad", type=int, default=4)
+
     p_pins = sub.add_parser("pins", help="Detect dark pin centroids inside normalized ROI")
     p_pins.add_argument("png", help="Transparent RGBA cutout PNG")
     p_pins.add_argument("--roi", nargs=4, type=float, required=True, metavar=("U0", "V0", "U1", "V1"))
@@ -355,6 +443,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.cmd == "strip":
         w, h = strip_studio_gradient(args.src, args.dst, tol=args.tol, rotate_ccw=args.rotate_ccw, pad=args.pad)
+        print(json.dumps({"dst": args.dst, "width": w, "height": h}))
+    elif args.cmd == "cutout":
+        w, h = render_transparent_cutout(
+            args.sc, args.dst,
+            view=args.view, width=args.width, height=args.height,
+            quality=args.quality, bodies=args.bodies, rotate_ccw=args.rotate_ccw, pad=args.pad,
+        )
         print(json.dumps({"dst": args.dst, "width": w, "height": h}))
     elif args.cmd == "pins":
         pins = detect_dark_pin_centroids(

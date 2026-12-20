@@ -33,34 +33,19 @@ import numpy as np
 
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
-from solvers.integrity_audit import discover_kicad_sources
+from solvers.integrity_audit import discover_all_kicad_boards, discover_kicad_sources
 
 
 # ==============================================================================
 # 1. KiCad 10 CLI & Singleton In-Process `ngspice.dll` ctypes Harness
 # ==============================================================================
 
-def _find_kicad_bin() -> Optional[Path]:
-    found = shutil.which("kicad-cli")
-    if found:
-        return Path(found).resolve().parent
-    win_default = Path(r"C:\Program Files\KiCad\10.0\bin")
-    return win_default if win_default.exists() else None
-
-
-def _find_kicad_cli() -> Optional[Path]:
-    kbin = _find_kicad_bin()
-    if kbin and (kbin / "kicad-cli.exe").exists():
-        return kbin / "kicad-cli.exe"
-    found = shutil.which("kicad-cli")
-    return Path(found) if found else None
-
-
-def _find_ngspice_dll() -> Optional[Path]:
-    kbin = _find_kicad_bin()
-    if kbin and (kbin / "ngspice.dll").exists():
-        return kbin / "ngspice.dll"
-    return None
+from cad_adapters.kicad.libraries import (
+    ensure_kicad_lib_tables as _ensure_kicad_lib_tables,
+    find_kicad_bin as _find_kicad_bin,
+    find_kicad_cli as _find_kicad_cli,
+    find_ngspice_dll as _find_ngspice_dll,
+)
 
 
 class _NgComplex(ctypes.Structure):
@@ -236,13 +221,62 @@ def run_live_ngspice_emi_suite(
     t_per1_us = 1000.0 / max(f_sw1_khz, 20.0)
     t_per2_us = 1000.0 / max(f_sw2_khz, 20.0)
 
-    # Regulated output rail load-step definitions
-    r5_cfg = cfg.get("rail_5v", {})
-    r12_cfg = cfg.get("rail_12v", {})
-    v5_nom = float(r5_cfg.get("v_nom_v", 5.0))
-    v5_min_lim = float(r5_cfg.get("v_min_limit_v", 4.75))
-    v12_nom = float(r12_cfg.get("v_nom_v", 12.0))
-    v12_min_lim = float(r12_cfg.get("v_min_limit_v", 11.4))
+    # Regulated output rail load-step definitions (supports arbitrary `rails` list or legacy `rail_5v`/`rail_12v`)
+    custom_rails = cfg.get("rails")
+    if isinstance(custom_rails, list) and custom_rails:
+        rail_defs = []
+        for idx_r, rc in enumerate(custom_rails):
+            v_n = float(rc.get("v_nom_v", 5.0))
+            rail_defs.append({
+                "name": str(rc.get("name", f"Rail_{v_n:g}V")),
+                "v_nom_v": v_n,
+                "v_min_limit_v": float(rc.get("v_min_limit_v", v_n * 0.95)),
+                "r_out_ohm": float(rc.get("r_out_ohm", 0.015)),
+                "l_out_uh": float(rc.get("l_out_uh", 0.5)),
+                "c_bulk_uf": float(rc.get("c_bulk_uf", 220.0)),
+                "r_esr_ohm": float(rc.get("r_esr_ohm", 0.015)),
+                "c_hf_uf": float(rc.get("c_hf_uf", 44.0)),
+                "i_base_a": float(rc.get("i_base_a", 0.4)),
+                "i_step_a": float(rc.get("i_step_a", 3.5)),
+                "critical": bool(rc.get("critical", idx_r == 0)),
+            })
+        r5_cfg = rail_defs[0]
+        r12_cfg = rail_defs[1] if len(rail_defs) > 1 else {**rail_defs[0], "name": rail_defs[0]["name"]}
+    else:
+        r5_cfg = cfg.get("rail_5v", {})
+        r12_cfg = cfg.get("rail_12v", {})
+        rail_defs = [
+            {
+                "name": "5V Rail",
+                "v_nom_v": float(r5_cfg.get("v_nom_v", 5.0)),
+                "v_min_limit_v": float(r5_cfg.get("v_min_limit_v", 4.75)),
+                "r_out_ohm": float(r5_cfg.get("r_out_ohm", 0.010)),
+                "l_out_uh": float(r5_cfg.get("l_out_uh", 0.4)),
+                "c_bulk_uf": float(r5_cfg.get("c_bulk_uf", 470.0)),
+                "r_esr_ohm": float(r5_cfg.get("r_esr_ohm", 0.010)),
+                "c_hf_uf": float(r5_cfg.get("c_hf_uf", 44.0)),
+                "i_base_a": float(r5_cfg.get("i_base_a", 0.5)),
+                "i_step_a": float(r5_cfg.get("i_step_a", 4.5)),
+                "critical": True,
+            },
+            {
+                "name": "12V Rail",
+                "v_nom_v": float(r12_cfg.get("v_nom_v", 12.0)),
+                "v_min_limit_v": float(r12_cfg.get("v_min_limit_v", 11.4)),
+                "r_out_ohm": float(r12_cfg.get("r_out_ohm", 0.035)),
+                "l_out_uh": float(r12_cfg.get("l_out_uh", 1.2)),
+                "c_bulk_uf": float(r12_cfg.get("c_bulk_uf", 470.0)),
+                "r_esr_ohm": float(r12_cfg.get("r_esr_ohm", 0.045)),
+                "c_hf_uf": float(r12_cfg.get("c_hf_uf", 10.0)),
+                "i_base_a": float(r12_cfg.get("i_base_a", 0.30)),
+                "i_step_a": float(r12_cfg.get("i_step_a", 1.55)),
+                "critical": False,
+            },
+        ]
+    v5_nom = float(rail_defs[0]["v_nom_v"])
+    v5_min_lim = float(rail_defs[0]["v_min_limit_v"])
+    v12_nom = float(rail_defs[1]["v_nom_v"]) if len(rail_defs) > 1 else v5_nom
+    v12_min_lim = float(rail_defs[1]["v_min_limit_v"]) if len(rail_defs) > 1 else v5_min_lim
 
     summary: Dict[str, Any] = {"live_ngspice": True, "board_name": board_name}
 
@@ -463,41 +497,55 @@ R_u1_eq u1_in 0 {r_eq_load:.2f}
     }
 
     # --- 4. Regulated Rail Dynamic Load Steps ---
-    net_load = f"""
-Live Regulated Rail Dynamic Load Steps
-V_u1 u1_ideal 0 DC {v12_nom:.3f}
-R_u1 u1_ideal u1_a {float(r12_cfg.get("r_out_ohm", 0.035)):.4g}
-L_u1 u1_a rail_12v {float(r12_cfg.get("l_out_uh", 1.2)):.4g}u
-C_12_bulk rail_12v c12a {float(r12_cfg.get("c_bulk_uf", 470.0)):.4g}u
-R_12_bulk c12a 0 {float(r12_cfg.get("r_esr_ohm", 0.045)):.4g}
-C_12_hf rail_12v 0 {float(r12_cfg.get("c_hf_uf", 10.0)):.4g}u
-I_12 rail_12v 0 PULSE({float(r12_cfg.get("i_base_a", 0.30)):.3f} {float(r12_cfg.get("i_step_a", 1.55)):.3f} 0.5m 5u 5u 1.0m 4.0m)
+    rail_blocks: List[str] = []
+    for ridx, rd in enumerate(rail_defs):
+        rail_blocks.append(f"""V_r{ridx} r{ridx}_id 0 DC {rd['v_nom_v']:.3f}
+R_r{ridx} r{ridx}_id r{ridx}_a {rd['r_out_ohm']:.4g}
+L_r{ridx} r{ridx}_a rail_{ridx} {rd['l_out_uh']:.4g}u
+C_r{ridx}_bulk rail_{ridx} cr{ridx}a {rd['c_bulk_uf']:.4g}u
+R_r{ridx}_bulk cr{ridx}a 0 {rd['r_esr_ohm']:.4g}
+C_r{ridx}_hf rail_{ridx} 0 {rd['c_hf_uf']:.4g}u
+I_r{ridx} rail_{ridx} 0 PULSE({rd['i_base_a']:.3f} {rd['i_step_a']:.3f} 0.5m 5u 5u 1.0m 4.0m)""")
 
-V_u2 u2_ideal 0 DC {v5_nom:.3f}
-R_u2 u2_ideal u2_a {float(r5_cfg.get("r_out_ohm", 0.010)):.4g}
-L_u2 u2_a rail_5v {float(r5_cfg.get("l_out_uh", 0.4)):.4g}u
-C_5_bulk rail_5v c5a {float(r5_cfg.get("c_bulk_uf", 470.0)):.4g}u
-R_5_bulk c5a 0 {float(r5_cfg.get("r_esr_ohm", 0.010)):.4g}
-C_5_hf rail_5v 0 {float(r5_cfg.get("c_hf_uf", 44.0)):.4g}u
-I_5 rail_5v 0 PULSE({float(r5_cfg.get("i_base_a", 0.5)):.3f} {float(r5_cfg.get("i_step_a", 4.5)):.3f} 0.5m 5u 5u 1.0m 4.0m)
-
-.tran 2u 2.5m 0 2u
-.end
-"""
+    net_load = "\n".join([
+        "Live Regulated Rail Dynamic Load Steps",
+        *rail_blocks,
+        ".tran 2u 2.5m 0 2u",
+        ".end",
+    ])
     ng.load_netlist(net_load)
     ng.cmd("run")
     t_ld = np.real(ng.vec("time")) * 1e3
-    v_12 = np.real(ng.vec("rail_12v"))
-    v_5 = np.real(ng.vec("rail_5v"))
+    rail_waves = [np.real(ng.vec(f"rail_{ridx}")) for ridx in range(len(rail_defs))]
+    v_5 = rail_waves[0]
+    v_12 = rail_waves[1] if len(rail_waves) > 1 else rail_waves[0]
+    r0_lbl = rail_defs[0]["name"]
+    r1_lbl = rail_defs[1]["name"] if len(rail_defs) > 1 else rail_defs[0]["name"]
+
+    rails_out = []
+    for rd, vw in zip(rail_defs, rail_waves):
+        vmin = float(np.min(vw))
+        vmax = float(np.max(vw))
+        rails_out.append({
+            "name": rd["name"],
+            "v_nom_v": rd["v_nom_v"],
+            "v_min_v": round(vmin, 3),
+            "v_max_v": round(vmax, 3),
+            "droop_mv": round((rd["v_nom_v"] - vmin) * 1e3, 1),
+            "v_min_limit_v": rd["v_min_limit_v"],
+            "critical": rd["critical"],
+        })
+
     summary["load_step_and_leak"] = {
-        "rail_5v_min_v": round(float(np.min(v_5)), 3),
-        "rail_5v_max_v": round(float(np.max(v_5)), 3),
-        "rail_5v_droop_mv": round((v5_nom - float(np.min(v_5))) * 1e3, 1),
+        "rail_5v_min_v": rails_out[0]["v_min_v"],
+        "rail_5v_max_v": rails_out[0]["v_max_v"],
+        "rail_5v_droop_mv": rails_out[0]["droop_mv"],
         "rail_5v_min_limit_v": v5_min_lim,
-        "rail_12v_min_v": round(float(np.min(v_12)), 3),
-        "rail_12v_max_v": round(float(np.max(v_12)), 3),
-        "rail_12v_droop_mv": round((v12_nom - float(np.min(v_12))) * 1e3, 1),
+        "rail_12v_min_v": rails_out[1]["v_min_v"] if len(rails_out) > 1 else rails_out[0]["v_min_v"],
+        "rail_12v_max_v": rails_out[1]["v_max_v"] if len(rails_out) > 1 else rails_out[0]["v_max_v"],
+        "rail_12v_droop_mv": rails_out[1]["droop_mv"] if len(rails_out) > 1 else rails_out[0]["droop_mv"],
         "rail_12v_min_limit_v": v12_min_lim,
+        "rails": rails_out,
     }
 
     # --- Plot 4-Panel Minimal Dark-Orange Engineering Report ---
@@ -556,19 +604,22 @@ I_5 rail_5v 0 PULSE({float(r5_cfg.get("i_base_a", 0.5)):.3f} {float(r5_cfg.get("
 
     # Panel 4: Dynamic Rail Load Steps
     ax = axs[1, 1]
-    ax2 = ax.twinx()
-    ax2.tick_params(colors="#ffbe85", labelsize=8.3)
-    l1, = ax.plot(t_ld, v_5, color="#4ec968", lw=2.0, label=f"5V Rail (min {summary['load_step_and_leak']['rail_5v_min_v']:.3f}V, -{summary['load_step_and_leak']['rail_5v_droop_mv']:.0f}mV)")
-    l2, = ax2.plot(t_ld, v_12, color="#f26c1d", lw=1.9, label=f"12V Rail (min {summary['load_step_and_leak']['rail_12v_min_v']:.3f}V, -{summary['load_step_and_leak']['rail_12v_droop_mv']:.0f}mV)")
+    l1, = ax.plot(t_ld, v_5, color="#4ec968", lw=2.0, label=f"{r0_lbl} (min {rails_out[0]['v_min_v']:.3f}V, -{rails_out[0]['droop_mv']:.0f}mV)")
+    handles = [l1]
     ax.axhline(v5_min_lim, color="#4ec968", lw=1.0, ls=":", alpha=0.6)
+    ax.set_ylabel(f"{r0_lbl} (V)", color="#4ec968")
+    ax.set_ylim(v5_min_lim - 0.15, v5_nom + 0.25)
+    if len(rail_defs) > 1:
+        ax2 = ax.twinx()
+        ax2.tick_params(colors="#ffbe85", labelsize=8.3)
+        l2, = ax2.plot(t_ld, v_12, color="#f26c1d", lw=1.9, label=f"{r1_lbl} (min {rails_out[1]['v_min_v']:.3f}V, -{rails_out[1]['droop_mv']:.0f}mV)")
+        ax2.set_ylabel(f"{r1_lbl} (V)", color="#f26c1d")
+        ax2.set_ylim(v12_min_lim - 0.15, v12_nom + 0.35)
+        handles.append(l2)
     ax.set_title("4. Regulated Rail Dynamic Load-Step Droop", color="#e6e6e6", fontsize=10, fontweight="bold")
     ax.set_xlabel("Time (ms)", color="#cccccc")
-    ax.set_ylabel("5V Rail (V)", color="#4ec968")
-    ax2.set_ylabel("12V Rail (V)", color="#f26c1d")
     ax.set_xlim(0, 2.5)
-    ax.set_ylim(v5_min_lim - 0.15, v5_nom + 0.25)
-    ax2.set_ylim(v12_min_lim - 0.15, v12_nom + 0.35)
-    ax.legend(handles=[l1, l2], facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.8, loc="lower left")
+    ax.legend(handles=handles, facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.8, loc="lower left")
 
     fig.tight_layout(rect=[0, 0, 1, 0.95])
     fig.savefig(plot_path, dpi=140, facecolor="#121212")
@@ -582,6 +633,7 @@ I_5 rail_5v 0 PULSE({float(r5_cfg.get("i_base_a", 0.5)):.3f} {float(r5_cfg.get("
 
 
 def _run_live_kicad_erc(kicad_cli: Path, sch_path: Path, out_json: Path) -> bool:
+    out_json.unlink(missing_ok=True)
     cmd = [
         str(kicad_cli),
         "sch", "erc",
@@ -596,6 +648,7 @@ def _run_live_kicad_erc(kicad_cli: Path, sch_path: Path, out_json: Path) -> bool
 
 
 def _run_live_kicad_drc(kicad_cli: Path, pcb_path: Path, out_json: Path) -> bool:
+    out_json.unlink(missing_ok=True)
     cmd = [
         str(kicad_cli),
         "pcb", "drc",
@@ -621,136 +674,247 @@ def _run_live_kicad_drc(kicad_cli: Path, pcb_path: Path, out_json: Path) -> bool
 def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     cards: List[GradeCard] = []
     elec = design.electronics or {}
-    board_name = elec.get("pcb_name", "Custom PCB")
-
-    # ------------------------------------------------------------------
-    # 1. KiCad Schematic ERC + PCB Layout DRC (Prefer LIVE kicad-cli!)
-    # ------------------------------------------------------------------
-    sch_path, pcb_path = discover_kicad_sources(design)
+    board_entries = elec.get("boards")
+    boards = [b for b in board_entries if isinstance(b, dict)] if isinstance(board_entries, list) and board_entries else [elec]
     kicad_cli = _find_kicad_cli()
-    erc_path = design.resolve_path(elec["erc_report"]) if "erc_report" in elec else None
-    drc_path = design.resolve_path(elec["drc_report"]) if "drc_report" in elec else None
+    if kicad_cli:
+        _ensure_kicad_lib_tables()
 
-    live_erc_ran = False
-    live_drc_ran = False
-    if kicad_cli and sch_path and sch_path.exists():
-        live_erc_out = out_dir / "live_erc_report.json"
-        try:
-            if _run_live_kicad_erc(kicad_cli, sch_path, live_erc_out):
-                erc_path = live_erc_out
-                live_erc_ran = True
-        except Exception:
-            pass
-    if kicad_cli and pcb_path and pcb_path.exists():
-        live_drc_out = out_dir / "live_drc_report.json"
-        try:
-            if _run_live_kicad_drc(kicad_cli, pcb_path, live_drc_out):
-                drc_path = live_drc_out
-                live_drc_ran = True
-        except Exception:
-            pass
+    # ------------------------------------------------------------------
+    # 1. KiCad Schematic ERC + PCB Layout DRC (Multi-Board Aggregated!)
+    # ------------------------------------------------------------------
+    all_board_srcs = discover_all_kicad_boards(design)
+    tot_erc_err = tot_erc_warn = tot_erc_excl = 0
+    tot_drc_err = tot_drc_warn = tot_drc_excl = tot_unconn = tot_parity = 0
+    live_tool_fails = 0
+    any_report = False
+    any_live_erc = False
+    any_live_drc = False
+    culprits: List[Culprit] = []
+    arts: List[ArtifactRef] = []
+    board_notes: List[str] = []
 
-    if (erc_path and erc_path.exists()) or (drc_path and drc_path.exists()):
-        erc_err = erc_warn = erc_excl = drc_err = drc_warn = drc_excl = drc_unconn = drc_parity = 0
-        culprits: List[Culprit] = []
+    for idx_b, (bname, sch_path, pcb_path, erc_path, drc_path) in enumerate(all_board_srcs):
+        b_cfg = boards[idx_b] if idx_b < len(boards) else elec
+        slug = bname.lower().replace(" ", "_")
+        live_erc_ran = False
+        live_drc_ran = False
+        erc_failed_live = False
+        drc_failed_live = False
+        has_sch = bool(sch_path and sch_path.exists())
+        has_pcb = bool(pcb_path and pcb_path.exists())
 
-        if erc_path and erc_path.exists():
-            ed = json.loads(erc_path.read_text(encoding="utf-8"))
-            for sheet in ed.get("sheets", []):
-                for v in sheet.get("violations", []):
-                    sev = v.get("severity", "warning")
-                    if v.get("excluded") or sev == "exclusion":
-                        erc_excl += 1
-                    elif sev == "error":
-                        erc_err += 1
-                        culprits.append(Culprit(board_name, f"ERC error: {v.get('description', v.get('type'))}", Status.FAIL))
-                    elif sev == "warning":
-                        erc_warn += 1
-
-        if drc_path and drc_path.exists():
-            dd = json.loads(drc_path.read_text(encoding="utf-8"))
-            for v in dd.get("violations", []):
-                sev = v.get("severity", "warning")
-                if v.get("excluded") or sev == "exclusion":
-                    drc_excl += 1
-                elif sev == "error":
-                    drc_err += 1
-                    culprits.append(Culprit(board_name, f"DRC error ({v.get('type')}): {v.get('description', v.get('type'))}", Status.FAIL))
-                elif sev == "warning":
-                    drc_warn += 1
-            drc_unconn = len(dd.get("unconnected_items", []))
-            parity_items = dd.get("schematic_parity", [])
-            drc_parity_err = sum(1 for v in parity_items if v.get("severity") == "error" and not v.get("excluded"))
-            drc_parity_warn = sum(1 for v in parity_items if v.get("severity") != "error" and not v.get("excluded"))
-            drc_parity = drc_parity_err
-            if drc_unconn:
-                culprits.append(Culprit(board_name, f"{drc_unconn} unconnected copper net(s) in PCB!", Status.FAIL))
-            if drc_parity_err:
-                culprits.append(Culprit(board_name, f"{drc_parity_err} schematic-to-PCB parity ERROR(s)!", Status.FAIL))
-            if drc_parity_warn:
-                drc_warn += drc_parity_warn
-                culprits.append(
-                    Culprit(
-                        board_name,
-                        f"{drc_parity_warn} schematic-to-PCB parity warning(s) (e.g. net prefix/footprint/field drift) — verify KiCad 'Update PCB from Schematic'.",
-                        Status.WARN,
+        if has_sch and kicad_cli:
+            live_erc_out = out_dir / (f"live_erc_{slug}.json" if len(all_board_srcs) > 1 else "live_erc_report.json")
+            try:
+                if _run_live_kicad_erc(kicad_cli, sch_path, live_erc_out):
+                    erc_path = live_erc_out
+                    live_erc_ran = True
+                    any_live_erc = True
+                else:
+                    erc_path = None
+                    erc_failed_live = True
+                    live_tool_fails += 1
+                    any_report = True
+                    culprits.append(
+                        Culprit(bname, f"Live kicad-cli ERC failed for `{sch_path.name}` (no valid JSON produced).", Status.FAIL)
                     )
+            except Exception as exc:
+                erc_path = None
+                erc_failed_live = True
+                live_tool_fails += 1
+                any_report = True
+                culprits.append(
+                    Culprit(bname, f"Live kicad-cli ERC crashed/timed out for `{sch_path.name}`: {type(exc).__name__}: {exc}", Status.FAIL)
                 )
 
-        total_excl = erc_excl + drc_excl
-        if total_excl > 0:
+        if has_pcb and kicad_cli:
+            live_drc_out = out_dir / (f"live_drc_{slug}.json" if len(all_board_srcs) > 1 else "live_drc_report.json")
+            try:
+                if _run_live_kicad_drc(kicad_cli, pcb_path, live_drc_out):
+                    drc_path = live_drc_out
+                    live_drc_ran = True
+                    any_live_drc = True
+                else:
+                    drc_path = None
+                    drc_failed_live = True
+                    live_tool_fails += 1
+                    any_report = True
+                    culprits.append(
+                        Culprit(bname, f"Live kicad-cli DRC failed for `{pcb_path.name}` (no valid JSON produced).", Status.FAIL)
+                    )
+            except Exception as exc:
+                drc_path = None
+                drc_failed_live = True
+                live_tool_fails += 1
+                any_report = True
+                culprits.append(
+                    Culprit(bname, f"Live kicad-cli DRC crashed/timed out for `{pcb_path.name}`: {type(exc).__name__}: {exc}", Status.FAIL)
+                )
+
+        # Reject ERC-only pass or missing/stale DRC whenever `.kicad_pcb` exists!
+        if has_pcb and not drc_failed_live:
+            if not (drc_path and drc_path.exists()):
+                live_tool_fails += 1
+                any_report = True
+                culprits.append(
+                    Culprit(bname, f"Board `{pcb_path.name}` exists without a valid fresh DRC report — ERC-only pass rejected!", Status.FAIL)
+                )
+            elif not live_drc_ran and (pcb_path.stat().st_mtime - drc_path.stat().st_mtime) > 5.0:
+                live_tool_fails += 1
+                any_report = True
+                culprits.append(
+                    Culprit(bname, f"Ingested DRC report `{drc_path.name}` is stale relative to `{pcb_path.name}`!", Status.FAIL)
+                )
+                drc_path = None
+
+        if has_sch and not erc_failed_live:
+            if erc_path and erc_path.exists() and not live_erc_ran and (sch_path.stat().st_mtime - erc_path.stat().st_mtime) > 5.0:
+                live_tool_fails += 1
+                any_report = True
+                culprits.append(
+                    Culprit(bname, f"Ingested ERC report `{erc_path.name}` is stale relative to `{sch_path.name}`!", Status.FAIL)
+                )
+                erc_path = None
+            elif not (erc_path and erc_path.exists()) and (has_pcb or (drc_path and drc_path.exists()) or kicad_cli is None):
+                live_tool_fails += 1
+                any_report = True
+                culprits.append(
+                    Culprit(bname, f"Schematic `{sch_path.name}` exists without a valid fresh ERC report!", Status.FAIL)
+                )
+
+        if not ((erc_path and erc_path.exists()) or (drc_path and drc_path.exists()) or erc_failed_live or drc_failed_live):
+            continue
+        any_report = True
+        erc_err = erc_warn = erc_excl = drc_err = drc_warn = drc_excl = drc_unconn = drc_parity = 0
+
+        if erc_path and erc_path.exists():
+            try:
+                ed = json.loads(erc_path.read_text(encoding="utf-8"))
+                if not isinstance(ed, dict) or not isinstance(ed.get("sheets"), list):
+                    raise ValueError("ERC JSON missing 'sheets' list")
+                for sheet in ed["sheets"]:
+                    for v in sheet.get("violations", []):
+                        sev = v.get("severity", "warning")
+                        if v.get("excluded") or sev == "exclusion":
+                            erc_excl += 1
+                        elif sev == "error":
+                            erc_err += 1
+                            culprits.append(Culprit(bname, f"ERC error: {v.get('description', v.get('type'))}", Status.FAIL))
+                        elif sev == "warning":
+                            erc_warn += 1
+            except Exception as exc:
+                live_tool_fails += 1
+                culprits.append(Culprit(bname, f"Failed to parse ERC report `{erc_path.name}`: {exc}", Status.FAIL))
+
+        if drc_path and drc_path.exists():
+            try:
+                dd = json.loads(drc_path.read_text(encoding="utf-8"))
+                if (
+                    not isinstance(dd, dict)
+                    or not isinstance(dd.get("violations"), list)
+                    or not isinstance(dd.get("unconnected_items"), list)
+                    or not isinstance(dd.get("schematic_parity"), list)
+                ):
+                    raise ValueError("DRC JSON missing required 'violations', 'unconnected_items', or 'schematic_parity' lists")
+                for v in dd["violations"]:
+                    sev = v.get("severity", "warning")
+                    if v.get("excluded") or sev == "exclusion":
+                        drc_excl += 1
+                    elif sev == "error":
+                        drc_err += 1
+                        culprits.append(Culprit(bname, f"DRC error ({v.get('type')}): {v.get('description', v.get('type'))}", Status.FAIL))
+                    elif sev == "warning":
+                        drc_warn += 1
+                drc_unconn = len(dd["unconnected_items"])
+                parity_items = dd["schematic_parity"]
+                drc_parity_err = sum(1 for v in parity_items if v.get("severity") == "error" and not v.get("excluded"))
+                drc_parity_warn = sum(1 for v in parity_items if v.get("severity") != "error" and not v.get("excluded"))
+                drc_parity = drc_parity_err
+                if drc_unconn:
+                    culprits.append(Culprit(bname, f"{drc_unconn} unconnected copper net(s) in PCB!", Status.FAIL))
+                if drc_parity_err:
+                    culprits.append(Culprit(bname, f"{drc_parity_err} schematic-to-PCB parity ERROR(s)!", Status.FAIL))
+                if drc_parity_warn:
+                    drc_warn += drc_parity_warn
+                    culprits.append(
+                        Culprit(
+                            bname,
+                            f"{drc_parity_warn} schematic-to-PCB parity warning(s) — verify KiCad 'Update PCB from Schematic'.",
+                            Status.WARN,
+                        )
+                    )
+            except Exception as exc:
+                live_tool_fails += 1
+                culprits.append(Culprit(bname, f"Failed to parse DRC report `{drc_path.name}`: {exc}", Status.FAIL))
+
+        if erc_excl + drc_excl > 0:
             culprits.append(
                 Culprit(
-                    board_name,
-                    f"{total_excl} excluded/waived ERC/DRC violation(s) detected (ERC={erc_excl}, DRC={drc_excl}) — review waivers before fab.",
+                    bname,
+                    f"{erc_excl + drc_excl} excluded/waived ERC/DRC violation(s) (ERC={erc_excl}, DRC={drc_excl}) — review waivers before fab.",
                     Status.WARN,
                 )
             )
 
-        hard_fails = erc_err + drc_err + drc_unconn + drc_parity
-        st = Status.FAIL if hard_fails > 0 else (Status.WARN if (erc_warn + drc_warn + total_excl) > 0 else Status.PASS)
-
-        arts: List[ArtifactRef] = []
         for img_key, label in [
-            ("pcb_3d_iso", "PCB 3D Isometric Render"),
-            ("pcb_3d_top", "PCB 3D Top View"),
-            ("schematic_pdf", "Schematic PDF"),
+            ("pcb_3d_iso", f"{bname} 3D Isometric Render"),
+            ("pcb_3d_top", f"{bname} 3D Top View"),
+            ("schematic_pdf", f"{bname} Schematic PDF"),
         ]:
-            if img_key in elec:
-                p = design.resolve_path(elec[img_key])
+            if img_key in b_cfg:
+                p = design.resolve_path(b_cfg[img_key])
                 if p.exists():
                     arts.append(ArtifactRef(label, str(p), "pdf" if p.suffix.lower() == ".pdf" else "image"))
 
-        mode_note = "LIVE kicad-cli" if (live_erc_ran or live_drc_ran) else "ingested report"
+        tot_erc_err += erc_err
+        tot_erc_warn += erc_warn
+        tot_erc_excl += erc_excl
+        tot_drc_err += drc_err
+        tot_drc_warn += drc_warn
+        tot_drc_excl += drc_excl
+        tot_unconn += drc_unconn
+        tot_parity += drc_parity
+        board_notes.append(f"{bname}({'LIVE' if (live_erc_ran or live_drc_ran) else 'ingested'}): ERC={erc_err}, DRC={drc_err}, unconn={drc_unconn}")
+
+    if any_report:
+        total_excl = tot_erc_excl + tot_drc_excl
+        hard_fails = tot_erc_err + tot_drc_err + tot_unconn + tot_parity + live_tool_fails
+        st = Status.FAIL if hard_fails > 0 else (Status.WARN if (tot_erc_warn + tot_drc_warn + total_excl) > 0 else Status.PASS)
+        mode_note = "LIVE kicad-cli" if (any_live_erc or any_live_drc) else "ingested report"
+        title_sfx = boards[0].get("pcb_name", elec.get("pcb_name", "Custom PCB")) if len(all_board_srcs) == 1 else f"{len(all_board_srcs)} Boards"
         cards.append(
             GradeCard(
                 check_id="elec.kicad_erc_drc",
-                title=f"KiCad 10 Schematic ERC & PCB DRC ({board_name})",
+                title=f"KiCad 10 Schematic ERC & PCB DRC ({title_sfx})",
                 discipline="power",
                 tier=Tier.T1_LIVE_GEOM,
                 status=st,
                 summary=(
-                    f"[{mode_note}] ERC errors={erc_err} (warn={erc_warn}, excl={erc_excl}), "
-                    f"DRC errors={drc_err} (warn={drc_warn}, excl={drc_excl}), unconnected={drc_unconn}, parity={drc_parity}."
+                    f"[{mode_note}] ERC errors={tot_erc_err} (warn={tot_erc_warn}, excl={tot_erc_excl}), "
+                    f"DRC errors={tot_drc_err} (warn={tot_drc_warn}, excl={tot_drc_excl}), unconnected={tot_unconn}, parity={tot_parity}"
+                    + (f", tool/gate failures={live_tool_fails}" if live_tool_fails else "")
+                    + "."
+                    + (f" [{'; '.join(board_notes)}]" if len(board_notes) > 1 else "")
                 ),
-                solver="kicad_10_live_cli" if (live_erc_ran or live_drc_ran) else "kicad_10_erc_drc",
+                solver="kicad_10_live_cli" if (any_live_erc or any_live_drc) else "kicad_10_erc_drc",
                 margin=1.0 if hard_fails == 0 else -float(hard_fails),
                 confidence_note=(
-                    f"Executed live via kicad-cli against {sch_path.name if sch_path else 'N/A'} & {pcb_path.name if pcb_path else 'N/A'} with --schematic-parity & --severity-exclusions."
-                    if (live_erc_ran or live_drc_ran)
+                    f"Executed live via kicad-cli across {len(all_board_srcs)} board(s) with --schematic-parity & --severity-exclusions."
+                    if (any_live_erc or any_live_drc)
                     else "Ingested pre-generated JSON report (no live .kicad_sch/.kicad_pcb executed)."
                 ),
                 metrics=[
-                    Metric("ERC Errors", erc_err, "", "0", 1.0 if erc_err == 0 else -1.0, Status.PASS if erc_err == 0 else Status.FAIL),
-                    Metric("DRC Errors", drc_err, "", "0", 1.0 if drc_err == 0 else -1.0, Status.PASS if drc_err == 0 else Status.FAIL),
-                    Metric("Unconnected Nets", drc_unconn, "", "0", 1.0 if drc_unconn == 0 else -1.0, Status.PASS if drc_unconn == 0 else Status.FAIL),
-                    Metric("Schematic Parity Mismatches", drc_parity, "", "0", 1.0 if drc_parity == 0 else -1.0, Status.PASS if drc_parity == 0 else Status.FAIL),
-                    Metric("ERC/DRC Warnings", erc_warn + drc_warn, "", "0", 0.5 if (erc_warn + drc_warn) == 0 else 0.0, Status.PASS if (erc_warn + drc_warn) == 0 else Status.WARN),
+                    Metric("ERC Errors", tot_erc_err, "", "0", 1.0 if tot_erc_err == 0 else -1.0, Status.PASS if tot_erc_err == 0 else Status.FAIL),
+                    Metric("DRC Errors", tot_drc_err, "", "0", 1.0 if tot_drc_err == 0 else -1.0, Status.PASS if tot_drc_err == 0 else Status.FAIL),
+                    Metric("Unconnected Nets", tot_unconn, "", "0", 1.0 if tot_unconn == 0 else -1.0, Status.PASS if tot_unconn == 0 else Status.FAIL),
+                    Metric("Schematic Parity Mismatches", tot_parity, "", "0", 1.0 if tot_parity == 0 else -1.0, Status.PASS if tot_parity == 0 else Status.FAIL),
+                    Metric("ERC/DRC Warnings", tot_erc_warn + tot_drc_warn, "", "0", 0.5 if (tot_erc_warn + tot_drc_warn) == 0 else 0.0, Status.PASS if (tot_erc_warn + tot_drc_warn) == 0 else Status.WARN),
                     Metric("Excluded/Waived Violations", total_excl, "", "0", 0.5 if total_excl == 0 else 0.0, Status.PASS if total_excl == 0 else Status.WARN),
                 ],
                 culprits=culprits[:12],
                 artifacts=arts,
-                raw={"live_erc": live_erc_ran, "live_drc": live_drc_ran, "excluded_total": total_excl},
+                raw={"live_erc": any_live_erc, "live_drc": any_live_drc, "live_tool_fails": live_tool_fails, "excluded_total": total_excl, "boards": board_notes},
             )
         )
 
@@ -760,24 +924,56 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     sd: Optional[Dict[str, Any]] = None
     live_spice_ran = False
     plot_ref: Optional[Path] = None
+    spice_fail_msg: Optional[str] = None
 
     ngspice_cfg = elec.get("ngspice")
-    if isinstance(ngspice_cfg, dict) and ngspice_cfg.get("enabled", True) and _find_ngspice_dll():
-        try:
-            sd = run_live_ngspice_emi_suite(ngspice_cfg, out_dir, board_name=board_name)
-            live_spice_ran = True
-            plot_ref = Path(sd["plot_path"])
-        except Exception:
-            sd = None
+    ngspice_board_name = str(elec.get("pcb_name", "Custom PCB"))
+    if not isinstance(ngspice_cfg, dict):
+        for b in boards:
+            if isinstance(b.get("ngspice"), dict):
+                ngspice_cfg = b["ngspice"]
+                ngspice_board_name = str(b.get("pcb_name", ngspice_board_name))
+                break
 
-    if sd is None:
+    if isinstance(ngspice_cfg, dict) and ngspice_cfg.get("enabled", True):
+        if _find_ngspice_dll():
+            try:
+                sd = run_live_ngspice_emi_suite(ngspice_cfg, out_dir, board_name=ngspice_board_name)
+                live_spice_ran = True
+                plot_ref = Path(sd["plot_path"])
+            except Exception as exc:
+                sd = None
+                spice_fail_msg = f"Live ngspice.dll simulation failed: {type(exc).__name__}: {exc}"
+        elif "ngspice_summary" not in elec:
+            spice_fail_msg = "Live ngspice.dll requested (`electronics.ngspice`), but ngspice.dll was not found and no `ngspice_summary` was provided."
+
+    if sd is None and spice_fail_msg is None:
         emi_path = design.resolve_path(elec["ngspice_summary"]) if "ngspice_summary" in elec else None
         if emi_path and emi_path.exists():
-            sd = json.loads(emi_path.read_text(encoding="utf-8"))
-            if "ngspice_plot" in elec:
-                pp = design.resolve_path(elec["ngspice_plot"])
-                if pp.exists():
-                    plot_ref = pp
+            try:
+                sd = json.loads(emi_path.read_text(encoding="utf-8"))
+                if "ngspice_plot" in elec:
+                    pp = design.resolve_path(elec["ngspice_plot"])
+                    if pp.exists():
+                        plot_ref = pp
+            except Exception as exc:
+                spice_fail_msg = f"Failed to parse ngspice_summary JSON `{emi_path.name}`: {type(exc).__name__}: {exc}"
+
+    if spice_fail_msg is not None:
+        cards.append(
+            GradeCard(
+                check_id="elec.conducted_emi_spice",
+                title="Conducted EMI, Middlebrook Stability & Surge Transients (ngspice)",
+                discipline="emi",
+                tier=Tier.T1_LIVE_GEOM,
+                status=Status.FAIL,
+                summary=f"[LIVE ngspice FAIL] {spice_fail_msg}",
+                solver="ngspice.dll_live_suite",
+                margin=-1.0,
+                confidence_note="Fail-closed: live ngspice execution failure surfaced explicitly (no fallback to stale summary).",
+                culprits=[Culprit("ngspice_live_execution", spice_fail_msg, Status.FAIL)],
+            )
+        )
 
     if sd is not None:
         emi = sd.get("emi_ac", {})
@@ -789,10 +985,7 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         class_b_avg = float(fft.get("min_margin_below_class_b_avg_db", 0.0))
         plc_filt = float(fft.get("homeplug_2_28mhz_filtered_dbuv", 99.0))
         tvs_headroom = float(srg.get("headroom_below_75v_v", 0.0))
-        v5_min = float(ls.get("rail_5v_min_v", 0.0))
-        v12_min = float(ls.get("rail_12v_min_v", 0.0))
-        v5_lim = float(ls.get("rail_5v_min_limit_v", 4.75))
-        v12_lim = float(ls.get("rail_12v_min_limit_v", 11.4))
+        abs_max_label = float(srg.get("converter_abs_max_v", 75.0))
 
         culprits_emi: List[Culprit] = []
         if mb_db < 6.0:
@@ -800,11 +993,34 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         if class_b_avg < 6.0:
             culprits_emi.append(Culprit("Conducted_EMI", f"CISPR 32 Class B AVG margin {class_b_avg:.1f} dB < 6 dB target!", Status.FAIL))
         if tvs_headroom < 5.0:
-            culprits_emi.append(Culprit("D1_TVS_Clamp", f"Surge clamp headroom below abs max is only {tvs_headroom:.2f} V!", Status.MARGINAL if tvs_headroom > 0 else Status.FAIL))
-        if v5_min < v5_lim:
-            culprits_emi.append(Culprit("5V_Rail_Droop", f"5V rail droops to {v5_min:.3f} V (< {v5_lim:.2f} V brownout floor)!", Status.FAIL))
-        if v12_min < v12_lim:
-            culprits_emi.append(Culprit("12V_Rail_Droop", f"12V rail droops to {v12_min:.3f} V (< {v12_lim:.2f} V floor)!", Status.WARN))
+            culprits_emi.append(Culprit("D1_TVS_Clamp", f"Surge clamp headroom below {abs_max_label:.0f}V abs max is only {tvs_headroom:.2f} V!", Status.MARGINAL if tvs_headroom > 0 else Status.FAIL))
+
+        rails_list = ls.get("rails")
+        v5_min = float(ls.get("rail_5v_min_v", 0.0))
+        v12_min = float(ls.get("rail_12v_min_v", 0.0))
+        v5_lim = float(ls.get("rail_5v_min_limit_v", 4.75))
+        v12_lim = float(ls.get("rail_12v_min_limit_v", 11.4))
+        rail_metrics: List[Metric] = []
+        if isinstance(rails_list, list) and rails_list:
+            for rl in rails_list:
+                rn = rl["name"]
+                vmin_r = float(rl["v_min_v"])
+                vlim_r = float(rl["v_min_limit_v"])
+                if vmin_r < vlim_r:
+                    sev_r = Status.FAIL if rl.get("critical", True) else Status.WARN
+                    culprits_emi.append(Culprit(rn, f"{rn} droops to {vmin_r:.3f} V (< {vlim_r:.2f} V limit)!", sev_r))
+                rail_metrics.append(
+                    Metric(f"{rn} Step Min", round(vmin_r, 3), "V", f">= {vlim_r:.2f} V", round((vmin_r - vlim_r) / max(vlim_r * 0.05, 0.2), 2), Status.PASS if vmin_r >= vlim_r else Status.FAIL)
+                )
+        else:
+            if v5_min < v5_lim:
+                culprits_emi.append(Culprit("5V_Rail_Droop", f"5V rail droops to {v5_min:.3f} V (< {v5_lim:.2f} V brownout floor)!", Status.FAIL))
+            if v12_min < v12_lim:
+                culprits_emi.append(Culprit("12V_Rail_Droop", f"12V rail droops to {v12_min:.3f} V (< {v12_lim:.2f} V floor)!", Status.WARN))
+            rail_metrics = [
+                Metric("5V Rail Load-Step Min", round(v5_min, 3), "V", f">= {v5_lim:.2f} V", round((v5_min - v5_lim) / 0.25, 2), Status.PASS if v5_min >= v5_lim else Status.FAIL),
+                Metric("12V Rail Load-Step Min", round(v12_min, 3), "V", f">= {v12_lim:.2f} V", round((v12_min - v12_lim) / 0.6, 2), Status.PASS if v12_min >= v12_lim else Status.WARN),
+            ]
 
         has_fail = any(c.severity == Status.FAIL for c in culprits_emi)
         has_marg = any(c.severity in (Status.MARGINAL, Status.WARN) for c in culprits_emi)
@@ -824,7 +1040,7 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 status=st,
                 summary=(
                     f"[{tag_mode}] CISPR-32 Class B AVG margin={class_b_avg:+.1f} dB (HF 2-28 MHz={plc_filt:.1f} dBuV), "
-                    f"Middlebrook={mb_db:.1f} dB, surge headroom={tvs_headroom:.2f} V, 5V step min={v5_min:.3f} V."
+                    f"Middlebrook={mb_db:.1f} dB, surge headroom={tvs_headroom:.2f} V, primary rail min={v5_min:.3f} V."
                 ),
                 solver="ngspice.dll_live_suite" if live_spice_ran else "ngspice.dll_emi_suite",
                 margin=round(min(class_b_avg / 6.0 - 1.0, mb_db / 6.0 - 1.0, tvs_headroom / 5.0 - 1.0), 2),
@@ -838,8 +1054,7 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     Metric("HF 2-28MHz Filtered", round(plc_filt, 1), "dBµV", "<= 40 dBµV", round((40.0 - plc_filt) / 40.0, 2), Status.PASS if plc_filt <= 40 else Status.WARN),
                     Metric("Middlebrook Stability Margin", round(mb_db, 1), "dB", ">= 6.0 dB", round(mb_db / 6.0 - 1.0, 2), Status.PASS if mb_db >= 6 else Status.FAIL),
                     Metric("Surge TVS Headroom", round(tvs_headroom, 2), "V", ">= 5.0 V", round(tvs_headroom / 5.0 - 1.0, 2), Status.PASS if tvs_headroom >= 5 else Status.MARGINAL),
-                    Metric("5V Rail Load-Step Min", round(v5_min, 3), "V", f">= {v5_lim:.2f} V", round((v5_min - v5_lim) / 0.25, 2), Status.PASS if v5_min >= v5_lim else Status.FAIL),
-                    Metric("12V Rail Load-Step Min", round(v12_min, 3), "V", f">= {v12_lim:.2f} V", round((v12_min - v12_lim) / 0.6, 2), Status.PASS if v12_min >= v12_lim else Status.WARN),
+                    *rail_metrics,
                 ],
                 culprits=culprits_emi,
                 artifacts=arts,

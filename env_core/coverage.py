@@ -161,7 +161,7 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
         elif design.tolerance:
             _merge([mech_all["mech.tolerance_stackup"]])
         if design.electronics:
-            _merge([c for cid, c in elec_all.items() if cid in ("elec.kicad_erc_drc", "elec.conducted_emi_spice", "elec.pcb_3d_em_si", "elec.bench_hitl")])
+            _merge([c for cid, c in elec_all.items() if cid in ("elec.kicad_erc_drc", "elec.pcb_power_thermal", "elec.conducted_emi_spice", "elec.pcb_3d_em_si", "elec.bench_hitl")])
         if design.harness:
             _merge([elec_all["elec.harness_power_flow"]])
         if design.thermal:
@@ -191,9 +191,17 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
                 "rationale": "Verifies thrust, efficiency, cavitation margin, blade/pin stress, and Blevins submerged added-mass resonance.",
             }])
 
-    # Promote seam_audit to required when explicitly configured in mechanical.seam_audit
+    # Promote seam_audit & geometry-extracted PCB physics/EM checks when explicitly configured
     if (design.mechanical or {}).get("seam_audit") and "mech.seam_protrusion_and_macro_audit" in checks:
         checks["mech.seam_protrusion_and_macro_audit"] = {**checks["mech.seam_protrusion_and_macro_audit"], "required": True}
+    elec = design.electronics or {}
+    boards = elec.get("boards") or [elec]
+    if any(b.get("pcb_physics") or b.get("power_thermal") for b in boards if isinstance(b, dict)):
+        if "elec.pcb_power_thermal" in checks:
+            checks["elec.pcb_power_thermal"] = {**checks["elec.pcb_power_thermal"], "required": True}
+    if any(b.get("em_si") or b.get("pcb_em_si") for b in boards if isinstance(b, dict)):
+        if "elec.pcb_3d_em_si" in checks:
+            checks["elec.pcb_3d_em_si"] = {**checks["elec.pcb_3d_em_si"], "required": True}
 
     return list(checks.values())
 

@@ -48,29 +48,42 @@ def _detect_wsl_distro() -> Optional[str]:
     return distros[0] if distros else None
 
 
-def probe_backends() -> Dict[str, BackendProbe]:
+def probe_backends(*, include_emulation_images: Optional[bool] = None) -> Dict[str, BackendProbe]:
     probes: Dict[str, BackendProbe] = {}
 
     # SolidCraft CLI (native Windows — PATH, SOLIDCRAFT_EXE, %LOCALAPPDATA%\Programs\SolidCraft, or Program Files)
     from env_core.stl_cache import find_solidcraft_cli
 
     sc_path = find_solidcraft_cli()
+    sc_detail = "Not found"
+    if sc_path:
+        from cad_adapters.solidcraft.engine.sc_client import get_solidcraft_version
+
+        ver = get_solidcraft_version(sc_path)
+        if ver >= (0, 68, 0):
+            sc_detail = f"SolidCraft {ver[0]}.{ver[1]}.{ver[2]} — Warm HTTP MCP, Code Mode, G2 Fillets & --transparent"
+        elif ver > (0, 0, 0):
+            sc_detail = f"SolidCraft {ver[0]}.{ver[1]}.{ver[2]} (Native Windows B-Rep CAD kernel)"
+        else:
+            sc_detail = "Native Windows B-Rep CAD kernel"
     probes["solidcraft"] = BackendProbe(
         name="SolidCraft CLI",
         available=bool(sc_path),
-        detail="Native Windows B-Rep CAD kernel" if sc_path else "Not found",
+        detail=sc_detail,
         path=sc_path,
     )
 
-    # KiCad 10 + ngspice.dll (native Windows)
-    kicad_bin = Path(r"C:\Program Files\KiCad\10.0\bin")
-    ngspice_dll = kicad_bin / "ngspice.dll"
-    kicad_cli = kicad_bin / "kicad-cli.exe"
+    # KiCad 10 + ngspice.dll (native Windows — PATH, KICAD_BIN, user-scope, or system install)
+    from cad_adapters.kicad.libraries import find_kicad_bin, find_kicad_cli, find_ngspice_dll
+
+    kicad_bin = find_kicad_bin()
+    ngspice_dll = find_ngspice_dll()
+    kicad_cli = find_kicad_cli()
     probes["kicad_ngspice"] = BackendProbe(
         name="KiCad 10 + ngspice.dll",
-        available=ngspice_dll.exists(),
-        detail="Native Windows EDA + SPICE engine" if ngspice_dll.exists() else "KiCad 10 ngspice.dll not found",
-        path=str(kicad_cli if kicad_cli.exists() else ngspice_dll),
+        available=bool(ngspice_dll and ngspice_dll.exists()),
+        detail=f"Native EDA + SPICE engine ({kicad_bin})" if (ngspice_dll and ngspice_dll.exists()) else "KiCad 10 ngspice.dll not found",
+        path=str(kicad_cli if (kicad_cli and kicad_cli.exists()) else (ngspice_dll or "")),
     )
 
     # MuJoCo (native Windows Python)
@@ -104,6 +117,20 @@ def probe_backends() -> Dict[str, BackendProbe]:
         detail=(f"Active distro: {wsl_distro}" if wsl_distro
                 else "Not installed — run solvers/wsl_templates/setup_wsl_docker.ps1 (Admin)"),
         path=wsl_distro,
+    )
+
+    # Bambu Studio CLI (direct FDM slicing & LAN printing)
+    bambu_candidates = [
+        Path(r"C:\Program Files\Bambu Studio\bambu-studio.exe"),
+        Path("/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"),
+    ]
+    bambu_found = shutil.which("bambu-studio") or shutil.which("bambu-studio.exe")
+    bambu_path = Path(bambu_found) if bambu_found else next((p for p in bambu_candidates if p.exists()), None)
+    probes["bambu_studio"] = BackendProbe(
+        name="Bambu Studio CLI",
+        available=bool(bambu_path and bambu_path.exists()),
+        detail=f"Direct STL/3MF slicing & LAN print ({bambu_path})" if (bambu_path and bambu_path.exists()) else "Optional — install Bambu Studio for direct slicing",
+        path=str(bambu_path) if (bambu_path and bambu_path.exists()) else None,
     )
 
     # Docker Engine (supports native Windows Docker Desktop OR native Docker CE inside WSL2!)
@@ -154,11 +181,23 @@ def probe_backends() -> Dict[str, BackendProbe]:
         available=img_ok,
         detail="ag-env-tier2:latest (OpenFOAM, CalculiX, Gmsh, CoolProp)" if img_ok else "Not built yet — build via solvers/wsl_templates/Dockerfile.tier2",
     )
-    probes["ardupilot_sitl"] = BackendProbe(
-        name="ArduPilot / PX4 SITL Image",
-        available=sitl_ok,
-        detail=sitl_detail,
-    )
+
+    show_emulation = include_emulation_images
+    if show_emulation is None:
+        try:
+            from env_core.user_profile import list_installed_personal_stacks
+
+            stacks = set(list_installed_personal_stacks())
+            show_emulation = bool(stacks & {"ardupilot", "px4"})
+        except Exception:
+            show_emulation = False
+
+    if show_emulation:
+        probes["ardupilot_sitl"] = BackendProbe(
+            name="ArduPilot / PX4 SITL Image (Personal Stack)",
+            available=sitl_ok,
+            detail=sitl_detail,
+        )
 
     return probes
 

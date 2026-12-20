@@ -1584,27 +1584,7 @@ def print_requirements_cli(manifest_path: Path) -> int:
 # 4. Local Interactive Web Server (`env-reqs`)
 # ==============================================================================
 
-class _ExclusiveThreadingHTTPServer(http.server.ThreadingHTTPServer):
-    """ThreadingHTTPServer that prevents Windows dual-bind silent port hijacking."""
-
-    allow_reuse_address = False
-
-    def server_bind(self) -> None:
-        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-            try:
-                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            except OSError:
-                pass
-        super().server_bind()
-
-
-def _is_port_listening(host: str, port: int, timeout: float = 0.20) -> bool:
-    """Active TCP connect probe catching older servers bound with SO_REUSEADDR on Windows."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
+from env_core.local_server import bind_local_server
 
 
 def bind_requirements_server(
@@ -1615,34 +1595,14 @@ def bind_requirements_server(
     auto_port: bool = True,
     max_tries: int = 25,
 ) -> Tuple[http.server.ThreadingHTTPServer, int, Optional[int]]:
-    """Bind Requirements Studio exclusively, probing active listeners & stepping to free port if occupied.
-
-    Returns:
-        (httpd, bound_port, occupied_requested_port_or_None)
-    """
-    attempts = range(port, port + max_tries) if auto_port else [port]
-    occupied_original: Optional[int] = None
-    last_err: Optional[Exception] = None
-
-    for cand in attempts:
-        if _is_port_listening(host, cand):
-            if cand == port:
-                occupied_original = port
-            last_err = OSError(f"Port {cand} on {host} is already listening (another server is active).")
-            continue
-        try:
-            httpd = _ExclusiveThreadingHTTPServer((host, cand), handler_cls)
-            return httpd, cand, occupied_original
-        except OSError as exc:
-            if cand == port:
-                occupied_original = port
-            last_err = exc
-            continue
-
-    raise OSError(
-        f"Could not bind Requirements Studio on {host}:{port}"
-        + (f"..{port + max_tries - 1}" if auto_port else " (--strict-port)")
-        + f": {last_err}"
+    """Bind Requirements Studio exclusively, stepping to the next free port if occupied."""
+    return bind_local_server(
+        host,
+        port,
+        handler_cls,
+        auto_port=auto_port,
+        max_tries=max_tries,
+        label="Requirements Studio",
     )
 
 

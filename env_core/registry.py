@@ -150,13 +150,18 @@ class SolverRegistry:
         for rp in (mech.get("reports") or {}).values():
             tracked_files.append(design.resolve_path(rp))
         elec = design.electronics or {}
-        for ek in ("erc_report", "drc_report", "ngspice_summary", "kicad_sch", "kicad_pcb"):
-            if ek in elec:
-                p = design.resolve_path(elec[ek])
-                tracked_files.append(p)
-                if p.parent.exists():
-                    tracked_files.extend(sorted(p.parent.glob("*.kicad_sch")))
-                    tracked_files.extend(sorted(p.parent.glob("*.kicad_pcb")))
+        elec_entries = [elec]
+        raw_boards = elec.get("boards")
+        if isinstance(raw_boards, list):
+            elec_entries.extend(b for b in raw_boards if isinstance(b, dict))
+        for e_cfg in elec_entries:
+            for ek in ("erc_report", "drc_report", "ngspice_summary", "kicad_sch", "kicad_pcb"):
+                if ek in e_cfg and e_cfg[ek]:
+                    p = design.resolve_path(e_cfg[ek])
+                    tracked_files.append(p)
+                    if p.parent.exists():
+                        tracked_files.extend(sorted(p.parent.glob("*.kicad_sch")))
+                        tracked_files.extend(sorted(p.parent.glob("*.kicad_pcb")))
         if "wire_lengths_json" in (design.harness or {}):
             tracked_files.append(design.resolve_path(design.harness["wire_lengths_json"]))
         for fp_spec in (design.fluids or {}).get("force_plugins", []):

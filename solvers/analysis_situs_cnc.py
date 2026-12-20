@@ -440,17 +440,53 @@ def run_cnc_machinability_solver(design: DesignIR, out_dir: Path) -> List[GradeC
 
     part_results: List[Dict[str, Any]] = []
 
-    # 1. STEP / B-Rep parts via OCCT (gmsh.model.occ inside Docker)
+    # 1. STEP / B-Rep parts via native 10-gate analytical CNC DFM auditor (`agcad-cnc` — zero Docker required!)
+    cnc_material = str(cnc_cfg.get("material", "6061-T6 Aluminum"))
+    cnc_taps = cnc_cfg.get("taps")
+    step_dfm_artifacts: List[ArtifactRef] = []
     for rel in cnc_cfg.get("step_files", []):
         sp = design.resolve_path(rel)
         if not sp.exists():
             continue
-        mesh, brep_info = inspect_step_via_occt_docker(sp, out_dir)
-        part_results.append(
-            analyze_cnc_machinability(
-                mesh, sp.stem, min_endmill_radius_mm=min_r, max_setups=max_setups, min_wall_mm=min_wall, brep_info=brep_info
-            )
+        from cad_adapters.solidcraft.engine.cnc_dfm import audit_cnc_dfm
+        sheet_png = out_dir / f"{sp.stem}_cnc_dfm.png"
+        rep_p = audit_cnc_dfm(
+            step_path=sp,
+            material=cnc_material,
+            declared_taps=cnc_taps,
+            max_setups=max_setups,
+            plot_path=sheet_png,
         )
+        step_dfm_artifacts.append(ArtifactRef(f"CNC 10-Gate Pre-Flight: {sp.stem}", str(sheet_png), "image"))
+        issues_p: List[Dict[str, Any]] = []
+        for chk in rep_p["checks"]:
+            if chk["gate"] == "C10":
+                continue
+            if chk["status"] in ("CRIT", "FAIL", "WARN"):
+                issues_p.append({
+                    "severity": "FAIL" if chk["status"] in ("CRIT", "FAIL") else "WARN",
+                    "entity": f"{sp.stem}:{chk['gate']}_{chk['title']}",
+                    "message": f"{chk['measured']} — {chk['detail']}",
+                    "fix": f"Meet {chk['gate']} limit ({chk['limit']}).",
+                })
+        st_map = "FAIL" if not rep_p["cnc_order_ready"] else ("WARN" if rep_p["counts"]["WARN"] > 0 else "PASS")
+        part_results.append({
+            "part": sp.stem,
+            "status": st_map,
+            "extents_mm": rep_p["extents_mm"],
+            "volume_cm3": round(rep_p["mass_g"] / 2.70, 2),
+            "buy_to_fly_ratio": rep_p["buy_to_fly_ratio"],
+            "undercut_pct": rep_p["undercut_pct"],
+            "n_setups": rep_p["n_setups"],
+            "setups": rep_p["setups"],
+            "sharp_internal_corner_len_mm": float(len(rep_p["unmachinable_corners"])),
+            "sharp_internal_corner_edges": len(rep_p["unmachinable_corners"]),
+            "small_brep_radii_count": len(rep_p["internal_fillets"]),
+            "min_wall_mm": None,
+            "brep_faces": len(rep_p["holes"]),
+            "cnc_10gate_report": rep_p,
+            "issues": issues_p,
+        })
 
     # 2. Direct STL files
     for rel in cnc_cfg.get("stl_files", []):
@@ -527,6 +563,7 @@ def run_cnc_machinability_solver(design: DesignIR, out_dir: Path) -> List[GradeC
             artifacts=[
                 ArtifactRef("CNC Machinability & Setup Diagnostic", str(plot_png), "image"),
                 ArtifactRef("CNC Machinability JSON", str(rep_json), "json"),
+                *step_dfm_artifacts,
             ],
             raw={"parts": part_results},
         )

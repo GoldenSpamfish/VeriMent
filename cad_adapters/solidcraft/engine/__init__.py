@@ -21,10 +21,21 @@ Modules:
   - `verify_design`: Multi-gate B-Rep, kinematic sweep, fastener tool-clearance, and full-suite verifier.
   - `wiring_cutout`: SolidCraft studio gradient-to-alpha cutout stripper, sub-pixel connector pin/cavity
     & 2D grid/bright-screw centroid detectors, visual verification grid renderer, and offline WebP
-    data-URI packager for Mode-B Pin-Mapped All-CAD wiring diagrams.
+    data-URI packager for Mode-B Bundled Pin-Mapped All-CAD wiring diagrams.
+  - `wiring_lint`: Browser-exact `getBBox()` & polyline SVG obstruction, overlap, double-crossing,
+    fanout-through-boot, label-on-wire/CAD, and clickability linter (10 automated gates).
 """
 
 from . import sc_client
+from .sc_client import SolidCraftSession, get_solidcraft_version, supports_068, textconv, warm_session
 
-__version__ = "0.2.2"
-__all__ = ["sc_client", "__version__"]
+__version__ = "0.3.0"
+__all__ = [
+    "SolidCraftSession",
+    "__version__",
+    "get_solidcraft_version",
+    "sc_client",
+    "supports_068",
+    "textconv",
+    "warm_session",
+]

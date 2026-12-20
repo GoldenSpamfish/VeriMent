@@ -6,7 +6,8 @@
 *.cmd  text eol=crlf
 *.bat  text eol=crlf
 *.bin  binary
-*.sc   binary
+# Readable SolidCraft .sc diffs via: git config diff.solidcraft.textconv "solidcraft-cli textconv"
+*.sc   binary diff=solidcraft
 *.png  binary
 *.jpg  binary
 *.pdf  binary

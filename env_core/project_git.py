@@ -107,6 +107,21 @@ def bootstrap_new_project(
         txt = txt.replace("id: my_hardware_project", f"id: {pid}")
         txt = txt.replace('name: "My Hardware Project"', f'name: "{name}"')
         txt = txt.replace("domain: general", f"domain: {domain}")
+        try:
+            from env_core.user_profile import load_profile
+
+            prof = load_profile()
+            if prof.get("onboarding_completed"):
+                sw = prof.get("software") or {}
+                conv = prof.get("conventions") or {}
+                cad_pref = sw.get("cad_primary") or "solidcraft"
+                units_pref = conv.get("units") or "metric"
+                txt += (
+                    f"\n# Seeded from personal Veriment profile (editable per project):\n"
+                    f"# Preferred units: {units_pref} | Preferred CAD: {cad_pref}\n"
+                )
+        except Exception:
+            pass
         manifest.write_text(txt, encoding="utf-8")
 
     ps_dst = root / "PROJECT_STATE.md"

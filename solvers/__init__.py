@@ -10,6 +10,8 @@ def load_all_solvers() -> None:
     from solvers import seam_protrusion_audit # noqa: F401
     from solvers import analysis_situs_cnc    # noqa: F401
     from solvers import eda_kicad             # noqa: F401
+    from solvers import pcb_physics           # noqa: F401
+    from solvers import pcb_em_si             # noqa: F401
     from solvers import harness_power         # noqa: F401
     from solvers import thermal_enclosure     # noqa: F401
     from solvers import pressure_hull         # noqa: F401

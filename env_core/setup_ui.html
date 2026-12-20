@@ -1,0 +1,1672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Veriment — Release 0.10 Walkthrough &amp; Preferences</title>
+<link rel="stylesheet" href="/theme.css" />
+<style>
+  /* ---------------- Shared Component Helpers ---------------- */
+  .cap-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 720px) { .cap-list { grid-template-columns: 1fr; } }
+  .cap-item {
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 12px 14px;
+    background: var(--surface);
+  }
+  .cap-num {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--focus-accent);
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    margin-bottom: 3px;
+  }
+  .cap-item h4 { margin: 0 0 3px; font-size: 13.5px; font-weight: 600; }
+  .cap-item p { margin: 0; font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+
+  .backend-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .backend-row:last-child { border-bottom: none; }
+
+  .equip-card {
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 11px 14px;
+    background: var(--surface-subtle);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .brief-pre {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 14px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-x: auto;
+    color: var(--text);
+    margin: 0;
+  }
+
+  .prompt-card {
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 14px 16px;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .prompt-card h4 { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; }
+  .prompt-card p { margin: 0; font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+
+  /* ---------------- Walkthrough Shell (CAD/CAE Desktop Splash Flow) ---------------- */
+  .wt-shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  .wt-topbar {
+    height: 54px;
+    flex-shrink: 0;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 16px;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+  }
+  @media (max-width: 900px) {
+    .wt-topbar { grid-template-columns: 1fr auto; height: auto; padding: 10px 16px; }
+    .wt-rail-wrap { grid-column: 1 / -1; justify-self: stretch; }
+  }
+  .wt-brand-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .wt-wordmark {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .wt-step-tag {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    padding-left: 12px;
+    border-left: 1px solid var(--border);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wt-rail {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    justify-content: center;
+  }
+  .wt-seg {
+    width: 34px;
+    height: 5px;
+    border: none;
+    border-radius: 999px;
+    background: var(--border-strong);
+    cursor: pointer;
+    padding: 0;
+    transition: background 0.14s ease, width 0.14s ease;
+  }
+  .wt-seg:hover { background: var(--text-muted); }
+  .wt-seg.done { background: var(--text-secondary); }
+  .wt-seg.active {
+    background: var(--focus-accent);
+    width: 48px;
+  }
+  .wt-top-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .wt-stage-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* Full-height Splash / Release Showcase Canvas */
+  .wt-hero-split {
+    flex: 1;
+    max-width: 1400px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 20px 24px;
+    display: grid;
+    grid-template-columns: 0.96fr 1.24fr;
+    gap: 20px;
+    align-items: stretch;
+  }
+  @media (max-width: 980px) {
+    .wt-hero-split { grid-template-columns: 1fr; }
+  }
+  .wt-hero-rail {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 28px 30px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 18px;
+    box-shadow: var(--shadow-sm);
+  }
+  .wt-display-title {
+    margin: 6px 0 8px;
+    font-size: 32px;
+    line-height: 1.12;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--text);
+  }
+  .wt-hero-sub {
+    margin: 0;
+    font-size: 14.5px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+  }
+
+  .wt-studio-viewport {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 460px;
+    box-shadow: var(--shadow-sm);
+  }
+  .wt-viewport-hud-top {
+    position: relative;
+    z-index: 4;
+    padding: 14px 16px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .wt-viewport-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 4px 10px;
+    border-radius: var(--r-pill);
+    border: 1px solid rgba(128, 128, 140, 0.32);
+    background: rgba(128, 128, 140, 0.12);
+    backdrop-filter: blur(6px);
+  }
+  .wt-stage-img-box {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px 24px 8px;
+    min-height: 0;
+  }
+  .wt-stage-img-box img {
+    max-width: 100%;
+    max-height: calc(100vh - 275px);
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+  }
+  .wt-viewport-hud-bot {
+    padding: 10px 18px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    opacity: 0.78;
+  }
+
+  /* Release Project Showcase Step 2 */
+  .wt-chapter-bar {
+    max-width: 1400px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 14px 24px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .wt-spec-table {
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    margin: 14px 0;
+  }
+  .wt-spec-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 2px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .wt-spec-row:last-child { border-bottom: none; }
+  .wt-spec-lbl { color: var(--text-muted); font-size: 12.5px; }
+  .wt-spec-val { font-weight: 600; color: var(--text); text-align: right; }
+
+  /* Centered Configuration Steps 3-8 */
+  .wt-scroll-wrap {
+    max-width: 1180px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 24px 24px 36px;
+  }
+  .wt-step-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .wt-step-title {
+    margin: 4px 0 0;
+    font-size: 23px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+
+  /* Bottom Pinned Footer Bar */
+  .wt-footer {
+    height: 58px;
+    flex-shrink: 0;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    position: sticky;
+    bottom: 0;
+    z-index: 45;
+  }
+  .wt-kbd-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  @media (max-width: 720px) { .wt-kbd-hint { display: none; } }
+
+  /* Dashboard Mode Showcase Cards */
+  .ex-card {
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    overflow: hidden;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+  }
+  .ex-img-wrap {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+  }
+  .ex-img-wrap img {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+  }
+  .ex-body {
+    padding: 14px 16px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .ex-body h4 { margin: 2px 0 4px; font-size: 15px; font-weight: 650; }
+  .ex-body p { margin: 0; font-size: 12.5px; color: var(--text-secondary); line-height: 1.45; }
+
+  .summary-grid-4 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin: 14px 0;
+  }
+  @media (max-width: 760px) { .summary-grid-4 { grid-template-columns: 1fr; } }
+
+  .vm-chip.danger-on {
+    border-color: var(--focus-accent);
+    color: var(--focus-accent);
+    background: var(--focus-accent-soft);
+  }
+</style>
+</head>
+<body>
+
+<div id="appRoot"></div>
+<div class="vm-toast" id="toast"></div>
+
+<script>
+const STEP_META = [
+  { id: 1, key: 'welcome',    short: 'WELCOME',            title: 'Welcome & Capabilities' },
+  { id: 2, key: 'showcase',   short: 'RELEASE SHOWCASE',   title: 'What Hardware Can Look Like' },
+  { id: 3, key: 'workstation',short: 'WORKSTATION',        title: 'Detected Local Tools & Prompts' },
+  { id: 4, key: 'profile',    short: 'PROFILE & FASTENERS',title: 'Background, Fastener Rules & Skills' },
+  { id: 5, key: 'software',   short: 'SOFTWARE HOOKS',     title: 'CAD, EDA, Docs & Firmware Stacks' },
+  { id: 6, key: 'shop',       short: 'SHOP & VENDORS',     title: 'Equipment, Materials & Suppliers' },
+  { id: 7, key: 'inventory',  short: 'WORKSPACE & STOCK',  title: 'Workspace Repo & Photo Inventory' },
+  { id: 8, key: 'finish',     short: 'COMPLETE',           title: 'Ready to Design & Verify' },
+];
+
+const FINISH_PRESETS = [
+  { id: 'stainless_304', label: 'Stainless 304 (18-8)' },
+  { id: 'stainless_316', label: 'Stainless 316 (Marine)' },
+  { id: 'zinc_plated',   label: 'Zinc-Plated Steel' },
+  { id: 'black_oxide',   label: 'Black Oxide' },
+  { id: 'brass',         label: 'Brass' },
+  { id: 'plain_steel',   label: 'Plain Unplated Steel' },
+];
+
+let STATE = null;
+let PROFILE = null;
+let VIEW_MODE = 'walkthrough'; // 'walkthrough' | 'dashboard'
+let WT_STEP = 1;
+let DASH_TAB = 'tour';
+let SPLASH_EXAMPLE_ID = 'quadrinator'; // 'quadrinator' | 'autoscope' | 'squid'
+let SPLASH_ALT = false;
+let SHOWCASE_ID = 'quadrinator';
+let SHOWCASE_ALT = false;
+const EX_SHOW_DETAIL = {};
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function applyTheme(theme) {
+  const t = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', t);
+  const btn = document.getElementById('themeToggle');
+  if (btn) btn.textContent = t === 'dark' ? 'Light mode' : 'Dark mode';
+}
+
+function toggleTheme() {
+  const cur = (PROFILE && PROFILE.theme) || 'light';
+  const nxt = cur === 'dark' ? 'light' : 'dark';
+  if (PROFILE) PROFILE.theme = nxt;
+  applyTheme(nxt);
+}
+
+function setField(dotted, value) {
+  const parts = dotted.split('.');
+  let cur = PROFILE;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+    cur = cur[parts[i]];
+  }
+  cur[parts[parts.length - 1]] = value;
+}
+
+function getFastenerPrefs() {
+  PROFILE.conventions = PROFILE.conventions || {};
+  PROFILE.conventions.fastener_preferences = PROFILE.conventions.fastener_preferences || {
+    preferred_standards: [],
+    single_driver_bit_mm: null,
+    preferred_finishes: [],
+    avoid_finishes: [],
+    notes: '',
+  };
+  return PROFILE.conventions.fastener_preferences;
+}
+
+function toggleInArray(dotted, val) {
+  const parts = dotted.split('.');
+  let cur = PROFILE;
+  for (let i = 0; i < parts.length - 1; i++) cur = cur[parts[i]] = cur[parts[i]] || {};
+  const arr = Array.isArray(cur[parts[parts.length - 1]]) ? [...cur[parts[parts.length - 1]]] : [];
+  const idx = arr.indexOf(val);
+  if (idx >= 0) arr.splice(idx, 1);
+  else arr.push(val);
+  cur[parts[parts.length - 1]] = arr;
+  renderApp();
+}
+
+function toggleFinishPref(kind, finishId) {
+  const fp = getFastenerPrefs();
+  const key = kind === 'avoid' ? 'avoid_finishes' : 'preferred_finishes';
+  const other = kind === 'avoid' ? 'preferred_finishes' : 'avoid_finishes';
+  const arr = Array.isArray(fp[key]) ? [...fp[key]] : [];
+  const idx = arr.indexOf(finishId);
+  if (idx >= 0) arr.splice(idx, 1);
+  else {
+    arr.push(finishId);
+    fp[other] = (fp[other] || []).filter(x => x !== finishId);
+  }
+  fp[key] = arr;
+  renderApp();
+}
+
+function updateFastenerStandards(raw) {
+  const fp = getFastenerPrefs();
+  fp.preferred_standards = String(raw || '').split('\n').map(s => s.trim()).filter(Boolean);
+}
+
+function addFastenerStandardPreset(label) {
+  const fp = getFastenerPrefs();
+  fp.preferred_standards = Array.isArray(fp.preferred_standards) ? [...fp.preferred_standards] : [];
+  if (!fp.preferred_standards.includes(label)) {
+    fp.preferred_standards.push(label);
+    renderApp();
+  }
+}
+
+function setSingleBit(val) {
+  const fp = getFastenerPrefs();
+  const num = parseFloat(val);
+  fp.single_driver_bit_mm = (!isNaN(num) && num > 0) ? num : null;
+}
+
+function setSkillLevel(sid, level) {
+  PROFILE.skills[sid].level = level;
+  renderApp();
+}
+
+function addCustomSkill() {
+  const inp = document.getElementById('newSkillLabel');
+  const label = (inp ? inp.value : '').trim();
+  if (!label) return;
+  const sid = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || ('skill_' + Date.now());
+  PROFILE.skills[sid] = { label, category: 'Custom', level: 'comfortable', custom: true };
+  if (inp) inp.value = '';
+  renderApp();
+}
+
+function toggleSoftware(tid, cat) {
+  const key = cat === 'cad' ? 'cad_familiar' : cat === 'eda' ? 'eda_familiar' : cat === 'cam' ? 'cam_slicers' : 'analysis_tools';
+  toggleInArray('software.' + key, tid);
+}
+
+function togglePresetEquip(eid) {
+  const arr = [...(PROFILE.manufacturing.in_house_equipment || [])];
+  const idx = arr.findIndex(e => e.id === eid);
+  if (idx >= 0) arr.splice(idx, 1);
+  else {
+    const preset = STATE.catalogs.equipment_presets.find(p => p.id === eid);
+    if (preset) arr.push(JSON.parse(JSON.stringify(preset)));
+  }
+  PROFILE.manufacturing.in_house_equipment = arr;
+  renderApp();
+}
+
+function removeEquip(idx) {
+  PROFILE.manufacturing.in_house_equipment.splice(idx, 1);
+  renderApp();
+}
+
+function addCustomEquip() {
+  const nEl = document.getElementById('eqName');
+  const eEl = document.getElementById('eqEnv');
+  const mEl = document.getElementById('eqMats');
+  const name = (nEl ? nEl.value : '').trim();
+  if (!name) return;
+  const env = (eEl ? eEl.value : '').trim();
+  const mats = (mEl ? mEl.value : '').split(',').map(s => s.trim()).filter(Boolean);
+  PROFILE.manufacturing.in_house_equipment.push({
+    id: 'custom_' + Date.now(), kind: 'custom', name, envelope_mm: env, materials: mats,
+  });
+  renderApp();
+}
+
+function addCustomVendor() {
+  const inp = document.getElementById('customVendorInp');
+  const v = (inp ? inp.value : '').trim();
+  if (!v) return;
+  PROFILE.vendors.custom_vendors = [...(PROFILE.vendors.custom_vendors || []), v];
+  if (inp) inp.value = '';
+  renderApp();
+}
+
+function removeCustomVendor(idx) {
+  PROFILE.vendors.custom_vendors.splice(idx, 1);
+  renderApp();
+}
+
+/* ---------------- Section HTML Builders ---------------- */
+
+function getExampleById(id) {
+  const list = (STATE && STATE.tour_examples) || [];
+  return list.find(e => e.id === id) || list[0] || {};
+}
+
+function buildWorkstationCardHtml() {
+  const rows = Object.values(STATE.backends || {}).map(b => `
+    <div class="backend-row">
+      <div>
+        <span class="vm-status-dot ${b.available ? 'ready' : ''}"></span>
+        <strong>${esc(b.name)}</strong>
+        <div class="vm-meta-note" style="margin-left:12px;">${esc(b.detail)}</div>
+      </div>
+      <span class="vm-meta-note">${b.available ? 'Ready' : 'Optional'}</span>
+    </div>
+  `).join('');
+  return `
+    <div class="vm-card">
+      <h3 class="vm-card-title">Detected on this workstation</h3>
+      <p class="vm-card-desc">SolidCraft + KiCad form the core base; heavy Linux solvers and slicer tools plug in automatically when present.</p>
+      <div>${rows}</div>
+    </div>`;
+}
+
+function buildPromptsGridHtml() {
+  return `<div class="vm-grid-2">${(STATE.starter_prompts || []).map((p, idx) => `
+    <div class="prompt-card">
+      <div>
+        <h4>${esc(p.title)}</h4>
+        <p>“${esc(p.prompt)}”</p>
+      </div>
+      <div>
+        <button class="vm-btn vm-btn-sm" onclick="copyText(${idx})">Copy Prompt</button>
+      </div>
+    </div>`).join('')}</div>`;
+}
+
+function buildProfileFastenerSkillsHtml() {
+  const bgs = PROFILE.identity.backgrounds || [];
+  const exp = PROFILE.identity.experience_level || '';
+  const units = PROFILE.conventions.units || 'metric';
+  const mains = PROFILE.conventions.mains_region || '120v_60hz';
+  const fp = getFastenerPrefs();
+  const prefFin = fp.preferred_finishes || [];
+  const avoidFin = fp.avoid_finishes || [];
+  const stdText = (fp.preferred_standards || []).join('\n');
+  const bitVal = fp.single_driver_bit_mm != null ? fp.single_driver_bit_mm : '';
+
+  const skills = PROFILE.skills || {};
+  const levels = STATE.catalogs.skill_levels;
+  const skillRows = Object.entries(skills).map(([sid, sk]) => `
+    <tr>
+      <td><strong>${esc(sk.label || sid)}</strong><div class="vm-meta-note">${esc(sk.category || 'Custom')}</div></td>
+      <td>
+        <div class="vm-seg">
+          ${levels.map(lv => `<button class="${(sk.level || 'unset') === lv.id ? 'on' : ''}" onclick="setSkillLevel('${esc(sid)}','${esc(lv.id)}')">${esc(lv.label)}</button>`).join('')}
+        </div>
+      </td>
+    </tr>
+  `).join('');
+
+  return `
+    <div class="vm-grid-2">
+      <div class="vm-card">
+        <h3 class="vm-card-title">Identity, Units &amp; Disciplines</h3>
+        <p class="vm-card-desc">Controls unit conventions, explanation depth, and mains voltage safety.</p>
+        <div class="vm-field">
+          <label class="vm-label" for="inpDisplayName">Name or Team Label (optional)</label>
+          <input class="vm-input" id="inpDisplayName" value="${esc(PROFILE.identity.display_name || '')}" placeholder="e.g. Ryan / Prototyping Lab" oninput="setField('identity.display_name', this.value)" />
+        </div>
+        <div class="vm-field">
+          <label class="vm-label">Roles &amp; Focus Areas</label>
+          <div class="vm-chip-group">
+            ${STATE.catalogs.backgrounds.map(b => `<button class="vm-chip ${bgs.includes(b.id) ? 'on' : ''}" onclick="toggleInArray('identity.backgrounds', '${esc(b.id)}')">${esc(b.label)}</button>`).join('')}
+          </div>
+        </div>
+        <div class="vm-field">
+          <label class="vm-label" for="selExperience">Overall Experience</label>
+          <select class="vm-select" id="selExperience" onchange="setField('identity.experience_level', this.value)">
+            ${STATE.catalogs.experience_levels.map(o => `<option value="${esc(o.id)}" ${o.id === exp ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="vm-grid-2">
+          <div class="vm-field" style="margin-bottom:0;">
+            <label class="vm-label" for="selUnits">Preferred Units</label>
+            <select class="vm-select" id="selUnits" onchange="setField('conventions.units', this.value)">
+              <option value="metric" ${units === 'metric' ? 'selected' : ''}>Metric (mm, g, N)</option>
+              <option value="imperial" ${units === 'imperial' ? 'selected' : ''}>Imperial (in, lb, lbf)</option>
+              <option value="mixed_prefer_metric" ${units === 'mixed_prefer_metric' ? 'selected' : ''}>Mixed (prefer Metric)</option>
+            </select>
+          </div>
+          <div class="vm-field" style="margin-bottom:0;">
+            <label class="vm-label" for="selMains">Mains AC Region</label>
+            <select class="vm-select" id="selMains" onchange="setField('conventions.mains_region', this.value)">
+              <option value="120v_60hz" ${mains === '120v_60hz' ? 'selected' : ''}>North America (120 V / 60 Hz)</option>
+              <option value="230v_50hz" ${mains === '230v_50hz' ? 'selected' : ''}>EU / UK / AU (230 V / 50 Hz)</option>
+              <option value="other" ${mains === 'other' ? 'selected' : ''}>Other / DC-only</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="vm-card">
+        <h3 class="vm-card-title">Fastener Rules &amp; Single-Bit Standards</h3>
+        <p class="vm-card-desc">Injected into every BOM and CAD agent brief so screws, counterbores, and finishes stay shop-consistent.</p>
+        <div class="vm-field">
+          <label class="vm-label" for="txtFastenerStd">Preferred Fastener Standards (one per line)</label>
+          <textarea class="vm-textarea" id="txtFastenerStd" rows="3" placeholder="e.g. M3 normal-profile SHCS (DIN 912, 2.5 mm hex)" oninput="updateFastenerStandards(this.value)">${esc(stdText)}</textarea>
+          <div class="vm-chip-group" style="margin-top:6px;">
+            <button class="vm-btn vm-btn-sm" onclick="addFastenerStandardPreset('M3 normal-profile SHCS (DIN 912, 2.5 mm hex)')">+ M3 Normal SHCS (2.5mm)</button>
+            <button class="vm-btn vm-btn-sm" onclick="addFastenerStandardPreset('M4 low-profile SHCS (2.5 mm hex)')">+ M4 Low-Profile SHCS (2.5mm)</button>
+          </div>
+        </div>
+        <div class="vm-field">
+          <label class="vm-label" for="inpSingleBit">Single Common Hex Driver Bit (mm)</label>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input class="vm-input" id="inpSingleBit" type="number" step="0.5" min="0" style="width:110px;" value="${esc(bitVal)}" placeholder="2.5" oninput="setSingleBit(this.value)" />
+            <button class="vm-btn vm-btn-sm" onclick="setField('conventions.fastener_preferences.single_driver_bit_mm', 2.0); renderApp();">2.0 mm</button>
+            <button class="vm-btn vm-btn-sm" onclick="setField('conventions.fastener_preferences.single_driver_bit_mm', 2.5); renderApp();">2.5 mm</button>
+            <button class="vm-btn vm-btn-sm" onclick="setField('conventions.fastener_preferences.single_driver_bit_mm', 3.0); renderApp();">3.0 mm</button>
+          </div>
+        </div>
+        <div class="vm-field">
+          <label class="vm-label">Preferred Finishes</label>
+          <div class="vm-chip-group">
+            ${FINISH_PRESETS.filter(f => f.id !== 'black_oxide').map(f => `<button class="vm-chip ${prefFin.includes(f.id) ? 'on' : ''}" onclick="toggleFinishPref('prefer','${f.id}')">${esc(f.label)}</button>`).join('')}
+          </div>
+        </div>
+        <div class="vm-field">
+          <label class="vm-label">Finishes to Quarantine / Avoid (blocked from Design Defaults)</label>
+          <div class="vm-chip-group">
+            ${FINISH_PRESETS.map(f => `<button class="vm-chip ${avoidFin.includes(f.id) ? 'danger-on' : ''}" onclick="toggleFinishPref('avoid','${f.id}')">${avoidFin.includes(f.id) ? 'Avoid: ' : ''}${esc(f.label)}</button>`).join('')}
+          </div>
+        </div>
+        <div class="vm-field" style="margin-bottom:0;">
+          <label class="vm-label" for="inpFastenerNotes">Fastener Notes</label>
+          <input class="vm-input" id="inpFastenerNotes" value="${esc(fp.notes || '')}" placeholder="e.g. Avoid black oxide screws (corrode); stick to 2.5mm hex" oninput="setField('conventions.fastener_preferences.notes', this.value)" />
+        </div>
+      </div>
+    </div>
+
+    <div class="vm-card" style="margin-top:16px;">
+      <div class="vm-section-head" style="margin-bottom:12px;">
+        <div>
+          <h3 class="vm-card-title">Sub-Skills Matrix</h3>
+          <p class="vm-card-desc" style="margin:0;">Optional comfort tags so designs avoid things like fine-pitch QFN hand-soldering unless you want them.</p>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input class="vm-input" id="newSkillLabel" placeholder="Add custom skill (e.g. TIG welding)" style="width:230px;" />
+          <button class="vm-btn vm-btn-sm" onclick="addCustomSkill()">+ Add Skill</button>
+        </div>
+      </div>
+      <table class="vm-table"><thead><tr><th>Skill</th><th>Level</th></tr></thead><tbody>${skillRows}</tbody></table>
+    </div>`;
+}
+
+function buildSoftwareSectionHtml() {
+  const swList = STATE.catalogs.software;
+  const cadOpts = swList.filter(s => s.category === 'cad');
+  const edaOpts = swList.filter(s => s.category === 'eda');
+  const cadPrim = PROFILE.software.cad_primary || 'solidcraft';
+  const edaPrim = PROFILE.software.eda_primary || 'kicad';
+  const famSet = new Set([
+    ...(PROFILE.software.cad_familiar || []),
+    ...(PROFILE.software.eda_familiar || []),
+    ...(PROFILE.software.cam_slicers || []),
+    ...(PROFILE.software.analysis_tools || []),
+  ]);
+
+  const swRows = swList.map(tool => {
+    const checked = famSet.has(tool.id);
+    const needsSupport = checked && tool.support !== 'native' && tool.id !== 'step_stl';
+    return `
+      <tr>
+        <td style="width:32px;"><input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleSoftware('${esc(tool.id)}','${esc(tool.category)}')" /></td>
+        <td>
+          <strong>${esc(tool.label)}</strong>
+          <div class="vm-meta-note">${esc(tool.note)}</div>
+          ${needsSupport ? `
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+              <a class="vm-btn vm-btn-sm" href="${esc(tool.actions.github_issue_url)}" target="_blank" rel="noopener">Request on GitHub</a>
+              <button class="vm-btn vm-btn-sm" onclick="copyPrPrompt('${esc(tool.id)}')">Copy Agent PR Prompt</button>
+            </div>` : ''}
+        </td>
+        <td style="width:260px;"><span class="vm-meta-note">${esc(tool.support_label)}</span></td>
+      </tr>`;
+  }).join('');
+
+  const conn = (PROFILE.workspace_integrations && PROFILE.workspace_integrations.connected) || [];
+  const installedStacks = new Set(STATE.installed_personal_stacks || []);
+
+  return `
+    <div class="vm-card">
+      <div class="vm-grid-2">
+        <div class="vm-field">
+          <label class="vm-label" for="selCadPrimary">Primary CAD Platform</label>
+          <select class="vm-select" id="selCadPrimary" onchange="setField('software.cad_primary', this.value)">
+            ${cadOpts.map(s => `<option value="${esc(s.id)}" ${s.id === cadPrim ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="vm-field">
+          <label class="vm-label" for="selEdaPrimary">Primary EDA / PCB Tool</label>
+          <select class="vm-select" id="selEdaPrimary" onchange="setField('software.eda_primary', this.value)">
+            ${edaOpts.map(s => `<option value="${esc(s.id)}" ${s.id === edaPrim ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <table class="vm-table"><thead><tr><th></th><th>Software (check what you know)</th><th>Status</th></tr></thead><tbody>${swRows}</tbody></table>
+    </div>
+
+    <div class="vm-card">
+      <h3 class="vm-card-title">External Docs, Drive &amp; Team Tools</h3>
+      <p class="vm-card-desc">Veriment exports clean BOMs, summaries, and Markdown/CSV/Excel artifacts designed to drop straight into Confluence, Google Drive, or Microsoft Office.</p>
+      <div class="vm-chip-group">
+        ${STATE.catalogs.workspace_integrations.map(w => `<button class="vm-chip ${conn.includes(w.id) ? 'on' : ''}" onclick="toggleInArray('workspace_integrations.connected','${esc(w.id)}')" title="${esc(w.note)}">${esc(w.label)}</button>`).join('')}
+      </div>
+    </div>
+
+    <details class="vm-details" style="margin-top:16px;">
+      <summary>
+        <span>Optional Personal-Repo Firmware &amp; Robotics Stacks (ArduPilot, PX4, Klipper, ROS 2)</span>
+        <span class="vm-meta-note">Stored in your personal repo, not forced in core</span>
+      </summary>
+      <p class="vm-card-desc">Install only the autopilot or printer firmware stacks you personally work on into your standalone workspace repo (<span class="code-ref">software_stacks/</span>).</p>
+      <div>
+        ${STATE.catalogs.personal_stacks.map(st => {
+          const inst = installedStacks.has(st.id);
+          return `
+            <div class="backend-row">
+              <div>
+                <strong>${esc(st.label)}</strong>
+                <div class="vm-meta-note">${esc(st.note)}</div>
+              </div>
+              <div>
+                ${inst
+                  ? '<span class="vm-quiet-tag">Installed in personal repo</span>'
+                  : `<button class="vm-btn vm-btn-sm" onclick="installStack('${esc(st.id)}')">Add to Personal Repo</button>`}
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+    </details>`;
+}
+
+function buildShopSectionHtml() {
+  const prefV = PROFILE.vendors.preferred || [];
+  const custV = PROFILE.vendors.custom_vendors || [];
+  const myEq = PROFILE.manufacturing.in_house_equipment || [];
+  const myEqIds = new Set(myEq.map(e => e.id));
+  const outs = PROFILE.manufacturing.outsourcing || {};
+  const bias = outs.bias || 'balanced';
+
+  return `
+    <div class="vm-card">
+      <h3 class="vm-card-title">Preferred Vendors</h3>
+      <p class="vm-card-desc">Check vendors you prefer so agents consolidate carts instead of scattering 15 suppliers.</p>
+      <div class="vm-chip-group" style="margin-bottom:12px;">
+        ${STATE.catalogs.vendors.map(v => `<button class="vm-chip ${prefV.includes(v.id) ? 'on' : ''}" onclick="toggleInArray('vendors.preferred','${esc(v.id)}')">${esc(v.label)}</button>`).join('')}
+        ${custV.map((cv, idx) => `<button class="vm-chip on" onclick="removeCustomVendor(${idx})">${esc(cv)} ×</button>`).join('')}
+      </div>
+      <div style="display:flex; gap:8px; max-width:440px;">
+        <input class="vm-input" id="customVendorInp" placeholder="Add another vendor (e.g. RobotShop, Polymaker)" />
+        <button class="vm-btn vm-btn-sm" onclick="addCustomVendor()">+ Add</button>
+      </div>
+    </div>
+
+    <div class="vm-card">
+      <h3 class="vm-card-title">In-House Equipment &amp; Stocked Materials</h3>
+      <p class="vm-card-desc">Quick-add common tools or define your own envelope and available materials.</p>
+      <div class="vm-chip-group" style="margin-bottom:14px;">
+        ${STATE.catalogs.equipment_presets.map(ep => `<button class="vm-chip ${myEqIds.has(ep.id) ? 'on' : ''}" onclick="togglePresetEquip('${esc(ep.id)}')">${esc(ep.name)}</button>`).join('')}
+      </div>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        ${myEq.length
+          ? myEq.map((e, idx) => `
+              <div class="equip-card">
+                <div>
+                  <strong>${esc(e.name)}</strong> ${e.envelope_mm ? `<span class="vm-meta-note">· ${esc(e.envelope_mm)} mm</span>` : ''}
+                  <div class="vm-meta-note">Materials: ${esc((e.materials || []).join(', ') || 'not listed')}</div>
+                </div>
+                <button class="vm-btn vm-btn-sm" onclick="removeEquip(${idx})">Remove</button>
+              </div>`).join('')
+          : '<div class="vm-meta-note">No in-house tools listed yet—select a preset above or skip if outsourcing.</div>'}
+      </div>
+      <details class="vm-details" style="margin-top:14px;">
+        <summary><span>+ Add custom machine or shop capability</span></summary>
+        <div class="vm-grid-3" style="margin-top:8px;">
+          <input class="vm-input" id="eqName" placeholder="Name (e.g. Voron 2.4 350)" />
+          <input class="vm-input" id="eqEnv" placeholder="Envelope mm (e.g. 350x350x330)" />
+          <input class="vm-input" id="eqMats" placeholder="Materials (comma-separated)" />
+        </div>
+        <button class="vm-btn vm-btn-sm" style="margin-top:10px;" onclick="addCustomEquip()">Add Equipment</button>
+      </details>
+    </div>
+
+    <div class="vm-card">
+      <h3 class="vm-card-title">Outsourcing Preferences</h3>
+      <div class="vm-grid-3">
+        <div class="vm-field">
+          <label class="vm-label" for="outSheetMetal">Sheet Metal / Laser</label>
+          <input class="vm-input" id="outSheetMetal" value="${esc(outs.sheet_metal || '')}" placeholder="e.g. sendcutsend" oninput="setField('manufacturing.outsourcing.sheet_metal', this.value)" />
+        </div>
+        <div class="vm-field">
+          <label class="vm-label" for="outPcb">PCBs / PCBA</label>
+          <input class="vm-input" id="outPcb" value="${esc(outs.pcb_pcba || '')}" placeholder="e.g. jlcpcb_jlc3dp" oninput="setField('manufacturing.outsourcing.pcb_pcba', this.value)" />
+        </div>
+        <div class="vm-field">
+          <label class="vm-label" for="outCnc">CNC / Industrial Print</label>
+          <input class="vm-input" id="outCnc" value="${esc(outs.cnc_metal || '')}" placeholder="e.g. xometry / jlc3dp" oninput="setField('manufacturing.outsourcing.cnc_metal', this.value)" />
+        </div>
+      </div>
+      <div class="vm-field" style="max-width:320px; margin-bottom:0;">
+        <label class="vm-label" for="outBias">Cost vs Turnaround Bias</label>
+        <select class="vm-select" id="outBias" onchange="setField('manufacturing.outsourcing.bias', this.value)">
+          <option value="balanced" ${bias === 'balanced' ? 'selected' : ''}>Balanced (cost + lead time)</option>
+          <option value="lowest_cost" ${bias === 'lowest_cost' ? 'selected' : ''}>Lowest BOM cost</option>
+          <option value="fast_local" ${bias === 'fast_local' ? 'selected' : ''}>Fastest local turnaround</option>
+        </select>
+      </div>
+    </div>`;
+}
+
+function buildInventorySectionHtml() {
+  const wsDir = STATE.workspace_dir || '';
+  const invDir = PROFILE.inventory.path || STATE.active_inventory_dir || '';
+  const invAdp = PROFILE.inventory.adapter || 'native_git';
+  const gitNote = STATE.workspace_has_git ? 'Git repository active' : 'Not yet initialized';
+
+  return `
+    <div class="vm-grid-2">
+      <div class="vm-card">
+        <h3 class="vm-card-title">Personal Workspace Repository</h3>
+        <p class="vm-card-desc">Stores <span class="code-ref">profile.yaml</span> and optional <span class="code-ref">software_stacks/</span> outside Veriment.</p>
+        <div class="vm-field">
+          <label class="vm-label" for="inpWorkspaceDir">Workspace Folder</label>
+          <input class="vm-input" id="inpWorkspaceDir" value="${esc(wsDir)}" />
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="initWorkspace()">Create / Link Workspace Git Repo</button>
+          <span class="vm-meta-note">${esc(gitNote)}</span>
+        </div>
+      </div>
+
+      <div class="vm-card">
+        <h3 class="vm-card-title">Photo-First Parts Inventory Repo</h3>
+        <p class="vm-card-desc">Tracks shelves, chests, bins, Level 1–4 reuse tiers, and photo locator breadcrumbs.</p>
+        <div class="vm-field">
+          <label class="vm-label" for="inpInvDir">Standalone Inventory Git Repo Path</label>
+          <input class="vm-input" id="inpInvDir" value="${esc(invDir)}" placeholder="Defaults to <workspace>/inventory" onchange="setField('inventory.path', this.value)" />
+        </div>
+        <div class="vm-grid-2">
+          <div class="vm-field">
+            <label class="vm-label" for="selInvAdapter">Inventory Sync Adapter</label>
+            <select class="vm-select" id="selInvAdapter" onchange="setField('inventory.adapter', this.value)">
+              <option value="native_git" ${invAdp === 'native_git' ? 'selected' : ''}>Native Git Photo Repo</option>
+              <option value="csv_sheets" ${invAdp === 'csv_sheets' ? 'selected' : ''}>CSV / Excel / Google Sheets</option>
+              <option value="inventree" ${invAdp === 'inventree' ? 'selected' : ''}>InvenTree</option>
+              <option value="homebox" ${invAdp === 'homebox' ? 'selected' : ''}>Homebox</option>
+            </select>
+          </div>
+          <div class="vm-field">
+            <label class="vm-label" for="selPnScheme">Optional Part Numbering</label>
+            <select class="vm-select" id="selPnScheme">
+              <option value="none">None (simple names)</option>
+              <option value="smart_structured">Smart structured (FAST-M3-001)</option>
+              <option value="sequential_plm">Sequential PLM (PN-100001)</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="initInventoryRepo()">Initialize Inventory Repo</button>
+          <span class="vm-meta-note">Launch UI anytime via <span class="code-ref">env-inventory</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="vm-card" style="margin-top:16px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; flex-wrap:wrap;">
+        <div>
+          <h3 class="vm-card-title" style="margin-bottom:2px;">Agent Context Brief Preview</h3>
+          <p class="vm-card-desc" style="margin:0;">Any AI agent runs <span class="code-ref">env-profile --agent-brief</span> to read these concise engineering rules.</p>
+        </div>
+        <button class="vm-btn vm-btn-sm" onclick="copyBrief()">Copy Agent Brief</button>
+      </div>
+      <pre class="brief-pre">${esc(STATE.agent_brief_preview || '')}</pre>
+    </div>`;
+}
+
+/* ---------------- Walkthrough Views ---------------- */
+
+function renderWalkthroughStepHtml() {
+  if (WT_STEP === 1) {
+    const ex = getExampleById(SPLASH_EXAMPLE_ID);
+    const useAlt = SPLASH_EXAMPLE_ID === 'squid' ? true : SPLASH_ALT;
+    const imgSrc = useAlt ? (ex.alt_image || ex.detail_image) : (ex.hero_image || ex.image);
+    const surf = useAlt ? (ex.alt_surface || 'light') : (ex.hero_surface || 'light');
+    const isDark = surf === 'dark';
+    const stageCls = isDark ? 'vm-stage-dark' : 'vm-stage-light';
+    const imgCls = isDark ? 'vm-stage-img-sim' : 'vm-stage-img-cad';
+    const captionTxt = isDark ? (ex.alt_caption || ex.caption) : (ex.hero_caption || `${ex.kicker || ''} · ${ex.title}`);
+    const wsBadgeTxt = STATE.workspace_initialized
+      ? 'Workspace linked: ' + STATE.workspace_dir
+      : 'Setup optional — save anytime to create personal workspace';
+
+    return `
+      <div class="wt-hero-split">
+        <div class="wt-hero-rail">
+          <div>
+            <div class="vm-kicker">RELEASE ${esc(STATE.version || '0.10')} // AGENTIC HARDWARE WORKBENCH</div>
+            <h1 class="wt-display-title">Concept to verified hardware</h1>
+            <p class="vm-hero-sub">
+              Veriment sits beside Antigravity, Claude Code, or any CLI agent to verify B-Rep CAD, multiphysics, KiCad wiring, and workshop parts before cutting metal or ordering boards.
+            </p>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:18px;">
+              <button class="vm-btn vm-btn-primary" onclick="goStep(2)">Start Walkthrough →</button>
+              <button class="vm-btn" onclick="openDashboard('tour')">Jump to All Settings</button>
+            </div>
+          </div>
+
+          <div class="cap-list">
+            <div class="cap-item">
+              <div class="cap-num">01 // SPECS &amp; CAD</div>
+              <h4>Datasheet Lock &amp; B-Rep</h4>
+              <p>Lock targets in <span class="code-ref">env-reqs</span>; author parametric SolidCraft or STEP/STL geometry.</p>
+            </div>
+            <div class="cap-item">
+              <div class="cap-num">02 // GEOMETRY &amp; CAE</div>
+              <h4>Multiphysics QA</h4>
+              <p>Thin walls, 6-DOF retention, Monte Carlo tolerances, CalculiX FEA &amp; OpenFOAM CFD.</p>
+            </div>
+            <div class="cap-item">
+              <div class="cap-num">03 // EDA &amp; HARNESS</div>
+              <h4>KiCad &amp; All-CAD Wiring</h4>
+              <p>Live ERC/DRC, ngspice EMI &amp; pin-mapped wiring workbenches with crimp schedules.</p>
+            </div>
+            <div class="cap-item">
+              <div class="cap-num">04 // FAB &amp; STOCK</div>
+              <h4>Prints, Manuals &amp; Bins</h4>
+              <p>Bambu LAN slicing, exploded visual manuals &amp; photo-indexed workshop inventory.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="wt-studio-viewport ${stageCls}">
+          <div class="wt-viewport-hud-top">
+            <span class="wt-viewport-pill">${isDark ? 'OPENFOAM CFD // STUDIO DARK' : 'STUDIO CAD // CLEAN CUTOUT'}</span>
+            <div class="vm-seg">
+              <button class="${SPLASH_EXAMPLE_ID === 'quadrinator' ? 'on' : ''}" onclick="SPLASH_EXAMPLE_ID='quadrinator';SPLASH_ALT=false;renderApp();">Quadrinator</button>
+              <button class="${SPLASH_EXAMPLE_ID === 'autoscope' ? 'on' : ''}" onclick="SPLASH_EXAMPLE_ID='autoscope';SPLASH_ALT=false;renderApp();">AutoScope</button>
+              <button class="${SPLASH_EXAMPLE_ID === 'squid' ? 'on' : ''}" onclick="SPLASH_EXAMPLE_ID='squid';SPLASH_ALT=true;renderApp();">Squid CFD</button>
+            </div>
+          </div>
+          <div class="wt-stage-img-box">
+            <img class="${imgCls}" src="${esc(imgSrc)}" alt="${esc(ex.title)}" />
+          </div>
+          <div class="wt-viewport-hud-bot">
+            <span>${esc(captionTxt)}</span>
+            <span id="wsBadge" style="opacity:0.85;">${esc(wsBadgeTxt)}</span>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  if (WT_STEP === 2) {
+    const ex = getExampleById(SHOWCASE_ID);
+    const imgSrc = SHOWCASE_ALT ? (ex.alt_image || ex.detail_image) : (ex.hero_image || ex.image);
+    const surf = SHOWCASE_ALT ? (ex.alt_surface || 'light') : (ex.hero_surface || 'light');
+    const isDark = surf === 'dark';
+    const stageCls = isDark ? 'vm-stage-dark' : 'vm-stage-light';
+    const imgCls = isDark ? 'vm-stage-img-sim' : 'vm-stage-img-cad';
+    const captionTxt = SHOWCASE_ALT ? (ex.alt_caption || ex.caption || '') : (ex.hero_caption || ex.caption || '');
+    const specs = ex.specs || [];
+
+    return `
+      <div class="wt-chapter-bar">
+        <div>
+          <span class="vm-kicker">WHAT VERIMENT BUILDS &amp; VERIFIES // SELECTED RELEASE BENCHMARKS</span>
+        </div>
+        <div class="vm-seg">
+          ${(STATE.tour_examples || []).map((item, idx) => `
+            <button class="${item.id === SHOWCASE_ID ? 'on' : ''}" onclick="SHOWCASE_ID='${esc(item.id)}';SHOWCASE_ALT=false;renderApp();">
+              0${idx + 1} ${esc(item.title)}
+            </button>`).join('')}
+        </div>
+      </div>
+
+      <div class="wt-hero-split" style="padding-top:12px;">
+        <div class="wt-hero-rail">
+          <div>
+            <div class="vm-kicker">${esc(ex.kicker || '')}</div>
+            <h2 class="wt-display-title" style="font-size:29px;">${esc(ex.title)}</h2>
+            <p class="vm-meta-note" style="font-size:13.5px; margin:0 0 12px; color:var(--text-secondary); font-weight:500;">${esc(ex.category_label || '')}</p>
+            <p class="vm-hero-sub">${esc(ex.subtitle || '')}</p>
+
+            <div class="wt-spec-table">
+              ${specs.map(sp => `
+                <div class="wt-spec-row">
+                  <span class="wt-spec-lbl">${esc(sp.label)}</span>
+                  <span class="wt-spec-val">${esc(sp.value)}</span>
+                </div>`).join('')}
+            </div>
+          </div>
+
+          <div>
+            <div class="vm-label" style="margin-bottom:6px;">Inspect View Mode</div>
+            <div class="vm-seg" style="width:100%;">
+              <button style="flex:1;" class="${!SHOWCASE_ALT ? 'on' : ''}" onclick="SHOWCASE_ALT=false;renderApp();">${esc(ex.hero_label || 'Studio Assembly')}</button>
+              <button style="flex:1;" class="${SHOWCASE_ALT ? 'on' : ''}" onclick="SHOWCASE_ALT=true;renderApp();">${esc(ex.alt_label || 'Engineering View')}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="wt-studio-viewport ${stageCls}">
+          <div class="wt-viewport-hud-top">
+            <span class="wt-viewport-pill">${esc(SHOWCASE_ALT ? (ex.alt_label || 'Detail') : (ex.hero_label || 'Studio Render'))}</span>
+            <span class="wt-viewport-pill">${esc(isDark ? 'OBSIDIAN SOLVER PLATE' : 'TRANSPARENT CAD PLATE')}</span>
+          </div>
+          <div class="wt-stage-img-box">
+            <img class="${imgCls}" src="${esc(imgSrc)}" alt="${esc(ex.title)}" />
+          </div>
+          <div class="wt-viewport-hud-bot">
+            <span>${esc(captionTxt)}</span>
+            <span>VERIMENT SHOWCASE</span>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  if (WT_STEP === 3) {
+    return `
+      <div class="wt-scroll-wrap">
+        <div class="wt-step-head">
+          <div>
+            <div class="vm-kicker">STEP 03 // LOCAL ENVIRONMENT &amp; WORKFLOWS</div>
+            <h2 class="wt-step-title">Workstation Solvers &amp; Ready Prompts</h2>
+          </div>
+          <span class="vm-meta-note">${esc(STATE.workspace_dir || '')}</span>
+        </div>
+        <div class="vm-grid-2" style="align-items:start;">
+          ${buildWorkstationCardHtml()}
+          <div class="vm-card">
+            <h3 class="vm-card-title">Things you can ask your agent right now</h3>
+            <p class="vm-card-desc">Works identically in Antigravity, Claude Code, Codex CLI, or OpenCode.</p>
+            ${buildPromptsGridHtml()}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  if (WT_STEP === 4) {
+    return `
+      <div class="wt-scroll-wrap">
+        <div class="wt-step-head">
+          <div>
+            <div class="vm-kicker">STEP 04 // PERSONAL ENGINEERING CONVENTIONS</div>
+            <h2 class="wt-step-title">Identity, Fastener Rules &amp; Practical Skills</h2>
+          </div>
+          <span class="vm-meta-note">All optional — update anytime via UI or chat</span>
+        </div>
+        ${buildProfileFastenerSkillsHtml()}
+      </div>`;
+  }
+
+  if (WT_STEP === 5) {
+    return `
+      <div class="wt-scroll-wrap">
+        <div class="wt-step-head">
+          <div>
+            <div class="vm-kicker">STEP 05 // TOOLCHAIN &amp; TEAM INTEGRATIONS</div>
+            <h2 class="wt-step-title">Software Ecosystem &amp; Document Hooks</h2>
+          </div>
+          <span class="vm-meta-note">Missing tools generate a GitHub issue or Agent PR prompt</span>
+        </div>
+        ${buildSoftwareSectionHtml()}
+      </div>`;
+  }
+
+  if (WT_STEP === 6) {
+    return `
+      <div class="wt-scroll-wrap">
+        <div class="wt-step-head">
+          <div>
+            <div class="vm-kicker">STEP 06 // FABRICATION &amp; SOURCING</div>
+            <h2 class="wt-step-title">In-House Machines, Materials &amp; Preferred Vendors</h2>
+          </div>
+          <span class="vm-meta-note">Guides DFM bed splits &amp; supplier cart consolidation</span>
+        </div>
+        ${buildShopSectionHtml()}
+      </div>`;
+  }
+
+  if (WT_STEP === 7) {
+    return `
+      <div class="wt-scroll-wrap">
+        <div class="wt-step-head">
+          <div>
+            <div class="vm-kicker">STEP 07 // GIT WORKSPACE &amp; PARTS STOCK</div>
+            <h2 class="wt-step-title">Personal Workspace &amp; Shop Photo Inventory</h2>
+          </div>
+          <span class="vm-meta-note">Zero external APIs · Local Git repos</span>
+        </div>
+        ${buildInventorySectionHtml()}
+      </div>`;
+  }
+
+  // Step 8: Finish & Transition to Full Settings Webpage
+  const fp = getFastenerPrefs();
+  const invPath = PROFILE.inventory.path || STATE.active_inventory_dir || 'Not yet initialized';
+  const bitTxt = fp.single_driver_bit_mm ? `${fp.single_driver_bit_mm} mm hex` : 'No single-bit lock';
+  const avoidTxt = (fp.avoid_finishes || []).length ? fp.avoid_finishes.join(', ') : 'None';
+  const stdSummary = (fp.preferred_standards || []).length ? fp.preferred_standards.join(' · ') : 'Default metric SHCS';
+  const docsTxt = ((PROFILE.workspace_integrations && PROFILE.workspace_integrations.connected) || []).join(', ') || 'Markdown + CSV';
+
+  return `
+    <div class="wt-scroll-wrap" style="max-width:1060px;">
+      <div class="wt-step-head">
+        <div>
+          <div class="vm-kicker">STEP 08 // VERIFIED &amp; READY</div>
+          <h2 class="wt-step-title">Workspace Configured for AI-Assisted Hardware</h2>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="vm-btn vm-btn-sm" onclick="copyBrief()">Copy Agent Brief</button>
+          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="saveProfile()">Save Preferences</button>
+        </div>
+      </div>
+
+      <div class="summary-grid-4">
+        <div class="vm-card">
+          <div class="vm-kicker">PERSONAL WORKSPACE</div>
+          <h3 class="vm-card-title" style="margin-top:4px;">Standalone Profile Repo</h3>
+          <p class="vm-meta-note" style="margin:0 0 8px;"><span class="code-ref">${esc(STATE.workspace_dir)}</span></p>
+          <div style="font-size:13px; color:var(--text-secondary);">
+            Units: <strong>${esc(PROFILE.conventions.units || 'metric')}</strong> · Mains: <strong>${esc(PROFILE.conventions.mains_region || '120v_60hz')}</strong><br/>
+            Git repo: <strong>${STATE.workspace_has_git ? 'Active' : 'Will initialize on Save'}</strong>
+          </div>
+        </div>
+
+        <div class="vm-card">
+          <div class="vm-kicker">FASTENER CONVENTIONS</div>
+          <h3 class="vm-card-title" style="margin-top:4px;">Standardization &amp; Quarantines</h3>
+          <div style="font-size:13px; color:var(--text-secondary); line-height:1.55;">
+            Standards: <strong>${esc(stdSummary)}</strong><br/>
+            Single driver bit: <strong>${esc(bitTxt)}</strong> · Avoid: <strong>${esc(avoidTxt)}</strong>
+          </div>
+        </div>
+
+        <div class="vm-card">
+          <div class="vm-kicker">CORE TOOLCHAIN &amp; DOCS</div>
+          <h3 class="vm-card-title" style="margin-top:4px;">Primary Tools Linked</h3>
+          <div style="font-size:13px; color:var(--text-secondary); line-height:1.55;">
+            CAD: <strong>${esc(PROFILE.software.cad_primary || 'solidcraft')}</strong> · EDA: <strong>${esc(PROFILE.software.eda_primary || 'kicad')}</strong><br/>
+            Exports / Hooks: <strong>${esc(docsTxt)}</strong>
+          </div>
+        </div>
+
+        <div class="vm-card">
+          <div class="vm-kicker">SHOP PARTS INVENTORY</div>
+          <h3 class="vm-card-title" style="margin-top:4px;">Photo-Mapped Repository</h3>
+          <p class="vm-meta-note" style="margin:0 0 8px;"><span class="code-ref">${esc(invPath)}</span></p>
+          <div style="font-size:13px; color:var(--text-secondary);">
+            Adapter: <strong>${esc(PROFILE.inventory.adapter || 'native_git')}</strong> · Launch phone intake via <span class="code-ref">env-inventory --lan</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="vm-card">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;">
+          <div>
+            <h3 class="vm-card-title">Quick Engineering CLI Commands</h3>
+            <p class="vm-meta-note" style="margin:0;">
+              <span class="code-ref">env-init ./my_project</span> ·
+              <span class="code-ref">env-reqs system.yaml</span> ·
+              <span class="code-ref">env-grade system.yaml --force</span> ·
+              <span class="code-ref">env-inventory --lan</span>
+            </p>
+          </div>
+          <button class="vm-btn vm-btn-primary" onclick="finishToDashboard()">Save &amp; Open Full Settings Webpage →</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderWalkthroughApp() {
+  const curMeta = STEP_META[WT_STEP - 1] || STEP_META[0];
+  const isFirst = WT_STEP === 1;
+  const isLast = WT_STEP === STEP_META.length;
+  const showSkip = WT_STEP >= 4 && WT_STEP <= 7;
+  const nextLabel = isFirst ? 'Start Walkthrough →' : (isLast ? 'Save & Open Settings Webpage →' : 'Continue →');
+  const nextAction = isLast ? 'finishToDashboard()' : 'nextStep()';
+  const themeLabel = (PROFILE.theme || 'light') === 'dark' ? 'Light mode' : 'Dark mode';
+
+  return `
+    <div class="wt-shell">
+      <header class="wt-topbar">
+        <div class="wt-brand-group">
+          <span class="wt-wordmark">VERIMENT<span class="vm-brand-slash">/</span>${esc(STATE.version || '0.10')}</span>
+          <span class="wt-step-tag">0${WT_STEP} / 0${STEP_META.length} · ${esc(curMeta.short)}</span>
+        </div>
+
+        <div class="wt-rail-wrap">
+          <div class="wt-rail" role="tablist" aria-label="Walkthrough steps">
+            ${STEP_META.map(s => `
+              <button class="wt-seg ${s.id === WT_STEP ? 'active' : (s.id < WT_STEP ? 'done' : '')}"
+                      title="Step ${s.id}: ${esc(s.title)}"
+                      onclick="goStep(${s.id})"></button>`).join('')}
+          </div>
+        </div>
+
+        <div class="wt-top-actions">
+          <button class="vm-btn vm-btn-ghost vm-btn-sm" id="themeToggle" onclick="toggleTheme()">${esc(themeLabel)}</button>
+          <button class="vm-btn vm-btn-sm" onclick="openDashboard('tour')">All Settings</button>
+        </div>
+      </header>
+
+      <main class="wt-stage-body">
+        ${renderWalkthroughStepHtml()}
+      </main>
+
+      <footer class="wt-footer">
+        <div style="display:flex; align-items:center; gap:12px;">
+          ${!isFirst
+            ? `<button class="vm-btn vm-btn-sm" onclick="prevStep()">← Back</button>`
+            : `<button class="vm-btn vm-btn-sm" onclick="openDashboard('skills')">Skip Walkthrough</button>`}
+          <span class="wt-kbd-hint">Use ← → keys to step · Zero external APIs</span>
+        </div>
+        <span class="vm-meta-note" style="font-family:var(--font-mono);">Step ${WT_STEP} / ${STEP_META.length}</span>
+        <div style="display:flex; align-items:center; gap:8px;">
+          ${showSkip ? `<button class="vm-btn vm-btn-ghost vm-btn-sm" onclick="nextStep()">Skip for now</button>` : ''}
+          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="${nextAction}">${nextLabel}</button>
+        </div>
+      </footer>
+    </div>`;
+}
+
+/* ---------------- Dashboard Mode (Full Reference Settings Webpage) ---------------- */
+
+function renderDashboardPanelHtml() {
+  if (DASH_TAB === 'tour') {
+    const wsBadgeTxt = STATE.workspace_initialized
+      ? 'Workspace linked: ' + STATE.workspace_dir
+      : 'Setup optional — save anytime to create personal workspace';
+
+    const exCards = (STATE.tour_examples || []).map(ex => {
+      const showDetail = !!EX_SHOW_DETAIL[ex.id];
+      const src = showDetail ? (ex.alt_image || ex.detail_image) : (ex.hero_image || ex.image);
+      const surf = showDetail ? (ex.alt_surface || 'light') : (ex.hero_surface || 'light');
+      const isDark = surf === 'dark';
+      return `
+        <div class="ex-card">
+          <div class="ex-img-wrap ${isDark ? 'vm-stage-dark' : 'vm-stage-light'}">
+            <img class="${isDark ? 'vm-stage-img-sim' : 'vm-stage-img-cad'}" src="${esc(src)}" alt="${esc(ex.title)}" />
+          </div>
+          <div class="ex-body">
+            <div>
+              <div class="vm-kicker">${esc(ex.kicker || '')}</div>
+              <h4>${esc(ex.title)}</h4>
+              <p>${esc(ex.subtitle)}</p>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button class="vm-btn vm-btn-sm" onclick="EX_SHOW_DETAIL['${esc(ex.id)}']=!EX_SHOW_DETAIL['${esc(ex.id)}'];renderApp();">
+                ${showDetail ? esc(ex.hero_label || 'Show assembly') : esc(ex.alt_label || 'Show detail')}
+              </button>
+              <button class="vm-btn vm-btn-ghost vm-btn-sm" onclick="SHOWCASE_ID='${esc(ex.id)}';SHOWCASE_ALT=!!EX_SHOW_DETAIL['${esc(ex.id)}'];VIEW_MODE='walkthrough';WT_STEP=2;renderApp();">Open Fullscreen →</button>
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+
+    return `
+      <div class="vm-section-head">
+        <div>
+          <div class="vm-kicker">RELEASE ${esc(STATE.version || '0.10')} // ENGINEERING REFERENCE &amp; SETTINGS</div>
+          <h2 class="vm-h2" style="margin-top:3px;">Overview &amp; Project Showcase</h2>
+          <p class="vm-lead">${esc(wsBadgeTxt)} · Use the tabs above to adjust any preference, or replay the guided studio walkthrough anytime.</p>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="DASH_TAB='skills';renderApp();">Edit Fastener &amp; Skill Profile</button>
+        </div>
+      </div>
+
+      <div class="vm-grid-2" style="align-items:start;">
+        <div class="vm-card">
+          <h3 class="vm-card-title">What you can do with Veriment</h3>
+          <p class="vm-card-desc">Deterministic verification solvers paired cleanly with your CAD/EDA agents.</p>
+          <div class="cap-list">
+            <div class="cap-item">
+              <div class="cap-num">01</div>
+              <h4>Specs &amp; Parametric CAD</h4>
+              <p>Lock hard requirements in <span class="code-ref">env-reqs</span>; model via SolidCraft or STEP/STL.</p>
+            </div>
+            <div class="cap-item">
+              <div class="cap-num">02</div>
+              <h4>Geometry QA &amp; Multiphysics</h4>
+              <p>Thin-wall raycasts, 6-DOF bolt retention, CalculiX FEA &amp; OpenFOAM CFD.</p>
+            </div>
+            <div class="cap-item">
+              <div class="cap-num">03</div>
+              <h4>KiCad &amp; All-CAD Wiring</h4>
+              <p>Live ERC/DRC, ngspice EMI &amp; pin-mapped wiring workbenches.</p>
+            </div>
+            <div class="cap-item">
+              <div class="cap-num">04</div>
+              <h4>Print, Manuals &amp; Shop Stock</h4>
+              <p>Bambu LAN slicing, exploded manuals &amp; photo-mapped shop inventory.</p>
+            </div>
+          </div>
+        </div>
+        ${buildWorkstationCardHtml()}
+      </div>
+
+      <h3 class="vm-card-title" style="margin:24px 0 6px; font-size:16px;">Built across diverse hardware</h3>
+      <p class="vm-meta-note" style="margin:0 0 14px;">Clean studio renders &amp; verified solver outputs from real machines.</p>
+      <div class="vm-grid-3">${exCards}</div>
+
+      <h3 class="vm-card-title" style="margin:24px 0 10px; font-size:16px;">Things you can ask your agent right now</h3>
+      ${buildPromptsGridHtml()}`;
+  }
+
+  if (DASH_TAB === 'skills') {
+    return `
+      <div class="vm-section-head">
+        <div>
+          <h2 class="vm-h2">Profile, Fastener Rules &amp; Practical Skills</h2>
+          <p class="vm-lead">Guides agent conventions, metric/imperial fastener choices, and fabrication tolerance targets.</p>
+        </div>
+      </div>
+      ${buildProfileFastenerSkillsHtml()}`;
+  }
+
+  if (DASH_TAB === 'software') {
+    return `
+      <div class="vm-section-head">
+        <div>
+          <h2 class="vm-h2">Software Ecosystem &amp; Document Hooks</h2>
+          <p class="vm-lead">Check tools you know or prefer. Unimplemented tools show pre-filled GitHub feature requests or Agent PR prompts.</p>
+        </div>
+      </div>
+      ${buildSoftwareSectionHtml()}`;
+  }
+
+  if (DASH_TAB === 'shop') {
+    return `
+      <div class="vm-section-head">
+        <div>
+          <h2 class="vm-h2">Manufacturing, Materials &amp; Preferred Vendors</h2>
+          <p class="vm-lead">Guides BOM supplier consolidation, print-bed splits, and sheet-metal/CNC outsourcing defaults.</p>
+        </div>
+      </div>
+      ${buildShopSectionHtml()}`;
+  }
+
+  return `
+    <div class="vm-section-head">
+      <div>
+        <h2 class="vm-h2">Personal Workspace &amp; Shop Parts Inventory</h2>
+        <p class="vm-lead">Your profile, personal software stacks, and workshop photo inventory live in separate Git-managed folders outside Veriment.</p>
+      </div>
+    </div>
+    ${buildInventorySectionHtml()}`;
+}
+
+function renderDashboardApp() {
+  const wsBadge = STATE.workspace_initialized
+    ? 'Workspace linked: ' + STATE.workspace_dir
+    : 'Setup optional — save anytime to create personal workspace';
+  const themeLabel = (PROFILE.theme || 'light') === 'dark' ? 'Light mode' : 'Dark mode';
+  const tabs = [
+    { id: 'tour', label: 'Overview & Showcase' },
+    { id: 'skills', label: 'Profile, Fasteners & Skills' },
+    { id: 'software', label: 'Software & Integrations' },
+    { id: 'shop', label: 'Shop & Vendors' },
+    { id: 'inventory', label: 'Workspace & Inventory' },
+  ];
+
+  return `
+    <header class="vm-header">
+      <div class="vm-header-inner">
+        <div class="vm-brand">
+          <h1 class="vm-brand-name">VERIMENT<span class="vm-brand-slash">/</span>${esc(STATE.version || '0.10')}</h1>
+          <span class="vm-brand-sub" id="wsBadge">${esc(wsBadge)}</span>
+        </div>
+        <div class="vm-header-actions">
+          <button class="vm-btn vm-btn-ghost vm-btn-sm" id="themeToggle" onclick="toggleTheme()">${esc(themeLabel)}</button>
+          <button class="vm-btn vm-btn-sm" onclick="VIEW_MODE='walkthrough';WT_STEP=1;renderApp();">Replay Walkthrough</button>
+          <button class="vm-btn vm-btn-sm" onclick="copyBrief()">Copy Agent Brief</button>
+          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="saveProfile()">Save Preferences</button>
+        </div>
+      </div>
+    </header>
+
+    <nav class="vm-nav">
+      <div class="vm-nav-inner">
+        ${tabs.map(t => `<button class="vm-tab ${DASH_TAB === t.id ? 'active' : ''}" data-tab="${t.id}" onclick="switchTab('${t.id}')">${esc(t.label)}</button>`).join('')}
+      </div>
+    </nav>
+
+    <main class="vm-main">
+      ${renderDashboardPanelHtml()}
+    </main>`;
+}
+
+function renderApp() {
+  if (!STATE || !PROFILE) return;
+  const root = document.getElementById('appRoot');
+  if (!root) return;
+  root.innerHTML = VIEW_MODE === 'dashboard' ? renderDashboardApp() : renderWalkthroughApp();
+}
+
+/* ---------------- Navigation & Persistence Actions ---------------- */
+
+function goStep(n) {
+  WT_STEP = Math.max(1, Math.min(STEP_META.length, n));
+  VIEW_MODE = 'walkthrough';
+  renderApp();
+  window.scrollTo(0, 0);
+}
+
+function nextStep() {
+  if (WT_STEP < STEP_META.length) goStep(WT_STEP + 1);
+  else finishToDashboard();
+}
+
+function prevStep() {
+  if (WT_STEP > 1) goStep(WT_STEP - 1);
+}
+
+function switchTab(tab) {
+  DASH_TAB = tab;
+  VIEW_MODE = 'dashboard';
+  renderApp();
+  window.scrollTo(0, 0);
+}
+
+function openDashboard(tab) {
+  DASH_TAB = tab || 'tour';
+  VIEW_MODE = 'dashboard';
+  renderApp();
+  window.scrollTo(0, 0);
+}
+
+async function finishToDashboard() {
+  const ok = await saveProfile(true);
+  if (ok) openDashboard('tour');
+}
+
+async function copyText(idx) {
+  const txt = STATE.starter_prompts[idx].prompt;
+  await navigator.clipboard.writeText(txt);
+  showToast('Prompt copied');
+}
+
+async function copyPrPrompt(tid) {
+  const tool = STATE.catalogs.software.find(s => s.id === tid);
+  if (!tool) return;
+  await navigator.clipboard.writeText(tool.actions.agent_pr_prompt);
+  showToast('Agent PR prompt copied');
+}
+
+async function copyBrief() {
+  const r = await fetch('/api/export_brief');
+  const j = await r.json();
+  await navigator.clipboard.writeText(j.brief || '');
+  showToast('Agent brief copied');
+}
+
+async function saveProfile(silent) {
+  const wsInput = document.getElementById('inpWorkspaceDir');
+  const wsDir = (wsInput ? wsInput.value : '').trim() || STATE.workspace_dir;
+  const r = await fetch('/api/save', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ profile: PROFILE, workspace_dir: wsDir }),
+  });
+  const j = await r.json();
+  if (!r.ok) { showToast(j.error || 'Save failed'); return false; }
+  STATE = j.state;
+  PROFILE = JSON.parse(JSON.stringify(STATE.profile));
+  if (!silent) {
+    renderApp();
+    showToast('Saved to personal workspace');
+  }
+  return true;
+}
+
+async function initWorkspace() {
+  const wsInput = document.getElementById('inpWorkspaceDir');
+  const wsDir = (wsInput ? wsInput.value : '').trim();
+  const r = await fetch('/api/init_workspace', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ workspace_dir: wsDir, init_git: true }),
+  });
+  const j = await r.json();
+  if (!r.ok) { showToast(j.error || 'Workspace init failed'); return; }
+  STATE = j.state;
+  PROFILE = JSON.parse(JSON.stringify(STATE.profile));
+  renderApp();
+  showToast('Personal workspace ready');
+}
+
+async function installStack(sid) {
+  const r = await fetch('/api/add_stack', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ stack_id: sid }),
+  });
+  const j = await r.json();
+  if (!r.ok) { showToast(j.error || 'Install failed'); return; }
+  STATE = j.state;
+  PROFILE = JSON.parse(JSON.stringify(STATE.profile));
+  renderApp();
+  showToast('Added ' + sid + ' stack to personal repo');
+}
+
+async function initInventoryRepo() {
+  const invInput = document.getElementById('inpInvDir');
+  const invAdp = document.getElementById('selInvAdapter');
+  const pnEl = document.getElementById('selPnScheme');
+  const invDir = (invInput ? invInput.value : '').trim();
+  const adapter = invAdp ? invAdp.value : 'native_git';
+  const pn = pnEl ? pnEl.value : 'none';
+  const r = await fetch('/api/init_inventory', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ inventory_dir: invDir, adapter, part_number_scheme: pn }),
+  });
+  const j = await r.json();
+  if (!r.ok) { showToast(j.error || 'Inventory init failed'); return; }
+  STATE = j.state;
+  PROFILE = JSON.parse(JSON.stringify(STATE.profile));
+  renderApp();
+  showToast('Inventory repo initialized');
+}
+
+window.addEventListener('keydown', (e) => {
+  if (VIEW_MODE !== 'walkthrough') return;
+  const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); nextStep(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); prevStep(); }
+});
+
+async function loadState() {
+  const r = await fetch('/api/state');
+  STATE = await r.json();
+  PROFILE = JSON.parse(JSON.stringify(STATE.profile));
+  const params = new URLSearchParams(window.location.search);
+
+  const tParam = params.get('theme');
+  if (tParam === 'dark' || tParam === 'light') PROFILE.theme = tParam;
+  applyTheme(PROFILE.theme || 'light');
+
+  const viewParam = params.get('view');
+  const tabParam = params.get('tab');
+  const stepParam = parseInt(params.get('step') || '', 10);
+  const projParam = params.get('project');
+  const altParam = params.get('alt');
+
+  if (viewParam === 'dashboard' || (tabParam && !viewParam)) {
+    VIEW_MODE = 'dashboard';
+    DASH_TAB = tabParam || 'tour';
+  } else {
+    VIEW_MODE = 'walkthrough';
+    if (!isNaN(stepParam) && stepParam >= 1 && stepParam <= STEP_META.length) WT_STEP = stepParam;
+    if (projParam && ['quadrinator', 'autoscope', 'squid'].includes(projParam)) {
+      SHOWCASE_ID = projParam;
+      SPLASH_EXAMPLE_ID = projParam;
+    }
+    if (altParam === '1' || altParam === 'true') {
+      SHOWCASE_ALT = true;
+      SPLASH_ALT = true;
+    }
+  }
+  renderApp();
+}
+
+loadState();
+</script>
+</body>
+</html>

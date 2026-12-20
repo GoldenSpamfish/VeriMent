@@ -1,6 +1,8 @@
-# How VeriMent Works (A Quick Human Guide)
+# How Veriment Works (A Quick Human Guide)
 
-**VeriMent** is an automated **verification harness for AI-assisted hardware engineering**.
+**Veriment** is an automated **engineering and verification harness for AI-assisted hardware development**.
+
+> **Just starting?** Check out the 2-minute **[Getting Started & Prompt Cheat Sheet](GETTING_STARTED.md)** or launch **`env-setup`** for an interactive tour and optional preference configurator.
 
 You don't use VeriMent as a giant standalone CAD/FEA GUI app. Instead, you design hardware conversationally with an AI coding agent (Antigravity, Claude Code, Codex, etc.), and **VeriMent sits behind the agent as an unforgiving referee**—running deterministic geometry, physics, electronics, and firmware checkers on every real file the agent produces before you ever spend money on parts.
 
@@ -105,25 +107,37 @@ Before fabbing a 4-layer power distribution PCB, VeriMent runs live `ngspice` AC
 
 ---
 
-### 7. Real Closed-Loop Firmware Emulation (`env-sitl` / `env-pilot`)
+### 7. Optional Closed-Loop Firmware Emulation (`env-sitl` / `env-pilot`)
 
-Finally, VeriMent runs real autopilot or embedded firmware (ArduPilot, PX4, or virtual MCU/printer harnesses) in lockstep against 6-DOF vehicle physics, checking arming gates, sensor noise, fault injection (e.g. thruster-out recovery), and DataFlash log integrity before first power-on:
+For robotics, drone, or custom motion projects (with stacks installed cleanly into your personal workspace via `env-profile add-stack ardupilot|px4|klipper`), Veriment can also run firmware in lockstep against 6-DOF vehicle or virtual-MCU physics before first power-on:
 
 ![Live WebGL2 3D cockpit connected to real ArduSub SITL firmware](assets/example_sitl_cockpit.png)
 
 ---
 
-## What VeriMent Does *Not* Replace
+## Breadth Across Hardware Domains
+
+Veriment has been stress-tested across three distinct hardware categories—not just subsea ROVs:
+
+| Maker Machine Design (`Quadrinator`) | Fluid Lab Equipment (`AutoScope`) | Subsea / UXV Systems (`Project Squid`) |
+| :---: | :---: | :---: |
+| ![Quadrinator CoreXY](assets/example_quadrinator_hero.png) | ![AutoScope microscope](assets/example_autoscope_hero.png) | ![Squid ROV](assets/example_squid_hero.png) |
+| 4-quadrant CoreXY printer with 25 swept 3D cable harnesses, SendCutSend sheet-metal trusses & CNC aluminum saddle. | Motorized 4-axis microscope, exploded clamp manuals & leak-proof silicone-gasketed microfluidic pumped slides. | Pressure hull, OpenFOAM CFD, CalculiX modal FEA, KiCad + ngspice EMI & storyboard build instructions. |
+
+---
+
+## What Veriment Does *Not* Replace
 
 Simulation and static geometry checks eliminate **80–90% of preventable first-revision disasters**, not physics reality:
 
 - **Physical bench coupons still matter:** Real 3D-printed Z-layer strength, clamped bolt friction ($\mu$), O-ring compression feel, and thermal interface contact should be validated on cheap Gate-2 coupons and fed back into `calibration/`.
-- **Human taste & ergonomics:** VeriMent guarantees hex-driver clearance (`>= 40 mm`) and positive 6-DOF retention, while *you* steer industrial design, serviceability ergonomics, and trade-offs via visual blockouts.
+- **Human taste & ergonomics:** Veriment guarantees hex-driver clearance (`>= 40 mm`) and positive 6-DOF retention, while *you* steer industrial design, serviceability ergonomics, and trade-offs via visual blockouts.
 
 ---
 
 ## Ready to Try It?
 
+- **Quick Intro & Prompt Ideas:** [GETTING_STARTED.md](GETTING_STARTED.md)
 - **Setup & CLI Reference:** [README.md](../README.md)
 - **4-Phase Conversational Workflow:** [WORKFLOW.md](../WORKFLOW.md)
 - **Deep Engineering & Failure-Mode Playbook:** [DESIGN_PLAYBOOK.md](DESIGN_PLAYBOOK.md)
