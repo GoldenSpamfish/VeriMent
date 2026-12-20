@@ -1,6 +1,8 @@
-# Veriment — Domain-Agnostic Hardware Engineering, Inventory & Verification Suite
+# <img src="docs/assets/veriment_logo.svg" alt="Veriment" width="38" align="absmiddle" /> Veriment — Domain-Agnostic Hardware Engineering, Inventory & Verification Suite
 
 **One self-contained repository** for AI-assisted mechanical, electrical, thermal, fluid, fabrication, and shop-inventory engineering (agent-agnostic — ready out of the box for **Antigravity**, **Claude Code**, and CLI agents).
+
+> **Early Alpha · Seeking Testers & Contributors:** Veriment has one sole author so far and one physical build taken end-to-end to real hardware. Help harden **PCB testing**, **multiphysics FEA/CFD correlation**, **CNC / sheet metal / injection molding DFM**, and **new project domains** — see **[CONTRIBUTING.md](CONTRIBUTING.md)** or have your agent distill session findings into a sanitized **[Field Report PR](templates/field_report.md)**.
 
 > **New to Veriment?**
 > - **[Getting Started & "What Can I Ask?" Quick Guide](docs/GETTING_STARTED.md)** — 2-minute tour, starter prompts, and real examples (**Quadrinator**, **AutoScope**, **Project Squid**).

@@ -11,3 +11,5 @@ runs/
 .env
 .DS_Store
 Thumbs.db
+_site/
+

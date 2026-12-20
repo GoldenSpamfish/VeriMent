@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Veriment Logo">
+  <defs>
+    <linearGradient id="vm-logo-orange-lit" x1="0%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#ffb26b"/>
+      <stop offset="50%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#d95a11"/>
+    </linearGradient>
+    <linearGradient id="vm-logo-orange-mid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f97316"/>
+      <stop offset="55%" stop-color="#d95a11"/>
+      <stop offset="100%" stop-color="#8f2f06"/>
+    </linearGradient>
+    <linearGradient id="vm-logo-orange-shade" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#e86b24"/>
+      <stop offset="55%" stop-color="#b93e0c"/>
+      <stop offset="100%" stop-color="#7c2d12"/>
+    </linearGradient>
+    <linearGradient id="vm-logo-steel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e2e8f0"/>
+      <stop offset="50%" stop-color="#94a3b8"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <clipPath id="vm-logo-fea-clip">
+      <path d="M 156.6,298.16 L 239.62,489.42 A 232 232 0 0 1 40.89,344.91 Z"/>
+    </clipPath>
+    <mask id="vm-logo-v-knockout" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="0" y="0" width="512" height="512" fill="#ffffff"/>
+      <path d="M 68,22 L 166.1,22 L 174.1,30 L 256,210.7 L 337.9,30 L 345.9,22 L 444,22 L 460,38 L 260.5,492 L 251.5,492 L 52,38 Z" fill="#000000" stroke="#000000" stroke-width="28" stroke-linejoin="round"/>
+    </mask>
+    <mask id="vm-logo-fea-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="0" y="0" width="512" height="512" fill="#ffffff"/>
+      <path d="M 208.38,404.13 L 176.68,501.4 M 208.38,404.13 L 154.06,405.23 M 175.52,322.36 L 154.06,405.23 M 188.74,355.14 L 154.06,405.23 M 175.52,322.36 L 98.75,321.53 M 175.52,322.36 L 122.05,365.13 M 154.06,405.23 L 176.68,501.4 M 195.01,445.16 L 154.06,405.23 M 154.06,405.23 L 56.07,417.89 M 154.06,405.23 L 110.27,468.47 M 154.06,405.23 L 122.05,365.13 M 98.75,321.53 L 56.07,417.89 M 122.05,365.13 L 56.07,417.89 M 122.05,365.13 L 98.75,321.53" fill="none" stroke="#000000" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 68,22 L 166.1,22 L 174.1,30 L 256,210.7 L 337.9,30 L 345.9,22 L 444,22 L 460,38 L 260.5,492 L 251.5,492 L 52,38 Z" fill="#000000" stroke="#000000" stroke-width="28" stroke-linejoin="round"/>
+    </mask>
+    <mask id="vm-logo-pcb-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="0" y="0" width="512" height="512" fill="#ffffff"/>
+      <circle cx="44" cy="178" r="12.5" fill="#000000"/>
+      <circle cx="42" cy="266" r="12.5" fill="#000000"/>
+      <path d="M 68,22 L 166.1,22 L 174.1,30 L 256,210.7 L 337.9,30 L 345.9,22 L 444,22 L 460,38 L 260.5,492 L 251.5,492 L 52,38 Z" fill="#000000" stroke="#000000" stroke-width="28" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+
+  <!-- Right Full 5-Tooth Brushed-Steel Gear -->
+  <g mask="url(#vm-logo-v-knockout)">
+    <path d="M 332.41,178.87 L 393.54,115.57 A 198 198 0 0 1 428.33,160.5 L 448.12,154.98 L 468.44,150.69 A 238 238 0 0 1 477.89,171.93 L 461.11,184.16 L 443.77,195.17 A 198 198 0 0 1 451.28,225.32 L 471.77,226.91 L 492.33,229.82 A 238 238 0 0 1 493.95,253.02 L 474,258.76 L 453.93,263.18 A 198 198 0 0 1 450.68,294.08 L 469.39,302.58 L 487.71,312.35 A 238 238 0 0 1 481.3,334.7 L 460.59,333.28 L 440.22,330.57 A 198 198 0 0 1 426.6,358.49 L 441.28,372.88 L 455.15,388.32 A 238 238 0 0 1 441.48,407.13 L 422.51,398.71 L 404.29,389.2 A 198 198 0 0 1 381.94,410.78 L 390.81,429.32 L 398.57,448.57 A 238 238 0 0 1 379.29,461.58 L 364.34,447.17 L 350.48,432.01 A 198 198 0 0 1 269.81,455.52 L 263.67,367.73 A 110 110 0 0 0 332.41,178.87 Z" fill="url(#vm-logo-steel)"/>
+    <path d="M 388.65,168.53 A 160 160 0 0 1 315.94,406.35" fill="none" stroke="#e2e8f0" stroke-opacity="0.58" stroke-width="4.4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Bottom-Left: Body-Fitted Full-Spectrum FEA Crescent (Smooth Circular Outer Rim, Zero Cut-Off Crumbs) -->
+  <g mask="url(#vm-logo-fea-mask)">
+    <g clip-path="url(#vm-logo-fea-clip)">
+      <polygon points="247.06,507.84 208.38,404.13 176.68,501.4" fill="#f25435"/>
+      <polygon points="208.38,404.13 188.74,355.14 154.06,405.23" fill="#f68013"/>
+      <polygon points="208.38,404.13 154.06,405.23 195.01,445.16" fill="#f25138"/>
+      <polygon points="188.74,355.14 175.52,322.36 154.06,405.23" fill="#4db75f"/>
+      <polygon points="175.52,322.36 122.05,365.13 154.06,405.23" fill="#0bb8aa"/>
+      <polygon points="175.52,322.36 164.02,295.16 98.75,321.53" fill="#3c43d2"/>
+      <polygon points="175.52,322.36 98.75,321.53 122.05,365.13" fill="#226ce8"/>
+      <polygon points="195.01,445.16 154.06,405.23 176.68,501.4" fill="#f2910f"/>
+      <polygon points="154.06,405.23 110.27,468.47 176.68,501.4" fill="#a1b530"/>
+      <polygon points="154.06,405.23 122.05,365.13 56.07,417.89" fill="#168ce0"/>
+      <polygon points="154.06,405.23 56.07,417.89 110.27,468.47" fill="#09b7bd"/>
+      <polygon points="122.05,365.13 98.75,321.53 56.07,417.89" fill="#3d40d0"/>
+      <polygon points="98.75,321.53 18.64,353.9 56.07,417.89" fill="#3d40d0"/>
+    </g>
+  </g>
+
+  <!-- Top-Left: Giant Protruding Open Cyan PCB Traces & Oversized Ringed Vias -->
+  <g mask="url(#vm-logo-pcb-mask)">
+    <path d="M 117.89,124.63 A 192 192 0 0 0 80.6,179.91 L 44,178" fill="none" stroke="#0ea5e9" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 122.01,174.27 A 158 158 0 0 0 98.38,246.98 L 42,266" fill="none" stroke="#0ea5e9" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="44" cy="178" r="29" fill="#0ea5e9"/>
+    <circle cx="42" cy="266" r="29" fill="#0ea5e9"/>
+  </g>
+
+  <!-- Hero Foreground: Bold Veriment Orange Wedge V (Empty Center, Zero Hairlines) -->
+  <g>
+    <path d="M 68,22 L 113.05,22 L 256,351.35 L 256,492 L 251.5,492 L 52,38 Z" fill="url(#vm-logo-orange-mid)"/>
+    <path d="M 113.05,22 L 166.1,22 L 174.1,30 L 256,210.7 L 256,351.35 Z" fill="url(#vm-logo-orange-lit)"/>
+    <path d="M 345.9,22 L 398.95,22 L 256,351.35 L 256,210.7 L 337.9,30 Z" fill="url(#vm-logo-orange-lit)"/>
+    <path d="M 398.95,22 L 444,22 L 460,38 L 260.5,492 L 256,492 L 256,351.35 Z" fill="url(#vm-logo-orange-shade)"/>
+    <path d="M 113.05,24 L 256,351.35 L 398.95,24 M 256,351.35 L 256,490" fill="none" stroke="#ffedd5" stroke-opacity="0.64" stroke-width="3.4" stroke-linecap="round"/>
+  </g>
+</svg>
