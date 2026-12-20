@@ -184,6 +184,40 @@ def render_transparent_cutout(
         return strip_studio_gradient(raw_png, dst_png, tol=fallback_tol, rotate_ccw=rotate_ccw, pad=pad)
 
 
+def render_unlit_cad_cutout(
+    sc_path: str | Path,
+    dst_png: str | Path,
+    *,
+    view: str | Dict[str, Any] = "top",
+    scale: Optional[str] = None,
+    dpi: int = 300,
+    hide_bodies: Optional[Sequence[str]] = None,
+    color_groups: Optional[Sequence[Tuple[Sequence[str], str]]] = None,
+    pad: int = 12,
+    sc_exe: Optional[str] = None,
+) -> Tuple[int, int]:
+    """Render a crisp B-Rep unshaded-with-edges (`unlit_visible`) cutout via SolidCraft 0.68+.
+
+    Ideal when a pure technical drafting cutout (flat assigned colors + exact black B-Rep edges)
+    reads cleaner than a shaded studio render on a white schematic canvas.
+    """
+    from .manual_renderer import render_brep_step
+
+    res = render_brep_step(
+        sc_path,
+        dst_png,
+        view=view,
+        scale=scale,
+        dpi=dpi,
+        hide_bodies=hide_bodies,
+        color_groups=color_groups,
+        pad=pad,
+        export_svg=False,
+        sc_exe=sc_exe,
+    )
+    return int(res["width"]), int(res["height"])
+
+
 def detect_dark_pin_centroids(
     png_path: str | Path,
     roi_uv: Sequence[float],

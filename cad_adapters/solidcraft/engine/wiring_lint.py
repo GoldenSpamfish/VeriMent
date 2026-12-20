@@ -79,8 +79,8 @@ window.addEventListener("load", () => {{
     }};
     const getHid = (el) => {{
       const oc = el.getAttribute("onclick") || "";
-      const m = oc.match(/(?:sel|selectBundle)\\('([^']+)'/);
-      return m ? m[1] : "";
+      const m = oc.match(/(?:sel|selectBundle|selectHarness)\\('([^']+)'/);
+      return m ? m[1] : (el.getAttribute("data-id") || "");
     }};
 
     const data = {{ cad_imgs: [], trunks: [], wires: [], boots: [], labels: [], unclickable: [] }};
@@ -158,14 +158,25 @@ window.addEventListener("load", () => {{
 
     svg.querySelectorAll('g[pointer-events="none"]').forEach((g) => {{
       if (handledLabels.has(g)) return;
+      const cls = g.getAttribute("class") || "";
+      if (cls.includes("subsys-box") || cls.includes("cad-sel") || cls.includes("title-block") || cls.includes("hw-symbol")) {{
+        handledLabels.add(g);
+        g.querySelectorAll("text").forEach((t) => handledLabels.add(t));
+        return;
+      }}
       handledLabels.add(g);
       const texts = Array.from(g.querySelectorAll("text"));
       texts.forEach((t) => handledLabels.add(t));
-      const cls = g.getAttribute("class") || "";
-      const rect = Array.from(g.children).find((el) => el.tagName === "rect" && parseFloat(el.getAttribute("width") || "0") > 6);
+      const rects = Array.from(g.children).filter((el) => el.tagName === "rect" && parseFloat(el.getAttribute("width") || "0") > 6);
       const line = Array.from(g.children).find((el) => el.tagName === "line");
-      if (rect && texts.length > 0) {{
-        const b = bb(rect);
+      if (cls.includes("conn-tag") && rects.length > 1) {{
+        rects.forEach((r, i) => {{
+          const b = bb(r);
+          const lbl = texts[i] ? texts[i].textContent.trim() : "";
+          if (b) data.labels.push({{ kind: "conntag", hid: "", text: lbl, bbox: b }});
+        }});
+      }} else if (rects.length > 0 && texts.length > 0) {{
+        const b = bb(rects[0]);
         const h = b ? (b[3] - b[1]) : 16;
         const kind = (cls.includes("conn-tag") || h <= 15.2) ? "conntag" : "pill";
         if (b) data.labels.push({{ kind, hid: "", text: texts.map((t) => t.textContent.trim()).join(" "), bbox: b }});
@@ -195,6 +206,7 @@ window.addEventListener("load", () => {{
 
     svg.querySelectorAll("path").forEach((p) => {{
       if (clickablePaths.has(p)) return;
+      if (p.closest("defs, .subsys-box, .cad-sel, .title-block, .hw-symbol")) return;
       const sw = parseFloat(p.getAttribute("stroke-width") || "1");
       const d = p.getAttribute("d") || "";
       if (sw >= 2.0 && d.length > 8) data.unclickable.push({{ sw, d: d.slice(0, 60) }});

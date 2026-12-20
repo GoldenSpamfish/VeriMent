@@ -3,782 +3,777 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>{{PROJECT_NAME}} — Build-Ready Wiring Workbench</title>
+<title>{{PROJECT_NAME}} — Wire Harness</title>
 <!--
-  VeriMent Build-Ready Wiring Workbench Starter Template
-  Standard: plugin/skills/wiring-diagram-workbench/SKILL.md
+  VeriMent HyDraw-Style 3-Pane Industrial Wiring Workbench Template
+  Standard: .claude/skills/wiring-diagram-workbench/SKILL.md & docs/UI_STYLE_GUIDE.md
   Features:
-    - Pure white schematic canvas (#ffffff) with VeriMent dark-orange chrome (#18181b / #d95a11)
-    - High-contrast realistic wire insulation palette (WCOL) with two-pass strokes on WHT/YLW/PE
-    - Smooth roundedPath(pts, r) + compact bezierFan(...) + braided sleeves (smoothBundle / smoothSingle)
-    - Physical connector primitives: drawSpade, drawLug, drawJst, drawPhoenix, drawWago, drawBarrierStrip, pinFlag, termTag
-    - Multi-sheet tabs + repeated-module instance delta toggle + click-to-inspect Pin-to-Pin Crimp Table
-    - Searchable Master Crimp & Cut Schedule + Export SVG + Print Sheet + URL hash deep-links
+    - Calm dark docked CAD shell (#232323 topbar, #1E1E1E left Harness Tree + right Properties, #2F2F2F 1px splitters)
+    - Airy pure white (#FFFFFF) schematic canvas with subtle 20px dot grid & dashed subsystem enclosures
+    - Disciplined 4-color solid wire key (#B91C1C Power, #2563EB Signal/CAN, #334155 GND, #64748B dashed Sense/NC)
+    - Active #3B82F6 CAD selection frame synced bidirectionally between Harness Tree & SVG schematic
+    - Zoomed vector Connector Mating-Face Pinout diagram + Specs + optional CAD Routing thumbnail + Pre-Power Checks in Properties
+    - Searchable Wire Schedule tab, Pan/Zoom, Export SVG, Print CSS, 0-error wiring_lint.py compliance
 -->
 <style>
-  :root {
-    --chrome-bg: #18181b;
-    --chrome-hdr: #222226;
-    --chrome-border: #333338;
-    --chrome-txt: #f4f4f5;
-    --chrome-muted: #a1a1aa;
-    --accent: #d95a11;
-    --accent-hi: #f26c1d;
-    --canvas-bg: #ffffff;
-    --panel-bg: #f8fafc;
-    --panel-hdr: #f1f5f9;
-    --panel-border: #cbd5e1;
-    --ink: #0f172a;
-    --ink-muted: #475569;
-    --ink-dim: #64748b;
-    --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: "Consolas", "Cascadia Mono", ui-monospace, monospace;
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #1E1E1E; color: #E4E4E7;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    font-size: 12px; line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
   }
 
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0; padding: 0; height: 100%;
-    background: var(--canvas-bg); color: var(--ink);
-    font-family: var(--font-sans); font-size: 13px; line-height: 1.4;
+  .app {
+    --vm-bar: #232323;
+    --vm-pane: #1E1E1E;
+    --vm-sub: #1B1B1B;
+    --vm-line: #2F2F2F;
+    --vm-line-soft: #2A2A2A;
+    --vm-sel: #2A3441;
+    --vm-accent: #3B82F6;
+    --vm-ink: #E4E4E7;
+    --vm-muted: #9CA3AF;
+    --vm-dim: #71717A;
+    --vm-paper: #FFFFFF;
+
+    display: grid;
+    grid-template-rows: 36px minmax(0, 1fr) 28px;
+    grid-template-columns: 225px minmax(0, 1fr) 285px;
+    width: 100vw;
+    height: 100vh;
     overflow: hidden;
   }
 
-  .app { display: flex; flex-direction: column; height: 100vh; min-height: 560px; }
-
-  /* VeriMent Dark-Orange Outer Chrome */
+  /* Top Toolbar (36px) */
   .topbar {
-    background: var(--chrome-bg); color: var(--chrome-txt);
-    border-bottom: 2px solid var(--accent);
-    padding: 8px 14px;
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-    flex-shrink: 0;
+    grid-column: 1 / 4; grid-row: 1;
+    height: 36px; background: var(--vm-bar);
+    border-bottom: 1px solid var(--vm-line);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px 0 14px;
   }
-  .brand { display: flex; align-items: center; gap: 10px; }
-  .badge {
-    background: var(--accent); color: #fff;
-    font-family: var(--font-mono); font-weight: 700; font-size: 12px;
-    padding: 3px 8px; border-radius: 2px; letter-spacing: 0.04em;
+  .topbar-left { display: flex; align-items: center; height: 100%; }
+  .app-title {
+    font-size: 12.5px; font-weight: 600; color: #F4F4F5;
+    padding-right: 16px; border-right: 1px solid #333333;
+    height: 18px; display: flex; align-items: center;
   }
-  .brand-title { font-weight: 700; font-size: 14.5px; }
-  .brand-sub { font-family: var(--font-mono); font-size: 12px; color: var(--chrome-muted); }
-  .kpi-strip { display: flex; flex-wrap: wrap; gap: 6px; }
-  .kpi {
-    background: var(--chrome-hdr); border: 1px solid var(--chrome-border); border-radius: 2px;
-    padding: 3px 8px; font-family: var(--font-mono); font-size: 12px; color: var(--chrome-muted);
+  .nav-tabs { display: flex; align-items: stretch; height: 100%; margin-left: 8px; }
+  .nav-tab {
+    background: transparent; border: none; border-bottom: 2px solid transparent;
+    color: var(--vm-muted); font-family: inherit; font-size: 12px; font-weight: 500;
+    padding: 0 13px; cursor: pointer; display: flex; align-items: center;
   }
-  .kpi strong { color: #fff; }
-  .kpi.warn { border-color: #ca8a04; color: #fde047; }
+  .nav-tab:hover { color: var(--vm-ink); }
+  .nav-tab.active { color: #F4F4F5; border-bottom-color: var(--vm-accent); }
 
-  /* Sheet Navigation Bar */
-  .toolbar {
-    background: var(--panel-hdr); border-bottom: 1px solid var(--panel-border);
-    padding: 7px 14px;
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-    flex-shrink: 0;
+  .topbar-right { display: flex; align-items: center; gap: 8px; }
+  .tool-group { display: flex; align-items: center; border: 1px solid #343434; background: var(--vm-sub); }
+  .tool-btn {
+    background: transparent; border: none; border-right: 1px solid #303030;
+    color: var(--vm-muted); font-family: inherit; font-size: 11.5px; font-weight: 500;
+    padding: 0 10px; height: 24px; cursor: pointer; display: inline-flex; align-items: center;
   }
-  .tab-group, .tool-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+  .tool-btn:last-child { border-right: none; }
+  .tool-btn:hover { color: var(--vm-ink); background: #262626; }
+  .tool-btn.active { background: var(--vm-sel); color: #FFFFFF; }
 
-  button {
-    font-family: var(--font-sans); font-size: 12px;
-    background: #ffffff; color: #334155;
-    border: 1px solid #cbd5e1; border-radius: 2px;
-    padding: 5px 10px; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 5px;
-    transition: all 0.12s; white-space: nowrap;
+  /* Left Docked Harness Tree (225px) */
+  .left-pane {
+    grid-column: 1; grid-row: 2;
+    background: var(--vm-pane); border-right: 1px solid var(--vm-line);
+    display: flex; flex-direction: column; overflow: hidden;
   }
-  button:hover { border-color: #64748b; color: #0f172a; background: #f8fafc; }
-  button.active { background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 600; }
-  .pill {
-    font-family: var(--font-mono); font-size: 11px; font-weight: 700;
-    padding: 1px 4px; border-radius: 2px; background: rgba(0,0,0,0.08);
+  .pane-header {
+    height: 28px; min-height: 28px; padding: 0 12px;
+    border-bottom: 1px solid var(--vm-line-soft);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; font-weight: 600; color: var(--vm-muted);
+    text-transform: uppercase; letter-spacing: 0.05em;
   }
-  button.active .pill { background: rgba(255,255,255,0.22); color: #fff; }
+  .pane-meta { font-size: 10.5px; font-weight: 400; color: var(--vm-dim); text-transform: none; letter-spacing: 0; }
+  .tree-scroll { flex: 1; overflow-y: auto; padding: 6px 0; }
+  .tree-group { margin-bottom: 4px; }
+  .tree-group-hdr {
+    display: flex; align-items: center; gap: 6px;
+    height: 25px; padding: 0 10px;
+    color: #A1A1AA; font-size: 11.5px; font-weight: 600;
+  }
+  .tree-item {
+    display: flex; align-items: center; gap: 8px;
+    height: 25px; padding: 0 10px 0 22px; width: 100%;
+    background: transparent; border: none; border-left: 2px solid transparent;
+    color: #D4D4D8; font-family: inherit; font-size: 11.5px; text-align: left;
+    cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tree-item:hover { background: #252526; }
+  .tree-item.selected { background: var(--vm-sel); border-left-color: var(--vm-accent); color: #FFFFFF; }
+  .tree-code { font-weight: 600; color: #A1A1AA; min-width: 34px; font-size: 11px; }
+  .tree-item.selected .tree-code { color: #93C5FD; }
 
-  .subbar {
-    display: none; align-items: center; flex-wrap: wrap; gap: 6px;
-    padding: 6px 14px; background: #fff7ed; border-bottom: 1px solid #fed7aa; flex-shrink: 0;
+  .key-block {
+    border-top: 1px solid var(--vm-line);
+    padding: 10px 12px 12px; background: var(--vm-sub);
   }
-  .subbar.visible { display: flex; }
-  .subbar-lbl { font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: #9a3412; }
+  .key-title {
+    font-size: 10.5px; font-weight: 600; color: #858585;
+    text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px;
+  }
+  .key-row {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: #B4B4BC; height: 20px;
+  }
+  .key-left { display: flex; align-items: center; gap: 8px; }
+  .key-line { width: 18px; height: 0; border-top: 2px solid #B91C1C; display: inline-block; }
+  .key-dim { color: var(--vm-dim); font-size: 10.5px; }
 
-  /* Workspace */
-  .workspace { display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; }
-  .canvas-pane {
-    flex: 1 1 auto; position: relative; overflow: hidden; min-width: 0;
-    background-color: #ffffff;
-    background-image:
-      linear-gradient(to right, #f8fafc 1px, transparent 1px),
-      linear-gradient(to bottom, #f8fafc 1px, transparent 1px);
-    background-size: 24px 24px;
+  /* Center Pure-White Drafting Viewport */
+  .center-pane {
+    grid-column: 2; grid-row: 2;
+    position: relative; overflow: hidden;
+    background-color: var(--vm-paper);
+    background-image: radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px);
+    background-size: 20px 20px;
   }
   .svg-stage { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; }
   .svg-stage:active { cursor: grabbing; }
 
-  /* Bottom Wire Color Legend */
-  .stage-hud {
-    position: absolute; left: 10px; bottom: 10px;
-    background: rgba(255,255,255,0.97);
-    border: 1px solid #cbd5e1; border-radius: 2px;
-    padding: 5px 10px;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-    font-family: var(--font-mono); font-size: 11.5px; color: #334155;
-    box-shadow: 0 2px 6px rgba(15,23,42,0.07);
-    max-width: calc(100% - 20px);
-  }
-  .sw-it { display: inline-flex; align-items: center; gap: 4px; }
-  .sw { width: 15px; height: 4px; border-radius: 1px; display: inline-block; }
-  .sw-wht { background: #fff; border: 1px solid #475569; }
-  .sw-ylw { background: #facc15; border: 1px solid #854d0e; }
-  .sw-pe  { background: repeating-linear-gradient(90deg,#16a34a 0 5px,#facc15 5px 9px); border: 1px solid #166534; }
-  .sw-bun { background: #334155; height: 7px; border-radius: 2px; border: 1px solid #0f172a; }
+  .wire-g { cursor: pointer; }
+  .wire-g .hit { fill: none; stroke: transparent; stroke-width: 14; }
+  .wire-g:hover .trunk-casing { stroke: #2563EB; }
+  .wire-g.selected .trunk-casing { stroke: #2563EB; stroke-width: 4.4; }
 
-  /* Right Inspector */
-  .inspector {
-    width: 356px; max-width: 38vw;
-    background: var(--panel-bg); border-left: 1px solid var(--panel-border);
-    display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0;
+  /* Schedule View (replaces center + right cleanly on Schedule tab) */
+  .schedule-pane {
+    display: none; grid-column: 2 / 4; grid-row: 2;
+    background: #FFFFFF; color: #14171A; overflow: auto; padding: 20px 24px;
   }
-  .insp-hdr {
-    background: var(--panel-hdr); border-bottom: 1px solid var(--panel-border);
-    padding: 9px 12px; display: flex; align-items: center; justify-content: space-between;
-    font-weight: 700; font-size: 12.5px;
-  }
-  .insp-tag {
-    font-family: var(--font-mono); font-size: 11.5px; font-weight: 700;
-    color: var(--accent); background: #ffedd5; border: 1px solid #fdba74;
-    padding: 1px 6px; border-radius: 2px;
-  }
-  .insp-body {
-    padding: 12px; overflow-y: auto; flex: 1 1 auto;
-    display: flex; flex-direction: column; gap: 11px;
-  }
-  .insp-title { margin: 0; font-size: 15px; font-weight: 700; }
-  .insp-sub { font-family: var(--font-mono); font-size: 12px; color: var(--ink-muted); margin-top: 2px; }
-
-  .spec-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .spec-cell { background: #fff; border: 1px solid #e2e8f0; border-radius: 2px; padding: 6px 8px; }
-  .spec-k { font-size: 11px; font-weight: 700; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.04em; }
-  .spec-v { font-family: var(--font-mono); font-size: 12px; color: var(--ink); font-weight: 600; margin-top: 2px; }
-
-  .callout {
-    background: #fff7ed; border: 1px solid #fed7aa; border-left: 3px solid var(--accent);
-    border-radius: 2px; padding: 8px 10px; font-size: 12px; color: #1e293b;
-  }
-  .callout.crit { background: #fef2f2; border-color: #fecaca; border-left-color: #dc2626; }
-  .callout.ok { background: #f0fdf4; border-color: #bbf7d0; border-left-color: #16a34a; }
-  .callout strong { display: block; font-family: var(--font-mono); font-size: 11.5px; margin-bottom: 3px; color: #0f172a; }
-
-  table.pin-tbl { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #cbd5e1; font-size: 11.5px; }
-  table.pin-tbl th { background: #f1f5f9; color: #475569; font-family: var(--font-mono); font-size: 11px; text-align: left; padding: 5px 6px; border-bottom: 1px solid #cbd5e1; }
-  table.pin-tbl td { padding: 5px 6px; border-bottom: 1px solid #e2e8f0; font-family: var(--font-mono); vertical-align: top; }
-  .wdot { width: 10px; height: 10px; border-radius: 2px; border: 1px solid rgba(0,0,0,0.35); display: inline-block; vertical-align: middle; margin-right: 4px; }
-
-  /* Schedule View */
-  .schedule-pane { display: none; flex: 1 1 auto; overflow: auto; padding: 14px; background: #f8fafc; }
   .schedule-pane.visible { display: block; }
-  .sched-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-bottom: 12px; }
-  .bcard { background: #fff; border: 1px solid #cbd5e1; border-radius: 2px; padding: 9px 12px; }
-  .bcard-h { display: flex; justify-content: space-between; font-size: 12px; color: #475569; font-weight: 600; }
-  .bcard-v { font-family: var(--font-mono); font-size: 15px; font-weight: 700; color: #0f172a; margin: 3px 0; }
-  .bar-t { height: 6px; background: #e2e8f0; border-radius: 1px; overflow: hidden; margin: 4px 0 6px; }
-  .bar-f { height: 100%; }
-  .search-input {
-    background: #fff; border: 1px solid #cbd5e1; border-radius: 2px;
-    padding: 6px 10px; font-family: var(--font-mono); font-size: 12px; min-width: 280px; color: #0f172a;
+  .sched-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .sched-input {
+    border: 1px solid #CBD5E1; background: #FFFFFF; color: #14171A;
+    padding: 6px 10px; font-family: inherit; font-size: 12.5px; min-width: 280px;
   }
-  .search-input:focus { outline: none; border-color: var(--accent); }
-  table.sched-tbl { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #cbd5e1; font-size: 12px; }
-  table.sched-tbl th { background: #1e293b; color: #f8fafc; font-family: var(--font-mono); font-size: 11.5px; text-align: left; padding: 8px 9px; position: sticky; top: 0; z-index: 2; }
-  table.sched-tbl td { padding: 7px 9px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
-  table.sched-tbl tr:hover td { background: #fff7ed; }
+  .sched-input:focus { outline: none; border-color: #2563EB; }
+  table.sched-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.sched-tbl th {
+    text-align: left; font-size: 11px; font-weight: 600; color: #64748B;
+    text-transform: uppercase; letter-spacing: 0.04em;
+    padding: 8px 10px 8px 0; border-bottom: 1px solid #CBD5E1;
+  }
+  table.sched-tbl td { padding: 8px 10px 8px 0; border-bottom: 1px solid #EAECEF; color: #334155; vertical-align: top; }
+  table.sched-tbl tr:hover td { background: #F8FAFC; cursor: pointer; }
+  table.sched-tbl td:first-child { font-weight: 600; color: #0F172A; }
 
-  /* Interactive SVG styling */
-  .bundle-g { cursor: pointer; }
-  .bundle-g .hit { fill: none; stroke: transparent; stroke-width: 18; }
-  .bundle-g:hover .trunk-casing { stroke: #ea580c; stroke-width: 10.5; }
-  .bundle-g.selected .trunk-casing { stroke: #d95a11; stroke-width: 11.5; filter: drop-shadow(0 0 4px rgba(217,90,17,0.55)); }
+  /* Right Docked Property Manager (285px) */
+  .right-pane {
+    grid-column: 3; grid-row: 2;
+    background: var(--vm-pane); border-left: 1px solid var(--vm-line);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .prop-scroll { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
+  .prop-title { font-size: 13px; font-weight: 600; color: #F4F4F5; }
+  .prop-sub { font-size: 11px; color: var(--vm-muted); margin-top: 2px; }
+  .prop-sec { border-top: 1px solid var(--vm-line-soft); padding-top: 11px; }
+  .prop-sec-hd {
+    font-size: 10.5px; font-weight: 600; color: #858585;
+    text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px;
+  }
+  .kv-row {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    padding: 3px 0; font-size: 11.5px;
+  }
+  .kv-k { color: var(--vm-muted); }
+  .kv-v { color: #F4F4F5; font-weight: 500; text-align: right; }
+  .kv-v.hi { color: #93C5FD; }
 
-  .drill-btn { cursor: pointer; }
-  .drill-btn rect { fill: #fff7ed; stroke: #d95a11; stroke-width: 1.2; rx: 2; }
-  .drill-btn text { fill: #c2410c; font-family: Consolas, monospace; font-size: 11px; font-weight: 700; }
-  .drill-btn:hover rect { fill: #d95a11; }
-  .drill-btn:hover text { fill: #ffffff; }
+  .conn-box {
+    display: flex; align-items: center; gap: 12px;
+    background: #161616; border: 1px solid var(--vm-line-soft);
+    padding: 9px 10px; margin-bottom: 8px;
+  }
+  .conn-meta { font-size: 11px; color: var(--vm-muted); line-height: 1.45; }
+  .conn-meta strong { display: block; color: #E4E4E7; font-size: 11.5px; margin-bottom: 2px; }
 
+  .pin-row {
+    display: grid; grid-template-columns: 16px 14px 1fr auto;
+    align-items: center; gap: 6px; padding: 2.5px 0; font-size: 11px;
+  }
+  .pin-num { color: var(--vm-dim); }
+  .pin-sw { width: 9px; height: 9px; border: 1px solid rgba(255,255,255,0.22); display: inline-block; }
+  .pin-fn { color: #E4E4E7; }
+  .pin-awg { color: var(--vm-muted); }
+
+  .cad-ref-box { background: #161616; border: 1px solid var(--vm-line-soft); overflow: hidden; }
+  .cad-ref-box img { display: block; width: 100%; height: auto; }
+  .cad-ref-cap { font-size: 10.5px; color: var(--vm-muted); margin-top: 5px; }
+
+  .check-row { display: flex; gap: 8px; font-size: 11px; color: #D4D4D8; padding: 2.5px 0; }
+  .check-idx { color: var(--vm-dim); font-weight: 600; min-width: 16px; }
+
+  /* Bottom Status Strip (28px) */
+  .statusbar {
+    grid-column: 1 / 4; grid-row: 3;
+    height: 28px; background: var(--vm-pane);
+    border-top: 1px solid var(--vm-line);
+    padding: 0 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--vm-muted);
+  }
+  .status-grp { display: flex; align-items: center; gap: 16px; }
+  .status-grp strong { color: #E4E4E7; font-weight: 500; }
+
+  /* Responsive Mobile Fallback */
   @media (max-width: 960px) {
-    .workspace { flex-direction: column; }
-    .inspector { width: 100%; max-width: 100%; height: 240px; border-left: none; border-top: 1px solid var(--panel-border); }
-    .brand-sub { display: none; }
+    html, body { overflow: auto; height: auto; }
+    .app {
+      display: flex; flex-direction: column; height: auto; min-height: 100vh;
+    }
+    .left-pane { display: none; }
+    .center-pane { height: 56vh; min-height: 360px; }
+    .right-pane { border-left: none; border-top: 1px solid var(--vm-line); }
+    .schedule-pane { min-height: 70vh; }
+    .statusbar { display: none; }
   }
+
   @media print {
-    .topbar, .toolbar, .subbar, .inspector, .stage-hud { display: none !important; }
-    .canvas-pane { background: #fff !important; }
-    html, body, .app, .workspace { height: auto !important; overflow: visible !important; }
+    .topbar, .left-pane, .right-pane, .statusbar { display: none !important; }
+    .app { display: block; width: auto; height: auto; }
+    .center-pane { background: #FFFFFF !important; width: 100%; height: 100%; }
   }
 </style>
 </head>
 <body>
 <div class="app">
   <header class="topbar">
-    <div class="brand">
-      <span class="badge">{{PROJECT_TAG}}</span>
-      <div>
-        <div class="brand-title">Build-Ready Wiring Workbench — Connectors, Pins &amp; Bundled Harnesses</div>
-        <div class="brand-sub">{{REV_TAG}} · Smooth Rounded Routing · Visible Connectors &amp; Crimp/Solder Callouts on Every End</div>
+    <div class="topbar-left">
+      <div class="app-title">{{PROJECT_NAME}}</div>
+      <div class="nav-tabs">
+        <button id="tab-s0" class="nav-tab active" onclick="setSheet('s0')">System Harness</button>
+        <button id="tab-sched" class="nav-tab" onclick="setSheet('sched')">Wire Schedule</button>
       </div>
     </div>
-    <div class="kpi-strip">
-      <span class="kpi">Primary Rail: <strong>24V / 15A</strong></span>
-      <span class="kpi">Logic Rail: <strong>5.1V / 3A</strong></span>
-      <span class="kpi">Modules: <strong>2× Copies</strong></span>
+    <div class="topbar-right">
+      <div class="tool-group" id="zoom-tools">
+        <button class="tool-btn" onclick="zoomBy(1.18)">+</button>
+        <button class="tool-btn" onclick="zoomBy(0.84)">−</button>
+        <button class="tool-btn" onclick="resetZoom()">Fit</button>
+        <button class="tool-btn" onclick="exportSvg()">SVG</button>
+        <button class="tool-btn" onclick="window.print()">Print</button>
+      </div>
     </div>
   </header>
 
-  <div class="toolbar">
-    <div class="tab-group">
-      <button id="tab-pwr" class="active" onclick="setSheet('pwr')"><span class="pill">S1</span> Power &amp; Protection</button>
-      <button id="tab-mod" onclick="setSheet('mod')"><span class="pill">S2</span> Node Module (×2 Copies)</button>
-      <button id="tab-sched" onclick="setSheet('sched')"><span class="pill">S3</span> Master Crimp &amp; Cut Schedule</button>
+  <aside class="left-pane">
+    <div class="pane-header">
+      <span>Harness Tree</span>
+      <span class="pane-meta" id="tree-count">4 harnesses</span>
     </div>
-    <div class="tool-group" id="zoom-tools">
-      <button onclick="zoomBy(1.18)" title="Zoom In">+</button>
-      <button onclick="zoomBy(0.84)" title="Zoom Out">−</button>
-      <button onclick="resetZoom()">Fit</button>
-      <button onclick="exportSvg()">Export SVG</button>
-      <button onclick="window.print()">Print Sheet</button>
+    <div class="tree-scroll" id="harness-tree"></div>
+    <div class="key-block">
+      <div class="key-title">Wire Key</div>
+      <div class="key-row"><span class="key-left"><span class="key-line" style="border-color:#B91C1C"></span>Power / Heater</span><span class="key-dim">24 V</span></div>
+      <div class="key-row"><span class="key-left"><span class="key-line" style="border-color:#2563EB"></span>Signal / CAN</span><span class="key-dim">Data</span></div>
+      <div class="key-row"><span class="key-left"><span class="key-line" style="border-color:#334155"></span>Ground / Return</span><span class="key-dim">0 V</span></div>
+      <div class="key-row"><span class="key-left"><span class="key-line" style="border-color:#64748B;border-top-style:dashed"></span>Sense / Switch</span><span class="key-dim">NTC / NC</span></div>
     </div>
-  </div>
+  </aside>
 
-  <div class="subbar" id="mod-subbar">
-    <span class="subbar-lbl">MODULE INSTANCE (×2 IDENTICAL + DELTA):</span>
-    <button id="mb-M1" class="active" onclick="setMod('M1')">M1 · Primary (+Aux)</button>
-    <button id="mb-M2" onclick="setMod('M2')">M2 · Secondary (Base)</button>
-    <span style="margin-left:auto;font-family:var(--font-mono);font-size:12px;color:#9a3412">Click any bundle or wire for Pin-to-Pin Crimp Table →</span>
-  </div>
+  <main class="center-pane" id="center-pane">
+    <svg id="diagram-svg" class="svg-stage" viewBox="0 0 930 836" xmlns="http://www.w3.org/2000/svg"></svg>
+  </main>
 
-  <div class="workspace">
-    <div class="canvas-pane" id="canvas-pane">
-      <svg id="diagram-svg" class="svg-stage" xmlns="http://www.w3.org/2000/svg"></svg>
-      <div class="stage-hud">
-        <span class="sw-it"><span class="sw" style="background:#18181b"></span>BLK</span>
-        <span class="sw-it"><span class="sw" style="background:#dc2626"></span>RED</span>
-        <span class="sw-it"><span class="sw" style="background:#ea580c"></span>ORG</span>
-        <span class="sw-it"><span class="sw sw-ylw"></span>YLW</span>
-        <span class="sw-it"><span class="sw" style="background:#16a34a"></span>GRN</span>
-        <span class="sw-it"><span class="sw" style="background:#2563eb"></span>BLU</span>
-        <span class="sw-it"><span class="sw" style="background:#9333ea"></span>PUR</span>
-        <span class="sw-it"><span class="sw sw-wht"></span>WHT</span>
-        <span class="sw-it"><span class="sw" style="background:#64748b"></span>GRY</span>
-        <span class="sw-it"><span class="sw sw-pe"></span>PE Earth</span>
-        <span class="sw-it"><span class="sw sw-bun"></span>Braided Bundle [NW]</span>
-      </div>
+  <section class="schedule-pane" id="schedule-pane">
+    <div class="sched-bar">
+      <input id="sched-q" class="sched-input" type="text" placeholder="Filter by ID, signal, connector, or AWG..." oninput="renderSchedule()" />
+      <span id="sched-count" style="font-size:12px;color:#64748B;"></span>
     </div>
+    <table class="sched-tbl">
+      <thead>
+        <tr>
+          <th>ID</th><th>Route</th><th>Spec &amp; Jacket</th><th>Cut</th><th>End A</th><th>End B</th><th>Check</th>
+        </tr>
+      </thead>
+      <tbody id="sched-body"></tbody>
+    </table>
+  </section>
 
-    <div class="schedule-pane" id="schedule-pane">
-      <div class="sched-cards">
-        <div class="bcard">
-          <div class="bcard-h"><span>Primary DC Bus</span><span style="color:#a16207">24V · 15A Max</span></div>
-          <div class="bcard-v">~180 W Cruise (7.5 A)</div>
-          <div class="bar-t"><div class="bar-f" style="width:50%;background:#eab308"></div></div>
-          <div style="font-size:12px;color:#475569">Replace with project-specific rail budgets from system.yaml</div>
-        </div>
-        <div class="bcard">
-          <div class="bcard-h"><span>Logic Bus</span><span style="color:#2563eb">5.1V · 3.0A Max</span></div>
-          <div class="bcard-v">~6.0 W (1.2 A)</div>
-          <div class="bar-t"><div class="bar-f" style="width:40%;background:#2563eb"></div></div>
-          <div style="font-size:12px;color:#475569">Trim buck regulator to 5.10V BEFORE connecting host controller</div>
-        </div>
-      </div>
-
-      <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
-        <input id="sched-q" class="search-input" type="text" placeholder="Filter by bundle ID, crimp type, connector, color, AWG..." oninput="renderSchedule()" />
-        <span id="sched-count" style="font-family:var(--font-mono);font-size:12px;color:#475569"></span>
-      </div>
-
-      <table class="sched-tbl">
-        <thead>
-          <tr>
-            <th>Bundle</th><th>Qty</th><th>Wires &amp; Colors</th><th>AWG &amp; Cut</th>
-            <th>End A Termination &amp; Pins</th><th>End B Termination &amp; Pins</th><th>Protection &amp; Bench Test</th>
-          </tr>
-        </thead>
-        <tbody id="sched-body"></tbody>
-      </table>
+  <aside class="right-pane" id="right-pane">
+    <div class="pane-header">
+      <span>Properties</span>
+      <span class="pane-meta" id="prop-scope">Selected</span>
     </div>
+    <div class="prop-scroll" id="prop-body"></div>
+  </aside>
 
-    <aside class="inspector" id="inspector">
-      <div class="insp-hdr">
-        <span>CRIMP &amp; PINOUT INSPECTOR</span>
-        <span class="insp-tag" id="insp-tag">BENCH GUIDE</span>
-      </div>
-      <div class="insp-body" id="insp-body"></div>
-    </aside>
-  </div>
+  <footer class="statusbar">
+    <div class="status-grp">
+      <span><strong>4</strong> harnesses</span>
+      <span>24 V / 5 V</span>
+      <span>Peak drop <strong>0.18 V</strong></span>
+      <span>0 continuity errors</span>
+    </div>
+    <div class="status-grp">
+      <span>IPC/WHMA-A-620</span>
+      <span id="status-sheet">Sheet 1/1</span>
+      <span id="status-zoom">100%</span>
+    </div>
+  </footer>
 </div>
 
 <script>
 // ============================================================================
-// 1. VERIMENT STANDARD WIRE INSULATION PALETTE (White Canvas Contrast-Safe)
+// 1. HARNESS DATABASE (Replace with Datasheet-Verified Project Pinouts!)
 // ============================================================================
-const WCOL = {
-  BLK: { hex: "#18181b", stroke: null,      text: "#ffffff", name: "Black" },
-  RED: { hex: "#dc2626", stroke: null,      text: "#ffffff", name: "Red" },
-  ORG: { hex: "#ea580c", stroke: null,      text: "#ffffff", name: "Orange" },
-  YLW: { hex: "#facc15", stroke: "#854d0e", text: "#18181b", name: "Yellow" },
-  GRN: { hex: "#16a34a", stroke: null,      text: "#ffffff", name: "Green" },
-  BLU: { hex: "#2563eb", stroke: null,      text: "#ffffff", name: "Blue" },
-  PUR: { hex: "#9333ea", stroke: null,      text: "#ffffff", name: "Purple" },
-  WHT: { hex: "#ffffff", stroke: "#475569", text: "#0f172a", name: "White" },
-  GRY: { hex: "#64748b", stroke: null,      text: "#ffffff", name: "Gray" },
-  PE:  { hex: "#16a34a", stroke: "#facc15", text: "#ffffff", name: "Grn/Ylw PE", pe: true },
-};
+const PRE_POWER_CHECKS = [
+  "Verify 24 V supply polarity before seating main fuse",
+  "Leave NC endstop Pin 1 (+5 V) unpopulated",
+  "Measure 60 Ω unpowered across CAN-H / CAN-L",
+];
 
-// ============================================================================
-// 2. HARNESS DATABASE (Replace with Project Datasheet-Verified Pinouts!)
-// ============================================================================
-const BUNDLES = {
-  "H-PWR-MAIN": {
-    id: "H-PWR-MAIN", name: "Primary Supply → Fuse Block & 0V Star", qty: "1×", sheet: "pwr",
-    awg: "12 AWG Silicone (2×)", cut: "0.25 m", fuse: "Upstream Breaker / PSU OCP",
-    termA: "M4 Insulated Ring Lugs (PSU Barrier Pins)",
-    termB: "M5 Ring Lug (Fuse Block IN) + M5 Ring Lug (0V Star Bar)",
-    severity: "warn",
-    check: "Verify polarity with DMM before installing branch ATO fuses. Torque M4/M5 hardware snugly.",
-    wires: [
-      { c: "YLW", a: "PSU +V (M4 Ring)", b: "Fuse Block M5 IN Stud", fn: "+24V Main Bus" },
-      { c: "BLK", a: "PSU −V (M4 Ring)", b: "0V Star Bar Stud 1",    fn: "Main Ground Return" },
-    ]
-  },
-  "H-MOD-PWR": {
-    id: "H-MOD-PWR", name: "Fused 24V Branch → Node Modules (M1–M2)", qty: "2×", sheet: "pwr",
-    awg: "2× 14 AWG Silicone", cut: "0.50 m ea", fuse: "2× 10A Red ATO Blades",
-    termA: "6.3 mm Insulated Female Spade (Fuse OUT) + M5 Ring (0V Star)",
-    termB: "14 AWG Bootlace Ferrules → Node Blue 2P Phoenix (+24V / 0V)",
-    severity: "ok",
-    check: "Crimp bootlace ferrules — NEVER insert solder-tinned stranded wire into screw clamps.",
-    wires: [
-      { c: "YLW", a: "Fuse F1/F2 6.3mm Spade", b: "Node Blue Phoenix Pin 1 (+24V)", fn: "+24V Fused Supply" },
-      { c: "BLK", a: "0V Star Bar M5 Ring",    b: "Node Blue Phoenix Pin 2 (0V)",   fn: "Power Return" },
-    ]
-  },
-  "H-MOD-ACT": {
-    id: "H-MOD-ACT", name: "Node Controller → Actuator Harness", qty: "2×", sheet: "mod",
-    awg: "4× 22 AWG High-Flex Silicone", cut: "0.45 m ea", fuse: "Driver OCP",
-    termA: "JST-XH 4-Pin Plug (Controller J1)",
-    termB: "JST-PH 6-Pin Plug (Actuator — verify coil pair continuity with DMM!)",
-    severity: "warn",
-    check: "Check coil resistance with DMM before energizing driver rail.",
-    wires: [
-      { c: "BLK", a: "XH4 Pin 1 (A+)", b: "PH6 Pin 1 (A+)", fn: "Phase A+" },
-      { c: "GRN", a: "XH4 Pin 2 (A−)", b: "PH6 Pin 4 (A−)", fn: "Phase A−" },
-      { c: "RED", a: "XH4 Pin 3 (B+)", b: "PH6 Pin 6 (B+)", fn: "Phase B+" },
-      { c: "BLU", a: "XH4 Pin 4 (B−)", b: "PH6 Pin 3 (B−)", fn: "Phase B−" },
-    ]
-  }
-};
-
-// ============================================================================
-// 3. REUSABLE SMOOTH ROUTING & PHYSICAL CONNECTOR PRIMITIVE LIBRARY
-// ============================================================================
-let activeSheet = "pwr", activeMod = "M1", selId = null, _topLayer = [];
-const VB_BASE = { pwr: { x: 0, y: 0, w: 1520, h: 720 }, mod: { x: 0, y: 0, w: 1520, h: 720 } };
-let vb = { ...VB_BASE.pwr }, panning = false, pan0 = { x: 0, y: 0, vx: 0, vy: 0 };
-
-function esc(s) {
-  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
-}
-
-function roundedPath(pts, radius = 12) {
-  if (!pts || pts.length < 2) return "";
-  let d = `M ${pts[0][0]} ${pts[0][1]}`;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
-    const d1 = Math.hypot(x1 - x0, y1 - y0), d2 = Math.hypot(x2 - x1, y2 - y1);
-    const r = Math.min(radius, d1 * 0.45, d2 * 0.45);
-    if (r < 0.5) { d += ` L ${x1} ${y1}`; continue; }
-    const ax = x1 - (x1 - x0) / d1 * r, ay = y1 - (y1 - y0) / d1 * r;
-    const bx = x1 + (x2 - x1) / d2 * r, by = y1 + (y2 - y1) / d2 * r;
-    d += ` L ${ax.toFixed(1)} ${ay.toFixed(1)} Q ${x1} ${y1} ${bx.toFixed(1)} ${by.toFixed(1)}`;
-  }
-  const last = pts[pts.length - 1];
-  return d + ` L ${last[0]} ${last[1]}`;
-}
-
-function bezierFan(x0, y0, dir0, x1, y1, dir1) {
-  const vec = { R:[1,0], L:[-1,0], D:[0,1], U:[0,-1] };
-  const [dx0, dy0] = vec[dir0] || [1,0], [dx1, dy1] = vec[dir1] || [-1,0];
-  const pull = Math.max(18, Math.min(Math.hypot(x1 - x0, y1 - y0) * 0.52, 46));
-  return `M ${x0} ${y0} C ${(x0+dx0*pull).toFixed(1)} ${(y0+dy0*pull).toFixed(1)}, ${(x1+dx1*pull).toFixed(1)} ${(y1+dy1*pull).toFixed(1)}, ${x1} ${y1}`;
-}
-
-function wireStroke(d, colKey, w = 2.8) {
-  const c = WCOL[colKey] || WCOL.BLK;
-  if (c.pe) {
-    return `<path d="${d}" fill="none" stroke="#14532d" stroke-width="${w+1.5}" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="${d}" fill="none" stroke="#16a34a" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="${d}" fill="none" stroke="#facc15" stroke-width="${w}" stroke-dasharray="6,6" stroke-linecap="butt" stroke-linejoin="round"/>`;
-  }
-  if (c.stroke) {
-    return `<path d="${d}" fill="none" stroke="${c.stroke}" stroke-width="${w+1.6}" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="${d}" fill="none" stroke="${c.hex}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
-  }
-  return `<path d="${d}" fill="none" stroke="${c.hex}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
-}
-
-function smoothBundle(bid, fanA, bootA, trunkPts, bootB, fanB, tag) {
-  const isSel = (selId === bid) ? " selected" : "";
-  let svg = "";
-  for (const f of fanA) svg += wireStroke(bezierFan(f.x, f.y, f.dir, bootA.x, bootA.y, bootA.inDir), f.c, f.w || 2.8);
-  for (const f of fanB) svg += wireStroke(bezierFan(f.x, f.y, f.dir, bootB.x, bootB.y, bootB.inDir), f.c, f.w || 2.8);
-  const td = roundedPath(trunkPts, 14);
-  svg += `<path class="hit" d="${td}"/>
-          <path class="trunk-casing" d="${td}" fill="none" stroke="#1e293b" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="${td}" fill="none" stroke="#64748b" stroke-width="5.2" stroke-dasharray="4,4" stroke-linecap="butt" stroke-linejoin="round"/>
-          <circle cx="${bootA.x}" cy="${bootA.y}" r="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.3"/>
-          <circle cx="${bootB.x}" cy="${bootB.y}" r="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.3"/>`;
-  if (tag) {
-    const cols = tag.cols || fanA.map(f => f.c);
-    const txt = `${tag.count} · ${tag.spec}`;
-    const tw = Math.max(txt.length * 6.8 + 18, cols.length * 10 + 26, 98);
-    const px = tag.x - tw / 2, py = tag.y - 16, sw0 = tag.x - (cols.length * 10 - 2) / 2;
-    const swatches = cols.map((ck, i) => {
-      const c = WCOL[ck] || WCOL.BLK;
-      const brd = c.stroke || (ck === "WHT" ? "#475569" : "rgba(0,0,0,0.35)");
-      return `<rect x="${sw0 + i * 10}" y="${py + 19}" width="8" height="6" rx="1" fill="${c.hex}" stroke="${brd}" stroke-width="0.8"/>`;
-    }).join("");
-    _topLayer.push(`<g onclick="selectBundle('${bid}',event)" style="cursor:pointer">
-      <rect x="${px}" y="${py}" width="${tw}" height="29" rx="2" fill="#ffffff" stroke="${isSel?'#d95a11':'#334155'}" stroke-width="${isSel?2.2:1.2}"/>
-      <rect x="${px}" y="${py}" width="4" height="29" rx="1" fill="#d95a11"/>
-      <text x="${tag.x+2}" y="${py+13}" text-anchor="middle" fill="#0f172a" font-family="Consolas,monospace" font-size="11.5" font-weight="700">${esc(txt)}</text>
-      ${swatches}</g>`);
-  }
-  return `<g class="bundle-g${isSel}" onclick="selectBundle('${bid}',event)">${svg}</g>`;
-}
-
-function smoothSingle(bid, pts, colKey, w = 2.8) {
-  const isSel = (selId === bid) ? " selected" : "";
-  const d = roundedPath(pts, 12);
-  return `<g class="bundle-g${isSel}" onclick="selectBundle('${bid}',event)"><path class="hit" d="${d}"/>${wireStroke(d, colKey, w)}</g>`;
-}
-
-function pinFlag(x, y, text, colKey, align = "left", w = 44) {
-  const c = WCOL[colKey] || WCOL.BLK;
-  const rx = align === "left" ? x : (align === "right" ? x - w : x - w / 2);
-  return `<g pointer-events="none"><rect x="${rx}" y="${y-8}" width="${w}" height="16" rx="2" fill="${c.hex}" stroke="${c.stroke||c.hex}" stroke-width="1"/>
-          <text x="${rx+w/2}" y="${y+4}" text-anchor="middle" fill="${c.text}" font-family="Consolas,monospace" font-size="10.5" font-weight="700">${esc(text)}</text></g>`;
-}
-
-function termTag(x, y, text, align = "middle") {
-  const tw = text.length * 6.3 + 10;
-  const rx = align === "left" ? x : (align === "right" ? x - tw : x - tw / 2);
-  return `<g pointer-events="none"><rect x="${rx}" y="${y-8}" width="${tw}" height="16" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="0.9"/>
-          <text x="${rx+tw/2}" y="${y+3.5}" text-anchor="middle" fill="#334155" font-family="Consolas,monospace" font-size="10" font-weight="700">${esc(text)}</text></g>`;
-}
-
-function drawSpade(x, y, dir = "R", col = "#2563eb") {
-  if (dir === "R") return `<g pointer-events="none"><rect x="${x-16}" y="${y-4.5}" width="8" height="9" rx="1" fill="#cbd5e1" stroke="#475569" stroke-width="0.9"/><rect x="${x-8}" y="${y-5.5}" width="8" height="11" rx="1.5" fill="${col}" stroke="#1e293b" stroke-width="0.9"/></g>`;
-  if (dir === "L") return `<g pointer-events="none"><rect x="${x+8}" y="${y-4.5}" width="8" height="9" rx="1" fill="#cbd5e1" stroke="#475569" stroke-width="0.9"/><rect x="${x}" y="${y-5.5}" width="8" height="11" rx="1.5" fill="${col}" stroke="#1e293b" stroke-width="0.9"/></g>`;
-  return `<g pointer-events="none"><rect x="${x-4.5}" y="${y-16}" width="9" height="8" rx="1" fill="#cbd5e1" stroke="#475569" stroke-width="0.9"/><rect x="${x-5.5}" y="${y-8}" width="11" height="8" rx="1.5" fill="${col}" stroke="#1e293b" stroke-width="0.9"/></g>`;
-}
-
-function drawLug(x, y, dir = "R", barrelCol = "#2563eb") {
-  const dx = dir === "R" ? 1 : (dir === "L" ? -1 : 0), dy = dir === "D" ? 1 : (dir === "U" ? -1 : 0);
-  const bx = x - dx * 9, by = y - dy * 9;
-  return `<g pointer-events="none"><circle cx="${bx-dx*6}" cy="${by-dy*6}" r="5.2" fill="#e2e8f0" stroke="#475569" stroke-width="1.3"/><circle cx="${bx-dx*6}" cy="${by-dy*6}" r="2.2" fill="#64748b"/>
-          <rect x="${Math.min(x,bx)-(dx===0?4:0)}" y="${Math.min(y,by)-(dy===0?4:0)}" width="${dx===0?8:Math.abs(x-bx)}" height="${dy===0?8:Math.abs(y-by)}" rx="1.5" fill="${barrelCol}" stroke="#1e293b" stroke-width="0.9"/></g>`;
-}
-
-function drawJst(x, y, pins, orient = "h", pitch = 13, lbl = "") {
-  if (orient === "h") {
-    const w = pins * pitch + 8, h = 18, x0 = x - w/2, y0 = y - h/2;
-    let r = "";
-    for (let i = 0; i < pins; i++) r += `<rect x="${x0+4+i*pitch+pitch/2-2.3}" y="${y0+3}" width="4.6" height="12" fill="#d6d3d1" stroke="#78716c" stroke-width="0.7"/>`;
-    return `<g pointer-events="none"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="#f5f2e9" stroke="#78716c" stroke-width="1.2"/>${r}${lbl?`<text x="${x}" y="${y0-5}" text-anchor="middle" fill="#334155" font-family="Consolas,monospace" font-size="10.5" font-weight="700">${esc(lbl)}</text>`:""}</g>`;
-  }
-  const w = 18, h = pins * pitch + 8, x0 = x - w/2, y0 = y - h/2;
-  let r = "";
-  for (let i = 0; i < pins; i++) r += `<rect x="${x0+3}" y="${y0+4+i*pitch+pitch/2-2.3}" width="12" height="4.6" fill="#d6d3d1" stroke="#78716c" stroke-width="0.7"/>`;
-  return `<g pointer-events="none"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="#f5f2e9" stroke="#78716c" stroke-width="1.2"/>${r}${lbl?`<text x="${x}" y="${y0-5}" text-anchor="middle" fill="#334155" font-family="Consolas,monospace" font-size="10.5" font-weight="700">${esc(lbl)}</text>`:""}</g>`;
-}
-
-function drawPhoenix(x, y, pins = 2, orient = "h", fill = "#16a34a", stroke = "#14532d", pitch = 54) {
-  if (orient === "h") {
-    const w = pins * pitch, h = 22, x0 = x - w/2, y0 = y - h/2;
-    let r = "";
-    for (let i = 0; i < pins; i++) {
-      const px = x0 + i * pitch + pitch/2;
-      r += `<circle cx="${px}" cy="${y0+9}" r="5.2" fill="#e2e8f0" stroke="#334155" stroke-width="1"/><line x1="${px-3.4}" y1="${y0+9}" x2="${px+3.4}" y2="${y0+9}" stroke="#334155" stroke-width="1.1"/><rect x="${px-5}" y="${y0+h-5}" width="10" height="5" fill="#0f172a"/>`;
+const HARNESSES = {
+  "W01": {
+    id: "W01",
+    name: "Primary DC supply",
+    route: "PS1 24 V PSU → U1 Main Controller",
+    group: "Harnesses",
+    cut: "420 mm",
+    jacket: "Silicone pair (Ø6.2 mm)",
+    spec: "2× 14 AWG Silicone",
+    contacts: "M4 ring lug / 14G ferrule",
+    drop: "0.09 V @ 8.0 A",
+    endA: "PS1 V+ / V− (M4)",
+    endB: "U1 J1 2P Phoenix",
+    check: "Torque barrier screws; verify 24.0 V before connecting U1.",
+    cadRefUri: "",
+    cadRefCap: "",
+    connector: {
+      title: "J1 · 2P Phoenix 5.08 mm",
+      part: "1757019 · Bootlace ferrules",
+      cols: 2, rows: 1,
+      pins: [
+        { n: 1, color: "#B91C1C", fn: "+24V Supply", awg: "14G" },
+        { n: 2, color: "#334155", fn: "0V Return",   awg: "14G" },
+      ]
     }
-    return `<g pointer-events="none"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/>${r}</g>`;
+  },
+  "W02": {
+    id: "W02",
+    name: "Actuator umbilical",
+    route: "U1 Main Controller → U2 End-Effector PCB",
+    group: "Harnesses",
+    cut: "950 mm",
+    jacket: "PTFE flex (Ø5.4 mm)",
+    spec: "2× 18G + 4× 24G PTFE",
+    contacts: "Molex 43030-0038 / -0007",
+    drop: "0.18 V @ 3.5 A",
+    endA: "U1 J3 Micro-Fit 6P",
+    endB: "U2 J1 Micro-Fit 6P",
+    check: "Confirm latch clicks seated; ≥ 28 mm bend radius.",
+    cadRefUri: "",
+    cadRefCap: "",
+    connector: {
+      title: "J1 · Molex Micro-Fit 3.0 6P",
+      part: "43025-0600 · Mating face, latch top",
+      cols: 3, rows: 2,
+      pins: [
+        { n: 1, color: "#B91C1C", fn: "Load +24V",  awg: "18G" },
+        { n: 2, color: "#C2410C", fn: "Load PWM−",  awg: "18G" },
+        { n: 3, color: "#E2E8F0", fn: "Sensor SIG", awg: "24G" },
+        { n: 4, color: "#64748B", fn: "Sensor GND", awg: "24G" },
+        { n: 5, color: "#2563EB", fn: "Fan +24V",   awg: "24G" },
+        { n: 6, color: "#334155", fn: "Fan PWM−",   awg: "24G" },
+      ]
+    }
+  },
+  "W03": {
+    id: "W03",
+    name: "Stepper motor drive",
+    route: "U1 M1 Driver → M1 NEMA 17",
+    group: "Harnesses",
+    cut: "680 mm",
+    jacket: "PET sleeve (4C ribbon)",
+    spec: "4× 22 AWG Silicone",
+    contacts: "JST XHP-4 / PHR-6",
+    drop: "0.06 V @ 1.5 A",
+    endA: "U1 M1 JST-XH 4P",
+    endB: "M1 JST-PH 6P (P2/P5 NC)",
+    check: "Verify A+/A− and B+/B− coil continuity before power.",
+    cadRefUri: "",
+    cadRefCap: "",
+    connector: {
+      title: "M1 · JST XHP-4",
+      part: "SXH-001T-P0.6 · 2.50 mm pitch",
+      cols: 4, rows: 1,
+      pins: [
+        { n: 1, color: "#334155", fn: "Coil 2B", awg: "22G" },
+        { n: 2, color: "#2563EB", fn: "Coil 2A", awg: "22G" },
+        { n: 3, color: "#B91C1C", fn: "Coil 1A", awg: "22G" },
+        { n: 4, color: "#64748B", fn: "Coil 1B", awg: "22G" },
+      ]
+    }
+  },
+  "W04": {
+    id: "W04",
+    name: "Limit switch (NC)",
+    route: "U1 STOP1 → S1 Microswitch",
+    group: "Harnesses",
+    cut: "740 mm",
+    jacket: "Twisted pair",
+    spec: "2× 24 AWG Twisted",
+    contacts: "JST XHP-3 / 2.8 mm spade",
+    drop: "0.01 V @ 5 mA",
+    endA: "U1 STOP1 (Pin 1 empty)",
+    endB: "S1 COM / NC tabs",
+    check: "Pin 1 (+5 V) MUST stay empty to prevent GND short.",
+    cadRefUri: "",
+    cadRefCap: "",
+    connector: {
+      title: "STOP1 · JST XHP-3",
+      part: "Pin 1 empty · Fail-safe NC",
+      cols: 3, rows: 1,
+      pins: [
+        { n: 1, color: "none",    fn: "+5V (LEAVE EMPTY)", awg: "NC" },
+        { n: 2, color: "#334155", fn: "GND → COM",         awg: "24G" },
+        { n: 3, color: "#2563EB", fn: "SIG → NC",          awg: "24G" },
+      ]
+    }
   }
-  const w = 18, h = pins * pitch + 8, x0 = x - w/2, y0 = y - h/2;
-  let r = "";
-  for (let i = 0; i < pins; i++) {
-    const py = y0 + 4 + i * pitch + pitch/2;
-    r += `<circle cx="${x0+11}" cy="${py}" r="4.2" fill="#e2e8f0" stroke="#334155" stroke-width="0.9"/><line x1="${x0+11}" y1="${py-2.6}" x2="${x0+11}" y2="${py+2.6}" stroke="#334155" stroke-width="1"/><rect x="${x0}" y="${py-3.5}" width="4.5" height="7" fill="#0f172a"/>`;
-  }
-  return `<g pointer-events="none"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="1.3"/>${r}</g>`;
-}
+};
 
-function drawWago(x, y, ports, title, wireCol) {
-  const h = ports * 22 + 34, w = 104;
-  let levers = "";
-  for (let i = 0; i < ports; i++) {
-    const py = y + 32 + i * 22;
-    levers += `<rect x="${x+8}" y="${py-7}" width="22" height="14" rx="1.5" fill="#ea580c" stroke="#9a3412" stroke-width="0.9"/>
-               <rect x="${x+34}" y="${py-6}" width="54" height="12" rx="1.5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="0.8"/>
-               <text x="${x+61}" y="${py+3.5}" text-anchor="middle" fill="#0f172a" font-family="Consolas,monospace" font-size="10" font-weight="700">PORT ${i+1}</text>
-               <circle cx="${x+w-8}" cy="${py}" r="3.2" fill="${wireCol}" stroke="#334155" stroke-width="0.8"/>`;
-  }
-  return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-          <rect x="${x}" y="${y}" width="${w}" height="20" rx="2" fill="#334155"/>
-          <text x="${x+w/2}" y="${y+14}" text-anchor="middle" fill="#fff" font-family="Consolas,monospace" font-size="10.5" font-weight="700">${esc(title)}</text>${levers}</g>`;
-}
-
-function drawBarrierStrip(x, y, model, rating, labels, accent = "#ca8a04", side = "R") {
-  const w = 290, h = Math.max(150, labels.length * 22 + 28);
-  const sx = side === "L" ? x + 4 : x + w - 76, screwX = side === "L" ? x + 16 : x + w - 16, txtX = side === "L" ? x + 26 : x + w - 72;
-  const strip = labels.map((lb, i) => {
-    const ty = y + 22 + i * 22;
-    return `<rect x="${sx}" y="${ty-9}" width="72" height="18" fill="#1e293b" stroke="#475569" stroke-width="0.8"/>
-            <circle cx="${screwX}" cy="${ty}" r="4.5" fill="#e2e8f0" stroke="#475569" stroke-width="1"/>
-            <line x1="${screwX-3}" y1="${ty}" x2="${screwX+3}" y2="${ty}" stroke="#475569" stroke-width="1"/>
-            <text x="${txtX}" y="${ty+3.5}" fill="#f8fafc" font-family="Consolas,monospace" font-size="10.5" font-weight="700">${esc(lb)}</text>`;
-  }).join("");
-  const lblX = side === "L" ? x + 104 : x + 22;
-  return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="#e2e8f0" stroke="#475569" stroke-width="1.6"/>
-          <rect x="${side==='L'?x+w-7:x}" y="${y}" width="7" height="${h}" rx="2" fill="${accent}"/>
-          <rect x="${lblX}" y="${y+22}" width="164" height="72" rx="2" fill="#ffffff" stroke="#94a3b8"/>
-          <text x="${lblX+82}" y="${y+46}" text-anchor="middle" fill="${accent}" font-family="Consolas,monospace" font-size="13" font-weight="700">${esc(model)}</text>
-          <text x="${lblX+82}" y="${y+66}" text-anchor="middle" fill="#0f172a" font-family="Consolas,monospace" font-size="11.5" font-weight="700">${esc(rating)}</text>
-          <text x="${lblX+82}" y="${y+84}" text-anchor="middle" fill="#64748b" font-family="Consolas,monospace" font-size="10">M4 FORK / RING LUGS</text>${strip}</g>`;
-}
+let selectedId = "W02";
+let currentSheet = "s0";
+let vb = { x: 0, y: 0, w: 930, h: 836 };
+const baseVb = { x: 0, y: 0, w: 930, h: 836 };
 
 // ============================================================================
-// 4. EXAMPLE SHEETS (Replace with Project Hardware Sheets!)
+// 2. CLEAN ORTHOGONAL SCHEMATIC RENDERER (Starter Sample — Swap with CAD Cutouts!)
 // ============================================================================
-function buildSheetPower() {
-  _topLayer = [];
-  const hdr = `<rect x="18" y="14" width="1484" height="26" rx="2" fill="#fff7ed" stroke="#fdba74"/>
-               <text x="30" y="31" fill="#9a3412" font-family="Consolas,monospace" font-size="12" font-weight="700">SHEET 1 · PRIMARY POWER &amp; FUSE DISTRIBUTION (STARTER EXAMPLE — REPLACE WITH PROJECT HARDWARE)</text>`;
-  const psu = drawBarrierStrip(40, 88, "PRIMARY 24V PSU", "24V · 15A (360W)", ["1: AC/L","2: AC/N","3: FG","4: −V","5: +V"], "#ca8a04", "R") +
-              drawLug(338, 176, "R", "#eab308") + drawLug(338, 198, "R", "#eab308");
-  const fuse = `<g><rect x="500" y="88" width="286" height="176" rx="4" fill="#ffffff" stroke="#ca8a04" stroke-width="1.8"/>
-                <rect x="500" y="88" width="286" height="24" rx="2" fill="#ca8a04"/>
-                <text x="643" y="104" text-anchor="middle" fill="#fff" font-family="Consolas,monospace" font-size="12" font-weight="700">24V ATO FUSE BLOCK</text>
-                <circle cx="534" cy="176" r="10" fill="#cbd5e1" stroke="#ca8a04" stroke-width="2"/>
-                <text x="534" y="200" text-anchor="middle" fill="#854d0e" font-family="Consolas,monospace" font-size="10.5" font-weight="700">M5 IN</text>
-                ${drawLug(500, 176, "L", "#eab308")}
-                ${[1,2].map((n,i)=>{
-                  const fy = 152 + i * 48;
-                  return `<line x1="544" y1="176" x2="594" y2="${fy}" stroke="#ca8a04" stroke-width="2"/>
-                          <rect x="594" y="${fy-12}" width="96" height="24" rx="2" fill="#dc2626" stroke="#7f1d1d"/>
-                          <text x="642" y="${fy+4}" text-anchor="middle" fill="#fff" font-family="Consolas,monospace" font-size="11" font-weight="700">F${n}: 10A RED</text>
-                          ${pinFlag(766, fy, `M${n} +24`, "YLW", "right", 52)} ${drawSpade(794, fy, "R", "#2563eb")}`;
-                }).join("")}
-                ${termTag(643, 248, "IN: M5 RING · OUT: 6.3mm SPADES")}</g>`;
-  const star = `<g><rect x="40" y="370" width="746" height="96" rx="4" fill="#18181b" stroke="#09090b" stroke-width="1.8"/>
-                <text x="413" y="392" text-anchor="middle" fill="#fff" font-family="Consolas,monospace" font-size="12" font-weight="700">DC 0V COMMON STAR GROUND STUD BAR</text>
-                ${[{x:180,t:"S1: PSU −V"},{x:440,t:"S2: M1 0V"},{x:640,t:"S3: M2 0V"}].map(s=>`
-                  <circle cx="${s.x}" cy="422" r="8" fill="#cbd5e1" stroke="#64748b" stroke-width="1.6"/>
-                  <rect x="${s.x-4}" y="406" width="8" height="9" rx="1.5" fill="#eab308" stroke="#0f172a" stroke-width="0.9"/>
-                  <text x="${s.x}" y="446" text-anchor="middle" fill="#e4e4e7" font-family="Consolas,monospace" font-size="10.5" font-weight="700">${s.t}</text>`).join("")}
-                ${termTag(413, 458, "CRIMPED M5 RING LUGS")}</g>`;
-  const mods = [1,2].map((n,i)=>{
-    const my = 96 + i * 164;
-    return `<g><rect x="1120" y="${my}" width="340" height="122" rx="3" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
-            <rect x="1120" y="${my}" width="340" height="22" rx="2" fill="#1e293b"/>
-            <text x="1132" y="${my+15}" fill="#fff" font-family="Consolas,monospace" font-size="11.5" font-weight="700">REF: MODULE M${n} POWER (SHEET 2)</text>
-            <g class="drill-btn" onclick="openMod('M${n}')"><rect x="1384" y="${my+3}" width="68" height="16"/><text x="1418" y="${my+14}" text-anchor="middle">S2 M${n} →</text></g>
-            ${drawPhoenix(1120, my+68, 2, "v", "#2563eb", "#1e3a8a", 24)}
-            ${pinFlag(1136, my+56, "+24V", "YLW", "left", 44)} ${pinFlag(1136, my+80, "0V", "BLK", "left", 44)}
-            <text x="1194" y="${my+60}" fill="#1d4ed8" font-family="Consolas,monospace" font-size="11" font-weight="700">Blue 2P Phoenix · 14G Ferrule</text>
-            <text x="1194" y="${my+82}" fill="#475569" font-family="Consolas,monospace" font-size="10.5">Protected by 10A Red ATO F${n}</text></g>`;
-  }).join("");
-  const wires = [
-    smoothSingle("H-PWR-MAIN", [[338,198],[420,198],[420,176],[494,176]], "YLW", 3.6),
-    smoothSingle("H-PWR-MAIN", [[338,176],[386,176],[386,332],[180,332],[180,406]], "BLK", 3.4),
-    ...[0,1].map(i => {
-      const fy = 152 + i * 48, my = 164 + i * 164, studX = 440 + i * 200, gx = 860 + i * 24;
-      return smoothSingle("H-MOD-PWR", [[794,fy],[gx,fy],[gx,my-10],[944,my-10]], "YLW", 2.8) +
-             smoothSingle("H-MOD-PWR", [[studX,406],[studX,320+i*14],[912+i*14,320+i*14],[912+i*14,my+10],[944,my+10]], "BLK", 2.8) +
-             smoothBundle("H-MOD-PWR",
-               [{x:944,y:my-10,c:"YLW",dir:"R"},{x:944,y:my+10,c:"BLK",dir:"R"}],
-               {x:980,y:my,inDir:"L"}, [[980,my],[1056,my]], {x:1056,y:my,inDir:"R"},
-               [{x:1111,y:my-12,c:"YLW",dir:"L"},{x:1111,y:my+12,c:"BLK",dir:"L"}],
-               {x:1018,y:my-36,count:"2W",spec:`14G M${i+1}`}
-             );
-    })
-  ];
-  return hdr + wires.join("") + psu + fuse + star + mods + _topLayer.join("");
-}
-
-function buildSheetModule() {
-  _topLayer = [];
-  const hdr = `<rect x="18" y="14" width="1484" height="26" rx="2" fill="#fff7ed" stroke="#fdba74"/>
-               <text x="30" y="31" fill="#9a3412" font-family="Consolas,monospace" font-size="12" font-weight="700">SHEET 2 · ${activeMod} NODE MODULE (BUILD ×2 IDENTICAL COPIES — CLICK BUNDLES TO INSPECT)</text>`;
-  const leftRef = `<g><rect x="60" y="230" width="276" height="110" rx="3" fill="#fefce8" stroke="#ca8a04" stroke-width="1.5"/>
-                   <text x="74" y="252" fill="#a16207" font-family="Consolas,monospace" font-size="11.5" font-weight="700">REF: 24V FUSE BLOCK (SHEET 1)</text>
-                   <text x="74" y="274" fill="#0f172a" font-family="Consolas,monospace" font-size="11">10A Red ATO · 14G Silicone</text>
-                   ${pinFlag(326, 272, "+24V", "YLW", "right", 44)} ${drawSpade(344, 272, "R", "#2563eb")}
-                   ${pinFlag(326, 298, "0V",   "BLK", "right", 44)} ${drawLug(344, 298, "R", "#2563eb")}
-                   ${termTag(194, 326, "6.3mm SPADE + M5 RING")}</g>`;
-  const mcu = `<g><rect x="520" y="160" width="420" height="260" rx="6" fill="#1e2228" stroke="#0f172a" stroke-width="2"/>
-               <text x="730" y="196" text-anchor="middle" fill="#fff" font-family="Consolas,monospace" font-size="14" font-weight="700">${activeMod} CONTROLLER PCB</text>
-               <text x="730" y="216" text-anchor="middle" fill="#94a3b8" font-family="Consolas,monospace" font-size="11">Replace with Datasheet-Verified Board</text>
-               ${drawPhoenix(520, 285, 2, "v", "#2563eb", "#1e3a8a", 26)}
-               ${pinFlag(536, 272, "+24V", "YLW", "left", 42)} ${pinFlag(536, 298, "0V", "BLK", "left", 42)}
-               ${drawJst(940, 285, 4, "v", 18, "")}
-               ${pinFlag(924, 258, "A+", "BLK", "right", 32)} ${pinFlag(924, 276, "A-", "GRN", "right", 32)}
-               ${pinFlag(924, 294, "B+", "RED", "right", 32)} ${pinFlag(924, 312, "B-", "BLU", "right", 32)}
-               ${termTag(730, 396, "BLUE 2P PHOENIX (14G FER) | JST-XH 4P")}</g>`;
-  const act = `<g><rect x="1160" y="180" width="300" height="220" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
-               <rect x="1160" y="180" width="300" height="24" rx="2" fill="#1e293b"/>
-               <text x="1174" y="196" fill="#fff" font-family="Consolas,monospace" font-size="11.5" font-weight="700">ACTUATOR (JST-PH 6P)</text>
-               ${drawJst(1160, 285, 4, "v", 18, "")}
-               ${pinFlag(1176, 258, "1:A+", "BLK", "left", 42)} ${pinFlag(1176, 276, "3:B-", "BLU", "left", 42)}
-               ${pinFlag(1176, 294, "4:A-", "GRN", "left", 42)} ${pinFlag(1176, 312, "6:B+", "RED", "left", 42)}
-               <text x="1234" y="280" fill="#0f172a" font-family="Segoe UI,sans-serif" font-size="12" font-weight="700">Stepper / Actuator</text>
-               <text x="1234" y="300" fill="#475569" font-family="Consolas,monospace" font-size="10.5">Verify coil pair w/ DMM</text>
-               ${termTag(1310, 380, "JST-PH 6P (PINS 1-3-4-6)")}</g>`;
-  const wires = [
-    smoothBundle("H-MOD-PWR",
-      [{x:344,y:272,c:"YLW",dir:"R"},{x:344,y:298,c:"BLK",dir:"R"}],
-      {x:394,y:285,inDir:"L"}, [[394,285],[462,285]], {x:462,y:285,inDir:"R"},
-      [{x:511,y:272,c:"YLW",dir:"L"},{x:511,y:298,c:"BLK",dir:"L"}],
-      {x:428,y:244,count:"2W",spec:"14G · 10A"}
-    ),
-    smoothBundle("H-MOD-ACT",
-      [{x:949,y:258,c:"BLK",dir:"R"},{x:949,y:276,c:"GRN",dir:"R"},{x:949,y:294,c:"RED",dir:"R"},{x:949,y:312,c:"BLU",dir:"R"}],
-      {x:1004,y:285,inDir:"L"}, [[1004,285],[1092,285]], {x:1092,y:285,inDir:"R"},
-      [{x:1151,y:258,c:"BLK",dir:"L"},{x:1151,y:276,c:"BLU",dir:"L"},{x:1151,y:294,c:"GRN",dir:"L"},{x:1151,y:312,c:"RED",dir:"L"}],
-      {x:1048,y:244,count:"4W",spec:"22G FLEX"}
-    ),
-  ];
-  return hdr + wires.join("") + leftRef + mcu + act + _topLayer.join("");
-}
-
-// ============================================================================
-// 5. CONTROLLER, INSPECTOR, SCHEDULE & CONTROLS
-// ============================================================================
-function render() {
+function renderSchematic() {
   const svg = document.getElementById("diagram-svg");
-  if (activeSheet === "pwr") svg.innerHTML = buildSheetPower();
-  else if (activeSheet === "mod") svg.innerHTML = buildSheetModule();
-  applyVB();
-}
-function applyVB() { document.getElementById("diagram-svg").setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); }
+  const isSel = (id) => (selectedId === id ? " selected" : "");
+  const selStroke = (id, fallback) => (selectedId === id ? "#2563EB" : fallback);
 
-function setSheet(s) {
-  activeSheet = s;
-  ["pwr","mod","sched"].forEach(k => document.getElementById(`tab-${k}`).classList.toggle("active", k === s));
-  const isGraph = (s !== "sched");
-  document.getElementById("canvas-pane").style.display = isGraph ? "block" : "none";
-  document.getElementById("inspector").style.display = isGraph ? "flex" : "none";
-  document.getElementById("zoom-tools").style.display = isGraph ? "flex" : "none";
-  document.getElementById("schedule-pane").classList.toggle("visible", !isGraph);
-  document.getElementById("mod-subbar").classList.toggle("visible", s === "mod");
-  if (isGraph) { vb = { ...VB_BASE[s] }; render(); if (!selId) renderDefaultInsp(); } else renderSchedule();
-}
-function setMod(m) {
-  activeMod = m;
-  ["M1","M2"].forEach(k => document.getElementById(`mb-${k}`).classList.toggle("active", k === m));
-  render();
-}
-function openMod(m) { setMod(m); setSheet("mod"); }
-function selectBundle(bid, evt) { if (evt) evt.stopPropagation(); selId = bid; render(); renderBundleInsp(bid); }
+  // Subtle dashed subsystem enclosures, clean hardware blocks (replace <rect> with <image class="cad-obj"/> in Mode B)
+  svg.innerHTML = `
+    <g class="subsys-box" pointer-events="none">
+      <rect x="44" y="42" width="416" height="190" fill="none" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="6 4"/>
+      <text x="54" y="34" fill="#64748B" font-size="10" font-weight="600" letter-spacing="0.06em">POWER &amp; MOTION</text>
 
-function renderDefaultInsp() {
-  document.getElementById("insp-tag").textContent = "BENCH GUIDE";
-  document.getElementById("insp-body").innerHTML = `
-    <div><h3 class="insp-title">VeriMent Wiring Workbench</h3>
-    <div class="insp-sub">Every wire terminates at a visible physical connector with pin labels &amp; crimp/solder callouts.</div></div>
-    <div class="callout crit"><strong>STANDARD TERMINATION RULES</strong>
-      • <b>Screw Clamps / Phoenix:</b> Bootlace ferrules ONLY (never solder-tinned wire!).<br/>
-      • <b>Barrier Strips / Bus Studs:</b> Insulated M4/M5 fork or ring lugs.<br/>
-      • <b>ATO Fuses / Switches:</b> Insulated 6.3 mm female spades.
-    </div>
-    <div style="font-size:12px;color:#475569">Click any <b>braided bundle</b> or <b>wire</b> to inspect its Pin-to-Pin Crimp Table.</div>`;
+      <rect x="520" y="42" width="366" height="330" fill="none" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="6 4"/>
+      <text x="530" y="34" fill="#64748B" font-size="10" font-weight="600" letter-spacing="0.06em">END-EFFECTOR UMBILICAL · W02</text>
+
+      <rect x="520" y="424" width="366" height="186" fill="none" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="6 4"/>
+      <text x="530" y="416" fill="#64748B" font-size="10" font-weight="600" letter-spacing="0.06em">LIMIT SWITCH · FAIL-SAFE NC</text>
+    </g>
+
+    <!-- Active CAD Selection Frame around U2 when W02 is selected -->
+    <g class="cad-sel" pointer-events="none" style="display:${selectedId === 'W02' ? 'inline' : 'none'}">
+      <rect x="556" y="88" width="294" height="162" fill="none" stroke="#3B82F6" stroke-width="1.2"/>
+      <rect x="553" y="85" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
+      <rect x="847" y="85" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
+      <rect x="553" y="247" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
+      <rect x="847" y="247" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
+    </g>
+
+    <!-- Hardware Devices (Mode A crisp blocks; in Mode B swap with <image class="cad-obj" href="data:image/webp;base64,..."/>) -->
+    <g class="hw-symbol" pointer-events="none">
+      <!-- PS1 24V PSU -->
+      <rect x="76" y="82" width="152" height="114" fill="#F8FAFC" stroke="#334155" stroke-width="1.4"/>
+      <text x="88" y="106" fill="#0F172A" font-size="11.5" font-weight="600">PS1 · 24 V PSU</text>
+      <text x="88" y="122" fill="#64748B" font-size="10">Mean Well LRS-350-24</text>
+      <rect x="116" y="182" width="12" height="14" fill="#FFFFFF" stroke="#334155" stroke-width="1"/>
+      <rect x="156" y="182" width="12" height="14" fill="#FFFFFF" stroke="#334155" stroke-width="1"/>
+
+      <!-- M1 Stepper Motor -->
+      <rect x="284" y="82" width="144" height="114" fill="#F8FAFC" stroke="#334155" stroke-width="1.4"/>
+      <text x="296" y="106" fill="#0F172A" font-size="11.5" font-weight="600">M1 · X Axis</text>
+      <text x="296" y="122" fill="#64748B" font-size="10">NEMA 17 · 1.8°</text>
+      <rect x="336" y="182" width="38" height="14" fill="#FFFFFF" stroke="#334155" stroke-width="1"/>
+
+      <!-- U1 Main Controller -->
+      <rect x="96" y="344" width="320" height="270" fill="#1E293B" stroke="#0F172A" stroke-width="1.5"/>
+      <text x="114" y="424" fill="#F8FAFC" font-size="12" font-weight="600">U1 · Main Controller</text>
+      <text x="114" y="440" fill="#94A3B8" font-size="10">24 V Supply · CAN · Stepper Drivers</text>
+      <!-- Visible board connectors -->
+      <rect x="116" y="344" width="52" height="14" fill="#E2E8F0" stroke="#0F172A" stroke-width="1"/>
+      <rect x="336" y="344" width="38" height="14" fill="#E2E8F0" stroke="#0F172A" stroke-width="1"/>
+      <rect x="402" y="396" width="14" height="44" fill="#E2E8F0" stroke="#0F172A" stroke-width="1"/>
+      <rect x="402" y="510" width="14" height="32" fill="#E2E8F0" stroke="#0F172A" stroke-width="1"/>
+
+      <!-- U2 End-Effector Breakout PCB -->
+      <rect x="580" y="112" width="246" height="116" fill="#1E293B" stroke="#0F172A" stroke-width="1.4"/>
+      <text x="596" y="138" fill="#F8FAFC" font-size="11.5" font-weight="600">U2 · End-Effector PCB</text>
+      <text x="596" y="154" fill="#94A3B8" font-size="10">J1 Micro-Fit 6P · 2 oz Cu</text>
+      <rect x="580" y="168" width="14" height="38" fill="#E2E8F0" stroke="#0F172A" stroke-width="1"/>
+
+      <!-- S1 Limit Switch -->
+      <rect x="608" y="468" width="196" height="96" fill="#F8FAFC" stroke="#334155" stroke-width="1.4"/>
+      <text x="622" y="494" fill="#0F172A" font-size="11.5" font-weight="600">S1 · Limit Switch</text>
+      <text x="622" y="510" fill="#64748B" font-size="10">Omron D2F-L · Fail-Safe NC</text>
+      <rect x="608" y="518" width="12" height="22" fill="#FFFFFF" stroke="#334155" stroke-width="1"/>
+    </g>
+
+    <!-- Inline Connector Port Callouts (class="conn-tag") -->
+    <g class="conn-tag" pointer-events="none">
+      <rect x="118" y="362" width="46" height="14" fill="#334155" rx="1.5"/>
+      <text x="141" y="372" text-anchor="middle" fill="#F8FAFC" font-size="9">J1 24V</text>
+      <rect x="337" y="362" width="36" height="14" fill="#334155" rx="1.5"/>
+      <text x="355" y="372" text-anchor="middle" fill="#F8FAFC" font-size="9">M1</text>
+      <rect x="366" y="411" width="32" height="14" fill="#334155" rx="1.5"/>
+      <text x="382" y="421" text-anchor="middle" fill="#F8FAFC" font-size="9">J3</text>
+      <rect x="358" y="519" width="40" height="14" fill="#334155" rx="1.5"/>
+      <text x="378" y="529" text-anchor="middle" fill="#F8FAFC" font-size="9">STOP1</text>
+      <rect x="598" y="180" width="34" height="14" fill="#334155" rx="1.5"/>
+      <text x="615" y="190" text-anchor="middle" fill="#F8FAFC" font-size="9">J1 6P</text>
+    </g>
+
+    <!-- W01: PS1 -> U1 24V Supply -->
+    <g class="wire-g${isSel('W01')}" data-id="W01" onclick="selectHarness('W01')">
+      <path class="hit" d="M 142 216 L 142 324"/>
+      <path d="M 122 196 L 122 216 L 142 216" fill="none" stroke="#B91C1C" stroke-width="2.0"/>
+      <path d="M 162 196 L 162 216 L 142 216" fill="none" stroke="#334155" stroke-width="2.0"/>
+      <path class="trunk-casing" d="M 142 216 L 142 324" fill="none" stroke="${selStroke('W01', '#B91C1C')}" stroke-width="3.6"/>
+      <path d="M 142 324 L 122 324 L 122 344" fill="none" stroke="#B91C1C" stroke-width="2.0"/>
+      <path d="M 142 324 L 162 324 L 162 344" fill="none" stroke="#334155" stroke-width="2.0"/>
+      <circle cx="142" cy="216" r="3.6" fill="#334155"/>
+      <circle cx="142" cy="324" r="3.6" fill="#334155"/>
+    </g>
+    <g pointer-events="none">
+      <text x="154" y="274" fill="#0F172A" font-size="10.5" font-weight="600">W01 · 420 mm</text>
+      <text x="154" y="287" fill="#64748B" font-size="9.5">2× 14G Silicone</text>
+    </g>
+
+    <!-- W03: U1 M1 -> M1 Stepper -->
+    <g class="wire-g${isSel('W03')}" data-id="W03" onclick="selectHarness('W03')">
+      <path class="hit" d="M 355 216 L 355 324"/>
+      <path d="M 345 196 L 345 216 L 355 216" fill="none" stroke="#2563EB" stroke-width="1.8"/>
+      <path d="M 365 196 L 365 216 L 355 216" fill="none" stroke="#334155" stroke-width="1.8"/>
+      <path class="trunk-casing" d="M 355 216 L 355 324" fill="none" stroke="${selStroke('W03', '#334155')}" stroke-width="3.6"/>
+      <path d="M 355 324 L 345 324 L 345 344" fill="none" stroke="#2563EB" stroke-width="1.8"/>
+      <path d="M 355 324 L 365 324 L 365 344" fill="none" stroke="#334155" stroke-width="1.8"/>
+      <circle cx="355" cy="216" r="3.6" fill="#334155"/>
+      <circle cx="355" cy="324" r="3.6" fill="#334155"/>
+    </g>
+    <g pointer-events="none">
+      <text x="368" y="274" fill="#0F172A" font-size="10.5" font-weight="600">W03 · 680 mm</text>
+      <text x="368" y="287" fill="#64748B" font-size="9.5">4× 22G PET</text>
+    </g>
+
+    <!-- W02: U1 J3 -> U2 J1 Toolhead Umbilical -->
+    <g class="wire-g${isSel('W02')}" data-id="W02" onclick="selectHarness('W02')">
+      <path class="hit" d="M 444 418 L 486 418 L 486 187 L 552 187"/>
+      <path d="M 416 408 L 444 408 L 444 418" fill="none" stroke="#B91C1C" stroke-width="2.0"/>
+      <path d="M 416 428 L 444 428 L 444 418" fill="none" stroke="#2563EB" stroke-width="1.8"/>
+      <path class="trunk-casing" d="M 444 418 L 486 418 L 486 187 L 552 187" fill="none" stroke="${selStroke('W02', '#334155')}" stroke-width="3.8"/>
+      <path d="M 552 187 L 566 187 L 566 177 L 580 177" fill="none" stroke="#B91C1C" stroke-width="2.0"/>
+      <path d="M 552 187 L 566 187 L 566 197 L 580 197" fill="none" stroke="#2563EB" stroke-width="1.8"/>
+      <circle cx="444" cy="418" r="3.6" fill="${selStroke('W02', '#334155')}"/>
+      <circle cx="552" cy="187" r="3.6" fill="${selStroke('W02', '#334155')}"/>
+    </g>
+    <g pointer-events="none">
+      <text x="580" y="286" fill="#2563EB" font-size="11" font-weight="600">W02 · 950 mm · PTFE</text>
+      <text x="580" y="300" fill="#64748B" font-size="9.5">2×18G + 4×24G · 0.18 V drop</text>
+    </g>
+
+    <!-- W04: U1 STOP1 -> S1 Limit Switch -->
+    <g class="wire-g${isSel('W04')}" data-id="W04" onclick="selectHarness('W04')">
+      <path class="hit" d="M 444 526 L 584 526"/>
+      <path d="M 416 520 L 444 520 L 444 526" fill="none" stroke="#334155" stroke-width="1.8"/>
+      <path d="M 416 532 L 444 532 L 444 526" fill="none" stroke="#64748B" stroke-width="1.6" stroke-dasharray="4 3"/>
+      <path class="trunk-casing" d="M 444 526 L 584 526" fill="none" stroke="${selStroke('W04', '#334155')}" stroke-width="3.2"/>
+      <path d="M 584 526 L 596 526 L 596 522 L 608 522" fill="none" stroke="#334155" stroke-width="1.8"/>
+      <path d="M 584 526 L 596 526 L 596 534 L 608 534" fill="none" stroke="#64748B" stroke-width="1.6" stroke-dasharray="4 3"/>
+      <circle cx="444" cy="526" r="3.6" fill="#334155"/>
+      <circle cx="584" cy="526" r="3.6" fill="#334155"/>
+    </g>
+    <g pointer-events="none">
+      <text x="456" y="498" fill="#0F172A" font-size="10.5" font-weight="600">W04 · 740 mm</text>
+      <text x="456" y="511" fill="#64748B" font-size="9.5">2×24G Twisted · Pin 1 empty</text>
+    </g>
+
+    <!-- Hairline Drafting Title Block (Bottom-Right) -->
+    <g class="title-block" pointer-events="none">
+      <rect x="614" y="754" width="272" height="52" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+      <line x1="614" y1="782" x2="886" y2="782" stroke="#E2E8F0" stroke-width="1"/>
+      <line x1="826" y1="754" x2="826" y2="806" stroke="#E2E8F0" stroke-width="1"/>
+      <text x="624" y="772" fill="#0F172A" font-size="10.5" font-weight="600">{{PROJECT_NAME}} · WIRE HARNESS</text>
+      <text x="624" y="798" fill="#64748B" font-size="9.5">24 V / 5 V · Pin-Mapped CAD Standard</text>
+      <text x="856" y="772" text-anchor="middle" fill="#475569" font-size="9.5" font-weight="600">{{REV_TAG}}</text>
+      <text x="856" y="798" text-anchor="middle" fill="#64748B" font-size="9.5">SH 1/1</text>
+    </g>
+  `;
+  applyViewBox();
 }
 
-function renderBundleInsp(bid) {
-  const b = BUNDLES[bid]; if (!b) return renderDefaultInsp();
-  document.getElementById("insp-tag").textContent = `${b.id} (${b.qty})`;
-  const rows = b.wires.map(w => {
-    const c = WCOL[w.c] || WCOL.BLK;
-    const st = c.pe ? "background:repeating-linear-gradient(90deg,#16a34a 0 4px,#facc15 4px 8px)" : `background:${c.hex}`;
-    return `<tr><td><span class="wdot" style="${st}"></span><b>${esc(c.name)}</b></td><td>${esc(w.a)}</td><td>${esc(w.b)}</td></tr>`;
+// ============================================================================
+// 3. LEFT TREE, RIGHT PROPERTIES INSPECTOR (PINOUT SVG) & WIRE SCHEDULE
+// ============================================================================
+function renderTree() {
+  const el = document.getElementById("harness-tree");
+  const ids = Object.keys(HARNESSES);
+  document.getElementById("tree-count").textContent = ids.length + " harnesses";
+  let html = `<div class="tree-group"><div class="tree-group-hdr">Harnesses</div>`;
+  ids.forEach((id) => {
+    const h = HARNESSES[id];
+    html += `<button class="tree-item${id === selectedId ? ' selected' : ''}" onclick="selectHarness('${id}')"><span class="tree-code">${h.id}</span><span>${h.name}</span></button>`;
+  });
+  html += `</div>`;
+  el.innerHTML = html;
+}
+
+function renderConnectorSvg(conn) {
+  if (!conn || !conn.pins) return "";
+  const cell = 18, gap = 4, pad = 6;
+  const w = pad * 2 + conn.cols * cell + (conn.cols - 1) * gap;
+  const h = pad * 2 + conn.rows * cell + (conn.rows - 1) * gap + 6;
+  let cells = `<rect x="${(w - 18) / 2}" y="1" width="18" height="4" fill="#52525B"/>`;
+  cells += `<rect x="1" y="5" width="${w - 2}" height="${h - 6}" fill="#232326" stroke="#52525B" stroke-width="1"/>`;
+  conn.pins.forEach((p, idx) => {
+    const r = Math.floor(idx / conn.cols), c = idx % conn.cols;
+    const x = pad + c * (cell + gap), y = 5 + pad + r * (cell + gap);
+    const empty = p.color === "none";
+    const fill = empty ? "#161616" : p.color;
+    const stroke = empty ? "#71717A" : "rgba(255,255,255,0.28)";
+    const txtColor = (p.color === "#E2E8F0" || p.color === "#FACC15") ? "#0F172A" : "#FFFFFF";
+    cells += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" fill="${fill}" stroke="${stroke}" ${empty ? 'stroke-dasharray="2 2"' : ''} stroke-width="1"/>`;
+    cells += `<text x="${x + cell/2}" y="${y + 12.5}" text-anchor="middle" fill="${empty ? '#9CA3AF' : txtColor}" font-size="9.5" font-weight="600">${empty ? '×' : p.n}</text>`;
+  });
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;">${cells}</svg>`;
+}
+
+function renderProperties() {
+  const h = HARNESSES[selectedId];
+  if (!h) return;
+  document.getElementById("prop-scope").textContent = h.id;
+  const pinsHtml = (h.connector && h.connector.pins || []).map((p) => {
+    const swStyle = p.color === "none" ? "background:transparent;border-style:dashed;" : `background:${p.color};`;
+    return `<div class="pin-row"><span class="pin-num">${p.n}</span><span class="pin-sw" style="${swStyle}"></span><span class="pin-fn">${p.fn}</span><span class="pin-awg">${p.awg}</span></div>`;
   }).join("");
-  document.getElementById("insp-body").innerHTML = `
-    <div><h3 class="insp-title">${esc(b.name)}</h3><div class="insp-sub">${b.wires.length}W · Qty: ${esc(b.qty)} · ${esc(b.awg)}</div></div>
-    <div class="spec-grid">
-      <div class="spec-cell"><div class="spec-k">Conductors</div><div class="spec-v">${b.wires.length} Wires</div></div>
-      <div class="spec-cell"><div class="spec-k">Cut Length</div><div class="spec-v">${esc(b.cut)}</div></div>
-      <div class="spec-cell"><div class="spec-k">End A Crimp</div><div class="spec-v">${esc(b.termA)}</div></div>
-      <div class="spec-cell"><div class="spec-k">End B Crimp</div><div class="spec-v">${esc(b.termB)}</div></div>
+
+  const cadHtml = h.cadRefUri ? `
+    <div class="prop-sec">
+      <div class="prop-sec-hd">Physical Routing</div>
+      <div class="cad-ref-box"><img src="${h.cadRefUri}" alt="CAD routing reference"/></div>
+      <div class="cad-ref-cap">${h.cadRefCap || ""}</div>
+    </div>` : "";
+
+  const checksHtml = PRE_POWER_CHECKS.map((c, i) =>
+    `<div class="check-row"><span class="check-idx">0${i + 1}</span><span>${c}</span></div>`
+  ).join("");
+
+  document.getElementById("prop-body").innerHTML = `
+    <div>
+      <div class="prop-title">${h.id} · ${h.name}</div>
+      <div class="prop-sub">${h.route}</div>
     </div>
-    <div><div class="spec-k" style="margin-bottom:5px">Exact Pin-to-Pin Crimp Map</div>
-      <table class="pin-tbl"><thead><tr><th>Color</th><th>End A Pin</th><th>End B Pin</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="callout ${b.severity||''}"><strong>FUSE &amp; BENCH VERIFICATION (${esc(b.fuse)})</strong>${esc(b.check)}</div>`;
+    <div class="prop-sec">
+      <div class="prop-sec-hd">${h.connector ? h.connector.title : 'Pinout'}</div>
+      <div class="conn-box">
+        ${renderConnectorSvg(h.connector)}
+        <div class="conn-meta"><strong>${h.connector ? h.connector.title : ''}</strong>${h.connector ? h.connector.part : ''}</div>
+      </div>
+      ${pinsHtml}
+    </div>
+    <div class="prop-sec">
+      <div class="prop-sec-hd">Specifications</div>
+      <div class="kv-row"><span class="kv-k">Cut length</span><span class="kv-v">${h.cut}</span></div>
+      <div class="kv-row"><span class="kv-k">Jacket</span><span class="kv-v">${h.jacket}</span></div>
+      <div class="kv-row"><span class="kv-k">Contacts</span><span class="kv-v">${h.contacts}</span></div>
+      <div class="kv-row"><span class="kv-k">Voltage drop</span><span class="kv-v hi">${h.drop}</span></div>
+    </div>
+    ${cadHtml}
+    <div class="prop-sec">
+      <div class="prop-sec-hd">Pre-Power Checks</div>
+      ${checksHtml}
+    </div>
+  `;
 }
 
 function renderSchedule() {
-  const q = (document.getElementById("sched-q").value || "").trim().toLowerCase();
-  const list = Object.values(BUNDLES).filter(b => !q || `${b.id} ${b.name} ${b.awg} ${b.termA} ${b.termB} ${b.fuse} ${b.check} ${b.wires.map(w=>w.c+" "+w.a+" "+w.b).join(" ")}`.toLowerCase().includes(q));
-  document.getElementById("sched-count").textContent = `Showing ${list.length} of ${Object.keys(BUNDLES).length} harnesses`;
-  document.getElementById("sched-body").innerHTML = list.map(b => {
-    const dots = b.wires.map(w => {
-      const c = WCOL[w.c] || WCOL.BLK;
-      const st = c.pe ? "background:repeating-linear-gradient(90deg,#16a34a 0 4px,#facc15 4px 8px)" : `background:${c.hex}`;
-      return `<span class="wdot" title="${c.name}: ${esc(w.fn)}" style="${st}"></span>`;
-    }).join("");
-    return `<tr>
-      <td style="font-family:var(--font-mono);font-weight:700;white-space:nowrap">${esc(b.id)}</td>
-      <td style="font-family:var(--font-mono);font-weight:700;color:#c2410c">${esc(b.qty)}</td>
-      <td><div style="font-family:var(--font-mono);font-weight:700">${b.wires.length}W</div><div style="margin-top:3px">${dots}</div></td>
-      <td style="font-family:var(--font-mono);white-space:nowrap">${esc(b.awg)}<div style="color:#64748b">${esc(b.cut)}</div></td>
-      <td><strong>${esc(b.termA)}</strong><div style="font-family:var(--font-mono);font-size:11px;color:#475569;margin-top:2px">${b.wires.map(w=>esc(w.a)).join(" · ")}</div></td>
-      <td><strong>${esc(b.termB)}</strong><div style="font-family:var(--font-mono);font-size:11px;color:#475569;margin-top:2px">${b.wires.map(w=>esc(w.b)).join(" · ")}</div></td>
-      <td><div style="font-family:var(--font-mono);font-weight:700">${esc(b.fuse)}</div><div style="color:#475569;margin-top:2px">${esc(b.check)}</div></td></tr>`;
-  }).join("");
+  const q = (document.getElementById("sched-q").value || "").toLowerCase();
+  const rows = Object.values(HARNESSES).filter((h) =>
+    !q || JSON.stringify(h).toLowerCase().includes(q)
+  );
+  document.getElementById("sched-count").textContent = `${rows.length} harness${rows.length === 1 ? "" : "es"}`;
+  document.getElementById("sched-body").innerHTML = rows.map((h) => `
+    <tr onclick="selectHarness('${h.id}'); setSheet('s0');">
+      <td>${h.id}</td><td>${h.route}</td><td>${h.spec} · ${h.jacket}</td>
+      <td>${h.cut}</td><td>${h.endA}</td><td>${h.endB}</td><td>${h.check}</td>
+    </tr>
+  `).join("");
 }
 
-function zoomBy(f) {
-  const base = VB_BASE[activeSheet], cx = vb.x + vb.w/2, cy = vb.y + vb.h/2;
-  vb.w = Math.max(base.w*0.32, Math.min(base.w*1.8, vb.w/f));
-  vb.h = Math.max(base.h*0.32, Math.min(base.h*1.8, vb.h/f));
-  vb.x = cx - vb.w/2; vb.y = cy - vb.h/2; applyVB();
+function selectHarness(id) {
+  if (!HARNESSES[id]) return;
+  selectedId = id;
+  renderTree();
+  renderSchematic();
+  renderProperties();
 }
-function resetZoom() { vb = { ...VB_BASE[activeSheet] }; applyVB(); }
 
+function setSheet(s) {
+  currentSheet = s;
+  const isSched = s === "sched";
+  document.getElementById("tab-s0").classList.toggle("active", !isSched);
+  document.getElementById("tab-sched").classList.toggle("active", isSched);
+  document.getElementById("center-pane").style.display = isSched ? "none" : "";
+  document.getElementById("right-pane").style.display = isSched ? "none" : "";
+  document.getElementById("zoom-tools").style.display = isSched ? "none" : "flex";
+  document.getElementById("schedule-pane").classList.toggle("visible", isSched);
+  if (isSched) renderSchedule();
+}
+
+// Pan & Zoom
+function applyViewBox() {
+  document.getElementById("diagram-svg").setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  document.getElementById("status-zoom").textContent = Math.round((baseVb.w / vb.w) * 100) + "%";
+}
+function zoomBy(factor) {
+  const cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2;
+  vb.w = Math.max(240, Math.min(2200, vb.w / factor));
+  vb.h = vb.w * (baseVb.h / baseVb.w);
+  vb.x = cx - vb.w / 2; vb.y = cy - vb.h / 2;
+  applyViewBox();
+}
+function resetZoom() { vb = { ...baseVb }; applyViewBox(); }
 function exportSvg() {
-  const svg = document.getElementById("diagram-svg"), clone = svg.cloneNode(true), base = VB_BASE[activeSheet];
-  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-  clone.setAttribute("viewBox", `0 0 ${base.w} ${base.h}`);
-  clone.setAttribute("width", base.w); clone.setAttribute("height", base.h);
-  const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  bg.setAttribute("width", "100%"); bg.setAttribute("height", "100%"); bg.setAttribute("fill", "#ffffff");
-  clone.insertBefore(bg, clone.firstChild);
-  const blob = new Blob([clone.outerHTML], { type: "image/svg+xml;charset=utf-8" });
-  const u = URL.createObjectURL(blob), a = document.createElement("a");
-  a.href = u; a.download = `wiring_${activeSheet}.svg`; a.click(); setTimeout(()=>URL.revokeObjectURL(u), 1000);
+  const blob = new Blob([document.getElementById("diagram-svg").outerHTML], { type: "image/svg+xml" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "wire_harness.svg"; a.click();
 }
 
-const stage = document.getElementById("diagram-svg");
-stage.addEventListener("wheel", e => {
-  e.preventDefault();
-  const r = stage.getBoundingClientRect(), mx = (e.clientX - r.left)/r.width, my = (e.clientY - r.top)/r.height;
-  const f = e.deltaY < 0 ? 1.12 : 0.89, base = VB_BASE[activeSheet];
-  const nw = Math.max(base.w*0.32, Math.min(base.w*1.8, vb.w/f)), nh = Math.max(base.h*0.32, Math.min(base.h*1.8, vb.h/f));
-  vb.x += (vb.w - nw)*mx; vb.y += (vb.h - nh)*my; vb.w = nw; vb.h = nh; applyVB();
-}, { passive: false });
-stage.addEventListener("mousedown", e => { if (!e.target.closest(".bundle-g") && !e.target.closest(".drill-btn")) { panning = true; pan0 = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y }; } });
-window.addEventListener("mousemove", e => { if (!panning) return; const r = stage.getBoundingClientRect(); vb.x = pan0.vx - (e.clientX - pan0.x) * (vb.w / r.width); vb.y = pan0.vy - (e.clientY - pan0.y) * (vb.h / r.height); applyVB(); });
-window.addEventListener("mouseup", () => { panning = false; });
-stage.addEventListener("click", e => { if (!e.target.closest(".bundle-g")) { selId = null; render(); renderDefaultInsp(); } });
+const svgEl = document.getElementById("diagram-svg");
+let pan = null;
+svgEl.addEventListener("pointerdown", (e) => {
+  if (e.target.closest(".wire-g")) return;
+  pan = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y };
+  svgEl.setPointerCapture(e.pointerId);
+});
+svgEl.addEventListener("pointermove", (e) => {
+  if (!pan) return;
+  const r = svgEl.getBoundingClientRect();
+  vb.x = pan.vx - (e.clientX - pan.x) * (vb.w / r.width);
+  vb.y = pan.vy - (e.clientY - pan.y) * (vb.h / r.height);
+  applyViewBox();
+});
+svgEl.addEventListener("pointerup", () => { pan = null; });
+svgEl.addEventListener("wheel", (e) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.14 : 0.88); }, { passive: false });
 
-render(); renderDefaultInsp();
-if (location.hash === "#mod") setSheet("mod");
-else if (location.hash === "#sched") setSheet("sched");
+function applyHash() {
+  const h = (location.hash || "").toLowerCase();
+  if (h === "#sched") setSheet("sched");
+  else setSheet("s0");
+}
+window.addEventListener("hashchange", applyHash);
+
+renderTree();
+renderSchematic();
+renderProperties();
+applyHash();
 </script>
 </body>
 </html>
