@@ -28,6 +28,8 @@ from `VeriMent/` core maintenance chats & automated promotion evaluations withou
 
 ## Promoted / Closed
 
+- [x] **2026-12-20 — [MicroBuoy / CalculiX 2.21 `SPOOLES_MT` `*EQUATION` Guard & Gmsh `Mesh.OptimizeNetgen=0`] (v0.10.0)**: Added `calculix_deck_uses_equation_solver()` & `calculix_solver_env_for_deck()` plus container-side `.inp`/`*INCLUDE` constraint scanning (`*EQUATION`, `*MPC`, `*RIGID BODY`) pinning `CCX_NPROC_EQUATION_SOLVER=1` alongside `CCX_NPROC_STIFFNESS=4` and `OMP_NUM_THREADS=4`, enforced `Mesh.OptimizeNetgen = 0`, and aligned named container hygiene in `solvers/calculix_fea.py` and `solvers/propeller_lab.py` (`tests/test_v010_promotions.py`).
+
 - [x] **2026-12-20 — [MicroBuoy / Software Stack Audit `KeyError: 'bus'` Fix & RP2040 / INA219 / XL330 / IMX477 DB Entries] (v0.10.0)**: Fixed unknown-peripheral fallback schema (`bus="unknown"`, `observes=[]`) + safe `.get(...)` matrix rendering + companion `"csi"` bus availability in `solvers/software_stack_audit.py`, and added domain-agnostic `rp2040_mcu`, `ina219_power_monitor`, `xl330_m288_t`, and `pi_hq_camera_csi` entries to `library/software_stacks/compatibility_db.yaml` (`tests/test_v010_promotions.py`).
 
 - [x] **2026-12-20 — [AutoScope / Programmatic 3MF Support Painting (`paint_supports="4"`) & Multi-Material Interface Slicing] (v0.10.0)**: Added `paint_3mf_supports()` (plus `agcad-bambu paint-supports`) and `--interface-filament` / `--support-type` / `--support-z-distance` / `--support-interface-layers` / `--wipe-tower-xy` support to `slice_for_bambu()` in `cad_adapters/solidcraft/engine/bambu_print.py` (`tests/test_v010_promotions.py`).

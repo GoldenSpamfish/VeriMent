@@ -1,6 +1,9 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## v0.10.0 — 2026-12-19
+- **CalculiX 2.21 `SPOOLES_MT` `*EQUATION` Guard & Gmsh `Mesh.OptimizeNetgen = 0` (`solvers/calculix_fea.py`, `solvers/propeller_lab.py`, `tests/test_v010_promotions.py`)**:
+  - Added `calculix_deck_uses_equation_solver()` and `calculix_solver_env_for_deck()` plus transitive `.inp`/`*INCLUDE` card scanning in both `solvers/calculix_fea.py` and `solvers/propeller_lab.py` container scripts: sets `OMP_NUM_THREADS` / `CCX_NPROC_STIFFNESS` (default `4`) while automatically pinning `CCX_NPROC_EQUATION_SOLVER=1` whenever decks contain `*EQUATION`, `*MPC`, or `*RIGID BODY` cards to eliminate CalculiX 2.21 `SPOOLES_MT` segfaults.
+  - Enforced `Mesh.OptimizeNetgen = 0` in `solvers/propeller_lab.py` (matching `solvers/calculix_fea.py`) and aligned remaining `n_threads=4` / named Docker container defaults across both FEA runners.
 - **Bambu 3MF Support Painting, Multi-Material Interface Slicing & Z-Buffered 3D G-Code Preview (`cad_adapters/solidcraft/engine/bambu_print.py`, `cad_adapters/solidcraft/engine/gcode_preview.py`, `tests/test_v010_promotions.py`)**:
   - Added pure-stdlib + NumPy programmatic 3MF support painting (`paint_3mf_supports`, `agcad-bambu paint-supports`) supporting world-space component/item transforms, region boxes, and custom predicates (`paint_supports="4"`/`"2"`) without optional C-extension geometry deps.
   - Extended `slice_for_bambu` / `agcad-bambu slice` with multi-material support interface filament presets (`--interface-filament`, `--support-type`, `--support-z-distance`, `--support-interface-layers`, `--wipe-tower-xy`).

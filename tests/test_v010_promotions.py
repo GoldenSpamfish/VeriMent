@@ -255,3 +255,45 @@ def test_render_gcode_3d_preview_synthetic_gcode_3mf(tmp_path: pathlib.Path) -> 
     view = arr[: 480 - 38]
     bg_mask = (view[:, :, 0] == 20) & (view[:, :, 1] == 20) & (view[:, :, 2] == 20)
     assert int(np.sum(~bg_mask)) > 100
+
+
+def test_calculix_solver_env_pins_equation_solver_for_constraint_cards(tmp_path: pathlib.Path) -> None:
+    from solvers.calculix_fea import calculix_deck_uses_equation_solver, calculix_solver_env_for_deck
+
+    mesh_inc = tmp_path / "mesh.inc"
+    mesh_inc.write_text("*NODE, NSET=NALL\n1, 0.0, 0.0, 0.0\n", encoding="utf-8")
+    plain_inp = tmp_path / "plain.inp"
+    plain_inp.write_text("*INCLUDE, INPUT=mesh.inc\n*STEP\n*STATIC\n*END STEP\n", encoding="utf-8")
+
+    assert calculix_deck_uses_equation_solver(plain_inp) is False
+    env_plain = calculix_solver_env_for_deck(plain_inp, n_threads=4, base_env={})
+    assert env_plain["OMP_NUM_THREADS"] == "4"
+    assert env_plain["CCX_NPROC_STIFFNESS"] == "4"
+    assert env_plain["CCX_NPROC_EQUATION_SOLVER"] == "4"
+
+    for card in ("*EQUATION\n2\n1, 1, 1.0, 2, 1, -1.0\n", "*MPC\nBEAM, 1, 2\n", "*RIGID BODY, NSET=NRIG, REF NODE=99\n"):
+        deck = tmp_path / "constrained.inp"
+        deck.write_text(f"*INCLUDE, INPUT=mesh.inc\n{card}*STEP\n*STATIC\n*END STEP\n", encoding="utf-8")
+        assert calculix_deck_uses_equation_solver(deck) is True
+        env_con = calculix_solver_env_for_deck(deck, n_threads=4, base_env={"CCX_NPROC_EQUATION_SOLVER": "4"})
+        assert env_con["OMP_NUM_THREADS"] == "4"
+        assert env_con["CCX_NPROC_STIFFNESS"] == "4"
+        assert env_con["CCX_NPROC_EQUATION_SOLVER"] == "1"
+
+    inc_con = tmp_path / "constraints.inc"
+    inc_con.write_text("*EQUATION\n2\n1, 1, 1.0, 2, 1, -1.0\n", encoding="utf-8")
+    parent_inp = tmp_path / "parent.inp"
+    parent_inp.write_text("*INCLUDE, INPUT=constraints.inc\n*STEP\n*STATIC\n*END STEP\n", encoding="utf-8")
+    assert calculix_deck_uses_equation_solver(parent_inp) is True
+    assert calculix_solver_env_for_deck(parent_inp, n_threads=4, base_env={})["CCX_NPROC_EQUATION_SOLVER"] == "1"
+
+
+def test_docker_fea_runners_enforce_optimize_netgen_zero_and_spooles_guard() -> None:
+    from solvers.calculix_fea import _CONTAINER_CCX_PY
+    from solvers.propeller_lab import _build_generic_calculix_script
+
+    for script_src in (_CONTAINER_CCX_PY, _build_generic_calculix_script()):
+        assert 'gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)' in script_src
+        assert "CCX_NPROC_STIFFNESS" in script_src
+        assert "CCX_NPROC_EQUATION_SOLVER" in script_src
+        assert "EQUATION" in script_src and "RIGID" in script_src

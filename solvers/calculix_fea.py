@@ -89,7 +89,7 @@ stl_path = str(work_dir / "part.stl")
 mesh_size = float(cfg.get("mesh_size_mm", 5.0))
 elem_order = int(cfg.get("element_order", 2))  # 2 = C3D10 (quadratic tet, no shear locking!)
 n_modes = int(cfg.get("n_modes", 6))
-n_threads = int(cfg.get("n_threads", 12))
+n_threads = max(1, int(cfg.get("n_threads", 4)))
 mat = cfg["material"]
 
 # ------------------------------------------------------------------
@@ -101,7 +101,7 @@ gmsh.option.setNumber("Mesh.CharacteristicLengthMin", max(0.3, mesh_size * 0.35)
 gmsh.option.setNumber("Mesh.CharacteristicLengthMax", mesh_size)
 gmsh.option.setNumber("Mesh.Algorithm3D", 1)  # Delaunay 3D (very robust on STL volumes)
 gmsh.option.setNumber("Mesh.Optimize", 1)
-gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)
+gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)  # Avoid Netgen hangs/inversions on quadratic thin flexures
 
 gmsh.merge(stl_path)
 surfs = gmsh.model.getEntities(2)
@@ -340,10 +340,38 @@ NFIXED, 1, 3, 0.0
 """
 (work_dir / "job_modal.inp").write_text(modal_inp)
 
-env = os.environ.copy()
-env["OMP_NUM_THREADS"] = str(n_threads)
+_CONSTRAINT_CARD_RE = re.compile(r"^\s*\*(?:EQUATION|MPC|RIGID\s*BODY)\b", re.IGNORECASE | re.MULTILINE)
+_INCLUDE_CARD_RE = re.compile(r"^\s*\*INCLUDE\s*,\s*INPUT\s*=\s*([^\s,]+)", re.IGNORECASE | re.MULTILINE)
+
+
+def _deck_has_constraints(inp_path: Path) -> bool:
+    visited = set()
+    queue = [inp_path]
+    while queue:
+        cur = queue.pop()
+        if cur in visited or not cur.exists():
+            continue
+        visited.add(cur)
+        txt = cur.read_text(encoding="utf-8", errors="ignore")
+        if _CONSTRAINT_CARD_RE.search(txt):
+            return True
+        for inc in _INCLUDE_CARD_RE.findall(txt):
+            inc_name = inc.strip().strip('"').strip("'")
+            if inc_name:
+                queue.append((cur.parent / inc_name).resolve())
+    return False
+
 
 def run_ccx(job_name: str):
+    env = os.environ.copy()
+    thr_s = str(max(1, n_threads))
+    env["OMP_NUM_THREADS"] = thr_s
+    env["CCX_NPROC_STIFFNESS"] = thr_s
+    if _deck_has_constraints(work_dir / f"{job_name}.inp"):
+        # Deterministic single-thread equation solve avoids CCX 2.21 SPOOLES_MT *EQUATION segfaults
+        env["CCX_NPROC_EQUATION_SOLVER"] = "1"
+    else:
+        env["CCX_NPROC_EQUATION_SOLVER"] = env.get("CCX_NPROC_EQUATION_SOLVER", thr_s)
     p = subprocess.run(["ccx", "-i", job_name], cwd=str(work_dir), env=env, capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError(f"ccx -i {job_name} failed (RC={p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
@@ -482,6 +510,55 @@ summary = {
 (out_dir / "ccx_summary.json").write_text(json.dumps(summary, indent=2))
 print("CCX_OK", summary["n_elements"], summary["u_max_mm"], summary["vm_p99_MPa"], summary["first_mode_hz"])
 '''
+
+
+_CCX_CONSTRAINT_CARD_RE = re.compile(r"^\s*\*(?:EQUATION|MPC|RIGID\s*BODY)\b", re.IGNORECASE | re.MULTILINE)
+_CCX_INCLUDE_RE = re.compile(r"^\s*\*INCLUDE\s*,\s*INPUT\s*=\s*([^\s,]+)", re.IGNORECASE | re.MULTILINE)
+
+
+def calculix_deck_uses_equation_solver(inp_source: str | Path) -> bool:
+    """Return True if a CalculiX `.inp` deck (or `*INCLUDE`d files) uses `*EQUATION`, `*MPC`, or `*RIGID BODY`."""
+    if isinstance(inp_source, Path) or (
+        isinstance(inp_source, str)
+        and "\n" not in inp_source
+        and Path(inp_source).exists()
+        and Path(inp_source).is_file()
+    ):
+        root_path = Path(inp_source)
+        visited: set[Path] = set()
+        queue = [root_path]
+        while queue:
+            cur = queue.pop()
+            if cur in visited or not cur.exists():
+                continue
+            visited.add(cur)
+            txt = cur.read_text(encoding="utf-8", errors="ignore")
+            if _CCX_CONSTRAINT_CARD_RE.search(txt):
+                return True
+            for inc in _CCX_INCLUDE_RE.findall(txt):
+                inc_name = inc.strip().strip('"').strip("'")
+                if inc_name:
+                    queue.append((cur.parent / inc_name).resolve())
+        return False
+    return bool(_CCX_CONSTRAINT_CARD_RE.search(str(inp_source)))
+
+
+def calculix_solver_env_for_deck(
+    inp_source: str | Path,
+    *,
+    n_threads: int = 4,
+    base_env: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Build CalculiX 2.21 thread environment, pinning `CCX_NPROC_EQUATION_SOLVER=1` for constraint-equation decks."""
+    env = dict(os.environ if base_env is None else base_env)
+    thr_s = str(max(1, int(n_threads)))
+    env["OMP_NUM_THREADS"] = thr_s
+    env["CCX_NPROC_STIFFNESS"] = thr_s
+    if calculix_deck_uses_equation_solver(inp_source):
+        env["CCX_NPROC_EQUATION_SOLVER"] = "1"
+    else:
+        env["CCX_NPROC_EQUATION_SOLVER"] = env.get("CCX_NPROC_EQUATION_SOLVER", thr_s)
+    return env
 
 
 # ==============================================================================
@@ -679,7 +756,10 @@ rm -rf "$WORK"
             image="ag-env-tier2:latest",
             timeout=timeout,
             container_name=f"veriment_ccx_{os.getpid()}",
-            env_vars={"OMP_NUM_THREADS": str(max(1, int(n_threads)))},
+            env_vars={
+                "OMP_NUM_THREADS": str(max(1, int(n_threads))),
+                "CCX_NPROC_STIFFNESS": str(max(1, int(n_threads))),
+            },
         )
         if proc.returncode != 0:
             err_tail = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-2500:]
@@ -899,7 +979,7 @@ def run_calculix_fea_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         mesh_size_mm=float(ccx_cfg.get("mesh_size_mm", 5.0)),
         element_order=int(ccx_cfg.get("element_order", 2)),
         n_modes=int(ccx_cfg.get("n_modes", 6)),
-        n_threads=int(ccx_cfg.get("n_threads", 12)),
+        n_threads=int(ccx_cfg.get("n_threads", 4)),
         min_safety_factor=float(ccx_cfg.get("min_safety_factor", 2.0)),
         max_deflection_mm=float(ccx_cfg.get("max_deflection_mm", 1.5)),
         min_first_mode_hz=float(ccx_cfg.get("min_first_mode_hz", 100.0)),

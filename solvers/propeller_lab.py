@@ -28,6 +28,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -613,6 +614,7 @@ gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 10)
 gmsh.option.setNumber("Mesh.Algorithm", 6)
 gmsh.option.setNumber("Mesh.Algorithm3D", 1)
 gmsh.option.setNumber("Mesh.Optimize", 1)
+gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)
 
 if geom_path.lower().endswith((".step", ".stp")):
     gmsh.model.occ.importShapes(geom_path)
@@ -688,18 +690,29 @@ if len(bore_idx):
     lines.append("0.0, 0.0, 0.0, 1.0, 0.0, 0.0")
 (work_dir / "mesh.inc").write_text("\n".join(lines) + "\n")
 
+_CCX_CONSTRAINT_RE = re.compile(r"^\s*\*(?:EQUATION|MPC|RIGID\s*BODY)\b", re.IGNORECASE | re.MULTILINE)
+ccx_thr = str(max(1, int(cfg.get("n_threads", 4))))
 omega_sq = (2.0 * math.pi * float(cfg["rpm_peak"]) / 60.0) ** 2
+mesh_inc_txt = (work_dir / "mesh.inc").read_text(encoding="utf-8", errors="ignore")
 results = {}
 for mid, m in cfg["materials"].items():
     rho_t = float(m["density_kg_m3"]) * 1e-12
     bc_txt = "*BOUNDARY\nNPIN, 1, 3, 0.0\n" + ("NBORE, 1, 1, 0.0\n" if len(bore_idx) else "")
-    (work_dir / "job.inp").write_text(
+    inp_txt = (
         f"*INCLUDE, INPUT=mesh.inc\n*MATERIAL, NAME=PMAT\n*ELASTIC\n{m['E_MPa']:.2f}, {m['nu']:.4f}\n"
         f"*DENSITY\n{rho_t:.6e}\n*SOLID SECTION, ELSET=EALL, MATERIAL=PMAT\n{bc_txt}"
         f"*STEP\n*STATIC\n*DLOAD\nEALL, CENTRIF, {omega_sq:.6e}, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0\n"
         f"*NODE FILE\nU\n*EL FILE\nS\n*END STEP\n"
     )
-    subprocess.run(["ccx", "-i", "job"], cwd=work_dir, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    (work_dir / "job.inp").write_text(inp_txt)
+    ccx_env = os.environ.copy()
+    ccx_env["OMP_NUM_THREADS"] = ccx_thr
+    ccx_env["CCX_NPROC_STIFFNESS"] = ccx_thr
+    if _CCX_CONSTRAINT_RE.search(inp_txt) or _CCX_CONSTRAINT_RE.search(mesh_inc_txt):
+        ccx_env["CCX_NPROC_EQUATION_SOLVER"] = "1"
+    else:
+        ccx_env["CCX_NPROC_EQUATION_SOLVER"] = ccx_env.get("CCX_NPROC_EQUATION_SOLVER", ccx_thr)
+    subprocess.run(["ccx", "-i", "job"], cwd=work_dir, env=ccx_env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     results[mid] = {"solved": True}
 (out_dir / "prop_ccx_results.json").write_text(json.dumps({"n_nodes": n_nodes, "n_tets": len(tets), "materials": results}, indent=2))
 '''
@@ -740,6 +753,7 @@ def run_propeller_calculix_fea(
             "mesh_size_mm": mesh_size_mm,
             "element_order": 2,
             "n_modes": 6,
+            "n_threads": 4,
             "rpm_peak": peak_rpm,
             "bc": bc_cfg or {},
             "materials": ccx_mats,
@@ -748,7 +762,14 @@ def run_propeller_calculix_fea(
         (hdir / "run_ccx.py").write_text(_build_generic_calculix_script(), encoding="utf-8")
         sh = "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p /workspace/out\npython3 /workspace/run_ccx.py /workspace /workspace/out\n"
         (hdir / "run.sh").write_text(sh, encoding="utf-8", newline="\n")
-        proc = run_in_docker("bash /workspace/run.sh", hdir, image="ag-env-tier2:latest", timeout=600)
+        proc = run_in_docker(
+            "bash /workspace/run.sh",
+            hdir,
+            image="ag-env-tier2:latest",
+            timeout=600,
+            container_name=f"veriment_prop_ccx_{os.getpid()}",
+            env_vars={"OMP_NUM_THREADS": "4", "CCX_NPROC_STIFFNESS": "4"},
+        )
         if proc.returncode != 0:
             return {"executed": False, "reason": f"CalculiX exited RC={proc.returncode}: {(proc.stderr or '')[-400:]}"}
         res = json.loads((hdir / "out" / "prop_ccx_results.json").read_text(encoding="utf-8"))
