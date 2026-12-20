@@ -1400,13 +1400,17 @@ def check_fillets_and_edges(
     bbox_max: np.ndarray,
     face_kinds: Optional[Dict[str, str]] = None,
     is_gear: bool = False,
+    allow_sharp_bed: bool = False,
+    mesh: Optional[trimesh.Trimesh] = None,
 ) -> Dict[str, Any]:
-    """Audit concave interior corners, broken partial-fillet chains (Image 3!), and sharp exterior edges."""
+    """Audit concave interior corners, broken partial-fillet chains, buildplate edge finish, and sharp exterior edges."""
     if is_gear:
         return {
             "skipped_gear": True,
             "unfilleted_interior_count": 0,
             "partial_fillet_breaks_count": 0,
+            "buildplate_fillets_count": 0,
+            "missing_bed_chamfer_count": 0,
             "sharp_exterior_count": 0,
             "filleted_edge_count": 0,
             "defects": [],
@@ -1894,6 +1898,132 @@ def check_fillets_and_edges(
             ),
         })
 
+    # 3F. Buildplate-Touching Edge Craftsmanship Audit:
+    #     (a) BUILDPLATE_FILLET (FAIL): horizontal convex fillet directly bordering a planar buildplate face
+    #         (produces 70-85 deg first-layer overhang curling & elephant's foot).
+    #     (b) MISSING_BED_CHAMFER (WARN): sharp >= 75 deg exterior edges on the buildplate face left unchamfered
+    #         (recommend 0.4-0.6 mm 45 deg bed chamfer via tangent_chain=True, unless --allow-sharp-bed).
+    bed_plane_faces: set = set()
+    for f in faces:
+        nm = f["name"]
+        if _face_kind(nm) != "plane":
+            continue
+        pn = f.get("plane_normal")
+        if pn is None:
+            continue
+        if float(np.dot(_norm(np.asarray(pn, dtype=np.float64)), d_down)) > 0.985:
+            cent = np.asarray(f["centroid"], dtype=np.float64)
+            if _on_print_bed(cent):
+                bed_plane_faces.add(nm)
+
+    # Precompute steep downward-facing (>57 deg overhang, dot > 0.84) near-bed mesh triangles
+    # to cleanly distinguish true curved/toroidal buildplate fillets (70-88 deg tangency to bed)
+    # from 45-deg rounded-corner chamfer cones (~45 deg, dot ~0.71) and vertical engraved text walls (dot ~0)!
+    steep_bed_tri_pts: Optional[np.ndarray] = None
+    if mesh is not None and len(mesh.faces) > 0:
+        _V = np.asarray(mesh.vertices, dtype=np.float64)
+        _F = np.asarray(mesh.faces, dtype=np.int32)
+        _cross = np.cross(_V[_F[:, 1]] - _V[_F[:, 0]], _V[_F[:, 2]] - _V[_F[:, 0]])
+        _tlen = np.linalg.norm(_cross, axis=1)
+        _ok = _tlen > 1e-8
+        if np.any(_ok):
+            _tn = _cross[_ok] / _tlen[_ok, None]
+            _tc = (_V[_F[_ok, 0]] + _V[_F[_ok, 1]] + _V[_F[_ok, 2]]) / 3.0
+            _h = bed_proj_max - (_tc @ d_down)
+            _dots = _tn @ d_down
+            # True bed fillet curves from 57 deg..87 deg (0.84 < dot < 0.998) right above the bed!
+            _smask = (_dots > 0.84) & (_dots < 0.998) & (_h > 0.01) & (_h < 5.0)
+            if np.any(_smask):
+                steep_bed_tri_pts = _tc[_smask]
+
+    buildplate_fillets: List[Dict[str, Any]] = []
+    if bed_plane_faces:
+        for be in blend_edges:
+            fa_nm, fb_nm = be["fa"], be["fb"]
+            if fa_nm in bed_plane_faces and fb_nm not in bed_plane_faces:
+                other_nm, other_k = fb_nm, be["kb"]
+            elif fb_nm in bed_plane_faces and fa_nm not in bed_plane_faces:
+                other_nm, other_k = fa_nm, be["ka"]
+            else:
+                continue
+            if other_k != "blend":
+                continue
+            st, en, mid = be["start"], be["end"], be["mid"]
+            if not (_on_print_bed(st) and _on_print_bed(en)):
+                continue
+            elen = float(be["edge"].get("length", 0.0))
+            if elen < 1.2:
+                continue
+            of = face_by_name.get(other_nm, {})
+            # Flat planar faces (e.g., SolidCraft 45-deg `:blend(...)` chamfers with plane_normal!) are NEVER fillets!
+            if of.get("plane_normal") is not None:
+                continue
+            cyl = of.get("cylinder")
+            if cyl:
+                c_ax = _norm(np.asarray(cyl["axis"], dtype=np.float64))
+                # Vertical rounded corner cylinders meeting the bed face are allowed;
+                # horizontal fillets rolling along the bed edge (axis parallel to bed) curl!
+                if abs(float(np.dot(c_ax, d_down))) >= 0.35:
+                    continue
+                if cyl_convexity.get(other_nm) == "concave":
+                    continue
+                rad = float(cyl["radius"])
+            else:
+                # Curved non-cylindrical surface (toroidal bed corner fillet vs 45-deg chamfer cone vs engraved NURBS text):
+                # Only flag if actual mesh triangles adjacent to this bed edge exhibit >57 deg fillet-curling overhang!
+                if steep_bed_tri_pts is None or len(steep_bed_tri_pts) == 0:
+                    continue
+                dists_edge = np.linalg.norm(steep_bed_tri_pts - mid[None, :], axis=1)
+                if float(np.min(dists_edge)) > 2.0:
+                    continue
+                rad = 1.0
+                if of.get("torus") and of["torus"].get("minor_radius") is not None:
+                    rad = float(of["torus"]["minor_radius"])
+            if not any(float(np.linalg.norm(mid - np.asarray(bf["xyz"]))) < 2.5 for bf in buildplate_fillets):
+                buildplate_fillets.append({
+                    "xyz": [round(float(c), 2) for c in mid],
+                    "radius_mm": round(rad, 2),
+                    "length_mm": round(elen, 1),
+                    "face": other_nm,
+                })
+
+    for bf in buildplate_fillets[:6]:
+        defects.append({
+            "check": "Check 3: Fillet & Edge Consistency",
+            "code": "BUILDPLATE_FILLET",
+            "severity": "FAIL",
+            "xyz": bf["xyz"],
+            "radius_mm": bf["radius_mm"],
+            "length_mm": bf["length_mm"],
+            "message": (
+                f"Buildplate-touching fillet (R{bf['radius_mm']:.1f} mm, {bf['length_mm']:.1f} mm long) "
+                f"at ({bf['xyz'][0]:.1f}, {bf['xyz'][1]:.1f}, {bf['xyz'][2]:.1f}) — NEVER fillet FDM buildplate edges "
+                f"(70-85° overhang curling); use a crisp 0.4-0.6 mm 45° chamfer (tangent_chain=True) instead!"
+            ),
+        })
+
+    bed_sharp = [
+        e for e in sharp_exterior
+        if e["on_bed"] and e["turn_deg"] >= 75.0 and e["length"] >= 3.0
+    ]
+    bed_sharp_total_len = sum(e["length"] for e in bed_sharp)
+    if (not allow_sharp_bed) and len(bed_sharp) >= 1 and bed_sharp_total_len >= 10.0:
+        worst_bed = max(bed_sharp, key=lambda e: e["length"])
+        defects.append({
+            "check": "Check 3: Fillet & Edge Consistency",
+            "code": "MISSING_BED_CHAMFER",
+            "severity": "WARN",
+            "xyz": [round(float(c), 2) for c in worst_bed["mid"]],
+            "count": len(bed_sharp),
+            "total_length_mm": round(bed_sharp_total_len, 1),
+            "longest_mm": round(worst_bed["length"], 1),
+            "message": (
+                f"{len(bed_sharp)} sharp ~90° buildplate-touching exterior edge(s) ({bed_sharp_total_len:.0f} mm total, "
+                f"longest {worst_bed['length']:.1f} mm) left unchamfered — finish buildplate edges with a crisp "
+                f"0.4-0.6 mm 45° chamfer (tangent_chain=True) to prevent elephant's foot (or pass --allow-sharp-bed)."
+            ),
+        })
+
     non_bed_sharp = [e for e in sharp_exterior if not e["on_bed"]]
     if len(non_bed_sharp) >= 4:
         worst_ext = max(non_bed_sharp, key=lambda e: e["length"])
@@ -1920,12 +2050,15 @@ def check_fillets_and_edges(
         "partial_fillet_breaks_count": len(partial_breaks),
         "chamfer_chain_breaks_count": len(chamfer_breaks),
         "pinched_fillet_junctions_count": len(pinched_junctions),
+        "buildplate_fillets_count": len(buildplate_fillets),
+        "missing_bed_chamfer_count": len(bed_sharp) if (not allow_sharp_bed and bed_sharp_total_len >= 10.0) else 0,
         "sharp_exterior_count": len(non_bed_sharp),
         "blend_face_count": blend_face_count,
         "chamfer_face_count": chamfer_face_count,
         "partial_breaks": partial_breaks,
         "chamfer_breaks": chamfer_breaks,
         "pinched_junctions": pinched_junctions,
+        "buildplate_fillets": buildplate_fillets,
         "interior_corners": interior_corners,
         "defects": defects,
     }
@@ -2358,6 +2491,7 @@ def _select_balanced_defects(defects: Sequence[Dict[str, Any]], max_items: int) 
     quotas = [
         ("HOLE_BREACHED", 2),
         ("THIN_STRUCTURAL_NECK", 2),
+        ("BUILDPLATE_FILLET", 2),
         ("CHAMFER_CHAIN_BREAK", 2),
         ("PINCHED_FILLET_JUNCTION", 2),
         ("MATING_CORNER_MISMATCH", 2),
@@ -2365,6 +2499,7 @@ def _select_balanced_defects(defects: Sequence[Dict[str, Any]], max_items: int) 
         ("UNFILLETED_INTERIOR_CORNER", 1),
         ("THIN_HOLE_WALL", 1),
         ("UNSUPPORTED_OVERHANG", 1),
+        ("MISSING_BED_CHAMFER", 1),
     ]
     for code, q in quotas:
         added = 0
@@ -2828,6 +2963,7 @@ def audit_body(
     min_neck_area_mm2: float = 60.0,
     min_wall_clear: float = 1.5,
     min_wall_tap: float = 2.2,
+    allow_sharp_bed: bool = False,
 ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     """Run all 6 DFM checks on a single extracted SolidCraft body."""
     t0 = time.time()
@@ -2858,6 +2994,8 @@ def audit_body(
         faces, edges, tester,
         bed_normal=bed_n, bbox_min=bmin, bbox_max=bmax,
         face_kinds=face_kinds, is_gear=is_gear,
+        allow_sharp_bed=allow_sharp_bed,
+        mesh=mesh,
     )
     c6 = check_boolean_and_fillet_hygiene(
         faces, edges, tester,
@@ -3001,6 +3139,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--min-neck-area", type=float, default=60.0, help="Min structural bridge area mm² (default 60.0)")
     ap.add_argument("--min-wall-clear", type=float, default=1.5, help="Min clearance-hole wall mm (default 1.5)")
     ap.add_argument("--min-wall-tap", type=float, default=2.2, help="Min direct-tap M3 hole wall mm (default 2.2)")
+    ap.add_argument("--allow-sharp-bed", action="store_true", help="Suppress MISSING_BED_CHAMFER warning (e.g. face-down ChArUco optical targets)")
     ap.add_argument("--out-json", type=Path, default=None, help="Output JSON report path")
     ap.add_argument("--out-png", type=Path, default=None, help="Output combined/single Studio Audit Sheet PNG path")
     ap.add_argument("--out-dir", type=Path, default=None, help="Directory to write individual per-part Studio Sheet PNGs")
@@ -3040,6 +3179,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             min_neck_area_mm2=args.min_neck_area,
             min_wall_clear=args.min_wall_clear,
             min_wall_tap=args.min_wall_tap,
+            allow_sharp_bed=args.allow_sharp_bed,
         )
         part_reports.append(rep)
         visual_entries.append((rep, bdata["vertices"], bdata["triangles"], vsl))
@@ -3073,7 +3213,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"       C1 Holes/Slots: {c1['holes_checked']}h/{c1['slots_checked']}s ({len(c1['defects'])} issues) | "
             f"C2 Necks: vol={c2['volume_cm3']}cm³ ({len(c2['defects'])} issues) | "
             f"C3 Fillets: {c3['partial_fillet_breaks_count']} pf, {c3.get('chamfer_chain_breaks_count', 0)} ch-brk, "
-            f"{c3.get('pinched_fillet_junctions_count', 0)} pinch, {c3['unfilleted_interior_count']} int | "
+            f"{c3.get('pinched_fillet_junctions_count', 0)} pinch, {c3.get('buildplate_fillets_count', 0)} bed-fil, "
+            f"{c3['unfilleted_interior_count']} int | "
             f"C4 FDM: {c4['orientation']} ov={c4['unsupported_overhang_pct']}% | "
             f"C5 Mating: {rep['check5_mating']['mismatches_count']} | "
             f"C6 Hygiene: {c6.get('sliver_count', 0)} sliv, {c6.get('hole_fillet_collision_count', 0)} h-fil, {c6.get('dead_end_concave_count', 0)} dead-fil"

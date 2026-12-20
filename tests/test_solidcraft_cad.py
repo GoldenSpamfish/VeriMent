@@ -120,6 +120,7 @@ def test_solidcraft_smoke_bracket_gears_and_dfm(tmp_path: Path):
         SC.chamfer_edges([[27.0, 0.0, 10.0]], 0.5, body="Test_Bracket", tangent_chain=True, name="TopEdge_Chamfer"),
         SC.chamfer_edges([[5.0, 0.0, 34.0]], 0.5, body="Test_Bracket", tangent_chain=True, name="UprightTop_Chamfer"),
         SC.chamfer_edges([[10.0, 15.0, 34.0]], 0.5, body="Test_Bracket", tangent_chain=True, name="UprightInnerTop_Chamfer"),
+        SC.chamfer_edges([[22.0, 0.0, 0.0]], 0.5, body="Test_Bracket", tangent_chain=True, name="BedFace_Chamfer"),
         SC.new_component("Test_Gears", parent=0, grounded=True),
         *SC.build_herringbone_gear_cmds(
             "Pinion24", module_mm=1.0, teeth=24, face_width_mm=8.0, helix_angle_deg=25.0, hand=1,
