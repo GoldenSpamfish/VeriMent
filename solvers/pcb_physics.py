@@ -788,13 +788,12 @@ def solve_dc_ir_drop(
         r_idx = rc[:, 0]
         c_idx = rc[:, 1]
         cov_l = cov_maps[cu_layers[l_idx]]
-        c_min = np.minimum(
-            cov_l[r_idx, c_idx],
-            cov_l[r_idx, c_idx + 1] if orient == 0 else cov_l[r_idx + 1, c_idx],
-        )
+        ca_e = cov_l[r_idx, c_idx]
+        cb_e = cov_l[r_idx, c_idx + 1] if orient == 0 else cov_l[r_idx + 1, c_idx]
+        f_edge = (2.0 * ca_e * cb_e) / np.maximum(ca_e + cb_e, 1e-9)
         t_cu_mm = layer_thick_m[cu_layers[l_idx]] * 1e3
         w_edge_mm = dy if orient == 0 else dx
-        area_edge_mm2 = np.maximum(c_min, 1e-4) * w_edge_mm * t_cu_mm
+        area_edge_mm2 = np.maximum(f_edge, 1e-4) * w_edge_mm * t_cu_mm
         j_edge_amm2 = np.abs(g * dv) / area_edge_mm2
 
         if orient == 0:

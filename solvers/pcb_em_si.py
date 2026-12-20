@@ -1971,6 +1971,16 @@ def audit_pdn_impedance(
         caps: List[Dict[str, Any]] = []
         v_gnd = [v for v in geom.vias if v.net_name == gnd]
         v_pwr = [v for v in geom.vias if v.net_name == net]
+        has_zone_pwr = any(
+            getattr(z, "layer", "") and getattr(z, "net_name", "") == net and getattr(z, "filled_polygons", None)
+            for z in geom.zones
+        )
+        has_zone_gnd = any(
+            getattr(z, "layer", "") and getattr(z, "net_name", "") == gnd and getattr(z, "filled_polygons", None)
+            for z in geom.zones
+        )
+        zone_layers_pwr = {getattr(z, "layer", "") for z in geom.zones if getattr(z, "net_name", "") == net and getattr(z, "filled_polygons", None)}
+        zone_layers_gnd = {getattr(z, "layer", "") for z in geom.zones if getattr(z, "net_name", "") == gnd and getattr(z, "filled_polygons", None)}
         for fp in geom.footprints:
             if not (fp.ref.upper().startswith("C") and len(fp.pads) >= 2):
                 continue
@@ -1980,24 +1990,26 @@ def audit_pdn_impedance(
                 if cap_f is None:
                     continue
                 esl_pkg, esr = _pkg_esl_esr(fp.fp_id, cap_f)
-                # Real via loop inductance from BOTH power & ground pad-to-via distances (d_pwr + d_gnd)
+                # Real via loop inductance for plane-fed rails vs local surface loop (~0.8mm) when no plane exists on other layers
                 p_p = next((p for p in fp.pads if p.net_name == net), fp.pads[0])
                 p_g = next((p for p in fp.pads if p.net_name == gnd), fp.pads[1])
+                other_zone_pwr = has_zone_pwr and bool(zone_layers_pwr - set(p_p.layers))
+                other_zone_gnd = has_zone_gnd and bool(zone_layers_gnd - set(p_g.layers))
                 if p_p.is_tht:
                     d_pwr = 0.3
-                elif v_pwr:
-                    d_pwr = min(math.hypot(v.x - p_p.x, v.y - p_p.y) for v in v_pwr)
                 elif any(geom.points_in_filled_zone(np.array([[p_p.x, p_p.y]]), ly, net)[0] for ly in p_p.layers):
                     d_pwr = 0.3
+                elif other_zone_pwr and v_pwr:
+                    d_pwr = min(math.hypot(v.x - p_p.x, v.y - p_p.y) for v in v_pwr)
                 else:
                     d_pwr = 0.8
 
                 if p_g.is_tht:
                     d_gnd = 0.3
-                elif v_gnd:
-                    d_gnd = min(math.hypot(v.x - p_g.x, v.y - p_g.y) for v in v_gnd)
                 elif any(geom.points_in_filled_zone(np.array([[p_g.x, p_g.y]]), ly, gnd)[0] for ly in p_g.layers):
                     d_gnd = 0.3
+                elif other_zone_gnd and v_gnd:
+                    d_gnd = min(math.hypot(v.x - p_g.x, v.y - p_g.y) for v in v_gnd)
                 else:
                     d_gnd = 0.8
 
