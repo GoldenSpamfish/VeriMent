@@ -1,6 +1,9 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## v0.10.0 — 2026-12-19
+- **`thin_wall_audit.py` `non_fdm_bodies` / `non_fdm_prefixes` Pass-Through & SLA Token Support (`solvers/thin_wall_audit.py`, `tests/test_v010_promotions.py`)**:
+  - Added `"non_fdm_bodies": []` and `"non_fdm_prefixes": []` to `DEFAULT_POLICY` so `thin_wall_policy` overrides in `system.yaml` pass through cleanly to `is_non_fdm_part()` and per-body cache keys without being dropped.
+  - Added `"sla_"` prefix, `"_sla_"` token, and `"_sla"` suffix recognition to `is_non_fdm_part()` so SLA resin parts exempt FDM-specific flat-ceiling checks while continuing full 3D ray-cast `min_wall`, `knife_edges`, `sharp_corners`, and `watertight` checks.
 - **CalculiX 2.21 `SPOOLES_MT` `*EQUATION` Guard & Gmsh `Mesh.OptimizeNetgen = 0` (`solvers/calculix_fea.py`, `solvers/propeller_lab.py`, `tests/test_v010_promotions.py`)**:
   - Added `calculix_deck_uses_equation_solver()` and `calculix_solver_env_for_deck()` plus transitive `.inp`/`*INCLUDE` card scanning in both `solvers/calculix_fea.py` and `solvers/propeller_lab.py` container scripts: sets `OMP_NUM_THREADS` / `CCX_NPROC_STIFFNESS` (default `4`) while automatically pinning `CCX_NPROC_EQUATION_SOLVER=1` whenever decks contain `*EQUATION`, `*MPC`, or `*RIGID BODY` cards to eliminate CalculiX 2.21 `SPOOLES_MT` segfaults.
   - Enforced `Mesh.OptimizeNetgen = 0` in `solvers/propeller_lab.py` (matching `solvers/calculix_fea.py`) and aligned remaining `n_threads=4` / named Docker container defaults across both FEA runners.

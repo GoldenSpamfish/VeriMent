@@ -86,6 +86,8 @@ DEFAULT_POLICY: Dict[str, Any] = {
     "flat_ceiling_bed_z_tol_mm": 0.40,
     "flat_ceiling_warn_mm2": 400.0,
     "flat_ceiling_fail_mm2": 2000.0,
+    "non_fdm_bodies": [],
+    "non_fdm_prefixes": [],
     "stl_quality": "standard",
 }
 
@@ -459,12 +461,13 @@ def _should_ignore_body(name: str, ignore_prefixes: Sequence[str], ignore_bodies
     return any(name.startswith(pref) for pref in ignore_prefixes)
 
 
-_NON_FDM_PREFIXES = ("02_scs_", "scs_", "sheetmetal_", "cnc_")
-_NON_FDM_TOKENS = ("_scs_", "sheetmetal", "sheet_metal", "_cnc", "_machined", "_al5052", "_al6061", "_al7075", "_titanium")
+_NON_FDM_PREFIXES = ("02_scs_", "scs_", "sheetmetal_", "cnc_", "sla_")
+_NON_FDM_TOKENS = ("_scs_", "sheetmetal", "sheet_metal", "_cnc", "_sla_", "_machined", "_al5052", "_al6061", "_al7075", "_titanium")
+_NON_FDM_SUFFIXES = ("_sla",)
 
 
 def is_non_fdm_part(body_name: str, source_file: str = "", policy: Optional[Dict[str, Any]] = None) -> bool:
-    """Return True if a body/file is sheet-metal or CNC metal (exempt from FDM flat-ceiling checks)."""
+    """Return True if a body/file is sheet-metal, CNC metal, or SLA resin (exempt from FDM flat-ceiling checks)."""
     pol = policy or {}
     if body_name in set(pol.get("non_fdm_bodies") or ()):
         return True
@@ -474,7 +477,7 @@ def is_non_fdm_part(body_name: str, source_file: str = "", policy: Optional[Dict
             continue
         if any(txt.startswith(p) for p in _NON_FDM_PREFIXES + custom_prefs):
             return True
-        if any(tok in txt for tok in _NON_FDM_TOKENS):
+        if any(tok in txt for tok in _NON_FDM_TOKENS) or any(txt.endswith(suf) for suf in _NON_FDM_SUFFIXES):
             return True
     return False
 
@@ -552,10 +555,12 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         return []
 
     pol = dict(DEFAULT_POLICY)
+    pol["non_fdm_bodies"] = list(DEFAULT_POLICY.get("non_fdm_bodies") or [])
+    pol["non_fdm_prefixes"] = list(DEFAULT_POLICY.get("non_fdm_prefixes") or [])
     user_pol = mech.get("thin_wall_policy") or {}
     for k, v in user_pol.items():
         if k in pol:
-            pol[k] = v
+            pol[k] = list(v) if isinstance(v, (list, tuple)) and k in ("non_fdm_bodies", "non_fdm_prefixes") else v
 
     ignore_prefixes = tuple(user_pol.get("ignore_prefixes", DEFAULT_IGNORE_PREFIXES))
     ignore_bodies = set(user_pol.get("ignore_bodies", []))

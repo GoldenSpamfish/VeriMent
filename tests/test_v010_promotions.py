@@ -297,3 +297,104 @@ def test_docker_fea_runners_enforce_optimize_netgen_zero_and_spooles_guard() -> 
         assert "CCX_NPROC_STIFFNESS" in script_src
         assert "CCX_NPROC_EQUATION_SOLVER" in script_src
         assert "EQUATION" in script_src and "RIGID" in script_src
+
+
+def test_thin_wall_audit_non_fdm_passthrough_and_sla_tokens(tmp_path: pathlib.Path) -> None:
+    import trimesh
+    from solvers.thin_wall_audit import DEFAULT_POLICY, is_non_fdm_part, run_thin_wall_audit
+
+    assert "non_fdm_bodies" in DEFAULT_POLICY
+    assert "non_fdm_prefixes" in DEFAULT_POLICY
+    assert is_non_fdm_part("SLA_Optical_Insert") is True
+    assert is_non_fdm_part("Insert", source_file="optical_insert_sla.sc") is True
+    assert is_non_fdm_part("Base_SLA_Frame") is True
+    assert is_non_fdm_part("CustomPart", policy={"non_fdm_bodies": ["CustomPart"]}) is True
+    assert is_non_fdm_part("Resin_Bracket", policy={"non_fdm_prefixes": ["Resin_"]}) is True
+    assert is_non_fdm_part("Base_Slab") is False
+    assert is_non_fdm_part("Bracket_ASA") is False
+
+    # Elevated bridge box with a large horizontal downward ceiling (>2000 mm^2 at Z=15 mm)
+    stl_dir = tmp_path / "parts"
+    stl_dir.mkdir()
+    elevated = trimesh.creation.box(extents=[60.0, 60.0, 10.0])
+    elevated.apply_translation([0.0, 0.0, 20.0])  # Z=[15..25], ceiling area=3600 mm^2 > 2000
+    bed_foot = trimesh.creation.box(extents=[10.0, 10.0, 15.0])
+    bed_foot.apply_translation([-25.0, -25.0, 7.5])
+    combined = trimesh.util.concatenate([elevated, bed_foot])
+    stl_path = stl_dir / "Ceiling_Part.stl"
+    combined.export(str(stl_path))
+
+    # 1) Standard FDM: must FAIL due to unsupported flat ceiling
+    yaml_fdm = tmp_path / "sys_fdm.yaml"
+    yaml_fdm.write_text(
+        """
+project:
+  name: "ThinWall FDM Ceiling"
+  domain: general
+mechanical:
+  cad_adapter: step_stl
+  stl_files:
+    - "parts/Ceiling_Part.stl"
+""",
+        encoding="utf-8",
+    )
+    out_fdm = tmp_path / "out_fdm"
+    out_fdm.mkdir()
+    cards_fdm = run_thin_wall_audit(DesignIR.load(yaml_fdm), out_fdm)
+    assert len(cards_fdm) == 1
+    assert cards_fdm[0].status == Status.FAIL
+
+    # 2) Listed in non_fdm_bodies: passes flat-ceiling exemption while still auditing min_wall
+    yaml_non_fdm = tmp_path / "sys_non_fdm.yaml"
+    yaml_non_fdm.write_text(
+        """
+project:
+  name: "ThinWall Non-FDM PassThrough"
+  domain: general
+mechanical:
+  cad_adapter: step_stl
+  stl_files:
+    - "parts/Ceiling_Part.stl"
+  reports:
+    thin_wall_audit: "thin_wall_report.json"
+  thin_wall_policy:
+    non_fdm_bodies:
+      - "Ceiling_Part"
+""",
+        encoding="utf-8",
+    )
+    out_non = tmp_path / "out_non_fdm"
+    out_non.mkdir()
+    cards_non = run_thin_wall_audit(DesignIR.load(yaml_non_fdm), out_non)
+    assert len(cards_non) == 1
+    assert cards_non[0].status != Status.FAIL
+    report_json = json.loads((tmp_path / "thin_wall_report.json").read_text(encoding="utf-8"))
+    assert len(report_json["parts"]) == 1
+    assert report_json["parts"][0]["flat_ceiling_area_mm2"] == 0.0
+
+    # 3) Anti-reward-hacking check: SLA parts STILL fail thin-wall raycast (< 1.5 mm) even when FDM ceiling check is exempted
+    wafer_sla = trimesh.creation.box(extents=[30.0, 30.0, 0.9])
+    wafer_stl = stl_dir / "SLA_Thin_Plate.stl"
+    wafer_sla.export(str(wafer_stl))
+    yaml_sla_thin = tmp_path / "sys_sla_thin.yaml"
+    yaml_sla_thin.write_text(
+        """
+project:
+  name: "ThinWall SLA Thin Wafer Must Fail"
+  domain: general
+mechanical:
+  cad_adapter: step_stl
+  stl_files:
+    - "parts/SLA_Thin_Plate.stl"
+  reports:
+    thin_wall_audit: "thin_wall_sla_report.json"
+""",
+        encoding="utf-8",
+    )
+    out_sla = tmp_path / "out_sla"
+    out_sla.mkdir()
+    cards_sla = run_thin_wall_audit(DesignIR.load(yaml_sla_thin), out_sla)
+    assert len(cards_sla) == 1
+    assert cards_sla[0].status == Status.FAIL
+    sla_json = json.loads((tmp_path / "thin_wall_sla_report.json").read_text(encoding="utf-8"))
+    assert sla_json["parts"][0]["min_wall_mm"] < 1.2
