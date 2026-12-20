@@ -35,7 +35,7 @@ class PlacementSpec:
     side: str = "F"          # "F" or "B"
     height_mm: Optional[float] = None
     custom_3d_model: Optional[str] = None
-    show_ref_silk: bool = False
+    show_ref_silk: Optional[bool] = None
 
 
 @dataclass
@@ -155,9 +155,21 @@ def parse_kicad_netlist(net_path: Path) -> Tuple[Dict[str, Dict[str, str]], Dict
             ref = str(ref_n[1]) if ref_n and len(ref_n) > 1 else ""
             if not ref:
                 continue
+            fields: Dict[str, str] = {}
+            fields_n = next(iter_children(c, "fields"), None)
+            if fields_n:
+                for fd in iter_children(fields_n, "field"):
+                    if not isinstance(fd, list):
+                        continue
+                    fn_n = next(iter_children(fd, "name"), None)
+                    fname = str(fn_n[1]) if fn_n and len(fn_n) > 1 else ""
+                    fval = str(fd[2]) if len(fd) > 2 else ""
+                    if fname and fval and fname not in ("Footprint", "Datasheet", "Reference", "Value"):
+                        fields[fname] = fval
             comps[ref] = {
                 "value": str(val_n[1]) if val_n and len(val_n) > 1 else "",
                 "footprint": str(fp_n[1]) if fp_n and len(fp_n) > 1 else "",
+                "fields": fields,
             }
 
     nets_node = next(iter_children(tree, "nets"), None)
@@ -169,8 +181,6 @@ def parse_kicad_netlist(net_path: Path) -> Tuple[Dict[str, Dict[str, str]], Dict
             nname = str(name_n[1])
             if nname.startswith("/"):
                 nname = nname[1:]
-            if nname.startswith("unconnected-"):
-                continue
             nodes: List[Tuple[str, str]] = []
             for nd in iter_children(n, "node"):
                 r_n = next(iter_children(nd, "ref"), None)
@@ -183,7 +193,7 @@ def parse_kicad_netlist(net_path: Path) -> Tuple[Dict[str, Dict[str, str]], Dict
 
 
 def _inject_stackup_into_pcb(pcb_path: Path, stackup: StackupSpec) -> None:
-    """Write physical `StackupSpec` thickness/Er/tanD into `.kicad_pcb` `(setup ...)`."""
+    """Write physical `StackupSpec` thickness/Er/tanD into `.kicad_pcb` `(setup ...)` and sync copper layer roles in `(layers ...)`."""
     txt = pcb_path.read_text(encoding="utf-8")
     setup_blk = extract_balanced_block(txt, "(setup")
     if not setup_blk:
@@ -200,6 +210,35 @@ def _inject_stackup_into_pcb(pcb_path: Path, stackup: StackupSpec) -> None:
         else:
             new_setup = setup_blk[: idx + 1] + new_stackup + "\n" + setup_blk[idx + 1 :]
     txt_out = txt.replace(setup_blk, new_setup, 1)
+
+    layers_blk = extract_balanced_block(txt_out, "(layers")
+    if layers_blk:
+        role_map = {"plane": "power", "mixed": "mixed", "signal": "signal"}
+        new_layers = layers_blk
+        for ly in stackup.copper_layers:
+            ktype = role_map.get(getattr(ly, "role", "signal"), "signal")
+            pat = re.compile(rf'(\(\s*\d+\s+"{re.escape(ly.name)}"\s+)(?:signal|power|mixed|jumper)\b')
+            new_layers = pat.sub(rf"\g<1>{ktype}", new_layers, count=1)
+        if new_layers != layers_blk:
+            txt_out = txt_out.replace(layers_blk, new_layers, 1)
+
+    rough_items = [
+        f"{ly.name}={float(getattr(ly, 'roughness_um', 0.7)):.3g}"
+        for ly in stackup.copper_layers
+    ]
+    r_line = f'\t\t(comment 9 "veriment_roughness_um:{",".join(rough_items)}")'
+    tb_blk = extract_balanced_block(txt_out, "(title_block")
+    if tb_blk:
+        new_tb = re.sub(r'\n?\s*\(comment\s+9\s+"veriment_roughness_um:[^"]*"\)', "", tb_blk)
+        idx_end = new_tb.rfind(")")
+        if idx_end >= 0:
+            new_tb = new_tb[:idx_end].rstrip() + "\n" + r_line + "\n\t)"
+            txt_out = txt_out.replace(tb_blk, new_tb, 1)
+    else:
+        setup_now = extract_balanced_block(txt_out, "(setup")
+        if setup_now:
+            txt_out = txt_out.replace(setup_now, f"(title_block\n{r_line}\n\t)\n\t" + setup_now, 1)
+
     pcb_path.write_text(txt_out, encoding="utf-8")
 
 
@@ -221,6 +260,7 @@ class PCBBuilder:
         max_height_f_mm: Optional[float] = None,
         max_height_b_mm: Optional[float] = None,
         fp_cache: Optional[FootprintLibraryCache] = None,
+        show_ref_silk_default: bool = True,
     ) -> None:
         self.project_name = project_name
         self.board_w = float(board_w_mm)
@@ -234,6 +274,7 @@ class PCBBuilder:
         self.max_height_f_mm = max_height_f_mm
         self.max_height_b_mm = max_height_b_mm
         self.fp_cache = fp_cache or FootprintLibraryCache()
+        self.show_ref_silk_default = bool(show_ref_silk_default)
 
         self.placements: Dict[str, PlacementSpec] = {}
         self.zones: List[ZoneSpec] = []
@@ -251,7 +292,7 @@ class PCBBuilder:
         *,
         height_mm: Optional[float] = None,
         custom_3d_model: Optional[str] = None,
-        show_ref_silk: bool = False,
+        show_ref_silk: Optional[bool] = None,
     ) -> None:
         self.placements[ref] = PlacementSpec(
             x_mm=x_mm,
@@ -505,15 +546,14 @@ class PCBBuilder:
             board_polygon=self.outline_polygon,
         )
 
-        # Register keepouts
+        # Register keepouts (preserve exact polygonal masks so circular hole keepouts don't bloat into bounding squares)
         for z in self.zones:
             if z.is_keepout and (z.keepout_tracks or z.keepout_vias):
-                xs = [p[0] for p in z.poly_mm]
-                ys = [p[1] for p in z.poly_mm]
-                router.mark_keepout_rect(
-                    [z.layer], min(xs), min(ys), max(xs), max(ys),
-                    block_tracks=z.keepout_tracks, block_vias=z.keepout_vias,
-                )
+                if len(z.poly_mm) >= 3:
+                    router.mark_keepout_poly(
+                        [z.layer], z.poly_mm,
+                        block_tracks=z.keepout_tracks, block_vias=z.keepout_vias,
+                    )
 
         # Register pads
         pad_lookup: Dict[Tuple[str, str], PadObstacle] = {}
@@ -724,6 +764,91 @@ class PCBBuilder:
                     connected.append(b)
                     remaining.pop(best_b_idx)
 
+        # Post-route keepout enforcement (catches any manual route_hook violation as well as auto-router bugs!)
+        ko_errs: List[str] = []
+        for z in self.zones:
+            if not z.is_keepout or len(z.poly_mm) < 3:
+                continue
+            if z.keepout_tracks:
+                for tr in router.tracks:
+                    if tr.layer != z.layer:
+                        continue
+                    n_chk = max(2, int(math.ceil(tr.length_mm / 0.20)) + 1)
+                    for k in range(n_chk):
+                        u = k / max(n_chk - 1, 1)
+                        px = tr.x1 + (tr.x2 - tr.x1) * u
+                        py = tr.y1 + (tr.y2 - tr.y1) * u
+                        if point_in_poly_with_margin(px, py, z.poly_mm, 0.5 * tr.width_mm - 0.02):
+                            ko_errs.append(f"Track {tr.net} on {tr.layer} enters keepout at ({px:.2f},{py:.2f})")
+                            break
+            if z.keepout_vias:
+                for vv in router.vias:
+                    if point_in_poly_with_margin(vv.x, vv.y, z.poly_mm, 0.5 * vv.dia_mm - 0.02):
+                        ko_errs.append(f"Via {vv.net} at ({vv.x:.2f},{vv.y:.2f}) violates {z.layer} keepout")
+        if ko_errs:
+            raise ValueError("Post-route keepout violation(s):\n  - " + "\n  - ".join(ko_errs[:15]))
+
+        # Block silkscreen placement over every footprint courtyard (+0.15 mm silk outline margin)
+        for r_c, pl_c in self.placements.items():
+            fd_c = fp_defs.get(r_c)
+            if fd_c is not None:
+                cx1, cy1, cx2, cy2 = fd_c.transformed_courtyard(pl_c.x_mm, pl_c.y_mm, pl_c.rot_deg, pl_c.side)
+                cbox = (cx1 - 0.15, cy1 - 0.15, cx2 + 0.15, cy2 + 0.15)
+                if pl_c.side == "B":
+                    router.silk_block_boxes_b.append(cbox)
+                else:
+                    router.silk_block_boxes_f.append(cbox)
+
+        # Reserve verified pad/via/hole-clear visible RefDes silkscreen spots & mark THT/mech parts excluded from SMT CPL
+        comp_specs: List[Dict[str, Any]] = []
+        sch_comp_map = {c.ref: c for c in getattr(sch_builder, "components", [])}
+        for ref in sorted(comps.keys()):
+            pl = self.placements[ref]
+            fp_id = comps[ref]["footprint"]
+            fp_id_l = fp_id.lower()
+            fp_def = fp_defs.get(ref)
+            in_bom = bool(sch_comp_map[ref].in_bom) if ref in sch_comp_map else True
+            is_mech = (not in_bom) or ("mountinghole" in fp_id_l) or ("fiducial" in fp_id_l)
+            all_tht = bool(fp_def and fp_def.pads) and all(p.is_tht or p.is_npth for p in fp_def.pads)
+            exclude_from_pos = is_mech or all_tht
+
+            want_ref = self.show_ref_silk_default if pl.show_ref_silk is None else bool(pl.show_ref_silk)
+            if is_mech and pl.show_ref_silk is None:
+                want_ref = False
+            ref_pos = None
+            ref_visible = False
+            if want_ref:
+                silk_layer = "B.SilkS" if pl.side == "B" else "F.SilkS"
+                spot = router.reserve_clean_silk_spot(
+                    ref, pl.x_mm, pl.y_mm,
+                    layer=silk_layer, size_mm=0.80,
+                    search_radii=(1.6, 2.5, 3.5, 4.6, 5.8, 7.2, 8.8, 10.5),
+                )
+                if spot is not None:
+                    ref_pos = [round(spot[0], 3), round(spot[1], 3)]
+                    ref_visible = True
+
+            comp_specs.append({
+                "ref": ref,
+                "value": comps[ref]["value"],
+                "footprint": fp_id,
+                "x": pl.x_mm,
+                "y": pl.y_mm,
+                "rot": pl.rot_deg,
+                "side": pl.side,
+                "custom_3d_model": pl.custom_3d_model,
+                "show_ref_silk": ref_visible,
+                "ref_pos": ref_pos,
+                "ref_size_mm": 0.80,
+                "in_bom": in_bom,
+                "exclude_from_pos_files": exclude_from_pos,
+                "fields": {
+                    k: v
+                    for k, v in (sch_comp_map[ref].fields if ref in sch_comp_map else comps[ref].get("fields", {})).items()
+                    if k and v and k not in ("Footprint", "Datasheet", "Reference", "Value")
+                },
+            })
+
         # 7. Emit JSON build spec & run KiCad `pcbnew_bridge.py`
         bridge_spec = {
             "pcb_path": str(pcb_path),
@@ -738,20 +863,7 @@ class PCBBuilder:
             "design_rules": rules_cfg,
             "nets": net_names,
             "pin_to_net": pin_to_net,
-            "components": [
-                {
-                    "ref": ref,
-                    "value": comps[ref]["value"],
-                    "footprint": comps[ref]["footprint"],
-                    "x": self.placements[ref].x_mm,
-                    "y": self.placements[ref].y_mm,
-                    "rot": self.placements[ref].rot_deg,
-                    "side": self.placements[ref].side,
-                    "custom_3d_model": self.placements[ref].custom_3d_model,
-                    "show_ref_silk": self.placements[ref].show_ref_silk,
-                }
-                for ref in sorted(comps.keys())
-            ],
+            "components": comp_specs,
             "full_connect_pads": self.full_connect_pads,
             "zones": [
                 {
@@ -878,11 +990,18 @@ class PCBBuilder:
                 raise RuntimeError(f"kicad-cli pcb drc failed: {p_drc.stderr}")
 
         if fail_on_erc_drc:
-            if result.get("erc_errors", 0) > 0 or result.get("drc_errors", 0) > 0 or result.get("unconnected_items", 0) > 0:
+            if (
+                result.get("erc_errors", 0) > 0
+                or result.get("drc_errors", 0) > 0
+                or result.get("unconnected_items", 0) > 0
+                or result.get("parity_errors", 0) > 0
+                or bool(result.get("failed_route_segments"))
+            ):
                 raise RuntimeError(
                     f"ERC/DRC gate failed for {self.project_name}: "
                     f"ERC={result.get('erc_errors')}, DRC={result.get('drc_errors')}, "
-                    f"Unconn={result.get('unconnected_items')}"
+                    f"Unconn={result.get('unconnected_items')}, Parity={result.get('parity_errors')}, "
+                    f"FailedRoutes={len(result.get('failed_route_segments', []))}"
                 )
 
         # 9. Manufacturing & 3D Exports

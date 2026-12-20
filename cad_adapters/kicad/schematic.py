@@ -386,12 +386,16 @@ class SchematicBuilder:
         )
         return world_pins
 
-    def stub_label(self, pt: Tuple[float, float], dx: float, dy: float, name: str) -> Tuple[float, float]:
+    def stub_label(self, pt: Tuple[float, float], dx: float, dy: float, name: str, *, global_label: bool = True) -> Tuple[float, float]:
         x1, y1 = self._snap_pt(pt[0], pt[1])
         x2, y2 = self._snap_pt(x1 + dx, y1 + dy)
         self.add_wire(x1, y1, x2, y2)
         rot = 180 if (x2 - x1) < 0 else 0
-        self.add_label(name, x2, y2, rot=rot)
+        just = "right" if (x2 - x1) < 0 else "left"
+        if global_label:
+            self.add_global_label(name, x2, y2, rot=rot, just=just)
+        else:
+            self.add_label(name, x2, y2, rot=rot)
         return (x2, y2)
 
     def stub_pwr(self, pt: Tuple[float, float], dx: float, dy: float, sym_name: str, rot: int = 0) -> Tuple[float, float]:
@@ -427,7 +431,7 @@ class SchematicBuilder:
         length: float = 7.62,
         *,
         unit: Optional[int] = None,
-        global_label: bool = False,
+        global_label: bool = True,
     ) -> Tuple[float, float]:
         """Extend a wire strictly outward along the symbol pin vector and terminate with a net label."""
         _, (x1, y1), (ox, oy) = self._find_comp_pin(comp_ref, pin, unit=unit)
@@ -717,6 +721,9 @@ class SchematicBuilder:
                         "via_dangling": "error",
                         "via_diameter": "error",
                         "via_hole_diameter": "error",
+                        "footprint_type_mismatch": "error",
+                        "footprint_filters_mismatch": "warning",
+                        "missing_courtyard": "warning",
                     },
                     "rules": dict(self.design_rules),
                 },
@@ -753,11 +760,11 @@ class SchematicBuilder:
                     "power_pin_not_driven": "error",
                     "unannotated": "error",
                     "wire_dangling": "error",
-                    "footprint_filter": "ignore",
+                    "footprint_filter": "warning",
                     "lib_symbol_issues": "ignore",
-                    "lib_symbol_mismatch": "ignore",
+                    "lib_symbol_mismatch": "error",
                     "simulation_model_issue": "ignore",
-                    "single_global_label": "ignore",
+                    "single_global_label": "error",
                 },
             },
             "libraries": {"pinned_footprint_libs": [], "pinned_symbol_libs": []},

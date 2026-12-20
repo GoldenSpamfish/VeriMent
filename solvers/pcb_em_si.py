@@ -1,9 +1,9 @@
 """2D Inhomogeneous Laplace FEM EM Field Solver & Geometry-Extracted PCB SI/Eye/TDR/PDN Suite.
 
 Supports DC–20 GHz / 1–10+ Gbps differential links, controlled-impedance RF lines,
-return-path discontinuities, via open-stub resonances, NEXT/FEXT crosstalk, live `ngspice.dll`
-TDR & PRBS-7 Eye Diagrams, and multi-rail PDN target-impedance sweeps extracted directly
-from native KiCad `.kicad_pcb` geometry (`PCBGeometry`).
+return-path discontinuities, via open-stub resonances, NEXT/FEXT crosstalk, Causal ABCD/IFFT
+TDR & PRBS-7 Eye Diagrams (with `ngspice.dll` O/T sanity), and live `ngspice.dll` PDN sweeps extracted
+directly from native KiCad `.kicad_pcb` geometry (`PCBGeometry`).
 """
 
 from __future__ import annotations
@@ -726,8 +726,10 @@ def simulate_channel_si_eye_tdr(
             "error": "ngspice.dll unavailable while use_ngspice=True (fail-closed)",
         }
 
-    # 1. Live `ngspice.dll` distributed transmission-line `O`/`T` sanity simulation
+    # 1. Live `ngspice.dll` distributed transmission-line `O`/`T` sanity & flight-time cross-verification
     ngspice_ok = False
+    ngspice_t50_ns = 0.0
+    ngspice_v_final_v = 0.0
     if use_ngspice and has_spice:
         try:
             ng = NgSpiceSession.get()
@@ -766,7 +768,7 @@ def simulate_channel_si_eye_tdr(
             spice_lines.append(f"C_rx rx_out 0 {c_pad_eff_pf:.4f}p")
 
             tr_sp = max(rise_time_ps * 1e-3 * 0.65, 0.025)
-            t_end_sp = max(2.2, t_prop_ns * 3.2 + 0.6)
+            t_end_sp = max(2.2, t_prop_ns * 3.2 + 0.6, 0.25 + tr_sp * 2.5 + t_prop_ns * 1.8)
             dt_sp = min(0.01, max(0.002, tr_sp * 0.2))
             net_sp = "\n".join([
                 "Distributed O/T Transmission Line Sanity",
@@ -779,10 +781,16 @@ def simulate_channel_si_eye_tdr(
             ])
             ng.load_netlist(net_sp)
             ng.cmd("run")
+            t_sp_ns = np.real(ng.vec("time")) * 1e9
             v_rx_sp = np.real(ng.vec("rx_out"))
             v_n0_sp = np.real(ng.vec("n0"))
             if len(v_rx_sp) < 10 or not np.all(np.isfinite(v_rx_sp)) or not np.all(np.isfinite(v_n0_sp)):
                 raise RuntimeError("ngspice O/T transient produced non-finite or empty vectors")
+            ngspice_v_final_v = float(v_rx_sp[-1])
+            if not (0.05 < ngspice_v_final_v < 0.95):
+                raise RuntimeError(f"ngspice O/T DC steady-state out of physical bounds: {ngspice_v_final_v:.4f} V")
+            half_idx = int(np.argmax(v_rx_sp >= 0.5 * ngspice_v_final_v))
+            ngspice_t50_ns = float(t_sp_ns[half_idx]) if half_idx > 0 else float(t_sp_ns[-1])
             ngspice_ok = True
         except Exception as exc:
             return {
@@ -803,6 +811,8 @@ def simulate_channel_si_eye_tdr(
                 "eye_width_ps": 0.0,
                 "overshoot_pct": 0.0,
                 "ngspice_ok": False,
+                "ngspice_t50_ns": 0.0,
+                "ngspice_v_final_v": 0.0,
                 "sim_valid": False,
                 "error": f"ngspice O/T sanity simulation failed: {exc}",
             }
@@ -833,9 +843,11 @@ def simulate_channel_si_eye_tdr(
     )
 
     # 2A. Causal Step-Response IFFT TDR from S11(f)
+    # Use a diagnostic TDR probe edge on electrically short/slow channels so TDR measures real Z_line rather than clamping flat
     t_launch_s = 0.10e-9
-    tr_tdr_s = max(rise_time_ps * 1e-12 * 0.65, 20e-12)
-    t_edge_full = tr_tdr_s / 0.6  # raised-cosine 10-90% rise is ~0.59 * full width
+    tr_tdr_req_s = max(rise_time_ps * 1e-12 * 0.65, 20e-12)
+    tr_tdr_probe_s = min(tr_tdr_req_s, max(20e-12, 0.22 * max(t_prop_total_s, 1e-10)))
+    t_edge_full = tr_tdr_probe_s / 0.6
     t_arr_s = np.arange(n_fft, dtype=float) * dt_s
     p_tdr = np.zeros(n_fft, dtype=float)
     m_edge = (t_arr_s >= t_launch_s) & (t_arr_s <= t_launch_s + t_edge_full)
@@ -856,7 +868,7 @@ def simulate_channel_si_eye_tdr(
     t_launch_ns = t_launch_s * 1e9
     t_edge_ns = t_edge_full * 1e9
     t_win1 = t_launch_ns + max(t_prop_ns * 1.85, 0.20)
-    t_win0 = min(t_launch_ns + max(t_edge_ns + 0.04, tr_tdr_s * 1e9 * 2.2), t_launch_ns + 0.9 * max(t_prop_ns, 0.08))
+    t_win0 = min(t_launch_ns + max(t_edge_ns + 0.04, tr_tdr_probe_s * 1e9 * 1.8), t_launch_ns + 0.85 * max(t_prop_ns, 0.08))
     m_win = (t_tdr_ns >= t_win0) & (t_tdr_ns <= t_win1)
     if np.any(m_win):
         z_tdr_min = float(np.min(z_tdr[m_win]))
@@ -970,6 +982,8 @@ def simulate_channel_si_eye_tdr(
         "eye_width_ps": round(eye_width_ui * t_ui_ns * 1e3, 1),
         "overshoot_pct": round(overshoot_pct, 1),
         "ngspice_ok": ngspice_ok,
+        "ngspice_t50_ns": round(ngspice_t50_ns, 3),
+        "ngspice_v_final_v": round(ngspice_v_final_v, 4),
         "sim_valid": True,
     }
 
@@ -1176,11 +1190,18 @@ def _check_rpd_along_tracks(
             continue
 
         polys = [poly for z in zones_ref for poly in z.filled_polygons.get(ref_ly, [])]
+        ref_zone_clr = max((float(getattr(z, "clearance_mm", 0.35) or 0.35) for z in zones_ref), default=0.35)
+        net_set = {t.net_name for t in tlist if t.net_name}
+        channel_pth_pads = [
+            p for fp in geom.footprints for p in fp.pads
+            if p.drill_mm > 0.0 and p.net_name in net_set
+        ]
+        # Collect uncovered void sub-runs per net BEFORE thresholding >= 0.20 mm so chained short segments cannot evade RPD
+        raw_runs: List[Dict[str, Any]] = []
         for t in tlist:
             seg_len = t.length_mm
             if seg_len < 1e-4:
                 continue
-            # Dense <= 0.15 mm grid + exact segment-polygon boundary crossing parameters
             n_s = max(2, int(math.ceil(seg_len / 0.12)) + 1)
             u_dense = np.linspace(0.0, 1.0, n_s)
             u_hits = _seg_poly_crossing_params(t.x1, t.y1, t.x2, t.y2, polys)
@@ -1194,31 +1215,100 @@ def _check_rpd_along_tracks(
             if np.all(covered):
                 continue
 
-            # Exclude ONLY the channel's own transition-via antipad right at a segment endpoint connected to that via
             bad_idx = np.where(~covered)[0]
             runs = np.split(bad_idx, np.where(np.diff(bad_idx) != 1)[0] + 1)
             for r in runs:
                 gap_len = float(np.sum(du_mm[r]))
-                if gap_len < 0.20:
+                if gap_len <= 1e-4:
                     continue
+                pts_r = pts_mid[r]
                 mid_i = int(r[len(r) // 2])
                 mx, my = float(pts_mid[mid_i, 0]), float(pts_mid[mid_i, 1])
-                near_own_via = False
-                for v in channel_vias:
-                    if v.net_name == t.net_name:
-                        r_anti = 0.5 * v.size_mm + 0.22
-                        at_end = (math.hypot(t.x1 - v.x, t.y1 - v.y) <= r_anti) or (math.hypot(t.x2 - v.x, t.y2 - v.y) <= r_anti)
-                        if at_end and math.hypot(mx - v.x, my - v.y) <= r_anti:
-                            near_own_via = True
-                            break
-                if near_own_via:
-                    continue
-                max_gap_mm = max(max_gap_mm, gap_len)
-                rpd_events.append({
-                    "layer": ly, "ref_layer": ref_ly, "gap_mm": round(gap_len, 2),
-                    "x": round(mx, 2), "y": round(my, 2),
-                    "reason": f"Trace crosses {eff_ref_net} plane split/void on {ref_ly}",
+
+                ua0, ua1 = float(u_all[r[0]]), float(u_all[r[-1] + 1])
+                raw_runs.append({
+                    "net": t.net_name,
+                    "sx": t.x1 + (t.x2 - t.x1) * ua0,
+                    "sy": t.y1 + (t.y2 - t.y1) * ua0,
+                    "ex": t.x1 + (t.x2 - t.x1) * ua1,
+                    "ey": t.y1 + (t.y2 - t.y1) * ua1,
+                    "gap_mm": gap_len,
+                    "mx": mx,
+                    "my": my,
+                    "pts_r": pts_r,
                 })
+
+        # Stitch connected void runs across consecutive segments on the same net
+        merged_runs: List[Dict[str, Any]] = []
+        used_rr = [False] * len(raw_runs)
+        for i in range(len(raw_runs)):
+            if used_rr[i]:
+                continue
+            used_rr[i] = True
+            comp_runs = [raw_runs[i]]
+            endpoints = [(raw_runs[i]["sx"], raw_runs[i]["sy"]), (raw_runs[i]["ex"], raw_runs[i]["ey"])]
+            changed = True
+            while changed:
+                changed = False
+                for j in range(len(raw_runs)):
+                    if used_rr[j] or raw_runs[j]["net"] != raw_runs[i]["net"]:
+                        continue
+                    pts_j = [(raw_runs[j]["sx"], raw_runs[j]["sy"]), (raw_runs[j]["ex"], raw_runs[j]["ey"])]
+                    if any(math.hypot(px - qx, py - qy) <= 0.12 for px, py in endpoints for qx, qy in pts_j):
+                        used_rr[j] = True
+                        comp_runs.append(raw_runs[j])
+                        endpoints.extend(pts_j)
+                        changed = True
+            all_pts = np.vstack([c["pts_r"] for c in comp_runs])
+            tot_gap = sum(c["gap_mm"] for c in comp_runs)
+            merged_runs.append({
+                "net": raw_runs[i]["net"],
+                "gap_mm": tot_gap,
+                "mx": sum(c["mx"] * c["gap_mm"] for c in comp_runs) / max(tot_gap, 1e-9),
+                "my": sum(c["my"] * c["gap_mm"] for c in comp_runs) / max(tot_gap, 1e-9),
+                "endpoints": endpoints,
+                "all_pts": all_pts,
+            })
+
+        for mr in merged_runs:
+            gap_len = float(mr["gap_mm"])
+            if gap_len < 0.20:
+                continue
+            all_pts = mr["all_pts"]
+            ep_pts = mr["endpoints"]
+            mnet = mr["net"]
+
+            # Exclude ONLY when ALL uncovered points in stitched run fall inside a single own-net via/PTH antipad
+            near_own_via = False
+            for v in channel_vias:
+                if v.net_name == mnet:
+                    r_anti = 0.5 * v.size_mm + max(0.22, ref_zone_clr + 0.08)
+                    at_end = any(math.hypot(px - v.x, py - v.y) <= r_anti for px, py in ep_pts)
+                    if at_end and bool(np.all(np.hypot(all_pts[:, 0] - v.x, all_pts[:, 1] - v.y) <= r_anti)):
+                        near_own_via = True
+                        break
+            if near_own_via:
+                continue
+
+            near_own_pth = False
+            if channel_pth_pads:
+                for pad in channel_pth_pads:
+                    if pad.net_name != mnet:
+                        continue
+                    r_pad_anti = 0.5 * max(pad.size_x, pad.size_y) + ref_zone_clr + 0.15
+                    at_end = any(math.hypot(px - pad.x, py - pad.y) <= r_pad_anti for px, py in ep_pts)
+                    if at_end and bool(np.all(np.hypot(all_pts[:, 0] - pad.x, all_pts[:, 1] - pad.y) <= r_pad_anti)):
+                        near_own_pth = True
+                        break
+            if near_own_pth:
+                continue
+
+            max_gap_mm = max(max_gap_mm, gap_len)
+            rpd_events.append({
+                "layer": ly, "ref_layer": ref_ly, "gap_mm": round(gap_len, 2),
+                "x": round(float(mr["mx"]), 2), "y": round(float(mr["my"]), 2),
+                "reason": f"Trace crosses {eff_ref_net} plane split/void on {ref_ly}",
+            })
     return rpd_events, max_gap_mm
 
 
@@ -1664,6 +1754,7 @@ def audit_pcb_high_speed(
         min_eye_ui = float(ch.get("min_eye_width_ui", 0.45))
         ref_net = ch.get("ref_net", "GND")
         use_ngspice = bool(ch.get("use_ngspice", True))
+        crosstalk_only = bool(ch.get("crosstalk_only", False))
 
         if not nets:
             continue
@@ -1671,9 +1762,11 @@ def audit_pcb_high_speed(
         s1 = _extract_net_geometry_summary(geom, nets[1]) if is_diff else None
 
         prim_ly = s0["primary_layer"]
-        w_mm = s0["width_mm"]
+        w_mm = min(s0["width_mm"], s1["width_mm"]) if s1 else s0["width_mm"]
         len_mm = 0.5 * (s0["length_mm"] + s1["length_mm"]) if s1 else s0["length_mm"]
         skew_mm = abs(s0["length_mm"] - s1["length_mm"]) if s1 else 0.0
+        leg_layer_mismatch = bool(s1 and s0["tracks"] and s1["tracks"] and s0["primary_layer"] != s1["primary_layer"])
+        leg_width_mismatch = bool(s1 and s0["tracks"] and s1["tracks"] and abs(s0["width_mm"] - s1["width_mm"]) > 0.04)
 
         # Determine stackup topology respecting layer role AND real ref_net zones
         cu_names = list(geom.copper_layer_names)
@@ -1730,25 +1823,33 @@ def audit_pcb_high_speed(
         z_err_pct = abs(z_meas - z_target) / max(z_target, 1.0) * 100.0
         skew_ps = (skew_mm * 1e-3 / em.v_prop_m_s) * 1e12
 
-        # RPD + Transition Return-Via Audit
+        # RPD + Transition Return-Via + Via-Stub Audits (skipped only for explicit 2L low-speed crosstalk_only checks)
         all_tr = s0["tracks"] + (s1["tracks"] if s1 else [])
         all_vias = s0["vias"] + (s1["vias"] if s1 else [])
-        rpd_ev, rpd_max = _check_rpd_along_tracks(geom, all_tr, ref_net, channel_vias=all_vias)
-        ret_via_gap_mm, ret_via_worst = _audit_transition_return_vias(geom, all_vias, all_tr, ref_net)
-
-        # Via Stub Resonance Audit (grouped per differential via pair, not P+N double-counted)
-        f_knee_hz = max(0.5 / max(tr_ps * 1e-12, 1e-12), 0.75 * bitrate * 1e9)
-        if is_diff and s1 is not None:
-            stubs_mm = _group_diff_via_stubs_mm(geom, s0["vias"], s1["vias"])
+        if crosstalk_only:
+            rpd_ev, rpd_max = [], 0.0
+            ret_via_gap_mm, ret_via_worst = 0.0, None
+            stubs_mm: List[float] = []
+            worst_stub_mm = 0.0
+            f_stub_min_ghz = 999.0
+            stub_fail = False
         else:
-            stubs_mm = [slen for v in all_vias if (slen := geom.via_stub_length_mm(v)) > 0.02]
+            rpd_ev, rpd_max = _check_rpd_along_tracks(geom, all_tr, ref_net, channel_vias=all_vias)
+            ret_via_gap_mm, ret_via_worst = _audit_transition_return_vias(geom, all_vias, all_tr, ref_net)
 
-        worst_stub_mm = max(stubs_mm, default=0.0)
-        f_stub_min_ghz = min(
-            (C0 / (4.0 * (sl * 1e-3) * math.sqrt(max(er, 1.0))) * 1e-9 for sl in stubs_mm),
-            default=999.0,
-        )
-        stub_fail = bool(stubs_mm) and (f_stub_min_ghz * 1e9 < 1.5 * f_knee_hz)
+            # Via Stub Resonance Audit (grouped per differential via pair, not P+N double-counted)
+            f_knee_hz = max(0.5 / max(tr_ps * 1e-12, 1e-12), 0.75 * bitrate * 1e9)
+            if is_diff and s1 is not None:
+                stubs_mm = _group_diff_via_stubs_mm(geom, s0["vias"], s1["vias"])
+            else:
+                stubs_mm = [slen for v in all_vias if (slen := geom.via_stub_length_mm(v)) > 0.02]
+
+            worst_stub_mm = max(stubs_mm, default=0.0)
+            f_stub_min_ghz = min(
+                (C0 / (4.0 * (sl * 1e-3) * math.sqrt(max(er, 1.0))) * 1e-9 for sl in stubs_mm),
+                default=999.0,
+            )
+            stub_fail = bool(stubs_mm) and (f_stub_min_ghz * 1e9 < 1.5 * f_knee_hz)
 
         # Adjacent + Broadside Crosstalk Audit
         xt_list = _extract_adjacent_crosstalk(
@@ -1763,48 +1864,73 @@ def audit_pcb_high_speed(
         worst_fext_mv = max((x["fext_mv"] for x in xt_list), default=0.0)
 
         # Channel S21/TDR/Eye Simulation (Causal IFFT + live ngspice O/T sanity)
-        layer_obj = next((ly for ly in geom.stackup.layers if ly.name == prim_ly), None)
-        rough_um = float(ch.get("roughness_um", getattr(layer_obj, "roughness_um", 0.6)))
-        sim = simulate_channel_si_eye_tdr(
-            em,
-            length_mm=max(len_mm, 5.0),
-            bitrate_gbps=bitrate,
-            rise_time_ps=tr_ps,
-            swing_mv=swing_mv,
-            via_stubs_mm=stubs_mm[:4],
-            rpd_gaps_mm=[ev["gap_mm"] for ev in rpd_ev[:3]],
-            skew_ps=skew_ps,
-            roughness_um=rough_um,
-            use_ngspice=use_ngspice,
-        )
+        if crosstalk_only:
+            sim = {
+                "sim_valid": True,
+                "freqs_hz": np.array([], dtype=float),
+                "s21_db": np.array([], dtype=float),
+                "s11_db": np.array([], dtype=float),
+                "eye_traces": [],
+                "eye_t_ui": np.array([], dtype=float),
+                "t_tdr_ns": np.array([], dtype=float),
+                "z_tdr_ohm": np.array([], dtype=float),
+                "il_nyquist_db": 0.0,
+                "rl_nyquist_db": 99.0,
+                "z_tdr_min_ohm": round(z_meas, 2),
+                "z_tdr_max_ohm": round(z_meas, 2),
+                "eye_height_mv": round(swing_mv, 1),
+                "eye_width_ui": 1.0,
+                "eye_width_ps": 0.0,
+            }
+        else:
+            layer_obj = next((ly for ly in geom.stackup.layers if ly.name == prim_ly), None)
+            rough_um = float(ch.get("roughness_um", getattr(layer_obj, "roughness_um", 0.6)))
+            sim = simulate_channel_si_eye_tdr(
+                em,
+                length_mm=max(len_mm, 5.0),
+                bitrate_gbps=bitrate,
+                rise_time_ps=tr_ps,
+                swing_mv=swing_mv,
+                via_stubs_mm=stubs_mm[:4],
+                rpd_gaps_mm=[ev["gap_mm"] for ev in rpd_ev[:3]],
+                skew_ps=skew_ps,
+                roughness_um=rough_um,
+                use_ngspice=use_ngspice,
+            )
 
         # Check Pass/Fail gates
         fails: List[str] = []
-        if not sim.get("sim_valid", True):
+        if not crosstalk_only and not sim.get("sim_valid", True):
             fails.append(str(sim.get("error", "Channel SI simulation failed (ngspice unavailable)")))
         if len_mm < 0.1:
             fails.append("Unrouted net (0 mm)")
-        if z_err_pct > z_tol_pct:
-            fails.append(f"Impedance {z_meas:.1f} Ohm deviates {z_err_pct:.1f}% from {z_target:.0f} Ohm (> {z_tol_pct:.0f}%)")
-        if is_diff and skew_mm > max_skew_mm:
-            fails.append(f"Intra-pair skew {skew_mm:.2f} mm ({skew_ps:.1f} ps) > {max_skew_mm:.2f} mm")
-        if rpd_ev:
-            fails.append(f"{len(rpd_ev)} return-path discontinuity(s) on {ref_ly or 'NONE'} (max {rpd_max:.2f} mm at ({rpd_ev[0]['x']},{rpd_ev[0]['y']}))")
-        if bitrate >= 1.0 and ret_via_gap_mm > 3.5 and ret_via_worst is not None:
-            fails.append(
-                f"Signal transition via at ({ret_via_worst.x:.1f},{ret_via_worst.y:.1f}) lacks nearby {ref_net or 'GND'} "
-                f"return stitching via (nearest {ret_via_gap_mm:.2f} mm > 3.5 mm for >= 1 Gbps)"
-            )
-        if stub_fail:
-            fails.append(f"Via open stub {worst_stub_mm:.2f} mm resonates at {f_stub_min_ghz:.2f} GHz < 1.5*f_knee ({1.5*f_knee_hz*1e-9:.2f} GHz)")
+        if not crosstalk_only:
+            if leg_layer_mismatch and s1 is not None:
+                fails.append(f"Differential leg layer mismatch: {nets[0]} on {s0['primary_layer']} vs {nets[1]} on {s1['primary_layer']}")
+            if leg_width_mismatch and s1 is not None:
+                fails.append(f"Differential leg width mismatch: {s0['width_mm']:.3f} vs {s1['width_mm']:.3f} mm")
+            if z_err_pct > z_tol_pct:
+                fails.append(f"Impedance {z_meas:.1f} Ohm deviates {z_err_pct:.1f}% from {z_target:.0f} Ohm (> {z_tol_pct:.0f}%)")
+            if is_diff and skew_mm > max_skew_mm:
+                fails.append(f"Intra-pair skew {skew_mm:.2f} mm ({skew_ps:.1f} ps) > {max_skew_mm:.2f} mm")
+            if rpd_ev:
+                fails.append(f"{len(rpd_ev)} return-path discontinuity(s) on {ref_ly or 'NONE'} (max {rpd_max:.2f} mm at ({rpd_ev[0]['x']},{rpd_ev[0]['y']}))")
+            if (bitrate >= 0.5 or tr_ps <= 1500.0) and ret_via_gap_mm > 3.5 and ret_via_worst is not None:
+                fails.append(
+                    f"Signal transition via at ({ret_via_worst.x:.1f},{ret_via_worst.y:.1f}) lacks nearby {ref_net or 'GND'} "
+                    f"return stitching via (nearest {ret_via_gap_mm:.2f} mm > 3.5 mm)"
+                )
+            if stub_fail:
+                fails.append(f"Via open stub {worst_stub_mm:.2f} mm resonates at {f_stub_min_ghz:.2f} GHz < 1.5*f_knee ({1.5*f_knee_hz*1e-9:.2f} GHz)")
         if worst_xt_pct > max_xtalk_pct:
             top_xt = xt_list[0]
             fails.append(f"Crosstalk from {top_xt['aggressor_net']} ({top_xt['victim_swing_pct']:.1f}%, gap={top_xt['edge_gap_mm']}mm) > {max_xtalk_pct:.1f}%")
-        if sim["eye_height_mv"] < min_eye_mv or sim["eye_width_ui"] < min_eye_ui:
+        if not crosstalk_only and (sim["eye_height_mv"] < min_eye_mv or sim["eye_width_ui"] < min_eye_ui):
             fails.append(f"Eye closed: {sim['eye_height_mv']:.0f}mV x {sim['eye_width_ui']:.2f}UI (< {min_eye_mv:.0f}mV / {min_eye_ui:.2f}UI)")
 
         results.append({
             "name": name,
+            "mode": "crosstalk_only" if crosstalk_only else "high_speed",
             "nets": nets,
             "layer": prim_ly,
             "topology": topo,
@@ -1815,7 +1941,7 @@ def audit_pcb_high_speed(
             "skew_ps": round(skew_ps, 2),
             "z_target_ohm": z_target,
             "z_fem_ohm": round(z_meas, 2),
-            "z_err_pct": round(z_err_pct, 2),
+            "z_err_pct": 0.0 if crosstalk_only else round(z_err_pct, 2),
             "analytic_delta_pct": round(em.analytic_delta_pct, 2) if em.analytic_delta_pct is not None else None,
             "rpd_count": len(rpd_ev),
             "rpd_events": rpd_ev,
@@ -1981,6 +2107,14 @@ def audit_pdn_impedance(
         )
         zone_layers_pwr = {getattr(z, "layer", "") for z in geom.zones if getattr(z, "net_name", "") == net and getattr(z, "filled_polygons", None)}
         zone_layers_gnd = {getattr(z, "layer", "") for z in geom.zones if getattr(z, "net_name", "") == gnd and getattr(z, "filled_polygons", None)}
+        ic_pwr_pads = [
+            p for fp in geom.footprints for p in fp.pads
+            if p.net_name == net and not fp.ref.upper().startswith(("C", "H", "FID", "MH"))
+        ]
+        ic_gnd_pads = [
+            p for fp in geom.footprints for p in fp.pads
+            if p.net_name == gnd and not fp.ref.upper().startswith(("C", "H", "FID", "MH"))
+        ]
         for fp in geom.footprints:
             if not (fp.ref.upper().startswith("C") and len(fp.pads) >= 2):
                 continue
@@ -1989,8 +2123,19 @@ def audit_pdn_impedance(
                 cap_f = _parse_cap_farads(fp.value)
                 if cap_f is None:
                     continue
-                esl_pkg, esr = _pkg_esl_esr(fp.fp_id, cap_f)
-                # Real via loop inductance for plane-fed rails vs local surface loop (~0.8mm) when no plane exists on other layers
+                # Conservative MLCC DC-bias derating (Class I C0G/NP0 and bulk >=47uF stay 1.0x)
+                val_u = fp.value.upper()
+                fp_l = fp.fp_id.lower()
+                if "C0G" in val_u or "NP0" in val_u or cap_f >= 47e-6 or "cp_" in fp_l or "elec" in fp_l:
+                    dc_derate = 1.0
+                elif v_nom >= 3.0 and cap_f >= 1e-6:
+                    dc_derate = 0.80 if ("1206" in fp_l or "1210" in fp_l) else 0.70
+                else:
+                    dc_derate = 0.90 if ("0402" in fp_l or "0603" in fp_l) else 0.95
+                cap_eff_f = cap_f * dc_derate
+
+                esl_pkg, esr = _pkg_esl_esr(fp.fp_id, cap_eff_f)
+                # Real via loop inductance for plane-fed rails vs nearest target IC/connector trace loop when un-planed
                 p_p = next((p for p in fp.pads if p.net_name == net), fp.pads[0])
                 p_g = next((p for p in fp.pads if p.net_name == gnd), fp.pads[1])
                 other_zone_pwr = has_zone_pwr and bool(zone_layers_pwr - set(p_p.layers))
@@ -2001,8 +2146,10 @@ def audit_pdn_impedance(
                     d_pwr = 0.3
                 elif other_zone_pwr and v_pwr:
                     d_pwr = min(math.hypot(v.x - p_p.x, v.y - p_p.y) for v in v_pwr)
+                elif ic_pwr_pads:
+                    d_pwr = min(20.0, max(0.5, min(math.hypot(ip.x - p_p.x, ip.y - p_p.y) for ip in ic_pwr_pads)))
                 else:
-                    d_pwr = 0.8
+                    d_pwr = 2.0
 
                 if p_g.is_tht:
                     d_gnd = 0.3
@@ -2010,15 +2157,17 @@ def audit_pdn_impedance(
                     d_gnd = 0.3
                 elif other_zone_gnd and v_gnd:
                     d_gnd = min(math.hypot(v.x - p_g.x, v.y - p_g.y) for v in v_gnd)
+                elif ic_gnd_pads:
+                    d_gnd = min(20.0, max(0.5, min(math.hypot(ig.x - p_g.x, ig.y - p_g.y) for ig in ic_gnd_pads)))
                 else:
-                    d_gnd = 0.8
+                    d_gnd = 2.0
 
                 d_loop = d_pwr + d_gnd
                 l_mount = 0.25e-9 + 0.45e-9 * min(d_loop, 20.0)
                 caps.append({
                     "ref": fp.ref,
                     "val": fp.value,
-                    "c_f": cap_f,
+                    "c_f": cap_eff_f,
                     "esl_h": esl_pkg + l_mount,
                     "esr": esr,
                     "d_pwr_mm": round(d_pwr, 3),
@@ -2136,26 +2285,33 @@ def plot_pcb_em_si_dashboard(
     # Panel 2: Channel S21 Insertion Loss + Return Loss
     ax = axs[0, 1]
     f_plot_max_ghz = 25.0
+    plotted_sparam = False
     if hs_results:
         pal = ["#f26c1d", "#4ec968", "#e5b53a", "#5aa9e6"]
         for i, res in enumerate(hs_results[:4]):
             sim = res["sim"]
+            freqs = np.asarray(sim.get("freqs_hz", []))
+            if len(freqs) == 0:
+                continue
+            plotted_sparam = True
             c = pal[i % len(pal)]
-            if len(sim["freqs_hz"]):
-                f_plot_max_ghz = max(f_plot_max_ghz, float(sim["freqs_hz"][-1] * 1e-9))
-            ax.semilogx(sim["freqs_hz"] * 1e-9, sim["s21_db"], color=c, lw=2.0, label=f"{res['name']} S21 (Nyq -{res['il_nyquist_db']:.1f}dB)")
+            f_plot_max_ghz = max(f_plot_max_ghz, float(freqs[-1] * 1e-9))
+            ax.semilogx(freqs * 1e-9, sim["s21_db"], color=c, lw=2.0, label=f"{res['name']} S21 (Nyq -{res['il_nyquist_db']:.1f}dB)")
             if i == 0:
-                ax.semilogx(sim["freqs_hz"] * 1e-9, sim["s11_db"], color="#888888", lw=1.2, ls="--", label=f"{res['name']} S11 (Nyq -{res['rl_nyquist_db']:.1f}dB)")
-        ax.set_xlim(1e-2, f_plot_max_ghz)
-        ax.set_ylim(-35, 3)
-        ax.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.5, loc="lower left")
+                ax.semilogx(freqs * 1e-9, sim["s11_db"], color="#888888", lw=1.2, ls="--", label=f"{res['name']} S11 (Nyq -{res['rl_nyquist_db']:.1f}dB)")
+        if plotted_sparam:
+            ax.set_xlim(1e-2, f_plot_max_ghz)
+            ax.set_ylim(-35, 3)
+            ax.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.5, loc="lower left")
+    if not plotted_sparam:
+        ax.text(0.5, 0.5, "Crosstalk-Only Low-Speed Mode\n(Broadband S21/S11 N/A)", ha="center", va="center", color="#9a9a9a", transform=ax.transAxes)
     ax.set_title(f"2. Broadband Channel S21 / S11 (10 MHz – {f_plot_max_ghz:.0f} GHz)", color="#e6e6e6", fontsize=9.8, fontweight="bold")
     ax.set_xlabel("Frequency (GHz)", color="#cccccc")
     ax.set_ylabel("Magnitude (dB)", color="#cccccc")
 
-    # Panel 3: PRBS-7 Eye Diagram
+    # Panel 3: PRBS-7 Eye Diagram (or Coplanar/Broadside Crosstalk Summary for crosstalk_only)
     ax = axs[1, 0]
-    if prim is not None and prim["sim"]["eye_traces"]:
+    if prim is not None and prim["sim"].get("eye_traces"):
         sim = prim["sim"]
         t_ui = sim["eye_t_ui"]
         for tr in sim["eye_traces"][:80]:
@@ -2163,15 +2319,25 @@ def plot_pcb_em_si_dashboard(
         ax.axhline(0.0, color="#555555", lw=0.8, ls=":")
         ax.set_xlim(0.0, 2.0)
         ax.set_title(
-            f"3. Live ngspice PRBS-7 Eye [{prim['name']}]: {sim['eye_height_mv']:.0f} mV × {sim['eye_width_ui']:.2f} UI",
+            f"3. Causal ABCD/IFFT PRBS-7 Eye [{prim['name']}]: {sim['eye_height_mv']:.0f} mV × {sim['eye_width_ui']:.2f} UI",
             color="#e6e6e6", fontsize=9.8, fontweight="bold",
         )
         ax.set_xlabel("Normalized Time (UI)", color="#cccccc")
         ax.set_ylabel("Eye Voltage (mV)", color="#cccccc")
-    elif prim is not None:
+    elif prim is not None and len(prim["sim"].get("t_tdr_ns", [])) > 0:
         sim = prim["sim"]
         ax.plot(sim["t_tdr_ns"], sim["z_tdr_ohm"], color="#f26c1d", lw=2.0)
         ax.set_title("3. Live TDR Impedance Profile (Ω)", color="#e6e6e6", fontsize=9.8, fontweight="bold")
+    elif prim is not None and prim.get("mode") == "crosstalk_only":
+        xts = prim.get("crosstalk", [])[:6]
+        if xts:
+            labels = [x["aggressor_net"] for x in xts]
+            vals = [x["victim_swing_pct"] for x in xts]
+            ax.barh(labels[::-1], vals[::-1], color="#f26c1d", alpha=0.85)
+            ax.set_xlabel("Victim Swing Coupling (%)", color="#cccccc")
+        else:
+            ax.text(0.5, 0.5, "Zero Significant Aggressors (<0.01%)", ha="center", va="center", color="#4ec968", transform=ax.transAxes)
+        ax.set_title(f"3. Coplanar/Broadside Crosstalk [{prim['name']}]", color="#e6e6e6", fontsize=9.8, fontweight="bold")
     else:
         ax.text(0.5, 0.5, "No Eye Data", ha="center", va="center", color="#888888", transform=ax.transAxes)
         ax.set_title("3. PRBS-7 Eye Diagram", color="#e6e6e6", fontsize=9.8, fontweight="bold")
@@ -2214,13 +2380,17 @@ def run_pcb_em_si(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     boards = [b for b in raw_boards if isinstance(b, dict)] if isinstance(raw_boards, list) and raw_boards else [elec]
 
     entries: List[Tuple[str, Path, Dict[str, Any]]] = []
+    omitted_boards: List[Tuple[str, str]] = []
     for idx, b in enumerate(boards):
         cfg = b.get("em_si") or b.get("pcb_em_si")
         pcb_rel = b.get("kicad_pcb")
+        b_lbl = str(b.get("pcb_name", f"PCB_{idx+1}"))
         if isinstance(cfg, dict) and pcb_rel:
             pp = design.resolve_path(pcb_rel)
             if pp.exists():
-                entries.append((str(b.get("pcb_name", f"PCB_{idx+1}")), pp, cfg))
+                entries.append((b_lbl, pp, cfg))
+        elif pcb_rel and design.resolve_path(pcb_rel).exists():
+            omitted_boards.append((b_lbl, str(pcb_rel)))
 
     if not entries:
         return []
@@ -2228,6 +2398,15 @@ def run_pcb_em_si(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     culprits: List[Culprit] = []
+    if len(boards) > 1:
+        for b_lbl, pcb_rel in omitted_boards:
+            culprits.append(
+                Culprit(
+                    f"{b_lbl}:EM_SI_Omitted",
+                    f"{b_lbl} defines `{pcb_rel}` but omitted `em_si` config — high-speed/crosstalk audit skipped.",
+                    Status.WARN,
+                )
+            )
     arts: List[ArtifactRef] = []
 
     worst_z_err_pct = 0.0
@@ -2280,8 +2459,9 @@ def run_pcb_em_si(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         pdn_ok = sum(1 for pr in pdn_list if pr["passed"])
         board_summaries.append(f"{bname}: links {ch_ok}/{len(hs_list)} PASS, PDN {pdn_ok}/{len(pdn_list)} PASS")
 
-    has_fail = len(culprits) > 0
-    st = Status.FAIL if has_fail else Status.PASS
+    has_fail = any(c.severity == Status.FAIL for c in culprits)
+    has_warn = any(c.severity in (Status.WARN, Status.MARGINAL) for c in culprits)
+    st = Status.FAIL if has_fail else (Status.WARN if has_warn else Status.PASS)
     return [
         GradeCard(
             check_id="elec.pcb_3d_em_si",
@@ -2291,8 +2471,8 @@ def run_pcb_em_si(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             status=st,
             summary=" | ".join(board_summaries),
             solver="veriment.pcb_em_si_fem",
-            margin=-float(len(culprits)) if has_fail else 1.0,
-            confidence_note="2D Laplace FEM field solve + real filled-polygon RPD + via-stub resonance + FEM/ngspice crosstalk + live PRBS-7 Eye/TDR + PDN sweep.",
+            margin=-float(len(culprits)) if has_fail else (0.1 if has_warn else 1.0),
+            confidence_note="2D Laplace FEM field solve + real filled-polygon RPD + via-stub resonance + FEM crosstalk + Causal ABCD/IFFT PRBS-7 Eye/TDR (ngspice O/T sanity) + live ngspice.dll PDN sweep.",
             metrics=[
                 Metric("Worst Impedance Deviation", round(worst_z_err_pct, 2), "%"),
                 Metric("Return-Path Discontinuities", total_rpd, "", "0", status=Status.PASS if total_rpd == 0 else Status.FAIL),

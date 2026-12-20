@@ -92,8 +92,14 @@ def iec60664_altitude_factor(altitude_m: float = 2000.0) -> float:
     return 1.70 + (alt - 6000.0) * 0.00022
 
 
-def iec62368_creepage_mm(v_rms_or_dc: float, *, cti_group: str = "IIIb", reinforced: bool = False) -> float:
-    """IEC 62368-1 / IEC 60664-1 Pollution Degree 2 basic creepage (doubled if reinforced)."""
+def iec62368_creepage_mm(
+    v_rms_or_dc: float,
+    *,
+    cti_group: str = "IIIb",
+    reinforced: bool = False,
+    pollution_degree: int = 2,
+) -> float:
+    """IEC 62368-1 / IEC 60664-1 basic/reinforced creepage (Pollution Degree 1/2/3, Material Group I..IIIb)."""
     v = abs(float(v_rms_or_dc))
     # Pollution Degree 2, Material Group IIIb (FR4 CTI 175-400) conservative interpolation
     pts = [(10, 0.04), (50, 0.56), (100, 0.90), (160, 1.60), (250, 2.50), (320, 3.20), (400, 4.00), (630, 6.30), (1000, 10.0)]
@@ -101,6 +107,7 @@ def iec62368_creepage_mm(v_rms_or_dc: float, *, cti_group: str = "IIIb", reinfor
         scale = 0.72
     else:
         scale = 1.0
+    pd_mult = {1: 0.72, 2: 1.0, 3: 1.4}.get(int(pollution_degree), 1.0)
     if v <= pts[0][0]:
         base = pts[0][1]
     elif v >= pts[-1][0]:
@@ -111,7 +118,7 @@ def iec62368_creepage_mm(v_rms_or_dc: float, *, cti_group: str = "IIIb", reinfor
             if v0 <= v <= v1:
                 base = d0 + (d1 - d0) * (v - v0) / (v1 - v0)
                 break
-    return round(base * scale * (2.0 if reinforced else 1.0), 3)
+    return round(base * scale * pd_mult * (2.0 if reinforced else 1.0), 3)
 
 
 def ipc2152_trace_current_a(width_mm: float, copper_thick_mm: float, dT_c: float = 20.0, *, internal: bool = False) -> float:
@@ -141,8 +148,8 @@ def onderdonk_fusing_current_a(area_mm2: float, t_sec: float = 1.0, t_amb_c: flo
 
 
 def via_barrel_ampacity_a(drill_mm: float, plating_mm: float = VIA_PLATING_MM, dT_c: float = 30.0) -> float:
-    """Plated via / THT barrel ampacity (A) from circumference * plating copper cross-section."""
-    circ_mm = math.pi * max(float(drill_mm), 0.05)
+    """Plated via / THT barrel ampacity (A) from mean annular circumference * plating cross-section."""
+    circ_mm = math.pi * (max(float(drill_mm), 0.05) + max(float(plating_mm), 0.005))
     return ipc2152_trace_current_a(circ_mm, max(float(plating_mm), 0.005), dT_c=dT_c, internal=False)
 
 
@@ -334,12 +341,19 @@ def _rasterize_copper_layer(
     cov = np.zeros((ny, nx), dtype=float)
     cu_layers = tuple(geom.copper_layer_names)
 
-    # 1. Filled Zone Polygons (3x3 sub-grid so 0.22 mm thermal-relief gaps stay resolved)
+    # 1. Filled Zone Polygons (fast Pillow SxS supersampled scanline fill; falls back to Path only if PIL absent)
     n_zsub = max(1, int(fill_fraction_subsamples))
-    z_offs = np.linspace(-0.5 + 0.5 / n_zsub, 0.5 - 0.5 / n_zsub, n_zsub) if n_zsub > 1 else np.array([0.0])
-    ox_grid, oy_grid = np.meshgrid(z_offs * dx, z_offs * dy)
-    ox_flat = ox_grid.ravel()[:, None, None]
-    oy_flat = oy_grid.ravel()[:, None, None]
+    try:
+        from PIL import Image, ImageDraw
+        use_pil = True
+    except ImportError:
+        use_pil = False
+
+    if not use_pil:
+        z_offs = np.linspace(-0.5 + 0.5 / n_zsub, 0.5 - 0.5 / n_zsub, n_zsub) if n_zsub > 1 else np.array([0.0])
+        ox_grid, oy_grid = np.meshgrid(z_offs * dx, z_offs * dy)
+        ox_flat = ox_grid.ravel()[:, None, None]
+        oy_flat = oy_grid.ravel()[:, None, None]
 
     for z in geom.filled_zones_for(layer, net_filter):
         for path in z.paths_for_layer(layer):
@@ -352,17 +366,36 @@ def _rasterize_copper_layer(
             iy1 = min(ny, int(np.searchsorted(ys, py1 + dy)) + 1)
             if ix1 <= ix0 or iy1 <= iy0:
                 continue
-            sub_x, sub_y = np.meshgrid(xs[ix0:ix1], ys[iy0:iy1])
-            if n_zsub > 1:
-                pts = np.column_stack([
-                    (sub_x[None, :, :] + ox_flat).ravel(),
-                    (sub_y[None, :, :] + oy_flat).ravel(),
-                ])
-                inside_all = path.contains_points(pts).reshape(len(z_offs) ** 2, iy1 - iy0, ix1 - ix0)
-                cov_z = np.mean(inside_all, axis=0)
+            if use_pil:
+                w_c = ix1 - ix0
+                h_c = iy1 - iy0
+                img = Image.new("L", (w_c * n_zsub, h_c * n_zsub), 0)
+                draw = ImageDraw.Draw(img)
+                xs0 = float(xs[ix0])
+                ys0 = float(ys[iy0])
+                pts_px = [
+                    (float(((vx - xs0) / dx + 0.5) * n_zsub), float(((vy - ys0) / dy + 0.5) * n_zsub))
+                    for vx, vy in verts
+                ]
+                if len(pts_px) >= 3:
+                    draw.polygon(pts_px, fill=1, outline=1)
+                arr = np.asarray(img, dtype=float)
+                if n_zsub > 1:
+                    cov_z = arr.reshape(h_c, n_zsub, w_c, n_zsub).mean(axis=(1, 3))
+                else:
+                    cov_z = arr
             else:
-                pts = np.column_stack([sub_x.ravel(), sub_y.ravel()])
-                cov_z = path.contains_points(pts).reshape(iy1 - iy0, ix1 - ix0).astype(float)
+                sub_x, sub_y = np.meshgrid(xs[ix0:ix1], ys[iy0:iy1])
+                if n_zsub > 1:
+                    pts = np.column_stack([
+                        (sub_x[None, :, :] + ox_flat).ravel(),
+                        (sub_y[None, :, :] + oy_flat).ravel(),
+                    ])
+                    inside_all = path.contains_points(pts).reshape(len(z_offs) ** 2, iy1 - iy0, ix1 - ix0)
+                    cov_z = np.mean(inside_all, axis=0)
+                else:
+                    pts = np.column_stack([sub_x.ravel(), sub_y.ravel()])
+                    cov_z = path.contains_points(pts).reshape(iy1 - iy0, ix1 - ix0).astype(float)
             cov[iy0:iy1, ix0:ix1] = np.maximum(cov[iy0:iy1, ix0:ix1], cov_z)
 
     # 2. Tracks with VOF supersampling + 4-connected supercover guarantee on thin tracks
@@ -831,7 +864,7 @@ def solve_dc_ir_drop(
             p_cell_w[cu_layers.index(lb), iy, ix] += 0.5 * pv
             if iv > max_seg_i:
                 max_seg_i = iv
-        area_mm2 = math.pi * max(float(ve["drill_mm"]), 0.05) * plating_mm
+        area_mm2 = math.pi * (max(float(ve["drill_mm"]), 0.05) + plating_mm) * plating_mm
         amp_a = via_barrel_ampacity_a(ve["drill_mm"], plating_mm=plating_mm)
         via_results.append({
             "tag": ve["tag"],
@@ -1624,6 +1657,7 @@ def audit_hv_clearance_creepage(
     altitude_m: float = 2000.0,
     reinforced: bool = False,
     cti_group: str = "IIIb",
+    pollution_degree: int = 2,
 ) -> HVClearanceAudit:
     """Audit minimum edge-to-edge clearance, IEC 62368-1 creepage (incl. slots & altitude) & vertical dielectric stress.
 
@@ -1673,7 +1707,8 @@ def audit_hv_clearance_creepage(
     )
     v_of = {n: float(net_voltages.get(n, 0.0)) for n in all_nets}
     hv_nets = [n for n, vv in net_voltages.items() if n in all_nets and abs(vv) >= min_delta_v * 0.5]
-    compare_nets = sorted(set(all_nets)) if not extra_check_nets else sorted(set(hv_nets) | set(extra_check_nets))
+    gnd_zero_nets = [n for n in all_nets if abs(v_of[n]) <= 1.0]
+    compare_nets = sorted(set(all_nets)) if not extra_check_nets else sorted(set(hv_nets) | set(extra_check_nets) | set(gnd_zero_nets))
     compare_set = set(compare_nets)
 
     slot_polys = _extract_cutout_polygons(geom)
@@ -1762,8 +1797,9 @@ def audit_hv_clearance_creepage(
     pairs_checked = 0
 
     std_u = standard.upper()
+    is_iec = ("IEC62368" in std_u) or ("IEC60664" in std_u)
     alt_mult = iec60664_altitude_factor(altitude_m)
-    reinf_mult = 2.0 if (reinforced and std_u == "IEC62368") else 1.0
+    reinf_mult = 2.0 if (reinforced and is_iec) else 1.0
 
     def _layer_has_mask(ly: str) -> bool:
         if ly == "F.Cu":
@@ -1858,6 +1894,42 @@ def audit_hv_clearance_creepage(
                     px_b, py_b = qx, qy
         return g_best, px_b, py_b
 
+    def _refine_pts_vs_tracks(
+        ly: str,
+        pts_e: np.ndarray,
+        rad_e: np.ndarray,
+        trk_net: str,
+        gap_init: float,
+        px_init: float,
+        py_init: float,
+        req_lim: float,
+    ) -> Tuple[float, float, float]:
+        tr_b = tracks_by_ln.get(ly, {}).get(trk_net, [])
+        if not tr_b or gap_init >= max(req_lim * 1.6, 1.5) or len(pts_e) == 0:
+            return gap_init, px_init, py_init
+        g_best, px_b, py_b = gap_init, px_init, py_init
+        pad_s = max(req_lim * 2.0, 2.0)
+        pe_x0, pe_x1 = float(np.min(pts_e[:, 0])), float(np.max(pts_e[:, 0]))
+        pe_y0, pe_y1 = float(np.min(pts_e[:, 1])), float(np.max(pts_e[:, 1]))
+        rad_max = float(np.max(rad_e)) if len(rad_e) else 0.0
+        for tb, bx0, by0, bx1, by1 in tr_b:
+            pad_tot = tb.width_mm + rad_max + pad_s
+            if bx1 + pad_tot < pe_x0 or bx0 - pad_tot > pe_x1 or by1 + pad_tot < pe_y0 or by0 - pad_tot > pe_y1:
+                continue
+            dx_t, dy_t = tb.x2 - tb.x1, tb.y2 - tb.y1
+            l2 = dx_t * dx_t + dy_t * dy_t
+            if l2 <= 1e-12:
+                dists = np.hypot(pts_e[:, 0] - tb.x1, pts_e[:, 1] - tb.y1)
+            else:
+                u = np.clip(((pts_e[:, 0] - tb.x1) * dx_t + (pts_e[:, 1] - tb.y1) * dy_t) / l2, 0.0, 1.0)
+                dists = np.hypot(pts_e[:, 0] - (tb.x1 + u * dx_t), pts_e[:, 1] - (tb.y1 + u * dy_t))
+            gaps = dists - rad_e - 0.5 * tb.width_mm
+            k = int(np.argmin(gaps))
+            if float(gaps[k]) < g_best:
+                g_best = float(gaps[k])
+                px_b, py_b = float(pts_e[k, 0]), float(pts_e[k, 1])
+        return g_best, px_b, py_b
+
     # Adjacent copper layer pairs for vertical inter-layer dielectric stress check
     adj_diel_pairs: List[Tuple[str, str, float]] = []
     cu_stack_indices = [i for i, sly in enumerate(geom.stackup.layers) if sly.kind == "copper" and sly.name in cu_layers]
@@ -1898,13 +1970,17 @@ def audit_hv_clearance_creepage(
                 is_int = ly not in ("F.Cu", "B.Cu")
 
                 if is_int:
-                    req_clr = ipc2221b_min_clearance_mm(dv, "B1")
+                    req_clr = ipc2221b_min_clearance_mm(dv, "B1") * alt_mult * reinf_mult
                     dists, idxs = cb["tree_all"].query(ca["pts"], k=1)
                     gaps = dists - ca["rad"] - cb["rad"][idxs]
                     k_min = int(np.argmin(gaps))
                     gap_ly = float(gaps[k_min])
                     px_a, py_a = float(ca["pts"][k_min, 0]), float(ca["pts"][k_min, 1])
                     gap_ly, px_a, py_a = _refine_tracks(ly, na, nb, gap_ly, px_a, py_a, req_clr)
+                    if ca["pts_exp"] is not None:
+                        gap_ly, px_a, py_a = _refine_pts_vs_tracks(ly, ca["pts_exp"], ca["rad_exp"], nb, gap_ly, px_a, py_a, req_clr)
+                    if cb["pts_exp"] is not None:
+                        gap_ly, px_a, py_a = _refine_pts_vs_tracks(ly, cb["pts_exp"], cb["rad_exp"], na, gap_ly, px_a, py_a, req_clr)
                     margin_ly = gap_ly - req_clr
                     vtype = "clearance"
                     meas_ly, req_ly = gap_ly, req_clr
@@ -1912,7 +1988,7 @@ def audit_hv_clearance_creepage(
                     has_mask = _layer_has_mask(ly)
                     req_b2 = ipc2221b_min_clearance_mm(dv, "B2") * alt_mult * reinf_mult
                     req_b4 = ipc2221b_min_clearance_mm(dv, "B4") * alt_mult * reinf_mult
-                    req_creep_iec = iec62368_creepage_mm(dv, cti_group=cti_group, reinforced=reinforced) if std_u == "IEC62368" else 0.0
+                    req_creep_iec = iec62368_creepage_mm(dv, cti_group=cti_group, reinforced=reinforced, pollution_degree=pollution_degree) if is_iec else 0.0
 
                     # Sub-checks: (label, pts1, rad1, pts2, rad2, tree2, req_air_clear, is_coated_only)
                     sub_results: List[Tuple[float, float, float, float, float, str]] = []
@@ -1921,8 +1997,12 @@ def audit_hv_clearance_creepage(
                         gaps = dists - ca["rad"] - cb["rad"][idxs]
                         k0 = int(np.argmin(gaps))
                         g0, px0, py0 = _refine_tracks(ly, na, nb, float(gaps[k0]), float(ca["pts"][k0, 0]), float(ca["pts"][k0, 1]), req_b2)
+                        if ca["pts_exp"] is not None:
+                            g0, px0, py0 = _refine_pts_vs_tracks(ly, ca["pts_exp"], ca["rad_exp"], nb, g0, px0, py0, req_b2)
+                        if cb["pts_exp"] is not None:
+                            g0, px0, py0 = _refine_pts_vs_tracks(ly, cb["pts_exp"], cb["rad_exp"], na, g0, px0, py0, req_b2)
                         sub_results.append((g0 - req_b2, g0, req_b2, px0, py0, "clearance"))
-                        if std_u == "IEC62368":
+                        if is_iec:
                             req_cr = max(req_b2, req_creep_iec)
                             gc, pxc, pyc = _eval_creepage(ca["pts"], ca["rad"], cb["pts"], cb["rad"], cb["tree_all"], dists, idxs, gaps, req_cr)
                             sub_results.append((gc - req_cr, gc, req_cr, pxc, pyc, "creepage"))
@@ -1932,9 +2012,12 @@ def audit_hv_clearance_creepage(
                             dists, idxs = cb["tree_all"].query(ca["pts_exp"], k=1)
                             gaps = dists - ca["rad_exp"] - cb["rad"][idxs]
                             k0 = int(np.argmin(gaps))
-                            g0, px0, py0 = float(gaps[k0]), float(ca["pts_exp"][k0, 0]), float(ca["pts_exp"][k0, 1])
+                            g0, px0, py0 = _refine_pts_vs_tracks(
+                                ly, ca["pts_exp"], ca["rad_exp"], nb,
+                                float(gaps[k0]), float(ca["pts_exp"][k0, 0]), float(ca["pts_exp"][k0, 1]), req_b2,
+                            )
                             sub_results.append((g0 - req_b2, g0, req_b2, px0, py0, "clearance"))
-                            if std_u == "IEC62368":
+                            if is_iec:
                                 req_cr = max(req_b2, req_creep_iec)
                                 gc, pxc, pyc = _eval_creepage(ca["pts_exp"], ca["rad_exp"], cb["pts"], cb["rad"], cb["tree_all"], dists, idxs, gaps, req_cr)
                                 sub_results.append((gc - req_cr, gc, req_cr, pxc, pyc, "creepage"))
@@ -1944,9 +2027,12 @@ def audit_hv_clearance_creepage(
                             dists, idxs = ca["tree_all"].query(cb["pts_exp"], k=1)
                             gaps = dists - cb["rad_exp"] - ca["rad"][idxs]
                             k0 = int(np.argmin(gaps))
-                            g0, px0, py0 = float(gaps[k0]), float(ca["pts"][int(idxs[k0]), 0]), float(ca["pts"][int(idxs[k0]), 1])
+                            g0, px0, py0 = _refine_pts_vs_tracks(
+                                ly, cb["pts_exp"], cb["rad_exp"], na,
+                                float(gaps[k0]), float(ca["pts"][int(idxs[k0]), 0]), float(ca["pts"][int(idxs[k0]), 1]), req_b2,
+                            )
                             sub_results.append((g0 - req_b2, g0, req_b2, px0, py0, "clearance"))
-                            if std_u == "IEC62368":
+                            if is_iec:
                                 req_cr = max(req_b2, req_creep_iec)
                                 gc, pxc, pyc = _eval_creepage(cb["pts_exp"], cb["rad_exp"], ca["pts"], ca["rad"], ca["tree_all"], dists, idxs, gaps, req_cr)
                                 sub_results.append((gc - req_cr, gc, req_cr, pxc, pyc, "creepage"))
@@ -1961,7 +2047,7 @@ def audit_hv_clearance_creepage(
                                 float(ca["pts_coat"][k0, 0]), float(ca["pts_coat"][k0, 1]), req_b4,
                             )
                             sub_results.append((g0 - req_b4, g0, req_b4, px0, py0, "clearance"))
-                            if std_u == "IEC62368":
+                            if is_iec:
                                 req_cr = max(req_b4, req_creep_iec)
                                 gc, pxc, pyc = _eval_creepage(ca["pts_coat"], ca["rad_coat"], cb["pts_coat"], cb["rad_coat"], cb["tree_coat"], dists, idxs, gaps, req_cr)
                                 sub_results.append((gc - req_cr, gc, req_cr, pxc, pyc, "creepage"))
@@ -1983,9 +2069,10 @@ def audit_hv_clearance_creepage(
                     )
 
             # Vertical inter-layer dielectric check across adjacent stackup dielectric layers
-            req_b1_v = ipc2221b_min_clearance_mm(dv, "B1")
+            req_b1_v = ipc2221b_min_clearance_mm(dv, "B1") * alt_mult * reinf_mult
             req_bd_v = (dv / 1000.0) / 15.0  # <= 15 kV/mm FR-4 dielectric breakdown limit
-            req_vert = max(req_b1_v, req_bd_v)
+            req_dti = 0.40 if (reinforced and is_iec) else 0.0
+            req_vert = max(req_b1_v, req_bd_v, req_dti)
             for la, lb, d_diel_mm in adj_diel_pairs:
                 smap_a = samples_by_layer.get(la, {})
                 smap_b = samples_by_layer.get(lb, {})
@@ -2451,13 +2538,17 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
 
     # Collect boards that declare power/thermal physics config
     entries: List[Tuple[str, Path, Dict[str, Any]]] = []
+    omitted_boards: List[Tuple[str, str]] = []
     for idx, b in enumerate(boards):
         cfg = b.get("pcb_physics") or b.get("power_thermal")
         pcb_rel = b.get("kicad_pcb")
+        b_lbl = str(b.get("pcb_name", f"PCB_{idx+1}"))
         if isinstance(cfg, dict) and pcb_rel:
             pp = design.resolve_path(pcb_rel)
             if pp.exists():
-                entries.append((str(b.get("pcb_name", f"PCB_{idx+1}")), pp, cfg))
+                entries.append((b_lbl, pp, cfg))
+        elif pcb_rel and design.resolve_path(pcb_rel).exists():
+            omitted_boards.append((b_lbl, str(pcb_rel)))
 
     if not entries:
         return []
@@ -2465,6 +2556,15 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     culprits: List[Culprit] = []
+    if len(boards) > 1:
+        for b_lbl, pcb_rel in omitted_boards:
+            culprits.append(
+                Culprit(
+                    f"{b_lbl}:Physics_Omitted",
+                    f"{b_lbl} defines `{pcb_rel}` but omitted `pcb_physics` config — power/thermal audit skipped.",
+                    Status.WARN,
+                )
+            )
     arts: List[ArtifactRef] = []
 
     worst_vdrop_mv = 0.0
@@ -2551,14 +2651,30 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             culprits.append(Culprit(f"{bname}:ThermalDiag", dmsg, Status.WARN))
 
         net_voltages = {str(k): float(v) for k, v in (cfg.get("net_voltages") or {}).items()}
+        hv_min_dv = float(cfg.get("min_delta_v", 30.0))
         hv_audit = audit_hv_clearance_creepage(
             geom,
             net_voltages,
             standard=str(cfg.get("hv_standard", "IPC2221B")),
+            min_delta_v=hv_min_dv,
             altitude_m=float(cfg.get("altitude_m", 2000.0)),
             reinforced=bool(cfg.get("reinforced", False)),
             cti_group=str(cfg.get("cti_group", "IIIb")),
+            pollution_degree=int(cfg.get("pollution_degree", 2)),
         )
+        if (
+            len(net_voltages) >= 2
+            and (max(net_voltages.values()) - min(net_voltages.values())) >= hv_min_dv
+            and hv_audit.pairs_checked == 0
+            and hv_audit.passed
+        ):
+            culprits.append(
+                Culprit(
+                    f"{bname}:HV_Audit",
+                    f"`net_voltages` was configured but 0 net pairs had ΔV >= {hv_min_dv:.1f} V — check net voltages/names!",
+                    Status.FAIL,
+                )
+            )
         total_hv_viol += len(hv_audit.violations)
         if hv_audit.pairs_checked > 0 or not hv_audit.passed:
             min_hv_margin_mm = min(min_hv_margin_mm, hv_audit.min_margin_mm)

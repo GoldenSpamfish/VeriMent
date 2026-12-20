@@ -1,6 +1,6 @@
 """Unified Wiring Harness Power-Flow, Voltage-Drop, Ampacity & Fuse-Coordination Solver.
 
-Consumes CAD-measured wire lengths (e.g., `wire_lengths_v82.json`) combined with declarative
+Consumes CAD-extracted wire lengths combined with declarative
 power-tree branches in `system.yaml` to compute:
   - Copper resistance at elevated enclosure temperature (default 60°C, alpha_Cu = 0.00393/K)
   - Connector contact resistance (XT90, XT30, Micro-Fit, JST-GH, GPIO pins)
@@ -78,6 +78,8 @@ def run_harness_power(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     branches = hcfg.get("branches", [])
     if not branches:
         return []
+    out_dir = Path(out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     wire_lengths: Dict[str, Dict[str, Any]] = {}
     if "wire_lengths_json" in hcfg:
@@ -110,27 +112,72 @@ def run_harness_power(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         min_awg_ampacity = 1e9
         min_awg_used = 8
         total_len_mm = 0.0
+        bundle_factor = 0.85 if bool(br.get("insulated_bundle", False)) else 1.0
 
-        for seg in br.get("segments", []):
-            if isinstance(seg, str):
-                w = wire_lengths.get(seg, {})
-                length_mm = float(w.get("cad_length_mm", 100.0))
-                awg = _parse_awg(w.get("awg", "18AWG"))
-                mult = 1
+        segments = br.get("segments") or []
+        if segments:
+            for seg in segments:
+                if isinstance(seg, str):
+                    w = wire_lengths.get(seg, {})
+                    length_mm = float(w.get("cad_length_mm", 0.0))
+                    awg = _parse_awg(w.get("awg", "18AWG"))
+                    mult = 1
+                else:
+                    w = wire_lengths.get(seg.get("wire_id", ""), {})
+                    length_mm = float(seg.get("length_mm", w.get("cad_length_mm", 0.0)))
+                    awg = _parse_awg(seg.get("awg", w.get("awg", "18AWG")))
+                    mult = int(seg.get("parallel", 1))
+                r_per_m, amp_base = AWG_TABLE.get(awg, (0.021, 12.0))
+                r_seg = (r_per_m * temp_factor * (length_mm / 1000.0)) / max(mult, 1)
+                r_wire_total += r_seg
+                total_len_mm += length_mm
+                eff_amp = amp_base * mult * bundle_factor
+                if eff_amp < min_awg_ampacity:
+                    min_awg_ampacity = eff_amp
+                    min_awg_used = awg
+            r_conn = sum(CONNECTOR_MOHM.get(c, 5.0) for c in br.get("connectors", [])) / 1000.0
+        elif "awg" in br and ("length_one_way_m" in br or "length_mm" in br):
+            awg = _parse_awg(br["awg"])
+            mult = max(int(br.get("parallel", 1)), 1)
+            # One-way DC trunk carrier + return conductor = 2x copper loop resistance
+            if "length_mm" in br:
+                length_mm = float(br["length_mm"])
             else:
-                w = wire_lengths.get(seg.get("wire_id", ""), {})
-                length_mm = float(seg.get("length_mm", w.get("cad_length_mm", 100.0)))
-                awg = _parse_awg(seg.get("awg", w.get("awg", "18AWG")))
-                mult = int(seg.get("parallel", 1))
+                length_mm = 2.0 * float(br["length_one_way_m"]) * 1000.0
             r_per_m, amp_base = AWG_TABLE.get(awg, (0.021, 12.0))
-            r_seg = (r_per_m * temp_factor * (length_mm / 1000.0)) / max(mult, 1)
-            r_wire_total += r_seg
-            total_len_mm += length_mm
-            if amp_base * mult < min_awg_ampacity:
-                min_awg_ampacity = amp_base * mult
-                min_awg_used = awg
+            r_wire_total = (r_per_m * temp_factor * (length_mm / 1000.0)) / mult
+            total_len_mm = length_mm
+            min_awg_used = awg
+            min_awg_ampacity = amp_base * mult * bundle_factor
+            r_conn = (
+                sum(CONNECTOR_MOHM.get(c, 5.0) for c in br.get("connectors", [])) / 1000.0
+                if br.get("connectors")
+                else float(br.get("connector_mohm_total", 0.0)) / 1000.0
+            )
+        else:
+            r_conn = 0.0
 
-        r_conn = sum(CONNECTOR_MOHM.get(c, 5.0) for c in br.get("connectors", [])) / 1000.0
+        # Fail closed on missing/unparsed branch definitions (prevents 1e9 A / 0 W vacuous PASS)
+        if total_len_mm <= 0.0 or min_awg_ampacity >= 1e8:
+            culprits.append(
+                Culprit(
+                    entity=name,
+                    message=f"Branch '{name}' has invalid/empty conductor geometry (length={total_len_mm:.1f} mm, ampacity={min_awg_ampacity:.1f} A)!",
+                    severity=Status.FAIL,
+                    suggested_fix="Provide non-empty `segments` or `awg` + `length_one_way_m` / `length_mm`.",
+                )
+            )
+            results.append({
+                "name": name, "v_nom": v_nom, "v_min_req": v_min_req, "v_load_peak": 0.0,
+                "dv_cruise_v": 0.0, "dv_peak_v": 0.0, "dv_peak_pct": 100.0,
+                "r_branch_mohm": 0.0, "r_eff_mohm": 0.0, "length_mm": 0.0,
+                "min_awg": 0, "ampacity_cont_a": 0.0, "i_cruise_a": i_cruise, "i_peak_a": i_peak,
+                "amp_sf": 0.0, "p_loss_cruise_w": 0.0, "p_loss_peak_w": 0.0, "status": Status.FAIL.value,
+            })
+            worst_amp_sf = 0.0
+            worst_v_margin = min(worst_v_margin, -1.0)
+            continue
+
         r_branch = r_wire_total + r_conn
         r_eff = r_branch + (pack_esr_ohm if include_pack_esr else 0.0)
 
@@ -264,7 +311,7 @@ def run_harness_power(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             ),
             solver="env.harness_power",
             margin=round(min(worst_amp_sf - 1.0, worst_v_margin), 2),
-            confidence_note="Uses exact CAD-extracted lengths (wire_lengths_v82.json) + 60°C copper resistivity + connector contact resistance.",
+            confidence_note="Uses CAD-extracted lengths + 60°C copper resistivity + connector contact resistance.",
             metrics=[
                 Metric("Branches Audited", len(results)),
                 Metric("Min Ampacity SF", round(worst_amp_sf, 2), "x", ">= 1.25x", round(worst_amp_sf - 1.25, 2), Status.PASS if worst_amp_sf >= 1.25 else Status.FAIL),

@@ -276,6 +276,8 @@ def _write_high_speed_6l_pcb(
         gnd_zones = (
             f'  (zone (net 1) (net_name "GND") (layer "In1.Cu")\n'
             f'    (polygon (pts {p_full})) (filled_polygon (layer "In1.Cu") (pts {p_full})))\n'
+            f'  (zone (net 5) (net_name "VDD_1V0") (layer "In3.Cu")\n'
+            f'    (polygon (pts {p_full})) (filled_polygon (layer "In3.Cu") (pts {p_full})))\n'
             f'  (zone (net 1) (net_name "GND") (layer "In4.Cu")\n'
             f'    (polygon (pts {p_full})) (filled_polygon (layer "In4.Cu") (pts {p_full})))'
         )
@@ -1313,3 +1315,344 @@ def test_critic_r1_kc01_kc04_kc05_poly_winding_large_sch_cache_and_diff_pair(tmp
             [(10.0, 15.0), (30.0, 15.0)],
             (9.0, 14.8), (9.0, 15.2), (31.0, 14.8), (31.0, 15.2),
         )
+
+
+def test_stackup_layers_sync_and_pth_antipad_rpd(tmp_path: Path):
+    """Verify PCBBuilder preserves plane roles across KiCad --save-board and RPD ignores only own-net PTH antipads."""
+    sch = SchematicBuilder("rpd_sync", title="RPD Sync Test", rev="1.0")
+    sch.add_netclass(NetClassSpec("SIG", clearance=0.20, track_width=0.30, patterns=["SIG_*"], priority=1))
+    sch.place("Connector_Generic:Conn_01x02", "J1", "Conn_In", "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical", 100.0, 100.0, mpn="TEST-MPN-01", lcsc="C12345")
+    sch.place("Connector_Generic:Conn_01x02", "J2", "Conn_Out", "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical", 150.0, 100.0)
+    sch.place("Mechanical:MountingHole", "H1", "M2.5_Hole", "MountingHole:MountingHole_2.7mm_M2.5", 60.0, 100.0)
+    sch.auto_stub_label("J1", "1", "SIG_P", 5.08)
+    sch.auto_stub_label("J1", "2", "GND", 5.08)
+    sch.auto_stub_label("J2", "1", "SIG_P", 5.08)
+    sch.auto_stub_label("J2", "2", "GND", 5.08)
+
+    pcb = PCBBuilder("rpd_sync", 40.0, 30.0, stackup="JLC_4L_7628_2OZ", routable_layers=["F.Cu", "B.Cu"])
+    pcb.place("H1", 4.0, 4.0, 0.0)
+    pcb.place("J1", 10.0, 15.0, 0.0)
+    pcb.place("J2", 30.0, 15.0, 0.0)
+    pcb.add_zone(ZoneSpec("In1.Cu", "GND", [(1.5, 1.5), (38.5, 1.5), (38.5, 28.5), (1.5, 28.5)], clearance_mm=0.45, thermal_relief=False))
+    res = pcb.build(tmp_path / "rpd_board", sch, export_manufacturing=False, export_renders=False, fail_on_erc_drc=True)
+    assert res["erc_errors"] == 0 and res["drc_errors"] == 0 and res["unconnected_items"] == 0
+    drc_parity = json.loads(Path(res["drc_report"]).read_text(encoding="utf-8")).get("schematic_parity", [])
+    assert drc_parity == [], f"Expected 0 schematic_parity warnings/errors, got: {drc_parity}"
+
+    raw_pcb = Path(res["pcb_path"]).read_text(encoding="utf-8")
+    assert '"In1.Cu" power' in raw_pcb
+    assert '"In2.Cu" power' in raw_pcb
+    geom = extract_pcb_geometry(res["pcb_path"])
+    p_up, p_dn = _find_reference_planes_for_layer(geom, "F.Cu", "GND")
+    assert p_dn is not None and p_dn["layer"] == "In1.Cu"
+
+    hs_ok = audit_pcb_high_speed(geom, [{
+        "name": "SIG_P_Link", "nets": ["SIG_P"], "z_target_ohm": 52.0, "z_tol_pct": 25.0,
+        "bitrate_gbps": 0.1, "rise_time_ps": 1500.0, "swing_mv": 3300.0, "ref_net": "GND", "use_ngspice": False,
+    }])
+    assert hs_ok[0]["rpd_count"] == 0, f"Own-net PTH antipads must not trigger RPD: {hs_ok[0]['rpd_events']}"
+
+    # Inject a foreign-net PTH antipad crossing track along X=10.0 across J1.1 (10.0, 15.0)
+    end_idx = raw_pcb.rfind(")")
+    assert end_idx > 0
+    raw_pcb_bad = (
+        raw_pcb[:end_idx]
+        + '  (net 99 "OTHER_PTH")\n'
+        + '  (segment (start 10.0 10.0) (end 10.0 20.0) (width 0.30) (layer "F.Cu") (net 99))\n'
+        + raw_pcb[end_idx:]
+    )
+    bad_pcb = tmp_path / "rpd_foreign_antipad.kicad_pcb"
+    bad_pcb.write_text(raw_pcb_bad, encoding="utf-8")
+    geom_bad = extract_pcb_geometry(bad_pcb)
+    hs_bad = audit_pcb_high_speed(geom_bad, [{
+        "name": "Foreign_Antipad_Cross", "nets": ["OTHER_PTH"], "z_target_ohm": 52.0, "z_tol_pct": 25.0,
+        "bitrate_gbps": 0.1, "rise_time_ps": 1500.0, "swing_mv": 3300.0, "ref_net": "GND", "use_ngspice": False,
+    }])
+    assert hs_bad[0]["length_mm"] >= 9.9
+    assert hs_bad[0]["rpd_count"] >= 1, "Crossing another net's PTH antipad void MUST still report RPD"
+
+
+def test_bcu_flip_matches_kicad_pcbnew(tmp_path: Path):
+    """Prove `libraries._fp_local_to_board` + `transformed_pads` match live KiCad 10 `pcbnew.Flip` across all orientations."""
+    from cad_adapters.kicad.libraries import FootprintLibraryCache, find_footprint_dir, find_kicad_python
+    kpy = find_kicad_python()
+    assert kpy is not None
+    fp_dir = find_footprint_dir() / "Package_TO_SOT_SMD.pretty"
+    out_json = tmp_path / "flip_probe.json"
+    probe_pcb = tmp_path / "probe.kicad_pcb"
+    code = f"""
+import pcbnew, json
+out = []
+for rot in [0, 90, 180, 270]:
+    b = pcbnew.NewBoard(r"{str(probe_pcb)}")
+    fp = pcbnew.FootprintLoad(r"{str(fp_dir)}", "SOT-23")
+    fp.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(50.0), pcbnew.FromMM(60.0)))
+    fp.SetOrientationDegrees(rot)
+    b.Add(fp)
+    fp.Flip(fp.GetPosition(), False)
+    pads = sorted(
+        (p.GetNumber(), round(pcbnew.ToMM(p.GetPosition().x), 3), round(pcbnew.ToMM(p.GetPosition().y), 3), round(p.GetOrientationDegrees() % 360.0, 1))
+        for p in fp.Pads()
+    )
+    out.append((rot, pads))
+open(r"{str(out_json)}", "w").write(json.dumps(out))
+"""
+    r = subprocess.run([str(kpy), "-c", code], cwd=str(tmp_path), capture_output=True, text=True, check=True)
+    _ = r
+    data = json.loads(out_json.read_text(encoding="utf-8"))
+    fd = FootprintLibraryCache().load("Package_TO_SOT_SMD:SOT-23")
+    for rot, kpads in data:
+        lpads = sorted(
+            [p.number, round(p.x, 3), round(p.y, 3), round(p.angle % 360.0, 1)]
+            for p in fd.transformed_pads(50.0, 60.0, rot, "B")
+        )
+        assert lpads == kpads, f"B.Cu Flip mismatch at rot={rot}: expected {kpads}, got {lpads}"
+
+
+def test_harness_power_flow_fail_closed_and_single_wire(tmp_path: Path):
+    """Verify `harness_power` rejects empty branches cleanly and computes real physics for `awg` + `length_one_way_m`."""
+    from solvers.harness_power import run_harness_power
+
+    d_bad = DesignIR(
+        project_id="h_bad", name="Bad Harness", domain="general", version="1.0",
+        manifest_path=tmp_path / "sys.yaml", project_root=tmp_path,
+        harness={"branches": [{"name": "Empty", "nominal_v": 24.0, "min_load_v": 22.0, "cruise_a": 5.0, "peak_a": 8.0}]},
+    )
+    c_bad = run_harness_power(d_bad, tmp_path / "out_bad")
+    assert c_bad[0].status == Status.FAIL
+
+    d_ok = DesignIR(
+        project_id="h_ok", name="SingleWire Harness", domain="general", version="1.0",
+        manifest_path=tmp_path / "sys2.yaml", project_root=tmp_path,
+        harness={
+            "copper_temp_c": 60.0,
+            "branches": [{
+                "name": "Heater_UMB",
+                "nominal_v": 24.0,
+                "min_load_v": 22.0,
+                "cruise_a": 3.5,
+                "peak_a": 5.3,
+                "awg": 18,
+                "length_one_way_m": 1.5,
+                "connector_mohm_total": 8.0,
+                "insulated_bundle": True,
+            }],
+        },
+    )
+    c_ok = run_harness_power(d_ok, tmp_path / "out_ok")
+    assert c_ok[0].status == Status.PASS
+    br = c_ok[0].raw["branches"][0]
+    assert br["length_mm"] == 3000.0
+    assert br["dv_peak_v"] > 0.25 and br["p_loss_peak_w"] > 1.0
+    assert br["ampacity_cont_a"] < 15.0
+
+
+def test_hv_audit_keeps_gnd_iec62368_1_and_min_dv(tmp_path: Path):
+    """Verify GND is retained when extra_check_nets is given, IEC62368-1 reinforced creepage works, and min_delta_v forwards."""
+    from solvers.pcb_physics import run_pcb_power_thermal
+    pcb = tmp_path / "hv_iec.kicad_pcb"
+    # Two adjacent 48V vs GND tracks spaced 0.35 mm edge-to-edge on outer coated F.Cu (0.35 mm passes basic B4=0.10/B2=0.60? Wait: fails IEC62368-1 reinforced creepage ~1.12 mm!)
+    pcb.write_text(
+        '(kicad_pcb (version 20260101)\n'
+        '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n'
+        '  (net 0 "") (net 1 "+48V") (net 2 "GND") (net 3 "SIG_AUX")\n'
+        '  (segment (start 5.0 10.0) (end 25.0 10.0) (width 0.40) (layer "F.Cu") (net 1))\n'
+        '  (segment (start 5.0 10.75) (end 25.0 10.75) (width 0.40) (layer "F.Cu") (net 2))\n'
+        '  (segment (start 5.0 20.0) (end 25.0 20.0) (width 0.40) (layer "F.Cu") (net 3))\n'
+        ')\n',
+        encoding="utf-8",
+    )
+    geom = extract_pcb_geometry(pcb)
+    hv = audit_hv_clearance_creepage(
+        geom, {"+48V": 48.0, "GND": 0.0, "SIG_AUX": 3.3},
+        extra_check_nets=["SIG_AUX"], standard="IEC62368-1", min_delta_v=20.0, reinforced=True,
+    )
+    assert hv.pairs_checked >= 2
+    assert any({v.net_a, v.net_b} == {"+48V", "GND"} and v.violation_type == "creepage" for v in hv.violations)
+
+
+def test_rpd_stitched_short_segments_and_near_via_all_pts(tmp_path: Path):
+    """Verify chained <0.20mm micro-segments over a plane split still fail RPD, and near_own_via requires all points inside antipad."""
+    from solvers.pcb_em_si import _check_rpd_along_tracks
+    from solvers.pcb_extractor import TrackSeg, ViaGeom
+
+    # 5 consecutive 0.14 mm segments crossing X=[10.0..10.7] split (no In1.Cu zone in X=[9.8..11.2])
+    pcb_p = tmp_path / "split_short_segs.kicad_pcb"
+    # Zone covers [0..9.8]x[0..20] and [11.2..20]x[0..20] on In1.Cu
+    seg_lines = "\n".join(
+        f'  (segment (start {9.9 + i * 0.14:.3f} 10.0) (end {9.9 + (i + 1) * 0.14:.3f} 10.0) (width 0.25) (layer "F.Cu") (net 1))'
+        for i in range(6)
+    )
+    pcb_p.write_text(
+        '(kicad_pcb (version 20260101)\n'
+        '  (layers (0 "F.Cu" signal) (2 "In1.Cu" power) (31 "B.Cu" signal))\n'
+        '  (net 0 "") (net 1 "SIG") (net 2 "GND")\n'
+        + seg_lines + '\n'
+        '  (via (at 9.9 10.0) (size 0.55) (drill 0.25) (layers "F.Cu" "B.Cu") (net 1))\n'
+        '  (zone (net 2) (net_name "GND") (layer "In1.Cu") (connect_pads (clearance 0.30))\n'
+        '    (filled_polygon (layer "In1.Cu") (pts (xy 0 0) (xy 9.8 0) (xy 9.8 20) (xy 0 20)))\n'
+        '    (filled_polygon (layer "In1.Cu") (pts (xy 11.2 0) (xy 20 0) (xy 20 20) (xy 11.2 20)))\n'
+        '  )\n'
+        ')\n',
+        encoding="utf-8",
+    )
+    geom = extract_pcb_geometry(pcb_p)
+    evs, max_gap = _check_rpd_along_tracks(geom, geom.tracks_for_net("SIG"), "GND", channel_vias=geom.vias_for_net("SIG"))
+    assert len(evs) >= 1 and max_gap >= 0.70, f"Chained micro-segments across split evaded RPD! evs={evs}"
+
+
+def test_pil_zone_rasterization_speed_and_accuracy(tmp_path: Path):
+    """Verify PIL scanline zone rasterization runs rapidly (<1s) and yields near-unity solid plane area."""
+    from solvers.pcb_physics import _rasterize_copper_layer
+    pcb_p = tmp_path / "zone_speed.kicad_pcb"
+    pcb_p.write_text(
+        '(kicad_pcb (version 20260101)\n'
+        '  (layers (0 "F.Cu" signal) (2 "In1.Cu" power) (31 "B.Cu" signal))\n'
+        '  (net 0 "") (net 1 "GND")\n'
+        '  (gr_rect (start 0 0) (end 85 145) (layer "Edge.Cuts"))\n'
+        '  (zone (net 1) (net_name "GND") (layer "In1.Cu") (connect_pads (clearance 0.30))\n'
+        '    (filled_polygon (layer "In1.Cu") (pts (xy 2 2) (xy 83 2) (xy 83 143) (xy 2 143)))\n'
+        '  )\n'
+        ')\n',
+        encoding="utf-8",
+    )
+    geom = extract_pcb_geometry(pcb_p)
+    xs = np.arange(0.0, 85.0 + 0.25, 0.5)
+    ys = np.arange(0.0, 145.0 + 0.25, 0.5)
+    t0 = time.perf_counter()
+    cov = _rasterize_copper_layer(geom, xs, ys, "In1.Cu", net_filter="GND", fill_fraction_subsamples=3)
+    dt = time.perf_counter() - t0
+    assert dt < 1.0, f"Zone rasterization too slow: {dt:.3f}s"
+    assert float(cov[len(ys) // 2, len(xs) // 2]) == pytest.approx(1.0)
+    assert float(cov[0, 0]) == 0.0
+
+
+def test_ignored_erc_drc_checks_gate(tmp_path: Path):
+    """Verify `integrity_audit` and `eda_kicad` FAIL if critical ERC/DRC checks are suppressed via ignored_checks."""
+    from solvers.eda_kicad import _check_ignored_kicad_rules
+    assert "single_global_label" in _check_ignored_kicad_rules({"ignored_checks": [{"key": "single_global_label"}]}, "ERC")
+    assert "clearance" in _check_ignored_kicad_rules({"ignored_checks": [{"key": "clearance"}]}, "DRC")
+    assert _check_ignored_kicad_rules({"ignored_checks": [{"key": "track_not_centered_on_via"}]}, "DRC") == []
+
+
+def test_crosstalk_only_2l_analog_mode_pass_and_fail(tmp_path: Path):
+    """Verify `crosstalk_only=True` skips planar/RF gates on 2L boards while failing real HV aggressor crosstalk."""
+    def _make_2l(path: Path, y_agg: float) -> Path:
+        path.write_text(
+            '(kicad_pcb (version 20260101)\n'
+            '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n'
+            '  (net 0 "") (net 1 "NTC_SIG") (net 2 "NTC_GND") (net 3 "HEATER_24V")\n'
+            '  (segment (start 5.0 10.0) (end 30.0 10.0) (width 0.25) (layer "F.Cu") (net 1))\n'
+            '  (segment (start 5.0 9.40) (end 30.0 9.40) (width 0.30) (layer "F.Cu") (net 2))\n'
+            f'  (segment (start 5.0 {y_agg:.3f}) (end 30.0 {y_agg:.3f}) (width 0.25) (layer "F.Cu") (net 3))\n'
+            ')\n',
+            encoding="utf-8",
+        )
+        return path
+
+    ch_cfg = {
+        "name": "NTC_Crosstalk",
+        "nets": ["NTC_SIG"],
+        "crosstalk_only": True,
+        "swing_mv": 3300.0,
+        "max_crosstalk_pct": 1.5,
+        "agg_swing_mv": 24000.0,
+        "net_swings_mv": {"HEATER_24V": 24000.0},
+        "ref_net": "NTC_GND",
+    }
+
+    # Positive control: well-separated slow 24V trace passes crosstalk_only on 2L board (zero RPD/Z0 false fails)
+    res_pass = audit_pcb_high_speed(
+        extract_pcb_geometry(_make_2l(tmp_path / "2l_pass.kicad_pcb", y_agg=15.0)),
+        [{**ch_cfg, "rise_time_ps": 50000.0}],
+    )
+    assert res_pass[0]["mode"] == "crosstalk_only"
+    assert res_pass[0]["passed"] is True, f"Quiet 2L analog trace failed unexpectedly: {res_pass[0]['failures']}"
+    from solvers.pcb_em_si import plot_pcb_em_si_dashboard
+    dash = plot_pcb_em_si_dashboard(res_pass, [], tmp_path / "xt_dash.png")
+    assert dash.exists() and dash.stat().st_size > 1000
+
+    # Negative control: tight 0.20 mm parallel fast 24V aggressor must FAIL crosstalk limit
+    res_fail = audit_pcb_high_speed(
+        extract_pcb_geometry(_make_2l(tmp_path / "2l_fail.kicad_pcb", y_agg=10.45)),
+        [{**ch_cfg, "rise_time_ps": 1000.0}],
+    )
+    assert res_fail[0]["passed"] is False, "Closely coupled fast 24V aggressor should fail crosstalk_only!"
+    assert any("Crosstalk" in msg for msg in res_fail[0]["failures"])
+
+
+def test_r3_veriment_parity_via_barrel_and_multiboard_omission(tmp_path: Path):
+    """Verify R3 VeriMent fixes: pi*(d+t) via barrel ampacity, warning-only parity, and multi-board omission warnings."""
+    import json
+    from env_core.schema import DesignIR, Status
+    from solvers.integrity_audit import run_artifact_provenance_audit
+    from solvers.pcb_em_si import run_pcb_em_si
+    from solvers.pcb_physics import ipc2152_trace_current_a, run_pcb_power_thermal, via_barrel_ampacity_a
+
+    # 1. Via barrel ampacity uses mean annular circumference pi*(drill + plating)
+    d_mm, t_mm = 0.30, 0.025
+    exp_amp = ipc2152_trace_current_a(math.pi * (d_mm + t_mm), t_mm, dT_c=30.0, internal=False)
+    assert via_barrel_ampacity_a(d_mm, t_mm, dT_c=30.0) == pytest.approx(exp_amp, rel=1e-9)
+
+    # 2. integrity_audit emits WARN (not FAIL) on warning-only schematic_parity, FAIL on error parity
+    b_dir = tmp_path / "board_a"
+    b_dir.mkdir()
+    pcb_a = b_dir / "a.kicad_pcb"
+    pcb_a.write_text(
+        '(kicad_pcb (version 20260101)\n'
+        '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n'
+        '  (net 0 "") (net 1 "SIG")\n'
+        '  (segment (start 5.0 10.0) (end 15.0 10.0) (width 0.25) (layer "F.Cu") (net 1))\n'
+        ')\n',
+        encoding="utf-8",
+    )
+    drc_p = b_dir / "drc_report.json"
+    drc_p.write_text(
+        json.dumps({
+            "violations": [],
+            "unconnected_items": [],
+            "schematic_parity": [{"severity": "warning", "type": "footprint_filters_mismatch", "description": "filter mismatch"}],
+        }),
+        encoding="utf-8",
+    )
+    design_warn = DesignIR(
+        project_id="r3_test",
+        name="R3 Test",
+        domain="general",
+        version="0.1",
+        project_root=tmp_path,
+        manifest_path=tmp_path / "system.yaml",
+        electronics={
+            "boards": [
+                {"pcb_name": "Board_A", "kicad_pcb": "board_a/a.kicad_pcb", "drc_report": "board_a/drc_report.json",
+                 "em_si": {"channels": [{"name": "SIG_XT", "nets": ["SIG"], "crosstalk_only": True}]},
+                 "pcb_physics": {"net_voltages": {"SIG": 3.3}}},
+                {"pcb_name": "Board_B", "kicad_pcb": "board_a/a.kicad_pcb"},  # omits em_si & pcb_physics!
+            ]
+        },
+    )
+    cards_aud = run_artifact_provenance_audit(design_warn, tmp_path / "out_aud")
+    assert cards_aud[0].status == Status.PASS or all(c.severity != Status.FAIL or "ParityDRC" not in c.entity for c in cards_aud[0].culprits)
+    assert any(c.entity.startswith("ParityDRC_Warn") and c.severity == Status.WARN for c in cards_aud[0].culprits)
+
+    # Now flip to severity=error parity -> must FAIL
+    drc_p.write_text(
+        json.dumps({
+            "violations": [],
+            "unconnected_items": [],
+            "schematic_parity": [{"severity": "error", "type": "missing_footprint", "description": "missing U1"}],
+        }),
+        encoding="utf-8",
+    )
+    cards_err = run_artifact_provenance_audit(design_warn, tmp_path / "out_err")
+    assert cards_err[0].status == Status.FAIL
+    assert any(c.entity.startswith("ParityDRC") and c.severity == Status.FAIL for c in cards_err[0].culprits)
+
+    # 3. Multi-board omission warnings in run_pcb_em_si & run_pcb_power_thermal
+    em_cards = run_pcb_em_si(design_warn, tmp_path / "out_em")
+    assert any("EM_SI_Omitted" in c.entity and c.severity == Status.WARN for c in em_cards[0].culprits)
+    ph_cards = run_pcb_power_thermal(design_warn, tmp_path / "out_ph")
+    assert any("Physics_Omitted" in c.entity and c.severity == Status.WARN for c in ph_cards[0].culprits)
+
+
+

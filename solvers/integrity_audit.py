@@ -672,8 +672,29 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
     excluded_count = 0
 
     multi_board = len(all_boards) > 1
+    from solvers.eda_kicad import _check_ignored_kicad_rules
     for bname, b_sch, b_pcb, b_erc, b_drc in all_boards:
         sfx = f":{bname}" if multi_board else ""
+        if b_sch and b_sch.exists() and not (b_erc and b_erc.exists()):
+            _bump("EDA Provenance", Status.FAIL)
+            culprits.append(
+                Culprit(
+                    entity=f"MissingERC{sfx}",
+                    message=f"Missing KiCad ERC report ({bname}): `{b_sch.name}` exists without an ERC report!",
+                    severity=Status.FAIL,
+                    suggested_fix="Run `kicad-cli sch erc --format json` (or `env-grade.exe --force`) before grading.",
+                )
+            )
+        if b_pcb and b_pcb.exists() and not (b_drc and b_drc.exists()):
+            _bump("EDA Provenance", Status.FAIL)
+            culprits.append(
+                Culprit(
+                    entity=f"MissingDRC{sfx}",
+                    message=f"Missing KiCad DRC report ({bname}): `{b_pcb.name}` exists without a DRC report!",
+                    severity=Status.FAIL,
+                    suggested_fix="Run `kicad-cli pcb drc --format json --schematic-parity` before grading.",
+                )
+            )
         if b_sch and b_erc and b_erc.exists():
             checked_reports += 1
             lag = b_sch.stat().st_mtime - b_erc.stat().st_mtime
@@ -688,16 +709,6 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                         suggested_fix="Re-run `kicad-cli sch erc --format json` (or `env-grade.exe --force`) to verify current schematic.",
                     )
                 )
-        if b_pcb and b_pcb.exists() and (b_erc and b_erc.exists()) and not (b_drc and b_drc.exists()):
-            _bump("EDA Provenance", Status.FAIL)
-            culprits.append(
-                Culprit(
-                    entity=f"MissingDRC{sfx}",
-                    message=f"ERC-only pass rejected ({bname}): `{b_pcb.name}` exists without a DRC report!",
-                    severity=Status.FAIL,
-                    suggested_fix="Run `kicad-cli pcb drc --format json --schematic-parity` before grading.",
-                )
-            )
         if b_pcb and b_drc and b_drc.exists():
             checked_reports += 1
             lag = b_pcb.stat().st_mtime - b_drc.stat().st_mtime
@@ -718,6 +729,17 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     jd = json.loads(rpath.read_text(encoding="utf-8"))
                     if not isinstance(jd, dict):
                         raise ValueError(f"{kind} JSON root is not an object")
+                    bad_ign = _check_ignored_kicad_rules(jd, kind)
+                    if bad_ign:
+                        _bump("EDA Provenance", Status.FAIL)
+                        culprits.append(
+                            Culprit(
+                                entity=f"Ignored{kind}{sfx}",
+                                message=f"Critical KiCad {kind} check(s) suppressed via `ignored_checks` on {bname}: {bad_ign}",
+                                severity=Status.FAIL,
+                                suggested_fix=f"Re-enable {bad_ign} in `.kicad_pro` and regenerate `{rpath.name}`.",
+                            )
+                        )
                     ex_list = []
                     if kind == "ERC":
                         for sh in jd.get("sheets", []):
@@ -733,6 +755,30 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                                     suggested_fix="Re-run `kicad-cli pcb drc --format json --schematic-parity`.",
                                 )
                             )
+                        elif "schematic_parity" in jd:
+                            p_items = jd.get("schematic_parity", [])
+                            p_errs = [v for v in p_items if v.get("severity") == "error" and not v.get("excluded")]
+                            p_warns = [v for v in p_items if v.get("severity") != "error" and not v.get("excluded")]
+                            if p_errs:
+                                _bump("EDA Provenance", Status.FAIL)
+                                culprits.append(
+                                    Culprit(
+                                        entity=f"ParityDRC{sfx}",
+                                        message=f"DRC report `{rpath.name}` on {bname} has {len(p_errs)} schematic-to-PCB parity ERROR(s)!",
+                                        severity=Status.FAIL,
+                                        suggested_fix="Sync `.kicad_sch` netlist/fields/BOM flags to `.kicad_pcb` cleanly.",
+                                    )
+                                )
+                            elif p_warns:
+                                _bump("EDA Provenance", Status.WARN)
+                                culprits.append(
+                                    Culprit(
+                                        entity=f"ParityDRC_Warn{sfx}",
+                                        message=f"DRC report `{rpath.name}` on {bname} has {len(p_warns)} schematic parity warning(s) (non-error).",
+                                        severity=Status.WARN,
+                                        suggested_fix="Align symbol footprint_filters if zero-warning ERC/DRC parity is required.",
+                                    )
+                                )
                         ex_list.extend([v for v in jd.get("violations", []) if v.get("excluded") or v.get("severity") == "exclusion"])
                     if ex_list:
                         excluded_count += len(ex_list)

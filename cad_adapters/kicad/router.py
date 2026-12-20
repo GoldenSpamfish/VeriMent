@@ -223,7 +223,9 @@ class MultiLayerRouter:
         self.net_nodes: Dict[int, List[Tuple[float, float, int]]] = {}
         self.pads_by_net: Dict[int, List[PadObstacle]] = {}
         self.all_pads: List[PadObstacle] = []
-        self.silk_block_boxes: List[Tuple[float, float, float, float]] = []
+        self.silk_block_boxes_f: List[Tuple[float, float, float, float]] = []
+        self.silk_block_boxes_b: List[Tuple[float, float, float, float]] = []
+        self.silk_block_boxes = self.silk_block_boxes_f
 
     def _to_ij(self, x: float, y: float) -> Tuple[int, int]:
         ix = max(0, min(self.nx - 1, int(round(x / self.g))))
@@ -331,6 +333,41 @@ class MultiLayerRouter:
                     off = iy * self.nx + ix1
                     self.via_keepout_flat[off : off + span_x] = row_ones
 
+    def mark_keepout_poly(
+        self,
+        layers: Sequence[str | int],
+        poly_mm: Sequence[Tuple[float, float]],
+        *,
+        block_tracks: bool = True,
+        block_vias: bool = True,
+    ) -> None:
+        if len(poly_mm) < 3:
+            return
+        xs_p = [p[0] for p in poly_mm]
+        ys_p = [p[1] for p in poly_mm]
+        ix1 = max(0, int(math.floor(min(xs_p) / self.g)))
+        iy1 = max(0, int(math.floor(min(ys_p) / self.g)))
+        ix2 = min(self.nx - 1, int(math.ceil(max(xs_p) / self.g)))
+        iy2 = min(self.ny - 1, int(math.ceil(max(ys_p) / self.g)))
+        if ix2 < ix1 or iy2 < iy1:
+            return
+        gx, gy = np.meshgrid(np.arange(ix1, ix2 + 1) * self.g, np.arange(iy1, iy2 + 1) * self.g)
+        pts = np.column_stack([gx.ravel(), gy.ravel()])
+        mask = points_in_poly_with_margin(pts, poly_mm, 0.05).reshape(iy2 - iy1 + 1, ix2 - ix1 + 1)
+        ry, rx = np.nonzero(mask)
+        idxs = [self.layer_to_idx[ly] if isinstance(ly, str) else int(ly) for ly in layers if (isinstance(ly, int) or ly in self.layer_to_idx)]
+        if block_tracks:
+            for li in idxs:
+                if 0 <= li < self.nl:
+                    self.occ[li, iy1 : iy2 + 1, ix1 : ix2 + 1][mask] = -1
+                    flat = self.occ_flat[li]
+                    for dy_i, dx_i in zip(ry.tolist(), rx.tolist()):
+                        flat[(iy1 + dy_i) * self.nx + (ix1 + dx_i)] = -1
+        if block_vias:
+            self.via_keepout[iy1 : iy2 + 1, ix1 : ix2 + 1][mask] = 1
+            for dy_i, dx_i in zip(ry.tolist(), rx.tolist()):
+                self.via_keepout_flat[(iy1 + dy_i) * self.nx + (ix1 + dx_i)] = 1
+
     def _add_hole(self, hx: float, hy: float, drill_dia: float, net_code: int) -> None:
         hr = 0.5 * drill_dia
         self.holes.append((hx, hy, hr, net_code))
@@ -357,10 +394,15 @@ class MultiLayerRouter:
         ry = max(ry, 0.5 * pad.drill)
         if pad.is_tht and pad.drill > 0.05:
             self._add_hole(pad.x, pad.y, pad.drill, pad.net_code)
-            self.silk_block_boxes.append((pad.x - rx - 0.3, pad.y - ry - 0.3, pad.x + rx + 0.3, pad.y + ry + 0.3))
+            box = (pad.x - rx - 0.3, pad.y - ry - 0.3, pad.x + rx + 0.3, pad.y + ry + 0.3)
+            self.silk_block_boxes_f.append(box)
+            self.silk_block_boxes_b.append(box)
         else:
+            box = (pad.x - rx - 0.25, pad.y - ry - 0.25, pad.x + rx + 0.25, pad.y + ry + 0.25)
             if "F.Cu" in pad.layers:
-                self.silk_block_boxes.append((pad.x - rx - 0.25, pad.y - ry - 0.25, pad.x + rx + 0.25, pad.y + ry + 0.25))
+                self.silk_block_boxes_f.append(box)
+            if "B.Cu" in pad.layers:
+                self.silk_block_boxes_b.append(box)
 
         if pad.is_tht or "*.Cu" in pad.layers:
             l_idxs = list(range(self.nl))
@@ -401,7 +443,9 @@ class MultiLayerRouter:
     def mark_via(self, vx: float, vy: float, pad_r_mm: float, net_code: int, drill_dia: float) -> None:
         self._add_hole(vx, vy, drill_dia, net_code)
         self.mark_disc(list(range(self.nl)), vx, vy, pad_r_mm + 0.02, net_code)
-        self.silk_block_boxes.append((vx - pad_r_mm - 0.2, vy - pad_r_mm - 0.2, vx + pad_r_mm + 0.2, vy + pad_r_mm + 0.2))
+        vbox = (vx - pad_r_mm - 0.2, vy - pad_r_mm - 0.2, vx + pad_r_mm + 0.2, vy + pad_r_mm + 0.2)
+        self.silk_block_boxes_f.append(vbox)
+        self.silk_block_boxes_b.append(vbox)
 
     def hole_ok(self, x: float, y: float, drill_dia: float) -> bool:
         ix, iy = self._to_ij(x, y)
@@ -917,6 +961,57 @@ class MultiLayerRouter:
                 placed += 1
         return placed
 
+    def reserve_clean_silk_spot(
+        self,
+        text: str,
+        target_x: float,
+        target_y: float,
+        *,
+        layer: str = "F.SilkS",
+        size_mm: float = 0.75,
+        rot_deg: float = 0.0,
+        search_radii: Sequence[float] = (1.6, 2.4, 3.2, 4.2, 5.4, 6.8, 8.4, 10.0),
+    ) -> Optional[Tuple[float, float]]:
+        """Find & reserve a verified pad/hole/via/silk-clear spot for RefDes placement without emitting `gr_text`."""
+        w_est = max(1.4, len(text) * size_mm * 0.95)
+        h_est = size_mm * 1.35
+        if abs(rot_deg % 180.0 - 90.0) < 45.0:
+            w_est, h_est = h_est, w_est
+
+        block_boxes = self.silk_block_boxes_b if layer == "B.SilkS" else self.silk_block_boxes_f
+
+        def _clear(cx: float, cy: float) -> bool:
+            x1, y1 = cx - 0.5 * w_est - 0.26, cy - 0.5 * h_est - 0.26
+            x2, y2 = cx + 0.5 * w_est + 0.26, cy + 0.5 * h_est + 0.26
+            if x1 < 0.7 or y1 < 0.7 or x2 > self.board_w - 0.7 or y2 > self.board_h - 0.7:
+                return False
+            for bx1, by1, bx2, by2 in block_boxes:
+                if min(x2, bx2) > max(x1, bx1) and min(y2, by2) > max(y1, by1):
+                    return False
+            for st in self.silk_texts:
+                if st.layer != layer:
+                    continue
+                sw = max(1.4, len(st.text) * st.size_mm * 0.95)
+                sh = st.size_mm * 1.35
+                if abs(st.rot_deg % 180.0 - 90.0) < 45.0:
+                    sw, sh = sh, sw
+                sx1, sy1, sx2, sy2 = st.x - 0.5 * sw - 0.22, st.y - 0.5 * sh - 0.22, st.x + 0.5 * sw + 0.22, st.y + 0.5 * sh + 0.22
+                if min(x2, sx2) > max(x1, sx1) and min(y2, sy2) > max(y1, sy1):
+                    return False
+            return True
+
+        angles = [k * 22.5 for k in range(16)]
+        for r in search_radii:
+            pts = [(target_x, target_y)] if r == 0.0 else [
+                (target_x + r * math.cos(math.radians(a)), target_y + r * math.sin(math.radians(a)))
+                for a in angles
+            ]
+            for cx, cy in pts:
+                if _clear(cx, cy):
+                    block_boxes.append((cx - 0.5 * w_est, cy - 0.5 * h_est, cx + 0.5 * w_est, cy + 0.5 * h_est))
+                    return (cx, cy)
+        return None
+
     def place_silk_text_clean(
         self,
         text: str,
@@ -927,36 +1022,36 @@ class MultiLayerRouter:
         size_mm: float = 0.85,
         thick_mm: float = 0.14,
         rot_deg: float = 0.0,
-        search_radii: Sequence[float] = (0.0, 1.2, 2.2, 3.4, 4.8),
+        search_radii: Sequence[float] = (0.0, 1.2, 2.2, 3.4, 4.8, 6.4),
     ) -> bool:
         """Place silkscreen text only in verified pad/hole/silk-clear location (avoids DRC silk warnings)."""
-        w_est = max(1.2, len(text) * size_mm * 0.72)
-        h_est = size_mm * 1.15
+        w_est = max(1.4, len(text) * size_mm * 0.95)
+        h_est = size_mm * 1.35
         if abs(rot_deg % 180.0 - 90.0) < 45.0:
             w_est, h_est = h_est, w_est
+        block_boxes = self.silk_block_boxes_b if layer == "B.SilkS" else self.silk_block_boxes_f
 
         def _clear(cx: float, cy: float) -> bool:
-            x1, y1 = cx - 0.5 * w_est - 0.18, cy - 0.5 * h_est - 0.18
-            x2, y2 = cx + 0.5 * w_est + 0.18, cy + 0.5 * h_est + 0.18
+            x1, y1 = cx - 0.5 * w_est - 0.26, cy - 0.5 * h_est - 0.26
+            x2, y2 = cx + 0.5 * w_est + 0.26, cy + 0.5 * h_est + 0.26
             if x1 < 0.7 or y1 < 0.7 or x2 > self.board_w - 0.7 or y2 > self.board_h - 0.7:
                 return False
-            if layer == "F.SilkS":
-                for bx1, by1, bx2, by2 in self.silk_block_boxes:
-                    if min(x2, bx2) > max(x1, bx1) and min(y2, by2) > max(y1, by1):
-                        return False
+            for bx1, by1, bx2, by2 in block_boxes:
+                if min(x2, bx2) > max(x1, bx1) and min(y2, by2) > max(y1, by1):
+                    return False
             for st in self.silk_texts:
                 if st.layer != layer:
                     continue
-                sw = max(1.2, len(st.text) * st.size_mm * 0.72)
-                sh = st.size_mm * 1.15
+                sw = max(1.4, len(st.text) * st.size_mm * 0.95)
+                sh = st.size_mm * 1.35
                 if abs(st.rot_deg % 180.0 - 90.0) < 45.0:
                     sw, sh = sh, sw
-                sx1, sy1, sx2, sy2 = st.x - 0.5 * sw - 0.15, st.y - 0.5 * sh - 0.15, st.x + 0.5 * sw + 0.15, st.y + 0.5 * sh + 0.15
+                sx1, sy1, sx2, sy2 = st.x - 0.5 * sw - 0.22, st.y - 0.5 * sh - 0.22, st.x + 0.5 * sw + 0.22, st.y + 0.5 * sh + 0.22
                 if min(x2, sx2) > max(x1, sx1) and min(y2, sy2) > max(y1, sy1):
                     return False
             return True
 
-        angles = [0, 90, 180, 270, 45, 135, 225, 315]
+        angles = [k * 22.5 for k in range(16)]
         for r in search_radii:
             pts = [(target_x, target_y)] if r == 0.0 else [
                 (target_x + r * math.cos(math.radians(a)), target_y + r * math.sin(math.radians(a)))

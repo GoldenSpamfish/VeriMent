@@ -162,6 +162,16 @@ def build_board(spec_path: Path) -> None:
             raise RuntimeError(f"Could not load KiCad footprint {fp_id!r} for {ref}")
         loaded_fp.SetReference(ref)
         loaded_fp.SetValue(comp["value"])
+        if hasattr(loaded_fp, "SetExcludedFromBOM"):
+            loaded_fp.SetExcludedFromBOM(not bool(comp.get("in_bom", True)))
+        if hasattr(loaded_fp, "SetExcludedFromPosFiles"):
+            loaded_fp.SetExcludedFromPosFiles(bool(comp.get("exclude_from_pos_files", False)))
+        for fk, fv in (comp.get("fields") or {}).items():
+            if fk and fv and hasattr(loaded_fp, "SetField"):
+                loaded_fp.SetField(str(fk), str(fv))
+                for fld in loaded_fp.GetFields():
+                    if fld.GetName() == str(fk):
+                        fld.SetVisible(False)
         if hasattr(loaded_fp, "SetFPID") and hasattr(pcbnew, "LIB_ID"):
             loaded_fp.SetFPID(pcbnew.LIB_ID(lib_name, fp_name))
         if comp.get("sheet_path") and hasattr(loaded_fp, "SetPath"):
@@ -179,10 +189,18 @@ def build_board(spec_path: Path) -> None:
             m3d.m_Show = True
             loaded_fp.Add3DModel(m3d)
 
-        # Hide default ref/val silkscreen unless explicitly requested, avoiding DRC silk_over_copper
+        # Configure RefDes & Value visibility and optionally place RefDes cleanly
         show_ref = bool(comp.get("show_ref_silk", False))
         loaded_fp.Value().SetVisible(False)
-        loaded_fp.Reference().SetVisible(show_ref)
+        ref_obj = loaded_fp.Reference()
+        ref_obj.SetVisible(show_ref)
+        if show_ref and comp.get("ref_pos"):
+            rx, ry = comp["ref_pos"]
+            ref_obj.SetPosition(pt(rx, ry))
+            sz = float(comp.get("ref_size_mm", 0.80))
+            ref_obj.SetTextSize(pcbnew.VECTOR2I(mm(sz), mm(sz)))
+            ref_obj.SetTextThickness(mm(0.15))
+            ref_obj.SetTextAngleDegrees(float(comp.get("ref_rot_deg", 0.0)))
 
         for pad in loaded_fp.Pads():
             pnum = pad.GetNumber()

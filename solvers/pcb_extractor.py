@@ -60,6 +60,7 @@ class ViaGeom:
     layers: Tuple[str, ...]
     net_name: str
     net_id: int = 0
+    roundrect_rratio: float = 0.25
     via_type: str = "through"  # "through" | "blind_buried" | "micro"
 
     @property
@@ -80,6 +81,7 @@ class ZoneGeom:
     keepout_vias: bool = False
     keepout_pads: bool = False
     keepout_footprints: bool = False
+    clearance_mm: float = 0.30
     outline_pts: List[Tuple[float, float]] = field(default_factory=list)
     filled_polygons: Dict[str, List[List[Tuple[float, float]]]] = field(default_factory=dict)
     _paths_cache: Dict[str, List[MplPath]] = field(default_factory=dict, repr=False)
@@ -112,6 +114,7 @@ class PadGeom:
     layers: Tuple[str, ...]
     net_name: str
     net_id: int = 0
+    roundrect_rratio: float = 0.25
 
     @property
     def drill_mm(self) -> float:
@@ -350,6 +353,20 @@ def _parse_stackup(
     nominal_thickness: float,
     copper_roles: Optional[Dict[str, str]] = None,
 ) -> Tuple[StackupSpec, bool]:
+    tb_node = next(iter_children(tree, "title_block"), None)
+    rough_map: Dict[str, float] = {}
+    if tb_node is not None:
+        for cm in iter_children(tb_node, "comment"):
+            if len(cm) >= 3 and str(cm[2]).startswith("veriment_roughness_um:"):
+                raw_rm = str(cm[2]).split(":", 1)[1]
+                for tok in raw_rm.split(","):
+                    if "=" in tok:
+                        k_ly, v_um = tok.split("=", 1)
+                        try:
+                            rough_map[k_ly.strip()] = float(v_um)
+                        except ValueError:
+                            pass
+
     setup = next(iter_children(tree, "setup"), None)
     su_node = next(iter_children(setup, "stackup"), None) if setup else None
     if su_node is not None:
@@ -369,7 +386,8 @@ def _parse_stackup(
                     role = copper_roles[lname]
                 else:
                     role = "signal" if lname in ("F.Cu", "B.Cu") else "plane"
-                layers.append(StackupLayer(lname, "copper", thick, role=role, material="Copper"))
+                r_um = rough_map.get(lname, 1.0 if thick >= 0.06 else 0.7)
+                layers.append(StackupLayer(lname, "copper", thick, roughness_um=r_um, role=role, material="Copper"))
             elif ltype in ("core", "prepreg"):
                 layers.append(StackupLayer(lname, ltype, thick, er=er, tan_d=tand, material=mat))
             elif "solder mask" in ltype:
@@ -650,6 +668,13 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                         filled.setdefault(fly, []).append(fpts)
                         any_zone_filled = True
 
+            cp_n = next(iter_children(item, "connect_pads"), None)
+            cp_clr = child_val(cp_n, "clearance", None) if cp_n else None
+            z_level_clr = child_val(item, "clearance", None)
+            z_clr = float(z_level_clr if z_level_clr is not None else (cp_clr if cp_clr is not None else 0.30))
+            if cp_clr is not None and z_level_clr is not None:
+                z_clr = max(float(z_level_clr), float(cp_clr))
+
             zones.append(
                 ZoneGeom(
                     layer=ly,
@@ -661,6 +686,7 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                     keepout_vias=ko_vi,
                     keepout_pads=ko_pa,
                     keepout_footprints=ko_fp,
+                    clearance_mm=z_clr,
                     outline_pts=outline,
                     filled_polygons=filled,
                 )
@@ -727,6 +753,7 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                     elif rly in copper_names or rly.endswith(".Cu"):
                         exp_lys.append(rly)
                 pnid, pnname = _parse_net_field(pd, net_map)
+                rr_val = float(child_val(pd, "roundrect_rratio", 0.25) or 0.25)
                 pads.append(
                     PadGeom(
                         ref=ref,
@@ -743,6 +770,7 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                         layers=tuple(dict.fromkeys(exp_lys)),
                         net_name=pnname,
                         net_id=pnid,
+                        roundrect_rratio=rr_val,
                     )
                 )
 
@@ -766,6 +794,9 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
     ys_b = [pt[1] for pt in board_poly]
     bbox = (min(xs_b), min(ys_b), max(xs_b), max(ys_b))
 
+    copper_zones = [z for z in zones if (not z.is_keepout and z.net_name)]
+    all_cu_zones_filled = all(bool(z.filled_polygons) for z in copper_zones)
+
     return PCBGeometry(
         path=p,
         board_outline=board_poly,
@@ -779,6 +810,6 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
         vias=vias,
         zones=zones,
         footprints=footprints,
-        zones_filled=any_zone_filled or not any((not z.is_keepout and z.net_name) for z in zones),
+        zones_filled=all_cu_zones_filled,
         cutouts_mm=cutouts_mm,
     )

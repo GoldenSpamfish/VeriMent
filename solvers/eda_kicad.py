@@ -159,6 +159,93 @@ class NgSpiceSession:
         return np.ctypeslib.as_array(v.v_realdata, shape=(n,)).copy()
 
 
+_FORBIDDEN_IGNORED_ERC_CHECKS = frozenset({
+    "single_global_label",
+    "lib_symbol_mismatch",
+    "pin_not_connected",
+    "pin_not_driven",
+    "power_pin_not_driven",
+    "pin_to_pin",
+    "wire_dangling",
+    "label_dangling",
+    "duplicate_reference",
+    "unannotated",
+})
+
+_FORBIDDEN_IGNORED_DRC_CHECKS = frozenset({
+    "clearance",
+    "shorting_items",
+    "unconnected_items",
+    "copper_edge_clearance",
+    "hole_clearance",
+    "hole_to_hole",
+    "courtyards_overlap",
+    "track_width",
+    "annular_width",
+    "via_diameter",
+    "via_hole_diameter",
+    "solder_mask_bridge",
+    "missing_courtyard",
+    "footprint_type_mismatch",
+})
+
+
+def _check_ignored_kicad_rules(report: Dict[str, Any], kind: str) -> List[str]:
+    forbidden = _FORBIDDEN_IGNORED_ERC_CHECKS if kind == "ERC" else _FORBIDDEN_IGNORED_DRC_CHECKS
+    bad: List[str] = []
+    for item in report.get("ignored_checks", []):
+        if isinstance(item, dict):
+            key = str(item.get("key", "")).strip()
+            if key in forbidden:
+                bad.append(key)
+    return bad
+
+
+def _verify_ngspice_parts_in_schematic(
+    cfg: Dict[str, Any],
+    sch_path: Optional[Path],
+    pcb_path: Optional[Path],
+) -> List[str]:
+    """Cross-check TVS, EMI chokes, Y-caps & RC dampers modeled in `ngspice` against real schematic/BOM parts."""
+    if not ((sch_path and sch_path.exists()) or (pcb_path and pcb_path.exists())):
+        return []
+    tokens: List[str] = []
+    if sch_path and sch_path.exists():
+        sch_txt = sch_path.read_text(encoding="utf-8", errors="ignore")
+        tokens.append(sch_txt)
+        bom_cand = sch_path.parent / f"{sch_path.stem}_bom.csv"
+        if bom_cand.exists():
+            tokens.append(bom_cand.read_text(encoding="utf-8", errors="ignore"))
+    if pcb_path and pcb_path.exists():
+        tokens.append(pcb_path.read_text(encoding="utf-8", errors="ignore"))
+    blob = "\n".join(tokens).lower()
+    if len(blob) < 40:
+        return []
+
+    missing: List[str] = []
+    if float(cfg.get("tvs_vbr_v", 0.0) or 0.0) > 0.0:
+        has_tvs = any(k in blob for k in ("smbj", "smaj", "smcj", "tvs", "d_tvs", "szsm"))
+        if not has_tvs:
+            missing.append(f"TVS diode (`tvs_vbr_v={cfg.get('tvs_vbr_v')}V`) absent from real schematic/BOM")
+    if float(cfg.get("l_cm_mh", 0.0) or 0.0) > 0.0:
+        has_cm = any(k in blob for k in ("l_cm", "cm_choke", "common_mode", "acm", "7442", "dlw"))
+        if not has_cm:
+            missing.append(f"Common-mode choke (`l_cm_mh={cfg.get('l_cm_mh')}mH`) absent from real schematic/BOM")
+    if float(cfg.get("c_y_total_nf", 0.0) or 0.0) > 0.0:
+        has_cy = any(k in blob for k in ("c_y", "y_cap", "cy1", "cy2"))
+        if not has_cy:
+            missing.append(f"Y-capacitors (`c_y_total_nf={cfg.get('c_y_total_nf')}nF`) absent from real schematic/BOM")
+    if float(cfg.get("l_dm_uh", 0.0) or 0.0) > 0.0 or float(cfg.get("l_cm_dm_uh", 0.0) or 0.0) > 0.0:
+        has_ind = any(k in blob for k in ("l_emi", "l_dm", "srr", "inductor", "choke"))
+        if not has_ind:
+            missing.append("DM EMI input inductor (`l_dm_uh`/`l_cm_dm_uh`) absent from real schematic/BOM")
+    if float(cfg.get("c_damp_uf", 0.0) or 0.0) > 0.0 and float(cfg.get("r_damp_ohm", 0.0) or 0.0) > 0.0:
+        has_damp = any(k in blob for k in ("r_damp", "c_damp", "damping"))
+        if not has_damp:
+            missing.append("Input RC damping bank (`c_damp_uf`/`r_damp_ohm`) absent from real schematic/BOM")
+    return missing
+
+
 def en55032_class_b_qp(freq_hz: np.ndarray) -> np.ndarray:
     """Official EN 55032 / CISPR 32 Class B Conducted Emission Quasi-Peak limit (dBuV)."""
     lim = np.full_like(freq_hz, np.nan, dtype=float)
@@ -196,22 +283,31 @@ def run_live_ngspice_emi_suite(
     tvs_rs = float(cfg.get("tvs_rs_ohm", 0.35))
     conv_power_w = float(cfg.get("converter_power_w", 40.0))
 
-    # Double-pi DM + CM input EMI filter parameters
-    r_series_in = float(cfg.get("r_fuse_shunt_ohm", 0.075))
-    c_x0_uf = float(cfg.get("c_x0_uf", 1.0))
-    l_cm_dm_uh = float(cfg.get("l_cm_dm_uh", 22.0))
-    r_cm_dm = float(cfg.get("r_cm_dm_ohm", 0.140))
-    l_cm_mh = float(cfg.get("l_cm_mh", 2.2))
-    c_y_total_nf = float(cfg.get("c_y_total_nf", 2.0))
-    c_x1_uf = float(cfg.get("c_x1_uf", 4.7))
-    l_dm_uh = float(cfg.get("l_dm_uh", 22.0))
-    r_dm = float(cfg.get("r_dm_ohm", 0.075))
-    c_damp_uf = float(cfg.get("c_damp_uf", 100.0))
-    r_damp = float(cfg.get("r_damp_ohm", 1.04))
-    c_hf1_uf = float(cfg.get("c_hf1_uf", 4.7))
-    c_hf2_nf = float(cfg.get("c_hf2_nf", 100.0))
-    r_bat = float(cfg.get("r_bat_harness_ohm", 0.12))
-    l_bat_uh = float(cfg.get("l_bat_harness_uh", 1.2))
+    # Double-pi DM + CM input EMI filter parameters (allow explicit 0.0 to disable CM/DM stages truthfully)
+    defaulted_filter_keys: List[str] = []
+
+    def _opt_float(key: str, default: float) -> float:
+        if key in cfg and cfg[key] is not None:
+            return float(cfg[key])
+        if cfg:
+            defaulted_filter_keys.append(key)
+        return default
+
+    r_series_in = _opt_float("r_fuse_shunt_ohm", 0.075)
+    c_x0_uf = _opt_float("c_x0_uf", 1.0)
+    l_cm_dm_uh = _opt_float("l_cm_dm_uh", 22.0)
+    r_cm_dm = _opt_float("r_cm_dm_ohm", 0.140)
+    l_cm_mh = _opt_float("l_cm_mh", 2.2)
+    c_y_total_nf = _opt_float("c_y_total_nf", 2.0)
+    c_x1_uf = _opt_float("c_x1_uf", 4.7)
+    l_dm_uh = _opt_float("l_dm_uh", 22.0)
+    r_dm = _opt_float("r_dm_ohm", 0.075)
+    c_damp_uf = _opt_float("c_damp_uf", 100.0)
+    r_damp = _opt_float("r_damp_ohm", 1.04)
+    c_hf1_uf = _opt_float("c_hf1_uf", 4.7)
+    c_hf2_nf = _opt_float("c_hf2_nf", 100.0)
+    r_bat = _opt_float("r_bat_harness_ohm", 0.12)
+    l_bat_uh = _opt_float("l_bat_harness_uh", 1.2)
 
     # Switching ripple sources
     f_sw1_khz = float(cfg.get("f_sw1_khz", 300.0))
@@ -281,29 +377,31 @@ def run_live_ngspice_emi_suite(
     summary: Dict[str, Any] = {"live_ngspice": True, "board_name": board_name}
 
     # --- 1A. Differential-Mode Insertion Loss ---
+    l_cmdm_sp = max(l_cm_dm_uh, 1e-4)
+    l_dm_sp = max(l_dm_uh, 1e-4)
     net_dm = f"""
 Live DM EMI Filter Transfer
 Vsrc in_raw 0 AC 1
 R_lisn in_raw n_cm1 {50.0 + r_series_in:.4f}
-C_x0 n_cm1 n_x0a {c_x0_uf:.4g}u
+C_x0 n_cm1 n_x0a {max(c_x0_uf, 1e-6):.4g}u
 R_x0 n_x0a n_x0b 0.010
 L_x0 n_x0b 0 1.2n
-L_cm_dm n_cm1 n_cx1_a {l_cm_dm_uh:.4g}u
-R_cm_dm n_cx1_a n_cx1 {r_cm_dm:.4g}
+L_cm_dm n_cm1 n_cx1_a {l_cmdm_sp:.4g}u
+R_cm_dm n_cx1_a n_cx1 {r_cm_dm if l_cm_dm_uh > 0 else 1e-4:.4g}
 C_cm_par n_cm1 n_cx1 4p
-C_x1 n_cx1 n_x1a {c_x1_uf:.4g}u
+C_x1 n_cx1 n_x1a {max(c_x1_uf, 1e-6):.4g}u
 R_x1 n_x1a n_x1b 0.006
 L_x1 n_x1b 0 1.2n
-L_dm n_cx1 n_dm_a {l_dm_uh:.4g}u
-R_dm n_dm_a u1_in {r_dm:.4g}
+L_dm n_cx1 n_dm_a {l_dm_sp:.4g}u
+R_dm n_dm_a u1_in {r_dm if l_dm_uh > 0 else 1e-4:.4g}
 C_dm_par n_cx1 u1_in 3p
-C_damp u1_in n_da {c_damp_uf:.4g}u
+C_damp u1_in n_da {max(c_damp_uf, 1e-6):.4g}u
 R_damp n_da n_db {r_damp:.4g}
 L_damp n_db 0 6n
-C_hf1 u1_in n_h1a {c_hf1_uf:.4g}u
+C_hf1 u1_in n_h1a {max(c_hf1_uf, 1e-6):.4g}u
 R_hf1 n_h1a n_h1b 0.006
 L_hf1 n_h1b 0 1.2n
-C_hf2 u1_in n_h2a {c_hf2_nf:.4g}n
+C_hf2 u1_in n_h2a {max(c_hf2_nf, 1e-6):.4g}n
 R_hf2 n_h2a n_h2b 0.015
 L_hf2 n_h2b 0 0.6n
 R_load u1_in 0 50
@@ -316,22 +414,27 @@ R_load u1_in 0 50
     il_dm_db = 20.0 * np.log10(np.maximum(np.abs(ng.vec("u1_in")) * 2.0, 1e-12))
 
     # --- 1B. Common-Mode Insertion Loss ---
-    net_cm = f"""
+    if l_cm_mh <= 0.0 and c_y_total_nf <= 0.0:
+        il_cm_db = np.zeros_like(f_ac)
+    else:
+        l_cm_sp = max(l_cm_mh, 1e-6)
+        c_y_sp = max(c_y_total_nf, 1e-6)
+        net_cm = f"""
 Live CM EMI Filter Transfer
 Vcm cm_src 0 AC 1
 R_s cm_src cm_in 50
-L_cm cm_in cm_a {l_cm_mh:.4g}m
+L_cm cm_in cm_a {l_cm_sp:.4g}m
 R_cm cm_a cm_out 0.07
 C_cm_stray cm_in cm_out 6p
-C_y cm_out cm_ya {c_y_total_nf:.4g}n
+C_y cm_out cm_ya {c_y_sp:.4g}n
 L_y cm_ya 0 2.0n
 R_cm_load cm_out 0 50
 .ac dec 100 100 100Meg
 .end
 """
-    ng.load_netlist(net_cm)
-    ng.cmd("run")
-    il_cm_db = 20.0 * np.log10(np.maximum(np.abs(ng.vec("cm_out")) * 2.0, 1e-12))
+        ng.load_netlist(net_cm)
+        ng.cmd("run")
+        il_cm_db = 20.0 * np.log10(np.maximum(np.abs(ng.vec("cm_out")) * 2.0, 1e-12))
 
     # --- 1C. Middlebrook Output Impedance |Z_out_filter(f)| ---
     net_zout = f"""
@@ -340,19 +443,19 @@ I_test 0 u1_in AC 1
 R_bat 0 n_b1 {r_bat:.4g}
 L_bat n_b1 n_f1 {l_bat_uh:.4g}u
 R_fuse n_f1 n_cm1 {r_series_in:.4g}
-C_x0 n_cm1 n_x0a {c_x0_uf:.4g}u
+C_x0 n_cm1 n_x0a {max(c_x0_uf, 1e-6):.4g}u
 R_x0 n_x0a 0 0.010
-L_cm_dm n_cm1 n_cx1_a {l_cm_dm_uh:.4g}u
-R_cm_dm n_cx1_a n_cx1 {r_cm_dm:.4g}
-C_x1 n_cx1 n_x1a {c_x1_uf:.4g}u
+L_cm_dm n_cm1 n_cx1_a {l_cmdm_sp:.4g}u
+R_cm_dm n_cx1_a n_cx1 {r_cm_dm if l_cm_dm_uh > 0 else 1e-4:.4g}
+C_x1 n_cx1 n_x1a {max(c_x1_uf, 1e-6):.4g}u
 R_x1 n_x1a 0 0.006
-L_dm n_cx1 n_dm_a {l_dm_uh:.4g}u
-R_dm n_dm_a u1_in {r_dm:.4g}
-C_damp u1_in n_da {c_damp_uf:.4g}u
+L_dm n_cx1 n_dm_a {l_dm_sp:.4g}u
+R_dm n_dm_a u1_in {r_dm if l_dm_uh > 0 else 1e-4:.4g}
+C_damp u1_in n_da {max(c_damp_uf, 1e-6):.4g}u
 R_damp n_da 0 {r_damp:.4g}
-C_hf1 u1_in n_h1 {c_hf1_uf:.4g}u
+C_hf1 u1_in n_h1 {max(c_hf1_uf, 1e-6):.4g}u
 R_hf1 n_h1 0 0.006
-C_hf2 u1_in 0 {c_hf2_nf:.4g}n
+C_hf2 u1_in 0 {max(c_hf2_nf, 1e-6):.4g}n
 .ac dec 100 100 100Meg
 .end
 """
@@ -396,25 +499,25 @@ L_lisn_f bat_f f_port 50u
 C_lisn_f f_port f_meas 0.1u
 R_lisn_f f_meas 0 50
 R_f_fuse f_port f_cm1 {r_series_in:.4g}
-C_f_x0 f_cm1 f_x0a {c_x0_uf:.4g}u
+C_f_x0 f_cm1 f_x0a {max(c_x0_uf, 1e-6):.4g}u
 R_f_x0 f_x0a f_x0b 0.010
 L_f_x0 f_x0b 0 1.2n
-L_f_cmdm f_cm1 f_cma {l_cm_dm_uh:.4g}u
-R_f_cmdm f_cma f_cx1 {r_cm_dm:.4g}
+L_f_cmdm f_cm1 f_cma {l_cmdm_sp:.4g}u
+R_f_cmdm f_cma f_cx1 {r_cm_dm if l_cm_dm_uh > 0 else 1e-4:.4g}
 C_f_cmpar f_cm1 f_cx1 4p
-C_f_x1 f_cx1 f_x1a {c_x1_uf:.4g}u
+C_f_x1 f_cx1 f_x1a {max(c_x1_uf, 1e-6):.4g}u
 R_f_x1 f_x1a f_x1b 0.006
 L_f_x1 f_x1b 0 1.2n
-L_f_dm f_cx1 f_dma {l_dm_uh:.4g}u
-R_f_dm f_dma f_u1 {r_dm:.4g}
+L_f_dm f_cx1 f_dma {l_dm_sp:.4g}u
+R_f_dm f_dma f_u1 {r_dm if l_dm_uh > 0 else 1e-4:.4g}
 C_f_dmpar f_cx1 f_u1 3p
-C_f_damp f_u1 f_da {c_damp_uf:.4g}u
+C_f_damp f_u1 f_da {max(c_damp_uf, 1e-6):.4g}u
 R_f_damp f_da f_db {r_damp:.4g}
 L_f_damp f_db 0 6n
-C_f_hf1 f_u1 f_h1a {c_hf1_uf:.4g}u
+C_f_hf1 f_u1 f_h1a {max(c_hf1_uf, 1e-6):.4g}u
 R_f_hf1 f_h1a f_h1b 0.006
 L_f_hf1 f_h1b 0 1.2n
-C_f_hf2 f_u1 f_h2a {c_hf2_nf:.4g}n
+C_f_hf2 f_u1 f_h2a {max(c_hf2_nf, 1e-6):.4g}n
 L_f_hf2 f_h2a 0 0.6n
 I_sw_f1 f_u1 0 PULSE(0.1 {0.1 + i_sw1_pp:.3f} 0 15n 15n {0.36 * t_per1_us:.4f}u {t_per1_us:.4f}u)
 I_sw_f2 f_u1 0 PULSE(0.0 {i_sw2_pp:.3f} 0.5u 10n 10n {0.35 * t_per2_us:.4f}u {t_per2_us:.4f}u)
@@ -626,6 +729,8 @@ I_r{ridx} rail_{ridx} 0 PULSE({rd['i_base_a']:.3f} {rd['i_step_a']:.3f} 0.5m 5u 
     plt.close(fig)
 
     summary["plot_path"] = str(plot_path)
+    if defaulted_filter_keys:
+        summary["defaulted_filter_keys"] = defaulted_filter_keys
     out_json = out_dir / "live_ngspice_summary.json"
     summary["report_path"] = str(out_json)
     out_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -793,6 +898,10 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 ed = json.loads(erc_path.read_text(encoding="utf-8"))
                 if not isinstance(ed, dict) or not isinstance(ed.get("sheets"), list):
                     raise ValueError("ERC JSON missing 'sheets' list")
+                bad_erc_ign = _check_ignored_kicad_rules(ed, "ERC")
+                if bad_erc_ign:
+                    live_tool_fails += 1
+                    culprits.append(Culprit(bname, f"Critical KiCad ERC rule(s) suppressed via ignored_checks: {bad_erc_ign}", Status.FAIL))
                 for sheet in ed["sheets"]:
                     for v in sheet.get("violations", []):
                         sev = v.get("severity", "warning")
@@ -817,6 +926,10 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     or not isinstance(dd.get("schematic_parity"), list)
                 ):
                     raise ValueError("DRC JSON missing required 'violations', 'unconnected_items', or 'schematic_parity' lists")
+                bad_drc_ign = _check_ignored_kicad_rules(dd, "DRC")
+                if bad_drc_ign:
+                    live_tool_fails += 1
+                    culprits.append(Culprit(bname, f"Critical KiCad DRC rule(s) suppressed via ignored_checks: {bad_drc_ign}", Status.FAIL))
                 for v in dd["violations"]:
                     sev = v.get("severity", "warning")
                     if v.get("excluded") or sev == "exclusion":
@@ -926,21 +1039,60 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     plot_ref: Optional[Path] = None
     spice_fail_msg: Optional[str] = None
 
-    ngspice_cfg = elec.get("ngspice")
-    ngspice_board_name = str(elec.get("pcb_name", "Custom PCB"))
-    if not isinstance(ngspice_cfg, dict):
-        for b in boards:
-            if isinstance(b.get("ngspice"), dict):
-                ngspice_cfg = b["ngspice"]
-                ngspice_board_name = str(b.get("pcb_name", ngspice_board_name))
-                break
+    ng_targets: List[Tuple[str, Dict[str, Any], Optional[Path], Optional[Path]]] = []
+    if isinstance(elec.get("ngspice"), dict):
+        ng_targets.append((
+            str(elec.get("pcb_name", "Custom PCB")),
+            elec["ngspice"],
+            design.resolve_path(elec["kicad_sch"]) if elec.get("kicad_sch") else None,
+            design.resolve_path(elec["kicad_pcb"]) if elec.get("kicad_pcb") else None,
+        ))
+    else:
+        for idx_b, b in enumerate(boards):
+            if isinstance(b.get("ngspice"), dict) and b["ngspice"].get("enabled", True):
+                ng_targets.append((
+                    str(b.get("pcb_name", f"PCB_{idx_b + 1}")),
+                    b["ngspice"],
+                    design.resolve_path(b["kicad_sch"]) if b.get("kicad_sch") else None,
+                    design.resolve_path(b["kicad_pcb"]) if b.get("kicad_pcb") else None,
+                ))
 
-    if isinstance(ngspice_cfg, dict) and ngspice_cfg.get("enabled", True):
+    if ng_targets:
         if _find_ngspice_dll():
             try:
-                sd = run_live_ngspice_emi_suite(ngspice_cfg, out_dir, board_name=ngspice_board_name)
+                per_board_sd: List[Tuple[str, Dict[str, Any]]] = []
+                for b_lbl, b_cfg_ng, b_sch_p, b_pcb_p in ng_targets:
+                    b_out_dir = (out_dir / b_lbl.lower().replace(" ", "_")) if len(ng_targets) > 1 else out_dir
+                    b_out_dir.mkdir(parents=True, exist_ok=True)
+                    bsd = run_live_ngspice_emi_suite(b_cfg_ng, b_out_dir, board_name=b_lbl)
+                    pm = _verify_ngspice_parts_in_schematic(b_cfg_ng, b_sch_p, b_pcb_p)
+                    if pm:
+                        bsd["phantom_parts"] = pm
+                    per_board_sd.append((b_lbl, bsd))
                 live_spice_ran = True
-                plot_ref = Path(sd["plot_path"])
+                if len(per_board_sd) == 1:
+                    sd = per_board_sd[0][1]
+                    plot_ref = Path(sd["plot_path"])
+                else:
+                    # Aggregate worst-case metrics across all simulated boards
+                    sd = dict(per_board_sd[0][1])
+                    plot_ref = Path(per_board_sd[0][1]["plot_path"])
+                    sd["emi_ac"] = {"middlebrook_margin_db": min(float(x[1].get("emi_ac", {}).get("middlebrook_margin_db", 0.0)) for x in per_board_sd)}
+                    sd["cispr32_fft"] = {
+                        "min_margin_below_class_b_avg_db": min(float(x[1].get("cispr32_fft", {}).get("min_margin_below_class_b_avg_db", 0.0)) for x in per_board_sd),
+                        "homeplug_2_28mhz_filtered_dbuv": max(float(x[1].get("cispr32_fft", {}).get("homeplug_2_28mhz_filtered_dbuv", 0.0)) for x in per_board_sd),
+                    }
+                    worst_srg = min(per_board_sd, key=lambda x: float(x[1].get("surge_transient", {}).get("headroom_below_75v_v", 999.0)))
+                    sd["surge_transient"] = dict(worst_srg[1].get("surge_transient", {}))
+                    merged_rails = []
+                    for b_lbl, bsd in per_board_sd:
+                        for rl in (bsd.get("load_step_and_leak", {}).get("rails") or []):
+                            rl_copy = dict(rl)
+                            rl_copy["name"] = f"{b_lbl}:{rl['name']}"
+                            merged_rails.append(rl_copy)
+                    sd["load_step_and_leak"] = {"rails": merged_rails}
+                    sd["phantom_parts"] = [f"{b_lbl}: {p}" for b_lbl, bsd in per_board_sd for p in (bsd.get("phantom_parts") or [])]
+                    sd["boards"] = {b_lbl: bsd for b_lbl, bsd in per_board_sd}
             except Exception as exc:
                 sd = None
                 spice_fail_msg = f"Live ngspice.dll simulation failed: {type(exc).__name__}: {exc}"
@@ -988,6 +1140,8 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         abs_max_label = float(srg.get("converter_abs_max_v", 75.0))
 
         culprits_emi: List[Culprit] = []
+        for pm_msg in (sd.get("phantom_parts") or []):
+            culprits_emi.append(Culprit("EMI_Schematic_Parity", f"Phantom ngspice part: {pm_msg}!", Status.FAIL))
         if mb_db < 6.0:
             culprits_emi.append(Culprit("Input_EMI_Filter", f"Middlebrook stability margin {mb_db:.1f} dB < 6 dB minimum!", Status.FAIL))
         if class_b_avg < 6.0:
@@ -1000,6 +1154,8 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         v12_min = float(ls.get("rail_12v_min_v", 0.0))
         v5_lim = float(ls.get("rail_5v_min_limit_v", 4.75))
         v12_lim = float(ls.get("rail_12v_min_limit_v", 11.4))
+        if isinstance(rails_list, list) and rails_list and v5_min <= 0.0:
+            v5_min = float(rails_list[0].get("v_min_v", 0.0))
         rail_metrics: List[Metric] = []
         if isinstance(rails_list, list) and rails_list:
             for rl in rails_list:
