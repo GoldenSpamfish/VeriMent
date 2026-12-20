@@ -99,14 +99,48 @@ def _refine_focal_and_pose(
     return best[1], best[2], best[3], best[0]
 
 
+DEFAULT_SPEC_PATH = Path(__file__).resolve().parent / "metrology_kits" / "veriment_kit_v1.json"
+USER_CALIBRATION_PATH = Path.home() / ".veriment" / "metrology_calibration.json"
+
+
+def load_user_caliper_scale(default: float = 1.0) -> float:
+    """Load saved per-print shrinkage scale factor from ~/.veriment/metrology_calibration.json if present."""
+    if USER_CALIBRATION_PATH.exists():
+        try:
+            data = json.loads(USER_CALIBRATION_PATH.read_text(encoding="utf-8"))
+            val = float(data.get("caliper_scale", default))
+            if 0.90 <= val <= 1.10:
+                return val
+        except Exception:
+            pass
+    return float(default)
+
+
+def save_user_caliper_calibration(measured_5sq_mm: float, nominal_mm: float = 120.0) -> Path:
+    """Save caliper-measured 5-square span (nominal 120.00 mm) globally for all future projects."""
+    scale = float(measured_5sq_mm) / float(nominal_mm)
+    USER_CALIBRATION_PATH.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "kit": "VeriMent_3D_Photo_Metrology_Kit_v1",
+        "nominal_5sq_mm": nominal_mm,
+        "measured_5sq_mm": round(float(measured_5sq_mm), 4),
+        "caliper_scale": round(scale, 6),
+    }
+    USER_CALIBRATION_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return USER_CALIBRATION_PATH
+
+
 def solve_photo(
     img_path: str | Path,
-    spec_path: str | Path,
-    caliper_scale: float = 1.0,
+    spec_path: Optional[str | Path] = None,
+    caliper_scale: Optional[float] = None,
     camera_matrix: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """Solve camera 6-DOF pose, surface mini-tags, caliper clip, and Optical CMM stylus tip for one photo."""
-    spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+    resolved_spec = Path(spec_path) if spec_path is not None else DEFAULT_SPEC_PATH
+    if caliper_scale is None:
+        caliper_scale = load_user_caliper_scale(1.0)
+    spec = json.loads(resolved_spec.read_text(encoding="utf-8"))
     img = cv2.imread(str(img_path))
     if img is None:
         raise FileNotFoundError(f"Could not read image: {img_path}")
@@ -286,12 +320,22 @@ def triangulate_multiview(observations: Sequence[Tuple[Dict[str, Any], Tuple[flo
 if __name__ == "__main__":
     import argparse
 
-    ap = argparse.ArgumentParser(description="VeriMent 3D Photo-Metrology Solver")
-    ap.add_argument("images", nargs="+", help="One or more photo paths showing the 3D Photo-Metrology Kit")
-    ap.add_argument("--spec", required=True, help="Path to kit_spec.json")
-    ap.add_argument("--caliper-scale", type=float, default=1.0, help="Measured_mm / 120.000 shrinkage factor")
+    ap = argparse.ArgumentParser(description="VeriMent 3D Photo-Metrology Solver (zero-config default kit_spec)")
+    ap.add_argument("images", nargs="*", help="One or more photo paths showing the 3D Photo-Metrology Kit")
+    ap.add_argument("--spec", default=None, help="Optional path to kit_spec.json (defaults to bundled veriment_kit_v1.json)")
+    ap.add_argument("--caliper-scale", type=float, default=None, help="Measured_mm / 120.000 shrinkage factor (auto-loads ~/.veriment/metrology_calibration.json if omitted)")
+    ap.add_argument("--save-calibration", type=float, default=None, help="Save caliper-measured 5-square span (mm, nominal 120.00) to ~/.veriment/metrology_calibration.json")
     ap.add_argument("--out", default=None, help="Optional JSON output path")
     args = ap.parse_args()
+
+    if args.save_calibration is not None:
+        cal_path = save_user_caliper_calibration(args.save_calibration)
+        print(f"Saved global calibration ({args.save_calibration:.3f} / 120.000 = {args.save_calibration / 120.0:.6f}) -> {cal_path}")
+        if not args.images:
+            raise SystemExit(0)
+
+    if not args.images:
+        ap.error("Provide at least one image path or --save-calibration <mm>.")
 
     results = [solve_photo(p, args.spec, caliper_scale=args.caliper_scale) for p in args.images]
     out_txt = json.dumps(results, indent=2)
