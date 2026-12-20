@@ -61,6 +61,7 @@ agcad-cavity = "cad_adapters.solidcraft.engine.cavity_audit:main"
 agcad-sheetmetal = "cad_adapters.solidcraft.engine.sheetmetal_dfm:main"
 agcad-cnc = "cad_adapters.solidcraft.engine.cnc_dfm:main"
 agcad-bambu = "cad_adapters.solidcraft.engine.bambu_print:main"
+agcad-wiring-lint = "cad_adapters.solidcraft.engine.wiring_lint:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

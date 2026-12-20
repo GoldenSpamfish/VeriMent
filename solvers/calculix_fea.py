@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -613,7 +614,7 @@ def run_calculix_fea(
     mesh_size_mm: float = 5.0,
     element_order: int = 2,
     n_modes: int = 6,
-    n_threads: int = 12,
+    n_threads: int = 4,
     min_safety_factor: float = 2.0,
     max_deflection_mm: float = 1.5,
     min_first_mode_hz: float = 100.0,
@@ -677,6 +678,8 @@ rm -rf "$WORK"
             host_dir,
             image="ag-env-tier2:latest",
             timeout=timeout,
+            container_name=f"veriment_ccx_{os.getpid()}",
+            env_vars={"OMP_NUM_THREADS": str(max(1, int(n_threads)))},
         )
         if proc.returncode != 0:
             err_tail = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-2500:]

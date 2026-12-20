@@ -9,7 +9,9 @@ Docker when enabled, and degrade gracefully with actionable setup hints when abs
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from typing import Dict, List, Optional
@@ -219,6 +221,20 @@ def run_in_wsl(command: str, distro: Optional[str] = None, timeout: int = 600) -
     return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
 
 
+def _sanitize_container_name(name: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_.-]+", "_", name.strip())
+    return cleaned.strip("._-") or f"veriment_{os.getpid()}"
+
+
+def _cleanup_docker_container(docker_bin: Optional[str], wsl_distro: Optional[str], container_name: str) -> None:
+    if not container_name:
+        return
+    if docker_bin:
+        _run_quick([docker_bin, "rm", "-f", container_name], timeout=10)
+    elif wsl_distro:
+        _run_quick(["wsl", "-d", wsl_distro, "--", "docker", "rm", "-f", container_name], timeout=10)
+
+
 def run_in_docker(
     command: str,
     mount_dir: str | Path,
@@ -226,25 +242,61 @@ def run_in_docker(
     image: str = "ag-env-tier2:latest",
     gpus: bool = False,
     timeout: int = 900,
+    container_name: Optional[str] = None,
+    env_vars: Optional[Dict[str, str]] = None,
 ) -> subprocess.CompletedProcess[str]:
     """Execute a Tier-2 Linux solver inside Docker (Windows Docker Desktop OR WSL2-native Docker CE)."""
+    env_flags: List[str] = []
+    if env_vars:
+        for k, v in env_vars.items():
+            env_flags.extend(["-e", f"{k}={v}"])
+
+    cname = _sanitize_container_name(container_name) if container_name else ""
+    name_flags = ["--name", cname] if cname else []
+
     docker_bin = shutil.which("docker")
     if docker_bin:
         rc_srv, _ = _run_quick([docker_bin, "version", "--format", "{{.Server.Version}}"])
         if rc_srv == 0:
+            if cname:
+                _cleanup_docker_container(docker_bin, None, cname)
             host_dir = str(Path(mount_dir).resolve())
-            args = [docker_bin, "run", "--rm", "-v", f"{host_dir}:/workspace", "-w", "/workspace"]
+            args = [
+                docker_bin, "run", "--rm",
+                *name_flags,
+                *env_flags,
+                "-v", f"{host_dir}:/workspace",
+                "-w", "/workspace",
+            ]
             if gpus:
                 args += ["--gpus", "all"]
             args += [image, "bash", "-lc", command]
-            return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+            try:
+                return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                if cname:
+                    _cleanup_docker_container(docker_bin, None, cname)
+                raise
 
     wsl_distro = _detect_wsl_distro()
     if not wsl_distro:
         raise RuntimeError("Neither Windows Docker Desktop nor WSL2 Docker Engine is available.")
+    if cname:
+        _cleanup_docker_container(None, wsl_distro, cname)
     wsl_mount = windows_to_wsl_path(mount_dir)
-    args = ["wsl", "-d", wsl_distro, "--", "docker", "run", "--rm", "-v", f"{wsl_mount}:/workspace", "-w", "/workspace"]
+    args = [
+        "wsl", "-d", wsl_distro, "--", "docker", "run", "--rm",
+        *name_flags,
+        *env_flags,
+        "-v", f"{wsl_mount}:/workspace",
+        "-w", "/workspace",
+    ]
     if gpus:
         args += ["--gpus", "all"]
     args += [image, "bash", "-lc", command]
-    return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        if cname:
+            _cleanup_docker_container(None, wsl_distro, cname)
+        raise

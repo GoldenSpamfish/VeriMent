@@ -127,3 +127,13 @@ When building `part_b.sc` referencing `part_a.sc` (which exports body `PartA`):
      3. Open affected sub-assemblies and `asm_main.sc` → run `component.update_links` → check joints and `inspect.interference` → save.
 3. **Git-friendly saves (optional):**
    - By default, `.sc` files cache linked bodies so every file opens standalone. If storing designs as `.json` in git to keep diffs small, `file.save { linked_bodies: false }` omits cached linked bodies (requires all linked files to be present on disk when reopening).
+
+---
+
+## 6. Parallel Multi-Agent CAD Boundaries (`Ref_KeepOut_*.sc` & Pairwise Smoke-Tests)
+
+When multiple agents author subsystems concurrently into one master assembly:
+1. **Lock `interfaces.yaml` first:** Define each module's world origin, explicit owned `.sc` files, **single fastener owner** per bolted seam, and frozen `Ref_KeepOut_<zone>.sc` keep-out envelopes (`templates/interfaces.template.yaml`, validated by `env_core.multi_agent_icd.validate_icd`).
+2. **Author against keep-outs, never sibling sources:** Sibling agents link only `Ref_KeepOut_*.sc` volumes and strip them via `solid.remove` before saving. Never edit a file owned by another agent.
+3. **Run pairwise boundary smoke-tests before full master assembly:** Use `env_core.multi_agent_icd.run_pairwise_boundary_suite` on light boundary sub-assemblies (`<= 40` bodies per pair, `skip_within="occurrence"`, `run_canary=True`) so seam collisions surface in seconds.
+4. **Escalate via ICR (`send_message`):** On any boundary collision, generate a structured Interface Change Request (`env_core.multi_agent_icd.build_icr_message`) and notify the coordinator rather than unilaterally resizing a sibling module.

@@ -1,0 +1,50 @@
+# Frozen Interface Control Document (ICD) — Multi-Agent Parallel CAD & FEA
+# Freeze this file BEFORE spawning parallel subsystem engineers (`invoke_subagent` / `/swarm`).
+# Workers MUST treat this file as read-only and escalate boundary conflicts via ICR (`send_message`).
+
+version: "1.0"
+project_id: "example_hardware_project"
+
+world_datum:
+  origin_mm: [0.0, 0.0, 0.0]
+  up_axis: "+Z"
+  notes: "Describe global datum reference face/centerline shared by all subsystems."
+
+subsystems:
+  chassis_and_hull:
+    owner: "Subsystem_Lead_A"
+    cad_files:
+      - "cad/parts/01_chassis_frame.sc"
+    keepout_envelopes:
+      - "cad/parts/Ref_KeepOut_PayloadBay.sc"
+  motion_and_optics:
+    owner: "Subsystem_Lead_B"
+    cad_files:
+      - "cad/parts/02_payload_stage.sc"
+    keepout_envelopes:
+      - "cad/parts/Ref_KeepOut_ChassisWall.sc"
+
+shared_seams:
+  - id: "seam_chassis_to_payload"
+    a: "chassis_and_hull"
+    b: "motion_and_optics"
+    clearance_mm: 1.0
+    fastener_owner: "chassis_and_hull"
+    mating_transform_note: "Payload mounted flush at Z=+40.0 mm datum plane"
+
+pairwise_checks:
+  - pair_id: "pair_chassis_payload"
+    max_bodies: 40
+    assemblies:
+      - path: "cad/parts/01_chassis_frame.sc"
+        name: "Chassis_Frame"
+      - path: "cad/parts/02_payload_stage.sc"
+        name: "Payload_Stage"
+        translate: [0.0, 0.0, 40.0]
+
+compute_partitioning:
+  cad_builds: "concurrent_disjoint_files"
+  docker_solvers:
+    serialize_continuum: true
+    omp_num_threads: 4
+    named_containers: true

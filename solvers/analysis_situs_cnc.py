@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -117,6 +118,7 @@ def inspect_step_via_occt_docker(step_path: Path, out_dir: Path, timeout: int = 
             host_dir,
             image="ag-env-tier2:latest",
             timeout=timeout,
+            container_name=f"veriment_cnc_{os.getpid()}",
         )
         if proc.returncode != 0:
             raise RuntimeError(f"OCCT STEP inspection failed: {(proc.stdout + proc.stderr)[-1200:]}")

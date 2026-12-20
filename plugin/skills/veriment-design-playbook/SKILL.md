@@ -65,9 +65,13 @@ Always lock **global constraints and interfaces** before detailing local geometr
 
 ---
 
-## 3. Anti-Reward-Hacking & Parallel Workflow Rules
+## 3. Anti-Reward-Hacking & Parallel Multi-Agent Workflow Rules
 - **Never** loosen locked specs, tamper with `requirements.lock.json`, silence KiCad ERC/DRC waivers, or keep stale CAD/EDA reports.
 - Read full deep-dive reference at `docs/DESIGN_PLAYBOOK.md` whenever tackling nuanced cross-domain trade-offs.
 - In multi-chat projects, read/update `PROJECT_STATE.md` and run `env-grade system.yaml --discipline <scope> --force`.
+- **Parallel Multi-Agent CAD & FEA Orchestration:**
+  1. **Frozen Interface Control Document (`interfaces.yaml`):** Before spawning parallel CAD subagents, lock `interfaces.yaml` (`templates/interfaces.template.yaml`, validated via `env_core.multi_agent_icd.validate_icd`) specifying world datum, explicit per-agent file/body ownership (single fastener owner per bolted seam), bolt patterns, and `Ref_KeepOut_*.sc` boundary envelopes.
+  2. **Boundary Isolation & ICR Escalation:** Sibling agents author concurrently in isolated owned files using only frozen `Ref_KeepOut_*.sc` links, verify seams via pairwise boundary smoke-tests (`env_core.multi_agent_icd.run_pairwise_boundary_suite`, <= 40 bodies/pair, `skip_within="occurrence"`), and **never** mutate another agent's file—boundary clashes trigger a structured Interface Change Request (`ICR` via `build_icr_message` + `send_message`) to the coordinator.
+  3. **Continuum Solver Serialization:** Serialize heavy Docker continuum solvers (`calculix_fea`, `openfoam_drag`, `analysis_situs_cnc`) with bounded threads (`OMP_NUM_THREADS=4` default) and named-container cleanup rather than spawning competing high-thread FEA/CFD jobs in parallel.
 - **Always deliver a Visual Review Walkthrough `.md` artifact** after every CAD/hardware iteration or verification/simulation run: embed rendered views & hatched cross-sections, explain what changed and why in plain 3D language, and include simulation/verification plots & metric tables when applicable.
 - Always keep direct chat replies **skim-first**: 1-line verdict + link to walkthrough/visual → 3–5 bullet deltas → compact table → 1–2 crisp decisions.

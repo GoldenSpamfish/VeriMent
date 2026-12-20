@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import math
+import os
 from pathlib import Path
 import re
 import shutil
@@ -1593,6 +1594,7 @@ rm -rf "$WORK"
             host_dir,
             image="ag-env-tier2:latest",
             timeout=timeout,
+            container_name=f"veriment_foam_{os.getpid()}",
         )
         if proc.returncode != 0:
             err_tail = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-2500:]
