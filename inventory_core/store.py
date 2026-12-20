@@ -279,7 +279,8 @@ class InventoryStore:
 
         metric_fast = [it.name for it in defaults if it.category == "fastener" and it.system_of_units == "metric"]
         imp_fast = [it.name for it in defaults if it.category == "fastener" and it.system_of_units == "imperial"]
-        other_def = [it.name for it in defaults if it.category != "fastener"]
+        tools = [it for it in active if it.category == "tool"]
+        other_def = [it.name for it in defaults if it.category not in ("fastener", "tool")]
         highlights: List[str] = []
         if metric_fast:
             highlights.append(f"Metric fasteners ({len(metric_fast)}: {', '.join(metric_fast[:4])})")
@@ -301,6 +302,8 @@ class InventoryStore:
             "known_cots_count": len(cots),
             "prototype_only_count": len(proto),
             "reference_only_count": len(ref),
+            "tool_count": len(tools),
+            "tool_highlights": [it.name for it in tools[:6]],
             "housekeeping_candidates": len(ref) + len([it for it in proto if it.times_used_in_projects == 0]),
             "open_followups_count": len(open_followups),
             "elevation_active_count": len(elev_reqs),

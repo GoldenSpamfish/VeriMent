@@ -1,0 +1,9 @@
+# Personal Repo Software Stack Extension: Zephyr RTOS & FreeRTOS Embedded Targets
+# Stored in your personal Veriment workspace (`software_stacks/zephyr_freertos.yaml`).
+
+firmwares:
+  zephyr_freertos:
+    name: "Zephyr RTOS / FreeRTOS Real-Time Embedded Stack"
+    sitl_engine: "mcu_sim"
+    stock_frames: [custom]
+    note: "Personal stack: Devicetree hardware abstraction, CANopen/EtherCAT tasks & deterministic safety loops."

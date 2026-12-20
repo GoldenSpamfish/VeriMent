@@ -1,0 +1,9 @@
+# Personal Repo Software Stack Extension: Marlin 2.x 3D Printer & Motion Firmware
+# Stored in your personal Veriment workspace (`software_stacks/marlin.yaml`).
+
+firmwares:
+  marlin_2x:
+    name: "Marlin 2.x Motion & Extruder Firmware"
+    sitl_engine: "mcu_sim"
+    stock_frames: [cartesian, corexy, delta, custom]
+    note: "Personal stack: Standalone MCU motion control, Input Shaping & TMC stepper drivers."

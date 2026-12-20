@@ -1,0 +1,9 @@
+# Personal Repo Software Stack Extension: ESPHome & Lab IoT Telemetry Nodes
+# Stored in your personal Veriment workspace (`software_stacks/esphome_iot.yaml`).
+
+firmwares:
+  esphome_iot:
+    name: "ESPHome / MQTT Lab Telemetry & Sensor Stack"
+    sitl_engine: "mcu_sim"
+    stock_frames: [custom]
+    note: "Personal stack: Declarative ESP32/RP2040 sensor nodes, chamber monitoring & bench relays."

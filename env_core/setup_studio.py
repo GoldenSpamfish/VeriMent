@@ -30,6 +30,7 @@ from env_core.user_profile import (
 UI_THEME_CSS = Path(__file__).resolve().parent / "ui_theme.css"
 SETUP_UI_HTML = Path(__file__).resolve().parent / "setup_ui.html"
 DOCS_ASSETS_DIR = ENV_ROOT / "docs" / "assets"
+BRANDS_ASSETS_DIR = DOCS_ASSETS_DIR / "brands"
 
 
 def create_setup_handler():
@@ -65,6 +66,24 @@ def create_setup_handler():
             if path == "/theme.css":
                 self._send_bytes(200, UI_THEME_CSS.read_bytes(), "text/css; charset=utf-8")
                 return
+            if path.startswith("/docs_assets/brands/"):
+                rel = path[len("/docs_assets/brands/") :].lstrip("/")
+                if "/" in rel or "\\" in rel or ".." in rel:
+                    self._send_json(403, {"error": "Invalid brand asset path"})
+                    return
+                fpath = (BRANDS_ASSETS_DIR / rel).resolve()
+                if fpath.parent != BRANDS_ASSETS_DIR.resolve() or not fpath.is_file():
+                    self._send_json(404, {"error": "Brand asset not found"})
+                    return
+                ext = fpath.suffix.lower()
+                if ext == ".svg":
+                    ctype = "image/svg+xml; charset=utf-8"
+                elif ext == ".png":
+                    ctype = "image/png"
+                else:
+                    ctype = mimetypes.guess_type(str(fpath))[0] or "application/octet-stream"
+                self._send_bytes(200, fpath.read_bytes(), ctype)
+                return
             if path.startswith("/docs_assets/"):
                 rel = path[len("/docs_assets/") :].lstrip("/")
                 if "/" in rel or "\\" in rel or ".." in rel:
@@ -74,7 +93,13 @@ def create_setup_handler():
                 if fpath.parent != DOCS_ASSETS_DIR.resolve() or not fpath.is_file():
                     self._send_json(404, {"error": "Asset not found"})
                     return
-                ctype = mimetypes.guess_type(str(fpath))[0] or "application/octet-stream"
+                ext = fpath.suffix.lower()
+                if ext == ".svg":
+                    ctype = "image/svg+xml; charset=utf-8"
+                elif ext == ".png":
+                    ctype = "image/png"
+                else:
+                    ctype = mimetypes.guess_type(str(fpath))[0] or "application/octet-stream"
                 self._send_bytes(200, fpath.read_bytes(), ctype)
                 return
             if path == "/api/state":
@@ -121,7 +146,7 @@ def create_setup_handler():
                         )
                     prof["onboarding_completed"] = True
                     prov = prof.setdefault("field_provenance", {})
-                    for key in ("identity", "skills", "conventions", "software", "workspace_integrations", "vendors", "manufacturing", "inventory"):
+                    for key in ("identity", "skills", "conventions", "collaboration", "software", "workspace_integrations", "vendors", "manufacturing", "inventory"):
                         if key in prof:
                             prov[key] = {"source": "user_set", "updated_at": prof.get("updated_at", "")}
                     saved_path = save_profile(prof, ensure_workspace=True)
@@ -173,6 +198,16 @@ def create_setup_handler():
                     save_profile(prof)
                     save_home_config(build_setup_state(backends_cache=_get_backends())["workspace_dir"], inventory_dir=inv_path)
                     self._send_json(200, {"inventory": res, "state": build_setup_state(backends_cache=_get_backends())})
+                except Exception as exc:
+                    self._send_json(500, {"error": str(exc)})
+                return
+
+            if path == "/api/export_brief":
+                try:
+                    prof = body.get("profile")
+                    target_prof = prof if isinstance(prof, dict) else load_profile()
+                    brief = render_agent_brief(target_prof, include_inventory=True)
+                    self._send_json(200, {"brief": brief})
                 except Exception as exc:
                     self._send_json(500, {"error": str(exc)})
                 return

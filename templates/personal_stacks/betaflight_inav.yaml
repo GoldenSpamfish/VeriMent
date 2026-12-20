@@ -1,0 +1,9 @@
+# Personal Repo Software Stack Extension: Betaflight / iNav Flight Controller Firmware
+# Stored in your personal Veriment workspace (`software_stacks/betaflight_inav.yaml`).
+
+firmwares:
+  betaflight_inav:
+    name: "Betaflight / INAV Flight Controller Stack"
+    sitl_engine: "betaflight_sitl"
+    stock_frames: [quad_x, fixed_wing, vtol_tailsitter, hex_x]
+    note: "Personal stack: High-rate PID loops, DShot ESCs, CRSF/ELRS telemetry & OSD."

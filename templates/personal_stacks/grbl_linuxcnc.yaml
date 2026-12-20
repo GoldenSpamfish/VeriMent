@@ -1,0 +1,9 @@
+# Personal Repo Software Stack Extension: grblHAL / LinuxCNC Motion Control
+# Stored in your personal Veriment workspace (`software_stacks/grbl_linuxcnc.yaml`).
+
+firmwares:
+  grbl_linuxcnc:
+    name: "grblHAL / LinuxCNC Mill, Lathe & Laser Stack"
+    sitl_engine: "mcu_sim"
+    stock_frames: [cnc_3axis, cnc_5axis, lathe_2axis, laser_2axis]
+    note: "Personal stack: Deterministic G-code motion planning, spindle/probe interlocks & Mesa/STEP-DIR."

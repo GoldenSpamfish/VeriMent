@@ -1,0 +1,9 @@
+# Personal Repo Software Stack Extension: MuJoCo / Isaac Lab Dynamics Simulation
+# Stored in your personal Veriment workspace (`software_stacks/mujoco_isaac.yaml`).
+
+firmwares:
+  mujoco_isaac:
+    name: "MuJoCo / NVIDIA Isaac Lab Physics & Policy Stack"
+    sitl_engine: "rigid_body_sim"
+    stock_frames: [arm_6dof, quadruped, humanoid, custom]
+    note: "Personal stack: MJCF/USD rigid-body contact dynamics, actuator limits & RL control validation."
