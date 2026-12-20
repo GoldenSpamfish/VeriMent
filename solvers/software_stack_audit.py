@@ -212,7 +212,7 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
                     )
                 )
     if comp_id:
-        avail_buses.update(["usb", "ethernet", "i2c", "uart", "spi", "gpio"])
+        avail_buses.update(["usb", "ethernet", "i2c", "uart", "spi", "gpio", "csi"])
 
     # 3. Onboard + Declared External Peripherals Compatibility, I2C Collisions & Penetrator Budget
     declared_periphs = list(sw.get("peripherals", []))
@@ -241,7 +241,14 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
                     suggested_fix="Add verified bus/driver/observability entry to library/software_stacks/compatibility_db.yaml.",
                 )
             )
-            peripheral_results.append({"id": pid, "name": pid, "status": "FAIL", "note": "Unknown part"})
+            peripheral_results.append({
+                "id": pid,
+                "name": pid,
+                "bus": "unknown",
+                "observes": [],
+                "status": "FAIL",
+                "note": "Unknown part",
+            })
             continue
 
         p_status = "PASS"
@@ -490,12 +497,13 @@ def run_software_stack_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]
         pcols = [col_map.get(p["status"], "#94a3b8") for p in periph_results]
         ax1.barh(py, [1.0] * len(periph_results), color=pcols, alpha=0.85, height=0.62)
         ax1.set_yticks(py)
-        ax1.set_yticklabels([f"{p['id']} [{p['bus']}]" for p in periph_results])
+        ax1.set_yticklabels([f"{p['id']} [{p.get('bus', '?')}]" for p in periph_results])
         ax1.invert_yaxis()
         ax1.set_xlim(0, 1.35)
         ax1.set_xticks([])
         for i, p in enumerate(periph_results):
-            obs_str = ", ".join(p["observes"][:2]) if p["observes"] else "actuator/comm"
+            observes = p.get("observes") or []
+            obs_str = ", ".join(observes[:2]) if observes else "actuator/comm"
             ax1.text(0.04, i, f"{p['status']}  |  {obs_str}", va="center", color="#0f172a", fontsize=8.0, fontweight="bold")
     ax1.set_title(f"BOM Hardware <-> {res['firmware_id'].upper()} Driver & Bus Audit", color="#f8fafc", fontsize=9.8, fontweight="bold")
 

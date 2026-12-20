@@ -135,14 +135,31 @@ controllers:
     onboard_sensors: []
     has_onboard_compass: false
     firmware_targets:
-      arduino_avr:
-        supported: true
-        target_name: "atmega2560"
-        min_version: "1.8"
       marlin:
         supported: true
         target_name: "BOARD_RAMPS_14_EFB"
         min_version: "2.1"
+
+  rp2040_mcu:
+    name: "Raspberry Pi RP2040 Microcontroller (Pico / Custom Supervisor MCU)"
+    vin_min_v: 2.7
+    vin_max_v: 3.63
+    buses: [i2c, uart, spi, pwm, gpio, adc, usb, dynamixel_ttl]
+    i2c_buses: 2
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      custom_rtos:
+        supported: true
+        target_name: "rp2040_pico_sdk"
+        min_version: "1.5.0"
+      klipper:
+        supported: true
+        target_name: "rp2040"
+        min_version: "0.11.0"
+      arduino_avr:
+        supported: false
+        note: "ARM Cortex-M0+ (use custom_rtos / pico-sdk or arduino-pico)."
 
 firmwares:
   ardupilot_copter:
@@ -356,6 +373,39 @@ peripherals:
       marlin: {status: supported}
       arduino_avr: {status: supported}
       custom_rtos: {status: supported}
+
+  ina219_power_monitor:
+    name: "TI INA219 26V Bidirectional I2C Power/Current Monitor"
+    bus: i2c
+    i2c_addr: "0x40"
+    observes: [battery_voltage_v, battery_current_a, aux_current_a]
+    requires_wet_penetrator: false
+    drivers:
+      custom_rtos: {status: supported}
+      arduino_avr: {status: supported}
+      klipper: {status: supported}
+      ardusub: {status: supported}
+      ardupilot_copter: {status: supported}
+      px4: {status: supported}
+
+  xl330_m288_t:
+    name: "ROBOTIS DYNAMIXEL XL330-M288-T (5V, 1 Mbps TTL, AS5601 Encoder + Current Sense)"
+    bus: dynamixel_ttl
+    observes: [actuator_pos_deg, actuator_load_pct]
+    requires_wet_penetrator: false
+    drivers:
+      custom_rtos: {status: supported}
+      arduino_avr: {status: supported}
+
+  pi_hq_camera_csi:
+    name: "Raspberry Pi HQ Camera (Sony IMX477 12.3 MP, MIPI CSI-2)"
+    bus: csi
+    observes: [pilot_video_feed, camera_video_feed]
+    requires_wet_penetrator: false
+    drivers:
+      custom_rtos: {status: supported}
+      klipper: {status: supported}
+      ardusub: {status: supported}
 
 # Required physical observable states per closed-loop control / safety mode!
 # Used BOTH by the Tier-0 compatibility gate AND by physics simulators to forbid "god-mode" cheating.

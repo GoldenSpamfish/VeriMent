@@ -27,6 +27,8 @@ Modules:
 """
 
 from . import sc_client
+from .bambu_print import paint_3mf_supports
+from .gcode_preview import render_gcode_3d_preview
 from .sc_client import SolidCraftSession, get_solidcraft_version, supports_068, textconv, warm_session
 
 __version__ = "0.3.0"
@@ -34,6 +36,8 @@ __all__ = [
     "SolidCraftSession",
     "__version__",
     "get_solidcraft_version",
+    "paint_3mf_supports",
+    "render_gcode_3d_preview",
     "sc_client",
     "supports_068",
     "textconv",

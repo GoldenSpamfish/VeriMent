@@ -24,6 +24,7 @@ import ftplib
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import ssl
@@ -32,8 +33,9 @@ import subprocess
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 import zipfile
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from cad_adapters.solidcraft.engine.bambu_tunnel import (
     BambuTunnelError,
@@ -872,6 +874,187 @@ def _filament_requests_chamber_temp(f_cfg: Dict[str, Any]) -> bool:
     return False
 
 
+def _parse_3mf_transform(attr: Optional[str]):
+    import numpy as np
+
+    mat = np.eye(4, dtype=np.float64)
+    if not attr:
+        return mat
+    vals = [float(x) for x in attr.strip().split()]
+    if len(vals) != 12:
+        return mat
+    # 3MF core spec uses row-vector 4x3 matrix [m00 m01 m02 m10 m11 m12 m20 m21 m22 tx ty tz]
+    mat[0, :3] = vals[0:3]
+    mat[1, :3] = vals[3:6]
+    mat[2, :3] = vals[6:9]
+    mat[3, :3] = vals[9:12]
+    return mat
+
+
+def _register_xml_namespaces(xml_bytes: bytes) -> None:
+    head = xml_bytes[:4096].decode("utf-8", errors="ignore")
+    for prefix, uri in re.findall(r'xmlns(?::([A-Za-z0-9_.-]+))?\s*=\s*"([^"]+)"', head):
+        ET.register_namespace(prefix, uri)
+
+
+def _local_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def paint_3mf_supports(
+    input_3mf: pathlib.Path,
+    output_3mf: pathlib.Path,
+    *,
+    regions: Optional[Sequence[Dict[str, float]]] = None,
+    predicate: Optional[Callable[[Sequence[float], Sequence[float], str], bool]] = None,
+    max_normal_z: float = -0.5,
+    min_z_mm: float = 0.2,
+    paint_value: str = "4",
+) -> Dict[str, Any]:
+    """Tag downward-facing overhang triangles in a `.3mf` with `paint_supports` attributes.
+
+    `paint_value="4"` marks Bambu Studio manual support enforcers (`"2"` marks blockers).
+    Preserves all 3MF namespaces and non-model ZIP entries without optional geometry deps.
+    """
+    import numpy as np
+
+    in_path = pathlib.Path(input_3mf)
+    out_path = pathlib.Path(output_3mf)
+    if not in_path.exists():
+        raise FileNotFoundError(f"Input 3MF not found: {in_path}")
+
+    p_ns = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path"
+    obj_world_xf: Dict[Tuple[str, str], np.ndarray] = {}
+
+    with zipfile.ZipFile(in_path, "r") as zin:
+        names = zin.namelist()
+        main_model = "3D/3dmodel.model"
+        if main_model in names:
+            main_root = ET.fromstring(zin.read(main_model))
+            item_xfs: Dict[str, List[np.ndarray]] = {}
+            for item in main_root.iter():
+                if _local_tag(item.tag) == "item":
+                    oid = str(item.attrib.get("objectid", "")).strip()
+                    if oid:
+                        item_xfs.setdefault(oid, []).append(_parse_3mf_transform(item.attrib.get("transform")))
+
+            for obj in main_root.iter():
+                if _local_tag(obj.tag) != "object":
+                    continue
+                parent_id = str(obj.attrib.get("id", "")).strip()
+                base_xfs = item_xfs.get(parent_id) or [np.eye(4, dtype=np.float64)]
+                comp_list = [c for c in obj.iter() if _local_tag(c.tag) == "component"]
+                if not comp_list and parent_id:
+                    obj_world_xf[(main_model, parent_id)] = base_xfs[0]
+                for comp in comp_list:
+                    c_path = (comp.attrib.get(p_ns) or comp.attrib.get("path") or main_model).lstrip("/")
+                    c_oid = str(comp.attrib.get("objectid", "")).strip()
+                    c_xf = _parse_3mf_transform(comp.attrib.get("transform"))
+                    if c_oid:
+                        obj_world_xf[(c_path, c_oid)] = c_xf @ base_xfs[0]
+
+        models_scanned = 0
+        total_triangles = 0
+        painted_triangles = 0
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for name in names:
+                raw = zin.read(name)
+                if not name.lower().endswith(".model"):
+                    zout.writestr(name, raw)
+                    continue
+
+                models_scanned += 1
+                _register_xml_namespaces(raw)
+                root = ET.fromstring(raw)
+
+                for obj in root.iter():
+                    if _local_tag(obj.tag) != "object":
+                        continue
+                    oid = str(obj.attrib.get("id", "")).strip()
+                    xf = obj_world_xf.get((name, oid))
+                    if xf is None:
+                        xf = obj_world_xf.get((main_model, oid))
+                    if xf is None:
+                        xf = np.eye(4, dtype=np.float64)
+                    rot = xf[:3, :3]
+                    trans = xf[3, :3]
+
+                    for elem in obj.iter():
+                        if _local_tag(elem.tag) != "mesh":
+                            continue
+                        verts_el = next((ch for ch in elem if _local_tag(ch.tag) == "vertices"), None)
+                        tris_el = next((ch for ch in elem if _local_tag(ch.tag) == "triangles"), None)
+                        if verts_el is None or tris_el is None:
+                            continue
+                        verts = np.array(
+                            [
+                                [
+                                    float(v.attrib["x"]),
+                                    float(v.attrib["y"]),
+                                    float(v.attrib["z"]),
+                                ]
+                                for v in verts_el
+                                if _local_tag(v.tag) == "vertex"
+                            ],
+                            dtype=np.float64,
+                        )
+                        if len(verts) == 0:
+                            continue
+                        verts_w = verts @ rot + trans
+
+                        for tri in tris_el:
+                            if _local_tag(tri.tag) != "triangle":
+                                continue
+                            total_triangles += 1
+                            i1 = int(tri.attrib["v1"])
+                            i2 = int(tri.attrib["v2"])
+                            i3 = int(tri.attrib["v3"])
+                            p1, p2, p3 = verts_w[i1], verts_w[i2], verts_w[i3]
+                            n = np.cross(p2 - p1, p3 - p1)
+                            n_norm = float(np.linalg.norm(n))
+                            if n_norm <= 1e-12:
+                                continue
+                            n_unit = n / n_norm
+                            centroid = (p1 + p2 + p3) / 3.0
+
+                            if float(n_unit[2]) > max_normal_z or float(centroid[2]) < min_z_mm:
+                                continue
+                            if regions is not None:
+                                in_any = False
+                                cx, cy, cz = float(centroid[0]), float(centroid[1]), float(centroid[2])
+                                for box in regions:
+                                    if (
+                                        cx >= float(box.get("xmin", float("-inf")))
+                                        and cx <= float(box.get("xmax", float("inf")))
+                                        and cy >= float(box.get("ymin", float("-inf")))
+                                        and cy <= float(box.get("ymax", float("inf")))
+                                        and cz >= float(box.get("zmin", float("-inf")))
+                                        and cz <= float(box.get("zmax", float("inf")))
+                                    ):
+                                        in_any = True
+                                        break
+                                if not in_any:
+                                    continue
+                            if predicate is not None and not bool(predicate(centroid.tolist(), n_unit.tolist(), name)):
+                                continue
+
+                            tri.set("paint_supports", str(paint_value))
+                            painted_triangles += 1
+
+                zout.writestr(name, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+
+    return {
+        "input_3mf": str(in_path),
+        "output_3mf": str(out_path),
+        "models_scanned": models_scanned,
+        "total_triangles": total_triangles,
+        "painted_triangles": painted_triangles,
+        "paint_value": str(paint_value),
+    }
+
+
 def slice_for_bambu(
     input_path: pathlib.Path,
     out_3mf: pathlib.Path,
@@ -880,14 +1063,20 @@ def slice_for_bambu(
     machine: Optional[str] = None,
     process: Optional[str] = None,
     filament: Optional[str] = None,
+    interface_filament: Optional[str] = None,
     bed_type: Optional[str] = None,
     brim_type: Optional[str] = None,
     activate_chamber: Optional[bool] = None,
+    support_type: Optional[str] = None,
+    support_interface_layers: int = 2,
+    support_z_distance: float = 0.0,
+    wipe_tower_xy: Optional[Tuple[float, float]] = None,
 ) -> pathlib.Path:
     """Slice an `.stl`, `.3mf`, or `.sc` (optionally isolating `body`) using Bambu Studio CLI.
 
     Automatically merges sibling/included H2D G-code template JSONs, activates chamber heating
     when supported by the machine and requested by the filament (or `activate_chamber=True`),
+    configures optional manual/painted multi-material support interfaces (`interface_filament`),
     and patches empty `printer_model_id` in `Metadata/slice_info.config` (e.g. `'O1D'` for H2D).
     """
     defaults = load_bambu_settings()
@@ -903,10 +1092,35 @@ def slice_for_bambu(
     m_cfg = resolve_bambu_preset(bs_root, machine, "machine")
     p_cfg = resolve_bambu_preset(bs_root, process, "process")
     f_cfg = resolve_bambu_preset(bs_root, filament, "filament")
+    f2_cfg = resolve_bambu_preset(bs_root, interface_filament, "filament") if interface_filament else None
+
     m_cfg["curr_bed_type"] = bed_type
     p_cfg["curr_bed_type"] = bed_type
     if brim_type:
         p_cfg["brim_type"] = brim_type
+
+    if support_type:
+        p_cfg["enable_support"] = "1"
+        p_cfg["support_type"] = str(support_type)
+        p_cfg.setdefault("support_style", "snug")
+        p_cfg["support_filament"] = "1"
+
+    if f2_cfg is not None:
+        p_cfg["enable_support"] = "1"
+        p_cfg["support_filament"] = "1"
+        p_cfg["support_interface_filament"] = "2"
+        p_cfg["support_top_z_distance"] = str(support_z_distance)
+        p_cfg["support_bottom_z_distance"] = str(support_z_distance)
+        p_cfg["support_interface_top_layers"] = str(int(support_interface_layers))
+        p_cfg["support_interface_bottom_layers"] = str(int(support_interface_layers))
+        p_cfg["support_interface_spacing"] = "0"
+        p_cfg["enable_prime_tower"] = "1"
+        if not support_type and not p_cfg.get("support_type"):
+            p_cfg["support_type"] = "normal(manual)"
+
+    if wipe_tower_xy is not None:
+        p_cfg["wipe_tower_x"] = [str(wipe_tower_xy[0])]
+        p_cfg["wipe_tower_y"] = [str(wipe_tower_xy[1])]
 
     model_id = resolve_printer_model_id(bs_root, m_cfg)
     supports_chamber = (
@@ -918,6 +1132,8 @@ def slice_for_bambu(
     ):
         m_cfg["support_chamber_temp_control"] = "1"
         f_cfg["activate_chamber_temp_control"] = ["1"]
+        if f2_cfg is not None:
+            f2_cfg["activate_chamber_temp_control"] = ["1"]
     elif activate_chamber is False:
         f_cfg["activate_chamber_temp_control"] = ["0"]
 
@@ -946,6 +1162,11 @@ def slice_for_bambu(
         mp.write_text(json.dumps(m_cfg, indent=2), encoding="utf-8")
         pp.write_text(json.dumps(p_cfg, indent=2), encoding="utf-8")
         fp.write_text(json.dumps(f_cfg, indent=2), encoding="utf-8")
+        filament_arg = str(fp)
+        if f2_cfg is not None:
+            fp2 = tdp / "filament_interface.json"
+            fp2.write_text(json.dumps(f2_cfg, indent=2), encoding="utf-8")
+            filament_arg = f"{fp};{fp2}"
 
         out_3mf.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
@@ -953,7 +1174,7 @@ def slice_for_bambu(
             "--arrange", "1",
             "--ensure-on-bed",
             "--load-settings", f"{mp};{pp}",
-            "--load-filaments", str(fp),
+            "--load-filaments", filament_arg,
             "--slice", "0",
             "--outputdir", str(out_3mf.parent),
             "--export-3mf", out_3mf.name,
@@ -1153,10 +1374,38 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_sl.add_argument("--out", required=True, type=pathlib.Path)
     p_sl.add_argument("--machine", default=None, help="Bambu Studio machine preset (default: BAMBU_MACHINE or P1S)")
     p_sl.add_argument("--filament", default=None, help="Bambu Studio filament preset (default: BAMBU_FILAMENT)")
+    p_sl.add_argument("--interface-filament", default=None, help="Optional 2nd filament preset for support interfaces (slot 2)")
     p_sl.add_argument("--process", default=None, help="Bambu Studio process preset (default: BAMBU_PROCESS)")
     p_sl.add_argument("--bed-type", default=None, help="Build plate type (default: BAMBU_BED_TYPE or Textured PEI Plate)")
     p_sl.add_argument("--brim-type", default=None, help="Optional brim override (e.g. no_brim, outer_only)")
     p_sl.add_argument("--chamber", choices=["auto", "on", "off"], default="auto", help="Active chamber heating control")
+    p_sl.add_argument("--support-type", default=None, help="Optional support mode (e.g. normal(manual), normal(auto), tree(auto))")
+    p_sl.add_argument("--support-z-distance", type=float, default=0.0, help="Support top/bottom Z gap mm when interface filament is set")
+    p_sl.add_argument("--support-interface-layers", type=int, default=2, help="Support interface layer count (default: 2)")
+    p_sl.add_argument("--wipe-tower-xy", default=None, help="Optional dual-nozzle prime tower center 'X,Y' in mm")
+
+    p_paint = sub.add_parser("paint-supports", help="Paint manual support enforcer triangles (paint_supports='4') inside a .3mf")
+    p_paint.add_argument("input", type=pathlib.Path)
+    p_paint.add_argument("--out", required=True, type=pathlib.Path)
+    p_paint.add_argument(
+        "--region",
+        action="append",
+        default=None,
+        help="Optional bbox 'xmin,xmax,ymin,ymax,zmin,zmax' (repeatable; paints all overhang faces if omitted)",
+    )
+    p_paint.add_argument("--max-normal-z", type=float, default=-0.5)
+    p_paint.add_argument("--min-z", type=float, default=0.2)
+    p_paint.add_argument("--paint-value", default="4")
+
+    p_prev = sub.add_parser("preview", help="Render Z-buffered 3D G-code preview PNG from .gcode or .gcode.3mf")
+    p_prev.add_argument("input", type=pathlib.Path)
+    p_prev.add_argument("--out", required=True, type=pathlib.Path)
+    p_prev.add_argument("--plate", type=int, default=1)
+    p_prev.add_argument("--azim", type=float, default=35.0)
+    p_prev.add_argument("--elev", type=float, default=28.0)
+    p_prev.add_argument("--width", type=int, default=1280)
+    p_prev.add_argument("--height", type=int, default=860)
+    p_prev.add_argument("--include-prime-tower", action="store_true")
 
     p_pr = sub.add_parser("print", help="Upload a sliced .gcode.3mf (FTPS or TLS :6000 eMMC) and start printing via MQTT")
     p_pr.add_argument("file", type=pathlib.Path)
@@ -1181,18 +1430,69 @@ def main(argv: Optional[List[str]] = None) -> None:
             )
         return
 
+    if args.cmd == "paint-supports":
+        boxes: Optional[List[Dict[str, float]]] = None
+        if args.region:
+            boxes = []
+            for raw_box in args.region:
+                vals = [float(v.strip()) for v in raw_box.split(",")]
+                if len(vals) != 6:
+                    raise SystemExit(f"Expected 6 comma floats xmin,xmax,ymin,ymax,zmin,zmax, got {raw_box!r}")
+                boxes.append({
+                    "xmin": vals[0], "xmax": vals[1],
+                    "ymin": vals[2], "ymax": vals[3],
+                    "zmin": vals[4], "zmax": vals[5],
+                })
+        info = paint_3mf_supports(
+            args.input,
+            args.out,
+            regions=boxes,
+            max_normal_z=args.max_normal_z,
+            min_z_mm=args.min_z,
+            paint_value=args.paint_value,
+        )
+        print(json.dumps(info, indent=2))
+        return
+
+    if args.cmd == "preview":
+        from cad_adapters.solidcraft.engine.gcode_preview import render_gcode_3d_preview
+
+        info = render_gcode_3d_preview(
+            args.input,
+            args.out,
+            width=args.width,
+            height=args.height,
+            azim_deg=args.azim,
+            elev_deg=args.elev,
+            plate_idx=args.plate,
+            include_prime_tower=args.include_prime_tower,
+        )
+        print(json.dumps(info, indent=2))
+        return
+
     if args.cmd == "slice":
         ch_opt = None if args.chamber == "auto" else (args.chamber == "on")
+        wt_xy = None
+        if args.wipe_tower_xy:
+            parts = [float(v.strip()) for v in args.wipe_tower_xy.split(",")]
+            if len(parts) != 2:
+                raise SystemExit(f"Expected 'X,Y' for --wipe-tower-xy, got {args.wipe_tower_xy!r}")
+            wt_xy = (parts[0], parts[1])
         out = slice_for_bambu(
             args.input,
             args.out,
             body=args.body,
             machine=args.machine,
             filament=args.filament,
+            interface_filament=args.interface_filament,
             process=args.process,
             bed_type=args.bed_type,
             brim_type=args.brim_type,
             activate_chamber=ch_opt,
+            support_type=args.support_type,
+            support_interface_layers=args.support_interface_layers,
+            support_z_distance=args.support_z_distance,
+            wipe_tower_xy=wt_xy,
         )
         print("Sliced:", out)
         return
