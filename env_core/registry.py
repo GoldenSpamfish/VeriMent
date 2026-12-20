@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import importlib
 import importlib.util
 import json
 from pathlib import Path
@@ -28,11 +29,13 @@ SolverFn = Callable[[DesignIR, Path], List[GradeCard]]
 @dataclass
 class SolverSpec:
     solver_id: str
-    fn: SolverFn
+    fn: Optional[SolverFn]
     check_ids: Sequence[str]
     tier: Tier
     requires_backend: Optional[str] = None
     description: str = ""
+    module_path: Optional[str] = None
+    optional: bool = False
 
 
 class SolverRegistry:
@@ -90,8 +93,64 @@ class SolverRegistry:
             return fn
         return _decorator
 
+    def register_lazy(
+        self,
+        solver_id: str,
+        check_ids: Sequence[str],
+        tier: Tier,
+        module_path: str,
+        *,
+        requires_backend: Optional[str] = None,
+        description: str = "",
+        optional: bool = False,
+    ) -> None:
+        """Register a solver's metadata without importing heavy dependencies until needed."""
+        existing = self._solvers.get(solver_id)
+        if existing is not None and existing.fn is not None:
+            return
+        spec = SolverSpec(
+            solver_id=solver_id,
+            fn=None,
+            check_ids=tuple(check_ids),
+            tier=tier,
+            requires_backend=requires_backend,
+            description=description,
+            module_path=module_path,
+            optional=optional,
+        )
+        self._solvers[solver_id] = spec
+        for cid in check_ids:
+            self._check_to_solver.setdefault(cid, solver_id)
+
+    def _resolve_spec(self, spec: SolverSpec) -> Optional[SolverSpec]:
+        """Materialize a lazily-registered solver on first execution."""
+        if spec.fn is not None:
+            return spec
+        if not spec.module_path:
+            raise RuntimeError(f"Solver '{spec.solver_id}' has neither a callable nor a module_path.")
+        try:
+            importlib.import_module(spec.module_path)
+        except ImportError:
+            if spec.optional:
+                self._solvers.pop(spec.solver_id, None)
+                for cid in spec.check_ids:
+                    if self._check_to_solver.get(cid) == spec.solver_id:
+                        self._check_to_solver.pop(cid, None)
+                return None
+            raise
+        resolved = self._solvers.get(spec.solver_id)
+        if resolved is None or resolved.fn is None:
+            raise RuntimeError(
+                f"Lazy solver module '{spec.module_path}' did not register solver_id='{spec.solver_id}'."
+            )
+        return resolved
+
     def get(self, solver_id: str) -> SolverSpec:
-        return self._solvers[solver_id]
+        spec = self._solvers[solver_id]
+        resolved = self._resolve_spec(spec)
+        if resolved is None:
+            raise KeyError(solver_id)
+        return resolved
 
     def all_specs(self) -> List[SolverSpec]:
         return sorted(self._solvers.values(), key=lambda s: (int(s.tier), s.solver_id))
@@ -191,7 +250,10 @@ class SolverRegistry:
 
             t0 = time.perf_counter()
             try:
-                produced = spec.fn(design, out_dir)
+                resolved = self._resolve_spec(spec)
+                if resolved is None or resolved.fn is None:
+                    continue
+                produced = resolved.fn(design, out_dir)
                 dt = time.perf_counter() - t0
                 for c in produced:
                     if c.elapsed_s <= 0.0:

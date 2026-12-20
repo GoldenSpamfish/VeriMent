@@ -1498,6 +1498,15 @@ def _generate_drag_reduction_culprits(
 # 5. Public Python API & Registry Entrypoint
 # ==============================================================================
 
+def default_openfoam_n_procs() -> int:
+    """Choose default MPI rank count matching physical CPU cores (avoiding SMT oversubscription)."""
+    env_val = os.environ.get("VERIMENT_CFD_PROCS", "").strip()
+    if env_val.isdigit() and int(env_val) >= 1:
+        return int(env_val)
+    logical = os.cpu_count() or 8
+    return max(2, min(16, logical // 2))
+
+
 def run_openfoam_cfd(
     components: Dict[str, trimesh.Trimesh],
     out_dir: Path,
@@ -1509,13 +1518,14 @@ def run_openfoam_cfd(
     flow_sign_x: int = -1,
     stl_unit: str = "auto",
     mesh_level: str = "fast",
-    n_procs: int = 16,
+    n_procs: Optional[int] = None,
     end_time: Optional[int] = None,
     analytical_cd: Optional[float] = None,
     analytical_frontal_area_m2: Optional[float] = None,
     timeout: int = 900,
 ) -> Dict[str, Any]:
     """Run an automated OpenFOAM RANS external drag simulation in Docker and return full diagnostics."""
+    n_procs = default_openfoam_n_procs() if n_procs is None else max(1, int(n_procs))
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
@@ -1879,7 +1889,7 @@ def run_openfoam_drag_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
         flow_sign_x=int(cfd_cfg.get("flow_sign_x", -1)),
         stl_unit=str(cfd_cfg.get("stl_unit", "auto")),
         mesh_level=str(cfd_cfg.get("mesh_level", "fast")),
-        n_procs=int(cfd_cfg.get("n_procs", 16)),
+        n_procs=int(cfd_cfg["n_procs"]) if "n_procs" in cfd_cfg else None,
         end_time=int(cfd_cfg["end_time"]) if "end_time" in cfd_cfg else None,
         analytical_cd=float(dims["cd_surge"]) if "cd_surge" in dims else None,
         analytical_frontal_area_m2=float(dims["frontal_area_m2"]) if "frontal_area_m2" in dims else None,

@@ -210,7 +210,7 @@ def cmd_cfd(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="Output directory")
     ap.add_argument("--speed", type=float, default=None, help="Freestream water speed (m/s)")
     ap.add_argument("--mesh", choices=["fast", "standard", "fine"], default="fast", help="Mesh resolution preset")
-    ap.add_argument("--procs", type=int, default=16, help="MPI parallel cores inside Docker")
+    ap.add_argument("--procs", type=int, default=None, help="MPI parallel cores inside Docker (default: auto physical cores)")
     ap.add_argument("--iters", type=int, default=None, help="Override max SIMPLE iterations")
     args = ap.parse_args(argv)
 
@@ -251,7 +251,7 @@ def cmd_cfd(argv: list[str] | None = None) -> int:
         rho=float((design.fluids or {}).get("water_density_kg_m3", 1025.0)),
         flow_sign_x=int(cfd_cfg.get("flow_sign_x", -1)),
         mesh_level=args.mesh,
-        n_procs=args.procs,
+        n_procs=args.procs if args.procs is not None else (int(cfd_cfg["n_procs"]) if "n_procs" in cfd_cfg else None),
         end_time=args.iters,
         analytical_cd=float(dims["cd_surge"]) if "cd_surge" in dims else None,
         analytical_frontal_area_m2=float(dims["frontal_area_m2"]) if "frontal_area_m2" in dims else None,

@@ -37,12 +37,10 @@ if ($UvCmd) {
     & .\.venv\Scripts\python.exe -m pip install -e $PkgSpec
 }
 
-# 2. Optional: Install Antigravity plugin (Claude Code picks up CLAUDE.md + .claude/skills automatically!)
+# 2. Optional: Install Antigravity plugin & keep .claude/skills in sync
 if ($InstallPlugin) {
-    $PluginDst = Join-Path $env:USERPROFILE ".gemini\config\plugins\veriment"
-    Write-Host "[2/3] Installing Antigravity plugin -> $PluginDst"
-    if (Test-Path $PluginDst) { Remove-Item -Recurse -Force $PluginDst }
-    Copy-Item -Recurse -Force (Join-Path $RepoRoot "plugin") $PluginDst
+    Write-Host "[2/3] Syncing skills & installing Antigravity plugin -> $env:USERPROFILE\.gemini\config\plugins\veriment"
+    & .\.venv\Scripts\python.exe .\scripts\sync_skills.py --install-plugin
     Write-Host "      Installed! Claude Code users automatically load CLAUDE.md + .claude/skills/." -ForegroundColor Green
 } else {
     Write-Host "[2/3] Tip: Re-run with -InstallPlugin to install the global Antigravity plugin." -ForegroundColor DarkGray
