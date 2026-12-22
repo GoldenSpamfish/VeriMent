@@ -16,7 +16,9 @@
   }
   main { overflow-x: clip; }
 
-  /* ---------------- Global Minimal Header ---------------- */
+  img, pre, table { max-width: 100%; }
+
+  /* ---------------- Global Minimal Header & Mobile Drawer ---------------- */
   .corp-header {
     background: #ffffff;
     border-bottom: 1px solid #e5e7eb;
@@ -39,10 +41,13 @@
     align-items: center;
     gap: 14px;
     min-width: 0;
+    flex: 1 1 auto;
   }
   .corp-wordmark {
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
+    white-space: nowrap;
     font-size: 17px;
     font-weight: 700;
     letter-spacing: -0.02em;
@@ -58,6 +63,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
   }
   .corp-back-link {
     font-size: 13px;
@@ -66,12 +72,91 @@
     text-decoration: none;
     padding-left: 14px;
     border-left: 1px solid #e5e7eb;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .corp-back-link:hover { color: #111317; }
   .corp-actions {
     display: flex;
     align-items: center;
     gap: 10px;
+    flex-shrink: 0;
+  }
+  .corp-mobile-actions {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .corp-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 4px;
+    border: 1px solid #cdd2d9;
+    background: #ffffff;
+    color: #111317;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  .corp-menu-btn:hover { background: #f5f6f8; border-color: #9ca3af; }
+  .corp-mobile-drawer {
+    display: none;
+    background: #ffffff;
+    border-top: 1px solid #e5e7eb;
+    box-shadow: 0 12px 24px rgba(15, 23, 42, 0.10);
+    padding: 6px 16px 14px;
+  }
+  .corp-mobile-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 2px;
+    background: none;
+    border: none;
+    border-bottom: 1px solid #f0f2f5;
+    font-family: var(--font-sans);
+    font-size: 14.5px;
+    font-weight: 550;
+    color: #111317;
+    text-align: left;
+    cursor: pointer;
+  }
+  .corp-mobile-item:last-of-type { border-bottom: none; }
+  .corp-mobile-item.active {
+    color: #d95a11;
+    font-weight: 650;
+  }
+  .corp-mobile-drawer-cta {
+    display: flex;
+    gap: 8px;
+    padding-top: 10px;
+    margin-top: 4px;
+    border-top: 1px solid #e5e7eb;
+  }
+  .corp-mobile-drawer-cta .eng-btn {
+    flex: 1;
+    min-height: 40px;
+  }
+  @media (max-width: 1060px) {
+    .corp-header-inner { padding: 0 18px; gap: 12px; }
+    .corp-actions { gap: 6px; }
+    .corp-actions .eng-btn-sm { padding: 6px 9px; font-size: 12px; }
+  }
+  @media (max-width: 860px) {
+    .corp-header-inner { height: 54px; padding: 0 16px; gap: 10px; }
+    .corp-actions { display: none; }
+    .corp-back-link { display: none; }
+    .corp-sub { max-width: 145px; font-size: 12px; padding-left: 10px; }
+    .corp-sub.hide-mobile { display: none; }
+    .corp-mobile-actions { display: flex; }
+    .corp-mobile-drawer.open { display: block; }
   }
   .corp-progress-track {
     height: 2px;
@@ -146,6 +231,8 @@
     font-family: var(--font-sans);
     font-size: 13.5px;
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
     border-radius: 4px;
     border: 1px solid #cdd2d9;
     background: #ffffff;
@@ -497,6 +584,7 @@
   }
   @media (max-width: 920px) {
     .band-grid, .band-grid.flip, .band-grid.is-tall, .band-grid.is-dual { grid-template-columns: 1fr; gap: 28px; }
+    .band-grid.flip .band-copy { order: -1; }
     .band-visual-dual { grid-template-columns: 1fr; gap: 20px; }
     .band-is-floating { padding: 40px 20px; }
     .band-title { font-size: 32px; }
@@ -528,6 +616,31 @@
     max-width: 1240px;
     margin: 0 auto;
   }
+  .subpage-h1 {
+    margin: 0 0 10px;
+    font-size: 38px;
+    line-height: 1.1;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+  }
+  .subpage-lead {
+    margin: 0;
+    font-size: 16.5px;
+    color: #cbd5e1;
+    max-width: 720px;
+    line-height: 1.5;
+  }
+  .hero-band-compact { padding: 38px 28px; }
+  .hero-band-compact-inner {
+    max-width: 1200px;
+    margin: 0 auto;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  .hero-h2-compact { font-size: 32px; margin-bottom: 6px; }
   .subpage-crumb {
     display: inline-flex;
     align-items: center;
@@ -647,8 +760,13 @@
     color: #5b6370;
     border-bottom: 1px solid #111317;
   }
+  .maturity-col-stage { width: 280px; }
+  .upgrades-col-issue { width: 45%; }
 
   /* Built Hardware Showcase */
+  .build-hero-band { padding: 46px 28px; }
+  .build-highlights-band { padding: 44px 28px; border-top: 1px solid #e5e7eb; }
+  .build-media-band { padding: 48px 28px; }
   .build-head-row {
     display: flex;
     align-items: center;
@@ -858,6 +976,7 @@
   }
   @media (max-width: 940px) {
     .hiw-grid { grid-template-columns: 1fr; gap: 30px; }
+    .hiw-grid.flip .hiw-copy { order: -1; }
   }
   .hiw-grid .band-title { font-size: 32px; margin-bottom: 12px; }
   .hiw-grid .band-summary { font-size: 16.5px; max-width: 480px; }
@@ -971,6 +1090,20 @@
     margin: 0 auto;
     padding: 30px 28px 46px;
   }
+  .hero-inner > *, .band-grid > *, .hiw-grid > *, .ed-two-col > *,
+  .cat-grid-2 > *, .sw-items-grid > *, .stack-grid-2 > *, .contrib-grid-2 > *,
+  .builds-highlights-grid > *, .builds-media-grid > *, .vm-grid-2 > *, .vm-grid-3 > * {
+    min-width: 0;
+  }
+  .wt-shell, .wt-main, .ed-block { min-width: 0; max-width: 100%; }
+  .skill-add-row { display: flex; gap: 8px; align-items: center; }
+  .skill-add-input { width: 210px; }
+  .out-bias-select { width: 220px; }
+  .ws-path-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+  .ws-path-wrap { flex: 1; min-width: 260px; }
+  .eq-add-input { flex: 1.4; min-width: 190px; }
+  .eq-add-meta { flex: 0.85; min-width: 140px; }
+  .wt-footer-step { font-size: 13px; color: #5b6370; font-weight: 500; white-space: nowrap; }
   .ed-page-head {
     padding-bottom: 14px;
     margin-bottom: 24px;
@@ -1271,6 +1404,83 @@
     font-weight: 650;
     border-bottom-color: #d95a11;
   }
+
+  /* Responsive Mobile Layout & Stacked Tables */
+  @media (max-width: 680px) {
+    .vm-table thead, .maturity-table thead, .build-upgrades-table thead { display: none; }
+    .vm-table, .vm-table tbody, .vm-table tr, .vm-table td,
+    .maturity-table, .maturity-table tbody, .maturity-table tr, .maturity-table td,
+    .build-upgrades-table, .build-upgrades-table tbody, .build-upgrades-table tr, .build-upgrades-table td {
+      display: block;
+      width: 100% !important;
+    }
+    .vm-table tr, .maturity-table tr, .build-upgrades-table tr {
+      padding: 12px 0;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    .vm-table td, .maturity-table td, .build-upgrades-table td {
+      padding: 3px 0;
+      border-bottom: none;
+    }
+    .vm-table .vm-seg {
+      display: flex;
+      flex-wrap: wrap;
+      width: 100%;
+      margin-top: 6px;
+    }
+    .vm-table .vm-seg button {
+      flex: 1 1 auto;
+      padding: 6px 8px;
+      text-align: center;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .hero-band { padding: 28px 16px 34px; }
+    .hero-band-compact { padding: 26px 16px; }
+    .hero-h1 { font-size: 30px; line-height: 1.08; }
+    .hero-h2-compact { font-size: 26px; }
+    .hero-lead { font-size: 15.5px; margin-bottom: 20px; }
+    .hero-visual-stage { min-height: 0; padding-top: 4px; }
+    .hero-action-img { margin-top: 0; margin-bottom: -22px; max-height: 250px; }
+    .eco-strip-band { padding: 34px 16px 18px; }
+    .eco-strip-lbl { white-space: normal; line-height: 1.4; }
+    .band-dark, .band-light, .band-white, .band-is-floating,
+    .band-section-wide, .band-section-wide.band-after-break,
+    .subpage-hero, .subpage-foot-band, .alpha-banner-band,
+    .closing-cta-band, .build-article-band,
+    .build-hero-band, .build-highlights-band, .build-media-band { padding: 32px 16px; }
+    .band-title { font-size: 26px; margin-bottom: 10px; }
+    .band-summary { font-size: 15.5px; }
+    .subpage-h1 { font-size: 28px; }
+    .subpage-lead { font-size: 15px; }
+    .hiw-grid .band-title { font-size: 24px; }
+    .hiw-grid .band-summary { font-size: 15px; }
+    .hiw-cli, .cli-cmd { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+    .build-article-head h3 { font-size: 23px; }
+    .build-article-section h4 { font-size: 18px; }
+    .build-article-section p { font-size: 15px; }
+    .ed-section { padding: 20px 16px 36px; }
+    .ed-page-head .eng-btn-dark { width: 100%; justify-content: center; }
+    .ed-list-row { flex-direction: column; align-items: flex-start; gap: 4px; }
+    .ed-list-row > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+    .prompt-strip { flex-direction: column; align-items: stretch; gap: 10px; }
+    .prompt-strip button { align-self: flex-start; }
+    .vm-brief-pre, .brief-pre { padding: 12px; font-size: 11px; max-width: 100%; }
+    .stack-card { flex-direction: column; align-items: stretch; }
+    .equip-row { flex-wrap: wrap; }
+    .cat-inline-add { flex-wrap: wrap; }
+    .cat-inline-add .vm-input { min-width: 0; flex: 1 1 160px; }
+    .skill-add-row { width: 100%; }
+    .skill-add-input { flex: 1; width: auto; min-width: 0; }
+    .out-bias-select, .ws-path-wrap, .eq-add-input, .eq-add-meta { width: 100%; min-width: 0; }
+    .vm-chip { max-width: 100%; }
+    .dash-nav-inner { padding: 0 14px; gap: 16px; scrollbar-width: none; }
+    .dash-nav-inner::-webkit-scrollbar { display: none; }
+    .wt-footer { padding: 0 14px; gap: 8px; }
+    .wt-footer-step { font-size: 12px; }
+    .vm-toast { left: 16px; right: 16px; bottom: 16px; text-align: center; }
+  }
 </style>
 </head>
 <body>
@@ -1299,6 +1509,55 @@ let SETUP_STEP = 1;
 let DASH_TAB = 'tour';
 let SW_CAT_FILTER = 'all';
 let INV_PANEL_OPEN = false;
+let MOBILE_MENU_OPEN = false;
+
+function toggleMobileMenu() {
+  MOBILE_MENU_OPEN = !MOBILE_MENU_OPEN;
+  renderApp();
+}
+
+function closeMobileMenu() {
+  MOBILE_MENU_OPEN = false;
+}
+
+function renderCorpHeaderHtml(opts) {
+  const o = opts || {};
+  const menuSvg = MOBILE_MENU_OPEN
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+  const itemsHtml = (o.drawerItems || []).map(it => `
+    <button class="corp-mobile-item ${it.active ? 'active' : ''}" onclick="${it.onclick}">
+      <span>${esc(it.label)}</span>
+    </button>`).join('');
+  const drawerCta = o.drawerCtaHtml ? `<div class="corp-mobile-drawer-cta">${o.drawerCtaHtml}</div>` : '';
+
+  return `
+    <header class="corp-header">
+      <div class="corp-header-inner">
+        <div class="corp-brand">
+          <a class="corp-wordmark" href="./" onclick="event.preventDefault();goLanding();">
+            <img class="vm-brand-logo" src="/docs_assets/veriment_logo.svg" alt="Veriment" />Veriment
+          </a>
+          ${o.showBackLink ? `<a class="corp-back-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>` : ''}
+          ${o.subText ? `<span class="corp-sub ${o.subHideMobile ? 'hide-mobile' : ''}" ${o.subId ? `id="${esc(o.subId)}"` : ''}>${esc(o.subText)}</span>` : ''}
+        </div>
+        <div class="corp-actions">
+          ${o.desktopActionsHtml || ''}
+        </div>
+        <div class="corp-mobile-actions">
+          ${o.mobilePrimaryHtml || ''}
+          <button class="corp-menu-btn" onclick="toggleMobileMenu()" aria-label="Toggle navigation" aria-expanded="${MOBILE_MENU_OPEN ? 'true' : 'false'}">
+            ${menuSvg}
+          </button>
+        </div>
+      </div>
+      <div class="corp-mobile-drawer ${MOBILE_MENU_OPEN ? 'open' : ''}">
+        ${itemsHtml}
+        ${drawerCta}
+      </div>
+      ${typeof o.progressPct === 'number' ? `<div class="corp-progress-track"><div class="corp-progress-fill" style="width:${o.progressPct}%;"></div></div>` : ''}
+    </header>`;
+}
 
 function deepMerge(base, patch) {
   const out = JSON.parse(JSON.stringify(base || {}));
@@ -1823,27 +2082,28 @@ function renderFeatureSubpageApp() {
   const nextPage = pages.length > 1 ? pages[(pIdx + 1) % pages.length] : null;
 
   return `
-    <header class="corp-header">
-      <div class="corp-header-inner">
-        <div class="corp-brand">
-          <a class="corp-wordmark" href="./" onclick="event.preventDefault();goLanding();">
-            <img class="vm-brand-logo" src="/docs_assets/veriment_logo.svg" alt="Veriment" />Veriment
-          </a>
-          <a class="corp-back-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
-        </div>
-        <div class="corp-actions">
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openBuilds()">Built Hardware</button>
-          <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>
-          <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
-        </div>
-      </div>
-    </header>
+    ${renderCorpHeaderHtml({
+      showBackLink: true,
+      desktopActionsHtml: `
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openBuilds()">Built Hardware</button>
+        <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>
+        <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>`,
+      mobilePrimaryHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Setup</button>`,
+      drawerItems: [
+        { label: 'Overview', onclick: 'goLanding()' },
+        { label: 'Built Hardware', onclick: 'openBuilds()' },
+        { label: 'How It Works', onclick: 'openHowItWorks()' },
+        { label: 'Contribute', onclick: 'openContributing()' },
+        { label: 'Settings', onclick: "openDashboard('skills')" },
+      ],
+      drawerCtaHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>`,
+    })}
 
     <main>
       <section class="subpage-hero">
         <div class="subpage-hero-inner">
-          <h1 style="margin:0 0 10px; font-size:38px; font-weight:650; letter-spacing:-0.025em;">${esc(page.title)}</h1>
-          <p style="margin:0; font-size:16.5px; color:#cbd5e1; max-width:620px; line-height:1.5;">${esc(page.summary || '')}</p>
+          <h1 class="subpage-h1">${esc(page.title)}</h1>
+          <p class="subpage-lead">${esc(page.summary || '')}</p>
         </div>
       </section>
 
@@ -2057,8 +2317,8 @@ function buildProfileFastenersSkillsHtml() {
     <div class="ed-block">
       <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:12px;">
         <h3 class="ed-block-title" style="margin:0;">Practical Skills</h3>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <input class="vm-input" id="newSkillLabel" placeholder="Add custom skill" style="width:210px;" />
+        <div class="skill-add-row">
+          <input class="vm-input skill-add-input" id="newSkillLabel" placeholder="Add custom skill" />
           <button class="eng-btn eng-btn-sm" onclick="addCustomSkill()">Add</button>
         </div>
       </div>
@@ -2287,9 +2547,9 @@ function buildShopSectionHtml() {
             <button class="vm-chip on" onclick="removeEquipByIdx(${i})">${esc(e.name)}${e.envelope_mm ? ' · ' + esc(e.envelope_mm) : ''} ×</button>`).join('')}
         </div>
         <div class="cat-inline-add" style="flex-wrap:wrap; margin-top:10px;">
-          <input class="vm-input" id="customEqName_${esc(cat.id)}" placeholder="Add machine" style="flex:1.4; min-width:190px;" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomEquipInCategory('${esc(cat.id)}');}" />
-          <input class="vm-input" id="customEqEnv_${esc(cat.id)}" placeholder="Envelope mm" style="flex:0.8; min-width:140px;" />
-          <input class="vm-input" id="customEqMats_${esc(cat.id)}" placeholder="Materials" style="flex:0.9; min-width:140px;" />
+          <input class="vm-input eq-add-input" id="customEqName_${esc(cat.id)}" placeholder="Add machine" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomEquipInCategory('${esc(cat.id)}');}" />
+          <input class="vm-input eq-add-meta" id="customEqEnv_${esc(cat.id)}" placeholder="Envelope mm" />
+          <input class="vm-input eq-add-meta" id="customEqMats_${esc(cat.id)}" placeholder="Materials" />
           <button class="eng-btn eng-btn-sm" onclick="addCustomEquipInCategory('${esc(cat.id)}')">Add</button>
         </div>
       </div>`;
@@ -2368,7 +2628,7 @@ function buildShopSectionHtml() {
     <div class="ed-block">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; flex-wrap:wrap;">
         <h3 class="ed-block-title" style="margin:0;">Custom Fabrication &amp; Outsourcing</h3>
-        <select class="vm-select" id="outBias" style="width:220px;" onchange="setField('manufacturing.outsourcing.bias', this.value)">
+        <select class="vm-select out-bias-select" id="outBias" onchange="setField('manufacturing.outsourcing.bias', this.value)">
           <option value="balanced" ${bias === 'balanced' ? 'selected' : ''}>Bias: Balanced</option>
           <option value="lowest_cost" ${bias === 'lowest_cost' ? 'selected' : ''}>Bias: Lowest cost</option>
           <option value="fast_local" ${bias === 'fast_local' ? 'selected' : ''}>Bias: Fastest turnaround</option>
@@ -2403,8 +2663,8 @@ function buildInventorySectionHtml() {
         <div class="vm-meta-note" style="margin-bottom:10px;">
           Default path <span class="cli-cmd">~/.veriment/workspace</span> — created outside the Veriment repo when you paste the install brief into your coding agent.
         </div>` : ''}
-      <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
-        <div style="flex:1; min-width:280px;">
+      <div class="ws-path-row">
+        <div class="ws-path-wrap">
           <label class="vm-label" for="inpWorkspaceDir">Folder Path</label>
           <input class="vm-input" id="inpWorkspaceDir" value="${esc(wsDir)}" ${IS_STATIC_MODE ? `oninput="setField('workspace_dir_hint', this.value)"` : ''} />
         </div>
@@ -2482,7 +2742,7 @@ function renderHowItWorksChapterHtml(ch, idx) {
   const flip = idx % 2 === 1;
 
   const textCol = `
-    <div>
+    <div class="hiw-copy">
       <h2 class="band-title" style="font-size:30px;">${esc(ch.title)}</h2>
       <p class="band-summary" style="max-width:480px;">${esc(ch.summary)}</p>
       <div class="hiw-steps">
@@ -2548,7 +2808,7 @@ function renderHowItWorksChapterHtml(ch, idx) {
 
   return `
     <section class="${bandCls}">
-      <div class="hiw-grid">
+      <div class="hiw-grid ${flip ? 'flip' : ''}">
         ${flip ? proofCol + textCol : textCol + proofCol}
       </div>
     </section>`;
@@ -2557,28 +2817,29 @@ function renderHowItWorksChapterHtml(ch, idx) {
 function renderHowItWorksApp() {
   const chapters = STATE.how_it_works || [];
   return `
-    <header class="corp-header">
-      <div class="corp-header-inner">
-        <div class="corp-brand">
-          <a class="corp-wordmark" href="./" onclick="event.preventDefault();goLanding();">
-            <img class="vm-brand-logo" src="/docs_assets/veriment_logo.svg" alt="Veriment" />Veriment
-          </a>
-          <a class="corp-back-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
-        </div>
-        <div class="corp-actions">
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openBuilds()">Built Hardware</button>
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openContributing()">Contribute</button>
-          <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
-          <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>
-        </div>
-      </div>
-    </header>
+    ${renderCorpHeaderHtml({
+      showBackLink: true,
+      desktopActionsHtml: `
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openBuilds()">Built Hardware</button>
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openContributing()">Contribute</button>
+        <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
+        <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>`,
+      mobilePrimaryHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Setup</button>`,
+      drawerItems: [
+        { label: 'Overview', onclick: 'goLanding()' },
+        { label: 'How It Works', onclick: 'openHowItWorks()', active: true },
+        { label: 'Built Hardware', onclick: 'openBuilds()' },
+        { label: 'Contribute', onclick: 'openContributing()' },
+        { label: 'Settings', onclick: "openDashboard('skills')" },
+      ],
+      drawerCtaHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>`,
+    })}
 
     <main>
       <section class="subpage-hero">
         <div class="subpage-hero-inner">
-          <h1 style="margin:0 0 10px; font-size:38px; font-weight:650; letter-spacing:-0.025em;">How Veriment Works</h1>
-          <p style="margin:0; font-size:16.5px; color:#cbd5e1; max-width:680px; line-height:1.5;">
+          <h1 class="subpage-h1">How Veriment Works</h1>
+          <p class="subpage-lead">
             Wires local CLIs, solvers, and editable CAD checks into structured, field-tested workflows for iterative engineering sessions &mdash; free, open source, and stored in your own repo.
           </p>
         </div>
@@ -2605,32 +2866,33 @@ function renderContributingApp() {
   const steps = cg.field_report_steps || [];
 
   return `
-    <header class="corp-header">
-      <div class="corp-header-inner">
-        <div class="corp-brand">
-          <a class="corp-wordmark" href="./" onclick="event.preventDefault();goLanding();">
-            <img class="vm-brand-logo" src="/docs_assets/veriment_logo.svg" alt="Veriment" />Veriment
-          </a>
-          <a class="corp-back-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
-        </div>
-        <div class="corp-actions">
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openBuilds()">Built Hardware</button>
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openHowItWorks()">How It Works</button>
-          <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
-          <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>
-        </div>
-      </div>
-    </header>
+    ${renderCorpHeaderHtml({
+      showBackLink: true,
+      desktopActionsHtml: `
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openBuilds()">Built Hardware</button>
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openHowItWorks()">How It Works</button>
+        <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
+        <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>`,
+      mobilePrimaryHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Setup</button>`,
+      drawerItems: [
+        { label: 'Overview', onclick: 'goLanding()' },
+        { label: 'Built Hardware', onclick: 'openBuilds()' },
+        { label: 'How It Works', onclick: 'openHowItWorks()' },
+        { label: 'Contribute', onclick: 'openContributing()', active: true },
+        { label: 'Settings', onclick: "openDashboard('skills')" },
+      ],
+      drawerCtaHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>`,
+    })}
 
     <main>
       <section class="subpage-hero">
         <div class="subpage-hero-inner">
-          <h1 style="margin:0 0 10px; font-size:38px; font-weight:650; letter-spacing:-0.025em;">${esc(cg.headline || 'Contributing & Testing')}</h1>
-          <p style="margin:0; font-size:16.5px; color:#cbd5e1; max-width:740px; line-height:1.5;">${esc(cg.summary || '')}</p>
+          <h1 class="subpage-h1">${esc(cg.headline || 'Contributing & Testing')}</h1>
+          <p class="subpage-lead">${esc(cg.summary || '')}</p>
         </div>
       </section>
 
-      <section class="band-light" style="padding:52px 28px;">
+      <section class="band-light">
         <div style="max-width:1240px; margin:0 auto;">
           <h2 style="margin:0 0 8px; font-size:30px; font-weight:650; letter-spacing:-0.02em;">Where Testing Helps Most Right Now</h2>
           <p style="margin:0 0 24px; font-size:15.5px; color:#484f5c; max-width:660px;">Even quoting a STEP or Gerber pack at JLCPCB, Xometry, Protolabs, or SendCutSend and reporting mismatches helps harden checks fast.</p>
@@ -2644,14 +2906,14 @@ function renderContributingApp() {
         </div>
       </section>
 
-      <section class="band-white" style="padding:52px 28px;">
+      <section class="band-white">
         <div style="max-width:1240px; margin:0 auto;">
           <h2 style="margin:0 0 8px; font-size:30px; font-weight:650; letter-spacing:-0.02em;">Current Verification Maturity</h2>
           <p style="margin:0 0 22px; font-size:15.5px; color:#484f5c; max-width:680px;">What has been built physically versus simulation-only or early coverage.</p>
           <table class="maturity-table">
             <thead>
               <tr>
-                <th style="width:280px;">Validation Stage</th>
+                <th class="maturity-col-stage">Validation Stage</th>
                 <th>Covered Workflows &amp; What Needs Real-World Data</th>
               </tr>
             </thead>
@@ -2666,7 +2928,7 @@ function renderContributingApp() {
         </div>
       </section>
 
-      <section class="band-dark" style="padding:54px 28px;">
+      <section class="band-dark">
         <div class="hiw-grid">
           <div>
             <h2 class="band-title">Distill Session Findings Without Leaking IP</h2>
@@ -2708,35 +2970,36 @@ function renderContributingApp() {
 function renderBuildsApp() {
   const builds = STATE.built_hardware || [];
   return `
-    <header class="corp-header">
-      <div class="corp-header-inner">
-        <div class="corp-brand">
-          <a class="corp-wordmark" href="./" onclick="event.preventDefault();goLanding();">
-            <img class="vm-brand-logo" src="/docs_assets/veriment_logo.svg" alt="Veriment" />Veriment
-          </a>
-          <a class="corp-back-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
-        </div>
-        <div class="corp-actions">
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openHowItWorks()">How It Works</button>
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openContributing()">Contribute</button>
-          <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
-          <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>
-        </div>
-      </div>
-    </header>
+    ${renderCorpHeaderHtml({
+      showBackLink: true,
+      desktopActionsHtml: `
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openHowItWorks()">How It Works</button>
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openContributing()">Contribute</button>
+        <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
+        <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>`,
+      mobilePrimaryHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Setup</button>`,
+      drawerItems: [
+        { label: 'Overview', onclick: 'goLanding()' },
+        { label: 'Built Hardware', onclick: 'openBuilds()', active: true },
+        { label: 'How It Works', onclick: 'openHowItWorks()' },
+        { label: 'Contribute', onclick: 'openContributing()' },
+        { label: 'Settings', onclick: "openDashboard('skills')" },
+      ],
+      drawerCtaHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>`,
+    })}
 
     <main>
       <section class="subpage-hero">
         <div class="subpage-hero-inner">
-          <h1 style="margin:0 0 10px; font-size:38px; font-weight:650; letter-spacing:-0.025em;">Built Hardware</h1>
-          <p style="margin:0; font-size:16.5px; color:#cbd5e1; max-width:720px; line-height:1.5;">
+          <h1 class="subpage-h1">Built Hardware</h1>
+          <p class="subpage-lead">
             Projects designed and verified with Veriment that actually made it off the screen and onto the bench.
           </p>
         </div>
       </section>
 
       ${builds.map((b, idx) => `
-        <section class="${idx % 2 === 0 ? 'band-light' : 'band-white'} band-is-floating" style="padding:46px 28px;">
+        <section class="${idx % 2 === 0 ? 'band-light' : 'band-white'} band-is-floating build-hero-band">
           <div class="band-grid">
             <div class="band-copy">
               <div class="build-head-row">
@@ -2757,7 +3020,7 @@ function renderBuildsApp() {
         </section>
 
         ${(b.highlights && b.highlights.length) ? `
-          <section class="band-white" style="padding:44px 28px; border-top:1px solid #e5e7eb;">
+          <section class="band-white build-highlights-band">
             <div class="builds-highlights-grid">
               ${b.highlights.map(h => `
                 <div class="build-highlight-item">
@@ -2768,7 +3031,7 @@ function renderBuildsApp() {
           </section>` : ''}
 
         ${(b.media && b.media.length) ? `
-          <section class="band-light" style="padding:48px 28px;">
+          <section class="band-light build-media-band">
             <div style="max-width:1240px; margin:0 auto 20px;">
               <h3 style="margin:0; font-size:24px; font-weight:650; letter-spacing:-0.02em;">Build &amp; Verification Proof</h3>
             </div>
@@ -2816,7 +3079,7 @@ function renderBuildsApp() {
                   <table class="build-upgrades-table">
                     <thead>
                       <tr>
-                        <th style="width:45%;">What went wrong / needed iteration</th>
+                        <th class="upgrades-col-issue">What went wrong / needed iteration</th>
                         <th>What changed in Veriment</th>
                       </tr>
                     </thead>
@@ -2849,22 +3112,23 @@ function renderBuildsApp() {
 
 function renderLandingApp() {
   return `
-    <header class="corp-header">
-      <div class="corp-header-inner">
-        <div class="corp-brand">
-          <a class="corp-wordmark" href="./" onclick="event.preventDefault();goLanding();">
-            <img class="vm-brand-logo" src="/docs_assets/veriment_logo.svg" alt="Veriment" />Veriment
-          </a>
-        </div>
-        <div class="corp-actions">
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openBuilds()">Built Hardware</button>
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openContributing()">Contribute</button>
-          <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openHowItWorks()">How It Works</button>
-          <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
-          <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>
-        </div>
-      </div>
-    </header>
+    ${renderCorpHeaderHtml({
+      desktopActionsHtml: `
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openBuilds()">Built Hardware</button>
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openContributing()">Contribute</button>
+        <button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="openHowItWorks()">How It Works</button>
+        <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
+        <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>`,
+      mobilePrimaryHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Setup</button>`,
+      drawerItems: [
+        { label: 'Overview', onclick: 'goLanding()', active: true },
+        { label: 'Built Hardware', onclick: 'openBuilds()' },
+        { label: 'How It Works', onclick: 'openHowItWorks()' },
+        { label: 'Contribute', onclick: 'openContributing()' },
+        { label: 'Settings', onclick: "openDashboard('skills')" },
+      ],
+      drawerCtaHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>`,
+    })}
 
     <main>
       ${buildScrollLandingHtml(false)}
@@ -2930,10 +3194,10 @@ function renderSetupStepHtml() {
   const docsTxt = ((PROFILE.workspace_integrations && PROFILE.workspace_integrations.connected) || []).join(', ') || 'Markdown + CSV';
 
   return `
-    <section class="hero-band" style="padding:38px 28px;">
-      <div style="max-width:1200px; margin:0 auto; display:flex; align-items:flex-end; justify-content:space-between; gap:20px; flex-wrap:wrap;">
+    <section class="hero-band hero-band-compact">
+      <div class="hero-band-compact-inner">
         <div>
-          <h2 class="hero-h1" style="font-size:32px; margin-bottom:6px;">Paste into your coding agent.</h2>
+          <h2 class="hero-h1 hero-h2-compact">Paste into your coding agent.</h2>
           <p style="margin:0; font-size:14.5px; color:#cbd5e1; max-width:660px; line-height:1.5;">Pasting this brief installs Veriment, saves your preferences, and walks through every tool and solver you kept checked.</p>
         </div>
         <button class="eng-btn eng-btn-accent" onclick="copyBrief()">Copy Agent Brief</button>
@@ -2994,21 +3258,21 @@ function renderSetupApp() {
 
   return `
     <div class="wt-shell">
-      <header class="corp-header">
-        <div class="corp-header-inner">
-          <div class="corp-brand">
-            <a class="corp-wordmark" href="./" onclick="event.preventDefault();goLanding();">
-              <img class="vm-brand-logo" src="/docs_assets/veriment_logo.svg" alt="Veriment" />Veriment
-            </a>
-            <span class="corp-sub">${esc(curMeta.label)}</span>
-          </div>
-          <div class="corp-actions">
-            <button class="eng-btn eng-btn-sm" onclick="goLanding()">Overview</button>
-            <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>
-          </div>
-        </div>
-        <div class="corp-progress-track"><div class="corp-progress-fill" style="width:${pct}%;"></div></div>
-      </header>
+      ${renderCorpHeaderHtml({
+        subText: curMeta.label,
+        progressPct: pct,
+        desktopActionsHtml: `
+          <button class="eng-btn eng-btn-sm" onclick="goLanding()">Overview</button>
+          <button class="eng-btn eng-btn-sm" onclick="openDashboard('skills')">Settings</button>`,
+        mobilePrimaryHtml: isLast ? `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="copyBrief()">Copy Brief</button>` : '',
+        drawerItems: [
+          { label: 'Overview', onclick: 'goLanding()' },
+          { label: 'Built Hardware', onclick: 'openBuilds()' },
+          { label: 'How It Works', onclick: 'openHowItWorks()' },
+          { label: 'Contribute', onclick: 'openContributing()' },
+          { label: 'Settings', onclick: "openDashboard('skills')" },
+        ],
+      })}
 
       <main class="wt-main">
         ${renderSetupStepHtml()}
@@ -3016,7 +3280,7 @@ function renderSetupApp() {
 
       <footer class="wt-footer">
         <button class="eng-btn eng-btn-sm" onclick="${isFirst ? 'goLanding()' : 'prevSetupStep()'}">${isFirst ? 'Overview' : 'Back'}</button>
-        <span style="font-size:13px; color:#5b6370; font-weight:500;">${esc(stepCounterTxt)}</span>
+        <span class="wt-footer-step">${esc(stepCounterTxt)}</span>
         <div style="display:flex; align-items:center; gap:10px;">
           ${!isLast ? `<button class="eng-btn eng-btn-ghost eng-btn-sm" onclick="nextSetupStep()">Skip</button>` : ''}
           <button class="eng-btn ${isLast ? 'eng-btn-accent' : 'eng-btn-dark'} eng-btn-sm" onclick="${nextAction}">${nextLabel}</button>
@@ -3063,24 +3327,30 @@ function renderDashboardApp() {
   ];
 
   return `
-    <header class="corp-header">
-      <div class="corp-header-inner">
-        <div class="corp-brand">
-          <a class="corp-wordmark" href="./" onclick="event.preventDefault();goLanding();">
-            <img class="vm-brand-logo" src="/docs_assets/veriment_logo.svg" alt="Veriment" />Veriment
-          </a>
-          <span class="corp-sub" id="wsBadge">${esc(wsBadge)}</span>
-        </div>
-        <div class="corp-actions">
-          <button class="eng-btn eng-btn-sm" onclick="goLanding()">Overview</button>
-          ${IS_STATIC_MODE
-            ? `<button class="eng-btn eng-btn-sm" onclick="resetStaticDraft()">Reset</button>
-               <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="copyBrief()">Copy Agent Brief</button>`
-            : `<button class="eng-btn eng-btn-sm" onclick="copyBrief()">Copy Agent Brief</button>
-               <button class="eng-btn eng-btn-dark eng-btn-sm" onclick="saveProfile()">Save</button>`}
-        </div>
-      </div>
-    </header>
+    ${renderCorpHeaderHtml({
+      subText: wsBadge,
+      subId: 'wsBadge',
+      subHideMobile: true,
+      desktopActionsHtml: `
+        <button class="eng-btn eng-btn-sm" onclick="goLanding()">Overview</button>
+        ${IS_STATIC_MODE
+          ? `<button class="eng-btn eng-btn-sm" onclick="resetStaticDraft()">Reset</button>
+             <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="copyBrief()">Copy Agent Brief</button>`
+          : `<button class="eng-btn eng-btn-sm" onclick="copyBrief()">Copy Agent Brief</button>
+             <button class="eng-btn eng-btn-dark eng-btn-sm" onclick="saveProfile()">Save</button>`}`,
+      mobilePrimaryHtml: `<button class="eng-btn eng-btn-accent eng-btn-sm" onclick="copyBrief()">Copy Brief</button>`,
+      drawerItems: [
+        { label: 'Overview', onclick: 'goLanding()' },
+        { label: 'Built Hardware', onclick: 'openBuilds()' },
+        { label: 'How It Works', onclick: 'openHowItWorks()' },
+        { label: 'Contribute', onclick: 'openContributing()' },
+      ],
+      drawerCtaHtml: IS_STATIC_MODE
+        ? `<button class="eng-btn eng-btn-sm" onclick="resetStaticDraft()">Reset Draft</button>
+           <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="copyBrief()">Copy Agent Brief</button>`
+        : `<button class="eng-btn eng-btn-dark eng-btn-sm" onclick="saveProfile()">Save</button>
+           <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="copyBrief()">Copy Brief</button>`,
+    })}
 
     <nav class="dash-nav">
       <div class="dash-nav-inner">
@@ -3372,6 +3642,7 @@ function _pushUrl(qs) {
 }
 
 function goLanding(skipPush) {
+  MOBILE_MENU_OPEN = false;
   VIEW_MODE = 'landing';
   if (!skipPush) _pushUrl('');
   renderApp();
@@ -3379,6 +3650,7 @@ function goLanding(skipPush) {
 }
 
 function openHowItWorks(skipPush) {
+  MOBILE_MENU_OPEN = false;
   VIEW_MODE = 'how_it_works';
   if (!skipPush) _pushUrl('?view=how_it_works');
   renderApp();
@@ -3386,6 +3658,7 @@ function openHowItWorks(skipPush) {
 }
 
 function openContributing(skipPush) {
+  MOBILE_MENU_OPEN = false;
   VIEW_MODE = 'contributing';
   if (!skipPush) _pushUrl('?view=contributing');
   renderApp();
@@ -3393,6 +3666,7 @@ function openContributing(skipPush) {
 }
 
 function openBuilds(skipPush) {
+  MOBILE_MENU_OPEN = false;
   VIEW_MODE = 'builds';
   if (!skipPush) _pushUrl('?view=builds');
   renderApp();
@@ -3406,6 +3680,7 @@ async function copyFieldReportPrompt() {
 }
 
 function openFeaturePage(fid, skipPush) {
+  MOBILE_MENU_OPEN = false;
   FEATURE_ID = fid || 'cad';
   VIEW_MODE = 'feature';
   if (!skipPush) _pushUrl(`?feature=${encodeURIComponent(FEATURE_ID)}`);
@@ -3414,6 +3689,7 @@ function openFeaturePage(fid, skipPush) {
 }
 
 function goSetup(n, skipPush) {
+  MOBILE_MENU_OPEN = false;
   SETUP_STEP = Math.max(1, Math.min(SETUP_STEPS.length, n || 1));
   VIEW_MODE = 'setup';
   if (!skipPush) _pushUrl(`?step=${SETUP_STEP + 5}`);
@@ -3433,6 +3709,7 @@ function prevSetupStep() {
 }
 
 function switchTab(tab) {
+  MOBILE_MENU_OPEN = false;
   DASH_TAB = tab;
   VIEW_MODE = 'dashboard';
   _pushUrl(`?view=dashboard&tab=${encodeURIComponent(DASH_TAB)}`);
@@ -3441,6 +3718,7 @@ function switchTab(tab) {
 }
 
 function openDashboard(tab) {
+  MOBILE_MENU_OPEN = false;
   DASH_TAB = tab || 'tour';
   VIEW_MODE = 'dashboard';
   _pushUrl(`?view=dashboard&tab=${encodeURIComponent(DASH_TAB)}`);
@@ -3661,6 +3939,7 @@ function applyUrlParams() {
 }
 
 window.addEventListener('popstate', () => {
+  MOBILE_MENU_OPEN = false;
   applyUrlParams();
   renderApp();
   if (VIEW_MODE === 'setup' && SETUP_STEP === 5) refreshLiveBrief();

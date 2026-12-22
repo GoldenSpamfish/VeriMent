@@ -239,6 +239,9 @@ def test_setup_studio_http_api(tmp_path: Path, monkeypatch) -> None:
                     assert "Built Hardware" in html_txt
                     assert "Configure Setup" in html_txt
                     assert "Learn more" in html_txt
+                    assert "corp-menu-btn" in html_txt
+                    assert "corp-mobile-drawer" in html_txt
+                    assert "toggleMobileMenu" in html_txt
                 if ep.endswith(".png"):
                     assert body[:8] == b"\x89PNG\r\n\x1a\n"
                     if ep in ("/docs_assets/render_sim_prop_cfd.png", "/docs_assets/render_sim_hull_cfd.png"):
