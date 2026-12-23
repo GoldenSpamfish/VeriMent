@@ -1,0 +1,37 @@
+{
+  "veriment-lifecycle": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "env-hooks run session-start --host antigravity",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env-hooks run pre-invocation --host antigravity",
+        "timeout": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env-hooks run post-tool --host antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "env-hooks run stop --host antigravity",
+        "timeout": 10
+      }
+    ]
+  }
+}

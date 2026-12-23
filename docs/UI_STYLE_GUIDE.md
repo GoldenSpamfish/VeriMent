@@ -77,12 +77,12 @@ Modeled on **OpenFlexure**, **Flipper Docs**, **SolidWorks**, and **Ansys**:
 
 ---
 
-## 3. Design-Review Feedback Loop Briefs
+## 3. Unified 100dvh 4-Tab Workbench & Design-Review Briefs (`v0.12.0+`)
 
-Whenever presenting a design review, Gate-1 critic postmortem, or milestone with open user choices, default to the reusable **VeriMent Review MCP App** (`veriment_review:open_review_summary` -> `ui://veriment/review-summary.html`) via `env_core.review_widget.write_review_summary_spec()`, passing `html_out` so a standalone interactive HTML file (`build_review_app_html`) is saved cleanly as CLI/browser fallback:
-- Use in-page radio/checkbox/`Other` decision cards (`Submit Decisions` via `app.sendMessage()`) rather than modal popups (`ask_question`) that cover data on mobile.
-- Keep chat prose to **1–3 concise lines** with zero wall of text, placing the summary access link on the **very last line** at the bottom.
-- **100% inline WebP data URIs** (`data:image/webp;base64,...`) + `compute_row_gradient_crop()` auto-framing (`setPointerCapture` zoom/pan + `◂▸` Before/After slider, zero `<input type="range">`).
+**One Truth Source, Zero API Keys (`env_core/workbench.html` + `env-workbench`):**
+- All desktop & mobile project inspection lives in ONE portable `100vw × 100dvh` full-bleed shell (`3D | 2D | Specs | Build` + top-left switcher for `Projects`, `Shop Inventory`, `Workshop Profile`, `+ New Project` + top-right `Live (N)` Multi-Chat Radar & `Steer`). Served by one stateless `env-workbench` daemon (`127.0.0.1:8765`, `--remote` tokenized `HttpOnly; SameSite=Strict` cookie mode) and reused verbatim in the `veriment_review` MCP App (`ui://veriment/review-summary.html`) and standalone HTML exports (`build_review_app_html()`).
+- **CAD-Grade 3D Inspector:** True 3-pass WebGL Stencil Buffer solid section caps (diagonal-hatched `#60748e`, zero hollow B-Rep insides), Onshape/SolidWorks hover-hide (`Y`/`Tab` + `Shift`-held faint ghost hover-restore), searchable Part Tree (`Hide / X-Ray / Isolate`), vertex-snapped 3D measure (`M`), and collapsed 44px bottom peek bar (`<= 5` floating controls, zero word/button salad).
+- **Lightweight Mobile Briefings (`env_core.briefing.build_static_briefing`):** On phone Remote Control (Antigravity, Claude Code GUI, Codex GUI), emit 1–4 dense lines + `<= 1000 px` cropped WebP images (`auto_crop=True` via `compute_row_gradient_crop()`) with numbered choices and the clickable Workbench/artifact link on the **very last line**.
 - Reserve `write_inline_review_widget()` (`<agent-embed>`, `<= 420px`) for compact read-only visual strips, and keep `.md` files for Git-tracked records (`PROJECT_STATE.md`, repo READMEs) only.
 
 ---
@@ -91,11 +91,11 @@ Whenever presenting a design review, Gate-1 critic postmortem, or milestone with
 
 Whenever rendering or packing 3D CAD geometry for WebGL / Three.js viewers (`env_core/live_viewer.py`, `viewer_3d_src.js`, or any future 3D feature):
 - **HARD BAN:** NEVER decimate B-Rep CAD meshes with voxel/vertex-grid clustering, spatial coordinate averaging, or naive face dropping. Averaging vertices across flat planes and thin ribs punches lunar craters into machined faces and crumbles thin walls into staircases.
-- **Required LOD pipeline (in priority order):**
+- **Required LOD & Compact Buffer Pipeline (in priority order):**
   1. Direct coarse B-Rep tessellation from `.sc`/STEP (`chord_tolerance = 0.25–0.40 mm`), OR
-  2. Planar-preserving **Garland-Heckbert Quadric Error Metrics** via `env_core.live_viewer.decimate_cad_for_viewer()` (`fast-simplification`, `agg=5`, `< 0.01 mm` surface error — preserves mirror-flat planes and sharp edges), OR
+  2. Planar-preserving **Garland-Heckbert Quadric Error Metrics** via `env_core.live_viewer.decimate_cad_for_viewer()` (`fast-simplification`, `agg=5..6`, `< 0.01 mm` surface error — preserves mirror-flat planes and sharp edges), packed with 16-bit Quantized Structure-of-Arrays positions (`positions_q16_gz_b64`, `~0.002 mm` precision) + byte-shuffled `Uint16` indices (`indices_u16_shuf_gz_b64`), OR
   3. Exact lossless undecimated indexed geometry (`positions_gz_b64` + `indices_gz_b64`).
-- **Three.js normal & edge hygiene:** Always call `baseGeo.setIndex(...)` **before** `baseGeo.computeVertexNormals()`, keep CAD feature crease edges (`EdgesGeometry`) enabled, and never clobber `position: absolute` on `.stage3d-mount`.
+- **Three.js normal, stencil & edge hygiene:** Always call `baseGeo.setIndex(...)` **before** any `baseGeo.computeVertexNormals()` (skip `computeVertexNormals()` when `flatShading: true`), keep CAD feature crease edges (`EdgesGeometry`) enabled, clip 3D pins against active section planes, and never clobber `position: absolute` on `.stage3d-mount`.
 
 ---
 

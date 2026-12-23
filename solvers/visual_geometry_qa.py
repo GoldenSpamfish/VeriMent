@@ -1,7 +1,7 @@
 """Autonomous CAD Geometry Pathology Scanner & Vulkan Auto-Macro Contact-Sheet Engine (`visual_geometry_qa.py`).
 
 Designed to catch EVERY class of geometric, aesthetic, and printability defect discovered by human visual
-inspection across Quadrinator & Squid — and run completely unsupervised across any VeriMent hardware project.
+inspection across real hardware builds — and run completely unsupervised across any VeriMent hardware project.
 
 11-Class Unified Deterministic Pathology Engine (Zero Hardcoded Coordinates):
   [Existing VeriMent Engines Integrated]
@@ -27,9 +27,9 @@ inspection across Quadrinator & Squid — and run completely unsupervised across
     Engineering contact sheet ready for Multimodal Vision Critic inspection.
 
 Usage:
-    python sim/visual_geometry_qa.py --project C:\\Engineering\\Quadrinator --out-dir reports\\visual_qa
-    python sim/visual_geometry_qa.py --project C:\\Engineering\\Squid --out-dir reports\\visual_qa_squid --skip-dfm-if-missing
-    python sim/visual_geometry_qa.py --project C:\\Engineering\\Quadrinator --parts 01_frame_base_q1,01_lgantry_box_q1 --out-dir reports\\visual_qa
+    env-visual-qa --project /path/to/my_project --out-dir reports/visual_qa
+    env-visual-qa --project /path/to/my_project --out-dir reports/visual_qa --skip-dfm-if-missing
+    env-visual-qa --project /path/to/my_project --parts 01_frame_base,01_gantry_box --out-dir reports/visual_qa
 """
 
 from __future__ import annotations
@@ -1263,7 +1263,7 @@ def discover_project_parts(project_root: Path, include_prefixes: Sequence[str] =
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Autonomous CAD Pathology Scanner & Vulkan Auto-Macro Visual QA Engine")
-    ap.add_argument("--project", type=Path, required=True, help="Hardware project root (e.g. C:\\Engineering\\Quadrinator)")
+    ap.add_argument("--project", type=Path, required=True, help="Hardware project root directory")
     ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for JSON, Markdown & contact sheets")
     ap.add_argument("--parts", type=str, default=None, help="Optional comma-separated .sc stems to scan")
     ap.add_argument("--include-prefixes", type=str, default="01_,02_", help="Comma-separated filename prefixes to discover")

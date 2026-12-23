@@ -6,7 +6,7 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 1. **Session start / user context & shop stock:** Run `env-profile --agent-brief` and read `.claude/skills/user-profile-and-onboarding/SKILL.md` (plus `.claude/skills/inventory-intake-and-locator/SKILL.md` whenever classifying workshop photos, checking shop fasteners/COTS, elevating prototype parts, or tidying bins).
 2. **Start of any new hardware project or major redesign:** Read `docs/DESIGN_PLAYBOOK.md` and `.claude/skills/veriment-design-playbook/SKILL.md`.
 2. **Grading designs or fixing Dossier blockers:** Read `.claude/skills/hardware-verification-loop/SKILL.md`.
-3. **Mandatory Default Gate-1 Pre-Spend Review:** Before recommending any hardware purchase, read `.claude/skills/adversarial-hardware-critic/SKILL.md` and dispatch a fresh read-only critic subagent to write `reports/adversarial_critic_ledger.json` (`0` open `CRITICAL` required by `sys.independent_adversarial_critic`).
+3. **Ever-Present & Mandatory Gate-1 Adversarial Critic:** Engage a fresh read-only critic subagent (`.claude/skills/adversarial-hardware-critic/SKILL.md`) proactively mid-horizon when assumption depth justifies it (zero rigid round caps), in the background while the user weighs any spec-relaxation tradeoff, and before recommending hardware purchase (`reports/adversarial_critic_ledger.json`, `0` open `CRITICAL`).
 4. **Editing SolidCraft `.sc` CAD files:** Read `.claude/skills/solidcraft-cad-engineering/SKILL.md` and `.claude/skills/solidcraft-bottom-up/SKILL.md` (and always check `agcad-collab status <file.sc>` before touching an existing `.sc` file!).
 5. **Creating or updating system wiring diagrams:** Read `.claude/skills/wiring-diagram-workbench/SKILL.md` and `docs/UI_STYLE_GUIDE.md`. Use the **HyDraw CAD 3-Pane Industrial Wiring Workbench** (`templates/wiring_workbench.template.html` — dark `#232323`/`#1E1E1E` docked Harness Tree + Properties inspector with zoomed vector connector pinout & physical CAD routing ref, airy pure-white `#FFFFFF` schematic canvas, pin-exact SolidCraft CAD cutouts via `cad_adapters.solidcraft.engine.wiring_cutout`, clean 4-color solid orthogonal trunks, inline WebP data URIs), and pass **`agcad-wiring-lint <file.html>` (`0` errors across all 10 browser-exact `getBBox()` checks)** + headless Edge visual QA.
 6. **Authoring build guides, plots, dashboards, or interactive design reviews:** Read `.claude/skills/build-guide-and-review-ui/SKILL.md` and `docs/UI_STYLE_GUIDE.md`. Render assembly manuals with native SolidCraft B-Rep `unlit_visible` + exploded screws (`cad_adapters.solidcraft.engine.manual_renderer` / `agcad-manual-render`) inside `templates/build_guide.template.html`; deliver design reviews & Gate-1 postmortems via **`veriment_review:open_review_summary`** (`ui://veriment/review-summary.html`) + `html_out` standalone HTML fallback (`env_core.review_widget.write_review_summary_spec()`) with in-page `Submit Decisions`, keeping chat to 1–3 concise lines and putting the access link at the bottom; style single-chart plots with `env_core.plot_style`; and use real satellite imagery for geographic maps.
@@ -15,6 +15,13 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 
 ## Quick CLI Commands (from VeriMent `.venv`)
 ```bash
+# Unified multi-project 100dvh 4-tab Workbench & cross-host lifecycle hooks (v0.12.0)
+env-workbench                                      # Launch shared 3D|2D|Specs|Build daemon (127.0.0.1:8765)
+env-workbench --remote                             # Tokenized remote mode (Tailscale/LAN/phone)
+env-hooks install --global                         # Install Antigravity + Claude Code + Codex hooks
+env-bench                                          # Run core speed/size regression suite
+env-hygiene                                        # Audit repo for leaks, bloat, and skill parity
+
 # Optional personal workspace tour/preferences & standalone shop parts inventory
 env-setup                                          # First-launch configurator & feature tour
 env-profile --agent-brief                          # Compact profile + Level-1 stock brief
@@ -44,7 +51,7 @@ env-backends                                        # Inspect local backends & C
 ```
 
 ## Architecture Map (Keep Core Domain-Agnostic!)
-- `env_core/` — `DesignIR` (`system.yaml`), `GradeCard`, composable `coverage.py`, `requirements_lock.py`, `reqs_studio.py`, `dossier.py`, `stl_cache.py`.
+- `env_core/` — `DesignIR` (`system.yaml`), `GradeCard`, unified 100dvh Workbench (`workbench.html`, `workbench_server.py`, `viewer_3d_src.js`), `live_viewer.py`, `briefing.py`, `agent_hooks.py`, `perf.py`, `hygiene.py`, `assembleability.py`, `coverage.py`, `requirements_lock.py`, `reqs_studio.py`, `dossier.py`, `stl_cache.py`.
 - `cad_adapters/` — Pluggable CAD layer: `solidcraft/` (bundled first-class B-Rep suite + `antigravity_cad` compat shim) and `step_stl.py` (universal Fusion/FreeCAD/Onshape/SolidWorks/build123d exports). See `cad_adapters/CONTRIBUTING.md`.
 - `emulation/` — Domain-agnostic emulation scaffolding: `ardupilot_lockstep.py`, `px4_bridge.py`, `mavlink_bridge.py`, `dataflash_log.py`, and `mcu_harness.py` (Arduino/STM32/3D-printer virtual MCU bus).
 - `solvers/` — Reusable physics & anti-gamification solvers (`thin_wall_audit`, `retention_joint_proof`, `analysis_situs_cnc`, `tolerance_sim`, `eda_kicad`, `harness_power`, `thermal_enclosure`, `pressure_hull`, `software_stack_audit`, `integrity_audit`, `stress_holdout`, `calculix_fea`, `openfoam_drag`).

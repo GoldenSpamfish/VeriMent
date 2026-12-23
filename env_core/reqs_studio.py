@@ -1609,11 +1609,11 @@ def bind_requirements_server(
 def launch_requirements_studio(
     manifest_path: Path,
     *,
-    port: int = 8775,
+    port: int = 8765,
     open_browser: bool = True,
     auto_port: bool = True,
 ) -> None:
-    """Launch the local interactive Requirements & Spec Studio in the default browser."""
+    """Launch the Unified VeriMent Workbench focused on this project's Requirements & Lock tab."""
     mp = Path(manifest_path).resolve()
     if "examples" not in mp.parent.parts:
         try:
@@ -1622,137 +1622,27 @@ def launch_requirements_studio(
             ensure_project_git(mp.parent, init_if_missing=True)
         except Exception:
             pass
-    ui_path = Path(__file__).resolve().parent / "reqs_ui.html"
-    live_brep_cache: Dict[str, Any] = {}
-    cache_lock = threading.Lock()
+    from env_core.live_viewer import register_project
+    from env_core.workbench_server import start_workbench_server
 
-    class _Handler(http.server.BaseHTTPRequestHandler):
-        def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
-            body = json.dumps(payload, indent=2).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_GET(self) -> None:
-            if self.path in ("/", "/index.html"):
-                body = ui_path.read_text(encoding="utf-8").encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            elif self.path == "/api/state":
-                try:
-                    with cache_lock:
-                        snap_cache = dict(live_brep_cache)
-                    self._send_json(200, build_requirements_state(mp, live_brep_cache=snap_cache))
-                except Exception as exc:
-                    self._send_json(500, {"error": str(exc)})
-            else:
-                self.send_response(404)
-                self.end_headers()
-
-        def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            try:
-                body = json.loads(raw.decode("utf-8"))
-            except Exception as exc:
-                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
-                return
-
-            if self.path in ("/api/save", "/api/save_and_lock"):
-                also_lock = (self.path == "/api/save_and_lock") or bool(body.get("also_lock", False))
-                try:
-                    with cache_lock:
-                        snap_cache = dict(live_brep_cache)
-                    res = save_requirement_edits(
-                        mp,
-                        scalar_updates=body.get("scalar_updates") or {},
-                        removed_scalar_paths=body.get("removed_scalar_paths") or [],
-                        required_modes=body.get("required_modes"),
-                        custom_modes=body.get("custom_modes"),
-                        harness_updates=body.get("harness_updates"),
-                        optimization_targets=body.get("optimization_targets"),
-                        custom_requirements=body.get("custom_requirements"),
-                        requirement_sources=body.get("requirement_sources"),
-                        requirement_meta=body.get("requirement_meta"),
-                        approved_joint_keys=body.get("approved_joint_keys"),
-                        also_lock=also_lock,
-                        live_brep_cache=snap_cache,
-                    )
-                    self._send_json(200, res)
-                except Exception as exc:
-                    self._send_json(500, {"error": str(exc)})
-            elif self.path in ("/api/lock_only", "/api/lock_declared_joints"):
-                try:
-                    design = DesignIR.load(mp)
-                    approved_keys = body.get("approved_joint_keys")
-                    lp = write_requirements_lock(design, approved_joint_keys=approved_keys)
-                    with cache_lock:
-                        snap_cache = dict(live_brep_cache)
-                    self._send_json(200, {"locked_path": str(lp), "state": build_requirements_state(mp, live_brep_cache=snap_cache)})
-                except Exception as exc:
-                    self._send_json(500, {"error": str(exc)})
-            elif self.path == "/api/audit_declared_joints":
-                try:
-                    design = DesignIR.load(mp)
-                    out_dir = design.project_root / "reports" / "env_dossier"
-                    mech = design.mechanical or {}
-                    ret_cfg_path = design.resolve_path(mech["retention_config"]) if mech.get("retention_config") else None
-                    asm_sc = design.resolve_path(mech["assembly_sc"]) if mech.get("assembly_sc") else None
-                    audit_res = audit_project_declared_joints(design, out_dir, load_meshes=True)
-                    with cache_lock:
-                        if ret_cfg_path and ret_cfg_path.exists() and audit_res is not None:
-                            live_brep_cache["sig"] = (
-                                str(ret_cfg_path),
-                                ret_cfg_path.stat().st_mtime,
-                                asm_sc.stat().st_mtime if (asm_sc and asm_sc.exists()) else 0.0,
-                            )
-                            live_brep_cache["audit"] = audit_res
-                        snap_cache = dict(live_brep_cache)
-                    self._send_json(200, {"audited": True, "state": build_requirements_state(mp, live_brep_cache=snap_cache)})
-                except Exception as exc:
-                    self._send_json(500, {"error": str(exc)})
-            elif self.path == "/api/remove_declared_joint":
-                try:
-                    jkey = str(body.get("joint_key") or "").strip()
-                    if not jkey:
-                        self._send_json(400, {"error": "Missing joint_key"})
-                        return
-                    with cache_lock:
-                        res = remove_declared_joint(mp, jkey, live_brep_cache=live_brep_cache)
-                    self._send_json(200, res)
-                except Exception as exc:
-                    self._send_json(500, {"error": str(exc)})
-            else:
-                self.send_response(404)
-                self.end_headers()
-
-        def log_message(self, format: str, *args: Any) -> None:
-            return
-
-    httpd, bound_port, occupied_port = bind_requirements_server(
-        "127.0.0.1", port, _Handler, auto_port=auto_port
+    entry = register_project(mp.parent)
+    handle = start_workbench_server(
+        port=port,
+        auto_port=auto_port,
+        open_browser=False,
+        background=True,
     )
-    url = f"http://127.0.0.1:{bound_port}/"
-    print(f"\n=== VeriMent Requirements & Spec Studio ===")
-    if occupied_port is not None:
-        print(f"  [PORT GUARD] Port {occupied_port} was already occupied by another process!")
-        print(f"               Auto-selected free port {bound_port} to prevent Windows port-sharing collision.")
+    url = f"{handle.url.rstrip('/')}/?project={entry['id']}&tab=specs&sub=reqs"
+    print("\n=== VeriMent Unified Workbench — Requirements & Lock ===")
     print(f"  Project  : {mp}")
-    print(f"  Studio   : {url}")
-    print("  Features : Visual editing, live safety-floor guards, latest sim readout, comment-safe save + SHA-256 lock")
+    print(f"  Workbench: {url}")
     print("  Press Ctrl+C to stop.\n")
-
     if open_browser:
         webbrowser.open(url)
     try:
-        httpd.serve_forever()
+        while True:
+            time.sleep(0.5)
     except KeyboardInterrupt:
-        print("\nStopping Requirements Studio.")
+        print("\nStopping VeriMent Workbench.")
     finally:
-        httpd.server_close()
+        handle.stop()

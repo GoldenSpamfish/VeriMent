@@ -464,6 +464,7 @@ class _MeshXYGridAccel:
         self.tmax_x = np.maximum(np.maximum(self.v0[:, 0], v1_v[:, 0]), v2_v[:, 0])
         self.tmin_y = np.minimum(np.minimum(self.v0[:, 1], v1_v[:, 1]), v2_v[:, 1])
         self.tmax_y = np.maximum(np.maximum(self.v0[:, 1], v1_v[:, 1]), v2_v[:, 1])
+        tri_zmax = np.maximum(np.maximum(self.v0[:, 2], v1_v[:, 2]), v2_v[:, 2])
 
         self.x0 = float(self.bmin[0]) - 1e-2
         self.y0 = float(self.bmin[1]) - 1e-2
@@ -506,17 +507,45 @@ class _MeshXYGridAccel:
         counts = np.bincount(all_cells, minlength=n_cells)
         self._cell_ends = np.cumsum(counts, dtype=np.int64)
         self._cell_starts = self._cell_ends - counts
-        # Pre-gather contiguous per-cell SoA arrays so contains() does zero-copy slices instead of fancy indexing!
+        # Pre-gather contiguous per-cell SoA arrays + pre-multiplied barycentric coeffs (0 fancy indexing, fewer ops!)
         self._s_v0x = np.ascontiguousarray(self.v0[sorted_tids, 0])
         self._s_v0y = np.ascontiguousarray(self.v0[sorted_tids, 1])
         self._s_v0z = np.ascontiguousarray(self.v0[sorted_tids, 2])
-        self._s_e1x = np.ascontiguousarray(self.e1x[sorted_tids])
-        self._s_e1y = np.ascontiguousarray(self.e1y[sorted_tids])
         self._s_e1z = np.ascontiguousarray(self.e1z[sorted_tids])
-        self._s_e2x = np.ascontiguousarray(self.e2x[sorted_tids])
-        self._s_e2y = np.ascontiguousarray(self.e2y[sorted_tids])
         self._s_e2z = np.ascontiguousarray(self.e2z[sorted_tids])
-        self._s_inv_det = np.ascontiguousarray(self.inv_det[sorted_tids])
+        a0 = self.e2y * self.inv_det
+        a1 = -self.e2x * self.inv_det
+        b0 = -self.e1y * self.inv_det
+        b1 = self.e1x * self.inv_det
+        self._s_a0 = np.ascontiguousarray(a0[sorted_tids])
+        self._s_a1 = np.ascontiguousarray(a1[sorted_tids])
+        self._s_b0 = np.ascontiguousarray(b0[sorted_tids])
+        self._s_b1 = np.ascontiguousarray(b1[sorted_tids])
+        # Per-cell Z ceiling: points strictly above cell_zmax have 0 upward +Z ray hits (O(1) cull!)
+        self._cell_zmax = np.full(n_cells, -np.inf, dtype=np.float64)
+        non_empty = np.flatnonzero(counts > 0)
+        if len(non_empty) > 0:
+            s_zmax = tri_zmax[sorted_tids]
+            self._cell_zmax[non_empty] = np.maximum.reduceat(s_zmax, self._cell_starts[non_empty])
+
+    def _eval_cell_hits(self, qb: np.ndarray, cs: int, ce: int) -> Optional[np.ndarray]:
+        """Evaluate exact +Z odd-even parity for query batch `qb` against contiguous cell slice `[cs:ce]`."""
+        dx = qb[:, None, 0] - self._s_v0x[None, cs:ce]
+        dy = qb[:, None, 1] - self._s_v0y[None, cs:ce]
+        u = dx * self._s_a0[None, cs:ce] + dy * self._s_a1[None, cs:ce]
+        v = dx * self._s_b0[None, cs:ce] + dy * self._s_b1[None, cs:ce]
+        in_tri = (u >= 0.0) & (v >= 0.0) & ((u + v) <= 1.0)
+        if not np.any(in_tri):
+            return None
+        # Sparse z_hit evaluation strictly on the ~1% hit pairs (avoids 3 dense (P, T) float64 matrices!)
+        pi, ti = np.nonzero(in_tri)
+        t_abs = cs + ti
+        z_hit = self._s_v0z[t_abs] + u[pi, ti] * self._s_e1z[t_abs] + v[pi, ti] * self._s_e2z[t_abs]
+        above = z_hit > qb[pi, 2]
+        if not np.any(above):
+            return None
+        parity = np.bincount(pi[above], minlength=len(qb))
+        return (parity & 1) == 1
 
     def contains(self, pts: np.ndarray) -> np.ndarray:
         n_pts = len(pts)
@@ -545,33 +574,86 @@ class _MeshXYGridAccel:
         ends = np.concatenate((splits, [len(order)]))
         hits = np.zeros(len(q), dtype=bool)
 
+        c_starts = self._cell_starts
+        c_ends = self._cell_ends
+        c_zmax = self._cell_zmax
         for s, e in zip(starts.tolist(), ends.tolist()):
             cid = int(sorted_c[s])
-            cs = int(self._cell_starts[cid])
-            ce = int(self._cell_ends[cid])
+            cs = int(c_starts[cid])
+            ce = int(c_ends[cid])
             if ce <= cs:
                 continue
             q_loc_idx = order[s:e]
             qb = q[q_loc_idx]
-            dx = qb[:, None, 0] - self._s_v0x[None, cs:ce]
-            dy = qb[:, None, 1] - self._s_v0y[None, cs:ce]
-            inv_d = self._s_inv_det[None, cs:ce]
-            u = (dx * self._s_e2y[None, cs:ce] - dy * self._s_e2x[None, cs:ce]) * inv_d
-            v = (self._s_e1x[None, cs:ce] * dy - self._s_e1y[None, cs:ce] * dx) * inv_d
-            in_tri = (u >= 0.0) & (v >= 0.0) & ((u + v) <= 1.0)
-            if np.any(in_tri):
-                z_hit = self._s_v0z[None, cs:ce] + u * self._s_e1z[None, cs:ce] + v * self._s_e2z[None, cs:ce]
-                above = in_tri & (z_hit > qb[:, None, 2])
-                hits[q_loc_idx] = (np.sum(above, axis=1) % 2) == 1
+            if float(qb[:, 2].min()) >= float(c_zmax[cid]):
+                continue
+            cell_hits = self._eval_cell_hits(qb, cs, ce)
+            if cell_hits is not None:
+                hits[q_loc_idx] = cell_hits
 
         out[cand_idx] = hits
         return out
+
+    def contains_first(self, pts: np.ndarray) -> Optional[int]:
+        """Early-exit variant returning the earliest point index inside the mesh (or None)."""
+        n_pts = len(pts)
+        if n_pts == 0 or len(self.v0) == 0:
+            return None
+        in_box = (
+            (pts[:, 0] >= self.bmin[0] - 1e-4) & (pts[:, 0] <= self.bmax[0] + 1e-4)
+            & (pts[:, 1] >= self.bmin[1] - 1e-4) & (pts[:, 1] <= self.bmax[1] + 1e-4)
+            & (pts[:, 2] >= self.bmin[2] - 1e-4) & (pts[:, 2] <= self.bmax[2] + 1e-4)
+        )
+        cand_idx = np.flatnonzero(in_box)
+        if len(cand_idx) == 0:
+            return None
+
+        q = pts[cand_idx] + np.array([1.37e-4, 2.11e-4, 0.0], dtype=np.float64)
+        gx = np.clip(np.floor((q[:, 0] - self.x0) * self.inv_dx).astype(np.int32), 0, self.grid_n - 1)
+        gy = np.clip(np.floor((q[:, 1] - self.y0) * self.inv_dy).astype(np.int32), 0, self.grid_n - 1)
+        cell_ids = gy * self.grid_n + gx
+
+        order = np.argsort(cell_ids, kind="mergesort")
+        sorted_c = cell_ids[order]
+        splits = np.flatnonzero(np.diff(sorted_c)) + 1
+        starts = np.concatenate(([0], splits))
+        ends = np.concatenate((splits, [len(order)]))
+
+        # Visit cells in ascending order of earliest query index; stop once no remaining cell can beat best_hit!
+        c_starts = self._cell_starts
+        c_ends = self._cell_ends
+        c_zmax = self._cell_zmax
+        first_pos = order[starts]
+        cell_visit = np.argsort(first_pos)
+        best_local = len(q)
+        for ci in cell_visit.tolist():
+            if int(first_pos[ci]) >= best_local:
+                break
+            s = int(starts[ci])
+            e = int(ends[ci])
+            cid = int(sorted_c[s])
+            cs = int(c_starts[cid])
+            ce = int(c_ends[cid])
+            if ce <= cs:
+                continue
+            q_loc_idx = order[s:e]
+            qb = q[q_loc_idx]
+            if float(qb[:, 2].min()) >= float(c_zmax[cid]):
+                continue
+            cell_hits = self._eval_cell_hits(qb, cs, ce)
+            if cell_hits is not None and np.any(cell_hits):
+                cand_local = int(q_loc_idx[int(np.flatnonzero(cell_hits)[0])])
+                if cand_local < best_local:
+                    best_local = cand_local
+        return int(cand_idx[best_local]) if best_local < len(q) else None
 
 
 def _get_mesh_accel(mesh: trimesh.Trimesh) -> _MeshXYGridAccel:
     acc = mesh.metadata.get("_veriment_xy_accel")
     if acc is None:
-        acc = _MeshXYGridAccel(mesh, grid_n=32)
+        nf = len(mesh.faces)
+        gn = 64 if nf > 8000 else 32
+        acc = _MeshXYGridAccel(mesh, grid_n=gn)
         mesh.metadata["_veriment_xy_accel"] = acc
     return acc
 
@@ -711,9 +793,8 @@ def _check_points_against_obstacles(
             or pmax2 <= bm2 + 0.15 or pmin2 >= bx2 - 0.15
         ):
             continue
-        inside = acc.contains(pts)
-        if np.any(inside):
-            hit_idx = int(np.flatnonzero(inside)[0])
+        hit_idx = acc.contains_first(pts)
+        if hit_idx is not None:
             return bname, float(hit_idx) / max(1, len(pts)), np.asarray(pts[hit_idx], dtype=np.float64)
     return None
 
@@ -745,7 +826,7 @@ def _evaluate_single_tool(
                 n_r = max(8, int(math.ceil((z1 - z0) / 3.0)) + 1)
                 pad = 0.25 if seg_i == 0 else 1.5  # subtle grip clearance on handle segment
                 pts = _sample_cylinder_points(origin, dir_k, z0, z1, dia, n_rings=n_r, n_ang=8, margin_mm=pad)
-                hit_k = _check_points_against_obstacles(pts, obstacles, ignore_bodies)
+                hit_k = _check_points_against_obstacles(pts, prep_obs, ignore_bodies)
                 if hit_k is not None:
                     break
             # If this is a T-handle (ball_end_t_handle_150), also verify its 88 mm crossbar clears!
@@ -757,7 +838,7 @@ def _evaluate_single_tool(
                 if bar_n > 1e-6:
                     bar_dir = bar_dir / bar_n
                     bar_pts = _sample_cylinder_points(bar_ctr - bar_dir * 44.0, bar_dir, 0.0, 88.0, 15.0, n_rings=24, n_ang=6, margin_mm=0.25)
-                    hit_k = _check_points_against_obstacles(bar_pts, obstacles, ignore_bodies)
+                    hit_k = _check_points_against_obstacles(bar_pts, prep_obs, ignore_bodies)
             if hit_k is None:
                 clear_az_list.append((k, hdir_k, dir_k))
             elif first_blocker is None:
@@ -800,7 +881,7 @@ def _evaluate_single_tool(
         for z0, z1, dia in tool.axial_segments:
             n_r = max(8, int(math.ceil((z1 - z0) / 3.0)) + 1)
             pts = _sample_cylinder_points(origin, ax, z0, z1, dia, n_rings=n_r, n_ang=8, margin_mm=0.25)
-            hit = _check_points_against_obstacles(pts, obstacles, ignore_bodies)
+            hit = _check_points_against_obstacles(pts, prep_obs, ignore_bodies)
             if hit is not None:
                 bname, _, hxyz = hit
                 return {
@@ -828,7 +909,7 @@ def _evaluate_single_tool(
             tail_base = origin + ax * (z_start + r_bend) + rad_dir * r_bend
             tail_pts = _sample_cylinder_points(tail_base, rad_dir, 3.0, 85.0, 14.0, n_rings=26, n_ang=6, margin_mm=0.25)
             all_pts = np.vstack([np.asarray(arc_pts, dtype=np.float64), tail_pts])
-            hit = _check_points_against_obstacles(all_pts, obstacles, ignore_bodies)
+            hit = _check_points_against_obstacles(all_pts, prep_obs, ignore_bodies)
             if hit is None:
                 return {
                     "tool_id": tool.tool_id,
@@ -854,7 +935,7 @@ def _evaluate_single_tool(
         n_rings = max(6, int(math.ceil((z1 - z0) / 3.0)) + 1)
         pad = 1.5 if (seg_i == len(tool.axial_segments) - 1 and dia >= 24.0 and tool.pistol_grip is None and tool.fixed_radial_body is None and tool.radial_handle is None) else 0.25
         pts = _sample_cylinder_points(origin, ax, z0, z1, eff_dia, n_rings=n_rings, n_ang=10, margin_mm=pad)
-        hit = _check_points_against_obstacles(pts, obstacles, ignore_bodies)
+        hit = _check_points_against_obstacles(pts, prep_obs, ignore_bodies)
         if hit is not None:
             bname, _, hxyz = hit
             # Pick a non-colliding pistol-grip azimuth when a drill fails axially so blocked preview has no fake secondary grip clash!
@@ -866,7 +947,7 @@ def _evaluate_single_tool(
                     az_h = 2.0 * math.pi * k_h / 8.0
                     d_h = math.cos(az_h) * u + math.sin(az_h) * v
                     g_pts = _sample_cylinder_points(g_org, d_h, 16.0, glen + 22.0, gdia, n_rings=10, n_ang=6, margin_mm=0.25)
-                    if _check_points_against_obstacles(g_pts, obstacles, ignore_bodies) is None:
+                    if _check_points_against_obstacles(g_pts, prep_obs, ignore_bodies) is None:
                         best_hdir = [round(float(x), 4) for x in d_h]
                         break
                 if best_hdir is None:
@@ -1044,7 +1125,7 @@ def _evaluate_single_tool(
                     gp = _sample_box_points(grip_ctr, d_k, g_dir, t_dir, 36.0, 106.0, 30.0, pitch_mm=9.0)
                     bp = _sample_box_points(batt_ctr, d_k, g_dir, t_dir, 78.0, 38.0, 54.0, pitch_mm=10.0)
                     gb_pts = np.vstack([gp, bp])
-                    gb_hit = _check_points_against_obstacles(gb_pts, obstacles, ignore_bodies)
+                    gb_hit = _check_points_against_obstacles(gb_pts, prep_obs, ignore_bodies)
                     if gb_hit is None:
                         found_roll = roll_deg
                         break
@@ -2510,6 +2591,19 @@ class IncrementalAssembleabilitySession:
         self._last_results = dict(results_by_name)
         self._last_label = label
 
+        total_ms = round((_time.perf_counter() - t0) * 1000.0, 1)
+        try:
+            from env_core.perf import record_perf
+            record_perf(
+                "assembleability_incremental" if diff is not None else "assembleability_cold",
+                total_ms,
+                bodies=len(bodies),
+                fasteners=len(fasteners),
+                recomputed=len(recomputed),
+                cached=cached_hits,
+            )
+        except Exception:
+            pass
         return {
             "label": label,
             "fasteners_by_name": results_by_name,
@@ -2520,7 +2614,7 @@ class IncrementalAssembleabilitySession:
             "timings_ms": {
                 "dirty_accel_ms": accel_ms,
                 "incremental_audit_ms": audit_ms,
-                "total_ms": round((_time.perf_counter() - t0) * 1000.0, 1),
+                "total_ms": total_ms,
             },
         }
 

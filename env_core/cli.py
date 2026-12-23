@@ -356,27 +356,44 @@ def cmd_lock(argv: list[str] | None = None) -> int:
 
 
 def cmd_reqs(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Open the Interactive Requirements & Optimization Targets Studio (or print CLI summary).")
+    ap = argparse.ArgumentParser(description="Open the Requirements & Lock editor inside Unified env-workbench (or print CLI summary).")
     ap.add_argument("manifest", help="Path to project system.yaml (or project directory)")
-    ap.add_argument("--port", type=int, default=8775, help="Local HTTP port for the Requirements Studio web UI (auto-steps if occupied)")
+    ap.add_argument("--port", type=int, default=8765, help="Local HTTP port for the Unified Workbench (default: 8765)")
     ap.add_argument("--strict-port", action="store_true", help="Fail immediately instead of picking the next free port if --port is occupied")
     ap.add_argument("--cli", action="store_true", help="Print a clean formatted summary table in the terminal instead of launching the web UI")
     ap.add_argument("--no-browser", action="store_true", help="Start the local web server without auto-opening a browser window")
+    ap.add_argument("--remote", action="store_true", help="Enable bearer-token remote access for mobile/LAN")
     args = ap.parse_args(argv)
 
-    from env_core.reqs_studio import launch_requirements_studio, print_requirements_cli
+    from env_core.reqs_studio import print_requirements_cli
+    from env_core.live_viewer import register_project
+    from env_core.workbench_server import start_workbench_server
 
     mp = Path(args.manifest).resolve()
+    pdir = mp if mp.is_dir() else mp.parent
     if mp.is_dir():
         mp = mp / "system.yaml"
     if args.cli:
         return print_requirements_cli(mp)
-    launch_requirements_studio(
-        mp,
+    entry = register_project(pdir)
+    handle = start_workbench_server(
         port=args.port,
-        open_browser=not args.no_browser,
+        remote=args.remote,
         auto_port=not args.strict_port,
+        background=False,
+        write_lock=True,
     )
+    sep = "&" if "?" in handle.url else "?"
+    target_url = f"{handle.url}{sep}project={entry['id']}&tab=specs&sub=reqs"
+    print(f"VeriMent Workbench (Requirements & Lock) -> {target_url}")
+    if not args.no_browser:
+        webbrowser.open(target_url)
+    try:
+        handle.httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        handle.stop()
     return 0
 
 
@@ -389,6 +406,7 @@ def cmd_init(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     from env_core.project_git import bootstrap_new_project
+    from env_core.live_viewer import register_project
 
     pdir = Path(args.directory).resolve()
     res = bootstrap_new_project(
@@ -397,6 +415,10 @@ def cmd_init(argv: list[str] | None = None) -> int:
         domain=args.domain,
         init_git=not args.no_git,
     )
+    try:
+        register_project(pdir, name=args.name or pdir.name, domain=args.domain)
+    except Exception:
+        pass
     print(f"Bootstrapped hardware project -> {res['project_root']}")
     print(f"  Manifest      : {res['manifest_path']}")
     print(f"  State Ledger  : {res['project_state_path']}")

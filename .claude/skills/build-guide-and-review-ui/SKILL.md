@@ -63,12 +63,18 @@ render_brep_step(
 
 ---
 
-## 2. Interactive Design Reviews (`veriment_review` MCP App Default + CLI/HTML Fallback)
+## 2. Unified 100dvh 4-Tab Workbench, MCP App & Mobile Briefings (`v0.12.0+`)
 
-Whenever finishing a CAD, PCB, wiring, simulation, or Gate-1 adversarial critic iteration with findings or open user choices:
-1. **Chat message (1–3 concise lines, link at bottom):** Summarize in 1–2 short sentences with zero wall of text, zero raw JSON, and zero internal CAD body IDs (`ForeBlend_Aft_Lower_v9_6`), then put the interactive summary access link on the **very last line** at the bottom.
-2. **Primary Path — VeriMent Review MCP App (`veriment_review:open_review_summary`):** Write a schema-driven review spec with `env_core.review_widget.write_review_summary_spec()` (inlining WebPs automatically + `auto_crop=True` via `compute_row_gradient_crop()` on solid-background renders), pass `html_out` so a zero-dependency standalone HTML copy (`build_review_app_html()`) is saved alongside it, and call `open_review_summary(spec_path=..., html_out=...)` (`ui://veriment/review-summary.html`). Reviewers inspect zoom/pan renders, Before/After sliders, metrics, and findings on the same page as interactive radio/checkbox/`Other` decision cards and tap **Submit Decisions** (`app.sendMessage()`), eliminating mobile modal popups (`ask_question`) that cover visuals.
-3. **Standalone HTML & Terminal Fallback:** In terminal/Claude Code CLI or non-MCP contexts, point the user to the generated `html_out` file (`Copy Decisions` fallback built in) or inline a compact read-only strip via `write_inline_review_widget()` (`<agent-embed>`, `<= 420px`, `setPointerCapture` zoom/pan & `◂▸` slider).
+**One Truth Source, Zero API Keys (`env_core/workbench.html` + `env-workbench`):**
+- All desktop/mobile CAD inspection, 2D wiring/PCB sign-offs, Requirements + SHA-256 Lock + Adversarial Critic Ledgers, Pre-Order Draft Build Sequences, Shop Inventory, and Workshop Profile live in ONE portable `100vw × 100dvh` 4-Tab Workbench (`3D | 2D | Specs | Build`) served by `env-workbench` (`127.0.0.1:8765`, `--remote` tokenized `HttpOnly; SameSite=Strict` cookie mode) AND embedded verbatim inside the `veriment_review` MCP App (`ui://veriment/review-summary.html`) and offline HTML artifacts (`build_review_app_html()`).
+- **CAD-Grade 3D Inspector (`env_core/viewer_3d_src.js` -> `three_viewer.min.js`):**
+  - **True Solid Section Cut Caps:** 3-pass WebGL Stencil Buffer Caps draw diagonal-hatched solid `#60748e` cross-section faces on `Cut to Screw`, `X`, `Y`, `Z`, and `Flip` — ZERO hollow B-Rep insides! Screw pins clip cleanly against the section plane.
+  - **Onshape / SolidWorks Onion-Peel Hide:** Hover any CAD body + `Y`/`Tab` hides it; `Shift+Y`/`Shift+Tab` restores (holding `Shift` previews hidden parts as faint hoverable ghosts); `Shift+H` shows all; searchable `Parts` drawer provides `Hide / X-Ray / Isolate`.
+  - **Vertex-Snapped 3D Measure (`M`):** 14 px screen-space vertex snap with cyan 3D line + `dist_mm` and `ΔX/ΔY/ΔZ` readout.
+  - **Zero-Crater Compact WebGL Buffers:** Strictly use Garland-Heckbert QEM (`decimate_cad_for_viewer`, NEVER voxel clustering!), 16-bit Quantized SoA positions (`positions_q16_gz_b64`, `~0.002 mm` error), and byte-shuffled `Uint16` indices (`indices_u16_shuf_gz_b64`) with `setIndex()` before any `computeVertexNormals()`.
+- **Chat Message + Static Mobile Briefings (`env_core.briefing.build_static_briefing`):**
+  - Keep chat updates to **1–4 dense lines** (for phone Remote Control across Antigravity, Claude Code GUI, and Codex GUI, generate a cropped `<=1000 px` WebP + 4-line decision brief via `build_static_briefing()`), then open `veriment_review:open_review_summary` (or live `env-workbench` URL) with the clickable link on the **very last line**.
+  - `write_review_summary_spec(..., html_out=...)` automatically renders inside the unified `100dvh` Workbench shell (omitting the unused 278 KB MCP iframe SDK on offline standalone HTML files). Reserve `write_inline_review_widget()` (`<agent-embed>`, `<= 420px`) for compact read-only visual strips.
 
 ```python
 from env_core.review_widget import write_review_summary_spec

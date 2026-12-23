@@ -1244,11 +1244,11 @@ def _render_cfd_diagnostics_plot(
             ax.text(0.5, 0.5, "Slice data unavailable", ha="center", va="center", color="#94a3b8", transform=ax.transAxes)
             ax.set_title(panel_title, color="#f8fafc", fontsize=9.2, fontweight="bold")
             return
-        d = np.load(npz_file)
-        x = d["x"] * scale_to_mm
-        y2 = (d["z"] if axis2 == "z" else d["y"]) * scale_to_mm
-        val = np.clip(d[field_key], vmin, vmax)
-        u_str = d["u_stream_norm"]
+        with np.load(npz_file) as d:
+            x = d["x"] * scale_to_mm
+            y2 = (d["z"] if axis2 == "z" else d["y"]) * scale_to_mm
+            val = np.clip(d[field_key], vmin, vmax)
+            u_str = d["u_stream_norm"]
         if len(x) < 12:
             return
         tri = Triangulation(x, y2)

@@ -159,22 +159,22 @@ def _check_fea_notch_spike(spec: Dict[str, Any], base_dir: Optional[Path] = None
     vm_key_used = ""
 
     if fp.suffix.lower() == ".npz":
-        data = np.load(str(fp), allow_pickle=False)
-        coords = np.asarray(data["coords"], dtype=np.float64) if "coords" in data else None
-        req_key = spec.get("fea_vm_key")
-        if req_key and req_key in data:
-            vm = np.asarray(data[req_key], dtype=np.float64).ravel()
-            vm_key_used = str(req_key)
-        else:
-            for k in data.files:
-                if k.startswith("vm_") or k == "vm":
-                    vm = np.asarray(data[k], dtype=np.float64).ravel()
-                    vm_key_used = k
+        with np.load(str(fp), allow_pickle=False) as data:
+            coords = np.asarray(data["coords"], dtype=np.float64) if "coords" in data else None
+            req_key = spec.get("fea_vm_key")
+            if req_key and req_key in data:
+                vm = np.asarray(data[req_key], dtype=np.float64).ravel()
+                vm_key_used = str(req_key)
+            else:
+                for k in data.files:
+                    if k.startswith("vm_") or k == "vm":
+                        vm = np.asarray(data[k], dtype=np.float64).ravel()
+                        vm_key_used = k
+                        break
+            for bk in ("bc_idx", "pin_idx", "fixed_idx"):
+                if bk in data:
+                    bc_idx = np.asarray(data[bk], dtype=np.int64).ravel()
                     break
-        for bk in ("bc_idx", "pin_idx", "fixed_idx"):
-            if bk in data:
-                bc_idx = np.asarray(data[bk], dtype=np.int64).ravel()
-                break
     elif fp.suffix.lower() == ".json":
         doc = json.loads(fp.read_text(encoding="utf-8"))
         if isinstance(doc.get("vm_MPa"), list):

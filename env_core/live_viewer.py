@@ -24,8 +24,13 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import shutil
+import subprocess
+import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import uuid
 
 import numpy as np
 import trimesh
@@ -65,11 +70,358 @@ def _u32_gz_b64(arr: np.ndarray) -> str:
     return base64.b64encode(gzip.compress(a.tobytes(), compresslevel=5)).decode("ascii")
 
 
+def _pack_q16_soa_gz_b64(verts: np.ndarray) -> Tuple[str, List[float], List[float]]:
+    """Quantize `(N, 3)` float32 vertices into 16-bit Structure-of-Arrays gzipped base64.
+
+    Achieves ~1.60x smaller payload than float32 gzip with ~0.004 mm precision on 250 mm parts
+    and exact 0.0000 mm fidelity on zero-span flat planes (zero craters!).
+    """
+    v = np.asarray(verts, dtype=np.float32).reshape(-1, 3)
+    if len(v) == 0:
+        return base64.b64encode(gzip.compress(b"", compresslevel=6)).decode("ascii"), [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+    if not np.isfinite(v).all():
+        v = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+    vmin = v.min(axis=0).astype(np.float64)
+    vmax = v.max(axis=0).astype(np.float64)
+    span = np.maximum(vmax - vmin, 0.0)
+    safe_span = np.where(span > 1e-12, span, 1.0)
+    q = np.clip(np.rint(((v.astype(np.float64) - vmin) / safe_span) * 65535.0), 0.0, 65535.0).astype("<u2")
+    # Zero out degenerate axes explicitly so dequantization hits vmin exactly
+    for ax in range(3):
+        if span[ax] <= 1e-12:
+            q[:, ax] = 0
+    soa = np.ascontiguousarray(q.T, dtype="<u2")
+    gz_b64 = base64.b64encode(gzip.compress(soa.tobytes(), compresslevel=6)).decode("ascii")
+    return gz_b64, [float(vmin[0]), float(vmin[1]), float(vmin[2])], [float(span[0]), float(span[1]), float(span[2])]
+
+
+def _pack_u16_shuf_gz_b64(indices: np.ndarray) -> str:
+    """Pack uint16 triangle indices using high/low byte-plane shuffling (~1.22x smaller than u32 gzip)."""
+    idx_in = np.asarray(indices).ravel()
+    if len(idx_in) > 0:
+        lo_i = int(idx_in.min())
+        hi_i = int(idx_in.max())
+        if lo_i < 0 or hi_i > 65535:
+            raise ValueError(f"_pack_u16_shuf_gz_b64 index out of uint16 range [0, 65535]: min={lo_i}, max={hi_i}")
+    u16 = np.ascontiguousarray(idx_in, dtype=np.uint16)
+    hi = (u16 >> 8).astype(np.uint8)
+    lo = (u16 & 0xFF).astype(np.uint8)
+    return base64.b64encode(gzip.compress(hi.tobytes() + lo.tobytes(), compresslevel=6)).decode("ascii")
+
+
+_META_CACHE_LOCK = threading.Lock()
+_META_CACHE: Dict[str, Tuple[int, int, Dict[str, Any]]] = {}
+_META_CACHE_MAX = 512
+
+
 def _atomic_write_json(path: Path, data: Dict[str, Any]) -> None:
+    """Write JSON atomically via unique per-thread temp file + `os.replace` (Windows-safe)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.parent / f".{path.name}.tmp.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}"
+    payload = json.dumps(data, ensure_ascii=False, allow_nan=False)
+    try:
+        tmp.write_text(payload, encoding="utf-8")
+        last_exc: Optional[OSError] = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                with _META_CACHE_LOCK:
+                    _META_CACHE.pop(str(path), None)
+                return
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.004 * (attempt + 1))
+        if last_exc is not None:
+            raise last_exc
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _safe_read_json(path: Path) -> Optional[Dict[str, Any]]:
+    """Read a JSON dict tolerating brief Windows atomic-replace contention."""
+    if not path.is_file():
+        return None
+    for attempt in range(4):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else None
+        except PermissionError:
+            time.sleep(0.003 * (attempt + 1))
+        except Exception:
+            return None
+    return None
+
+
+def _read_small_json_cached(path: Path, st: Optional[os.stat_result] = None) -> Optional[Dict[str, Any]]:
+    """Stat-validated cache strictly for tiny metadata JSONs (<=16 KiB; never 3D meshes)."""
+    try:
+        stat_res = st if st is not None else path.stat()
+    except OSError:
+        return None
+    key = str(path)
+    mtime_ns = int(stat_res.st_mtime_ns)
+    size = int(stat_res.st_size)
+    if size <= 16_384:
+        with _META_CACHE_LOCK:
+            hit = _META_CACHE.get(key)
+            if hit is not None and hit[0] == mtime_ns and hit[1] == size:
+                return dict(hit[2])
+    doc = _safe_read_json(path)
+    if doc is not None and size <= 16_384:
+        with _META_CACHE_LOCK:
+            if len(_META_CACHE) >= _META_CACHE_MAX:
+                _META_CACHE.clear()
+            _META_CACHE[key] = (mtime_ns, size, doc)
+        return dict(doc)
+    return doc
+
+
+def resolve_veriment_home() -> Path:
+    """Resolve user VeriMent config home (`VERIMENT_HOME` env var, defaulting to `~/.veriment/`)."""
+    override = os.environ.get("VERIMENT_HOME", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    return (Path.home() / ".veriment").resolve()
+
+
+def resolve_project_live_dir(project_root: str | Path, *, create: bool = True) -> Path:
+    """Resolve the shared live-state directory for a hardware project across Git worktrees.
+
+    Runs `git rev-parse --git-common-dir` (fast 3 s timeout) and returns
+    `<common_git_dir>/veriment_live/` so parallel Git worktrees (e.g. Codex GUI worktrees
+    and Antigravity main folder) share ONE live state with zero Git working-tree clutter.
+    Falls back to `<project_root>/.veriment/live/` for non-Git projects.
+    """
+    root = Path(project_root).expanduser().resolve()
+    if root.is_file():
+        root = root.parent
+
+    if root.exists():
+        git_exe = shutil.which("git")
+        if git_exe:
+            try:
+                proc = subprocess.run(
+                    [git_exe, "rev-parse", "--git-common-dir"],
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                )
+                if proc.returncode == 0:
+                    raw_common = (proc.stdout or "").strip()
+                    if raw_common:
+                        common_path = Path(raw_common)
+                        if not common_path.is_absolute():
+                            common_path = (root / common_path).resolve()
+                        else:
+                            common_path = common_path.resolve()
+                        if common_path.exists():
+                            live_dir = (common_path / "veriment_live").resolve()
+                            if create:
+                                live_dir.mkdir(parents=True, exist_ok=True)
+                            return live_dir
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+    fallback = (root / ".veriment" / "live").resolve()
+    if create:
+        fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+_REGISTRY_LOCK = threading.Lock()
+
+
+def get_projects_registry_path() -> Path:
+    """Return `<veriment_home>/projects.json` path (respecting `VERIMENT_HOME`)."""
+    return resolve_veriment_home() / "projects.json"
+
+
+def _load_registry_doc() -> Dict[str, Any]:
+    reg_path = get_projects_registry_path()
+    doc = _safe_read_json(reg_path)
+    if doc and isinstance(doc.get("projects"), list):
+        return doc
+    return {"schema_version": 1, "updated_at_utc": _utc_now_iso(), "projects": []}
+
+
+def _norm_path_key(p: Path) -> str:
+    return os.path.normcase(str(p.resolve()))
+
+
+def _is_safe_project_id(raw: str) -> bool:
+    if not raw or not isinstance(raw, str):
+        return False
+    if any(tok in raw for tok in ("/", "\\", "..", "\x00")):
+        return False
+    return _sanitize_id(raw, "") == raw
+
+
+def _read_system_yaml_meta(project_root: Path) -> Dict[str, str]:
+    manifest = project_root / "system.yaml"
+    if not manifest.is_file():
+        return {}
+    try:
+        import yaml
+
+        data = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+        if isinstance(data, dict):
+            proj = data.get("project") or {}
+            if isinstance(proj, dict):
+                return {
+                    "id": str(proj.get("id") or "").strip(),
+                    "name": str(proj.get("name") or "").strip(),
+                    "domain": str(proj.get("domain") or "").strip(),
+                    "description": str(proj.get("description") or "").strip(),
+                }
+    except Exception:
+        pass
+    return {}
+
+
+def register_project(
+    project_root: str | Path,
+    *,
+    project_id: Optional[str] = None,
+    name: Optional[str] = None,
+    domain: Optional[str] = None,
+    tags: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Register or update a hardware project in `<veriment_home>/projects.json` atomically."""
+    root = Path(project_root).expanduser().resolve()
+    if root.is_file():
+        root = root.parent
+    yaml_meta = _read_system_yaml_meta(root)
+    live_dir = resolve_project_live_dir(root, create=False)
+    now_iso = _utc_now_iso()
+
+    with _REGISTRY_LOCK:
+        doc = _load_registry_doc()
+        projects: List[Dict[str, Any]] = [p for p in (doc.get("projects") or []) if isinstance(p, dict)]
+
+        norm_target = _norm_path_key(root)
+        existing_idx: Optional[int] = None
+        existing_entry: Optional[Dict[str, Any]] = None
+        for idx, entry in enumerate(projects):
+            raw_r = entry.get("root")
+            if raw_r and _norm_path_key(Path(str(raw_r))) == norm_target:
+                existing_idx = idx
+                existing_entry = entry
+                break
+
+        if project_id:
+            desired_id = _sanitize_id(project_id, "project")
+        elif existing_entry and existing_entry.get("id"):
+            desired_id = str(existing_entry["id"])
+        else:
+            desired_id = _sanitize_id(yaml_meta.get("id") or root.name, "project").lower()
+
+        used_ids = {
+            str(e.get("id"))
+            for i, e in enumerate(projects)
+            if i != existing_idx and e.get("id")
+        }
+        pid = desired_id
+        if pid in used_ids:
+            suffix = 2
+            while f"{desired_id}_{suffix}" in used_ids:
+                suffix += 1
+            pid = f"{desired_id}_{suffix}"
+
+        eff_name = (
+            str(name).strip()
+            if name
+            else (yaml_meta.get("name") or (existing_entry or {}).get("name") or root.name)
+        )
+        eff_domain = (
+            str(domain).strip()
+            if domain
+            else (yaml_meta.get("domain") or (existing_entry or {}).get("domain") or "general")
+        )
+        eff_tags = (
+            [str(t).strip() for t in tags if str(t).strip()]
+            if tags is not None
+            else list((existing_entry or {}).get("tags") or [])
+        )
+
+        entry_out: Dict[str, Any] = {
+            "id": pid,
+            "name": eff_name,
+            "root": str(root),
+            "domain": eff_domain,
+            "live_dir": str(live_dir),
+            "has_system_yaml": (root / "system.yaml").is_file(),
+            "tags": eff_tags,
+            "registered_at_utc": (existing_entry or {}).get("registered_at_utc") or now_iso,
+            "updated_at_utc": now_iso,
+        }
+
+        if existing_idx is not None:
+            projects[existing_idx] = entry_out
+        else:
+            projects.append(entry_out)
+
+        doc["schema_version"] = 1
+        doc["updated_at_utc"] = now_iso
+        doc["projects"] = projects
+        _atomic_write_json(get_projects_registry_path(), doc)
+
+    enriched = dict(entry_out)
+    enriched["exists"] = root.is_dir()
+    return enriched
+
+
+def list_registered_projects(*, include_missing: bool = True) -> List[Dict[str, Any]]:
+    """Return registered projects from `<veriment_home>/projects.json`."""
+    doc = _load_registry_doc()
+    out: List[Dict[str, Any]] = []
+    for raw in doc.get("projects") or []:
+        if not isinstance(raw, dict):
+            continue
+        pid = str(raw.get("id") or "")
+        root_str = str(raw.get("root") or "")
+        if not pid or not root_str or not _is_safe_project_id(pid):
+            continue
+        root_p = Path(root_str).expanduser()
+        exists = root_p.is_dir()
+        if not include_missing and not exists:
+            continue
+        entry = dict(raw)
+        entry["exists"] = exists
+        entry["has_system_yaml"] = (root_p / "system.yaml").is_file() if exists else False
+        out.append(entry)
+    return out
+
+
+def get_project_entry(project_id: str) -> Optional[Dict[str, Any]]:
+    """Strict allowlist lookup for a registered project ID from `<veriment_home>/projects.json`."""
+    if not _is_safe_project_id(project_id):
+        return None
+    for entry in list_registered_projects(include_missing=True):
+        if entry.get("id") == project_id:
+            return entry
+    return None
+
+
+def unregister_project(project_id: str) -> bool:
+    """Remove a project entry by ID from `<veriment_home>/projects.json`."""
+    if not _is_safe_project_id(project_id):
+        return False
+    with _REGISTRY_LOCK:
+        doc = _load_registry_doc()
+        projects = [p for p in (doc.get("projects") or []) if isinstance(p, dict)]
+        kept = [p for p in projects if p.get("id") != project_id]
+        if len(kept) == len(projects):
+            return False
+        doc["projects"] = kept
+        doc["updated_at_utc"] = _utc_now_iso()
+        _atomic_write_json(get_projects_registry_path(), doc)
+    return True
 
 
 def resolve_live_dir(explicit: Optional[str | Path] = None) -> Path:
@@ -79,7 +431,7 @@ def resolve_live_dir(explicit: Optional[str | Path] = None) -> Path:
     elif os.environ.get("VERIMENT_LIVE_DIR", "").strip():
         p = Path(os.environ["VERIMENT_LIVE_DIR"]).expanduser().resolve()
     else:
-        p = (Path.home() / ".veriment" / "live").resolve()
+        p = (resolve_veriment_home() / "live").resolve()
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -204,6 +556,8 @@ def cache_viewer_lod_meshes(
         h.update(f"{len(v)}:{len(f)}:{max_faces}:{agg}".encode("ascii"))
         if len(v) > 0:
             h.update(v.tobytes())
+        if len(f) > 0:
+            h.update(f.tobytes())
         return h.hexdigest()
 
     curr_fp = {k: (fingerprints[k] if (fingerprints and k in fingerprints) else _fp(m)) for k, m in bodies_full.items()}
@@ -284,10 +638,16 @@ def build_cad_scene(
         ckey = None
         if body_pack_cache is not None:
             v_r = np.ascontiguousarray(raw_mesh.vertices, dtype=np.float32)
+            f_r = np.ascontiguousarray(raw_mesh.faces, dtype=np.uint32)
             eff_max = viewer_max_faces if (viewer_max_faces and len(raw_mesh.faces) > viewer_max_faces) else None
             h = hashlib.blake2b(digest_size=8)
-            h.update(f"{len(v_r)}:{len(raw_mesh.faces)}:{eff_max}:{rgb[:3]}".encode("ascii"))
+            h.update(
+                f"q16s:{len(v_r)}:{len(f_r)}:{eff_max}:{rgb[:3]}:{bool(show_edges)}:{bool(fast_indexed)}:{float(crease_angle_deg):.4f}".encode(
+                    "ascii"
+                )
+            )
             h.update(v_r.tobytes())
+            h.update(f_r.tobytes())
             ckey = h.hexdigest()
             cached = body_pack_cache.get(str(name))
             if cached and cached[0] == ckey:
@@ -304,17 +664,23 @@ def build_cad_scene(
         if use_idx:
             verts = np.asarray(mesh.vertices, dtype=np.float32)
             faces = np.asarray(mesh.faces, dtype=np.uint32)
-            # Omit normals & gzip-compress indexed meshes >1.2k tris -> ~4-5x smaller, client computes normals in <15ms!
+            # Omit normals & gzip-compress indexed meshes >1.2k tris (~5-7x smaller via 16-bit SoA + shuffled u16!)
             if len(mesh.faces) > 1200:
+                q_b64, p_min, p_span = _pack_q16_soa_gz_b64(verts)
                 b_dict: Dict[str, Any] = {
                     "name": str(name),
                     "color_rgb": [float(c) for c in rgb[:3]],
                     "alpha": 1.0,
                     "show_edges": show_edges,
                     "edge_angle_deg": 35,
-                    "positions_gz_b64": _f32_gz_b64(verts),
-                    "indices_gz_b64": _u32_gz_b64(faces.ravel()),
+                    "positions_q16_gz_b64": q_b64,
+                    "pos_min": p_min,
+                    "pos_span": p_span,
                 }
+                if len(verts) <= 65535 and (len(faces) == 0 or int(faces.max()) <= 65535):
+                    b_dict["indices_u16_shuf_gz_b64"] = _pack_u16_shuf_gz_b64(faces.ravel())
+                else:
+                    b_dict["indices_gz_b64"] = _u32_gz_b64(faces.ravel())
             else:
                 nrms = np.asarray(mesh.vertex_normals, dtype=np.float32)
                 b_dict = {
@@ -925,7 +1291,16 @@ class LiveSessionHub:
         sid = _sanitize_id(slide_id, "scene3d")
         scene_copy = dict(scene)
         scene_copy["scene_id"] = sid
-        _atomic_write_json(self.scenes_dir / f"{sid}.json", scene_copy)
+        scene_path = self.scenes_dir / f"{sid}.json"
+        _atomic_write_json(scene_path, scene_copy)
+        _write_scene_meta_sidecar(
+            self.scenes_dir,
+            sid,
+            scene_copy,
+            label=str(label),
+            badge=str(badge),
+            scene_path=scene_path,
+        )
 
         st = self._load_state_raw()
         st["status"] = status
@@ -1090,3 +1465,763 @@ class LiveSessionHub:
                 return "abort"
             time.sleep(poll_s)
         return "continue"
+
+    @classmethod
+    def for_project(cls, project_root: str | Path) -> "LiveSessionHub":
+        """Create a LiveSessionHub backed by a project's git-common-dir live directory."""
+        return cls(live_dir=resolve_project_live_dir(project_root))
+
+
+# ==============================================================================
+# 3. Atomic Per-Track Multi-Chat Live State (`chats/`, `canvas2d/`, `steer/`, `handoff.json`)
+# ==============================================================================
+
+_HEAD_STR_RE = {
+    "scene_id": re.compile(r'"scene_id"\s*:\s*"([^"\\]{1,128})"'),
+    "title": re.compile(r'"title"\s*:\s*"([^"\\]{1,256})"'),
+    "kind": re.compile(r'"kind"\s*:\s*"([^"\\]{1,64})"'),
+    "caption": re.compile(r'"caption"\s*:\s*"([^"\\]{1,320})"'),
+}
+
+
+def _write_scene_meta_sidecar(
+    scenes_dir: Path,
+    sid: str,
+    scene: Dict[str, Any],
+    *,
+    label: Optional[str] = None,
+    badge: str = "",
+    scene_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    size_bytes = 0
+    mtime = time.time()
+    if scene_path is not None and scene_path.is_file():
+        try:
+            st = scene_path.stat()
+            size_bytes = int(st.st_size)
+            mtime = float(st.st_mtime)
+        except OSError:
+            pass
+    meta = {
+        "scene_id": sid,
+        "id": sid,
+        "title": str(scene.get("title") or label or sid),
+        "label": str(label or scene.get("title") or sid),
+        "kind": str(scene.get("kind") or "cad"),
+        "caption": str(scene.get("caption") or ""),
+        "badge": str(badge or ""),
+        "body_count": len(scene.get("bodies") or []) if isinstance(scene.get("bodies"), list) else 0,
+        "size_bytes": size_bytes,
+        "updated_at_utc": _utc_now_iso(),
+        "updated_ts": mtime,
+    }
+    _atomic_write_json(scenes_dir / f"{sid}.meta.json", meta)
+    return meta
+
+
+def publish_project_scene3d(
+    live_dir: str | Path,
+    scene_id: str,
+    scene: Dict[str, Any],
+    *,
+    label: Optional[str] = None,
+    badge: str = "",
+) -> Dict[str, Any]:
+    """Atomically publish a single 3D scene (`scenes/<id>.json` + `.meta.json`) with zero shared-file contention."""
+    ld = Path(live_dir).expanduser().resolve()
+    scenes_dir = ld / "scenes"
+    scenes_dir.mkdir(parents=True, exist_ok=True)
+    sid = _sanitize_id(scene_id, "scene3d")
+    scene_copy = dict(scene)
+    scene_copy["scene_id"] = sid
+    scene_path = scenes_dir / f"{sid}.json"
+    _atomic_write_json(scene_path, scene_copy)
+    return _write_scene_meta_sidecar(
+        scenes_dir,
+        sid,
+        scene_copy,
+        label=label,
+        badge=badge,
+        scene_path=scene_path,
+    )
+
+
+def publish_chat_track(
+    live_dir: str | Path,
+    chat_id: str,
+    *,
+    host: str,
+    discipline: str,
+    status: str,
+    now: str,
+    next_step: str = "",
+    title: str = "",
+    branch: str = "",
+    worktree: str = "",
+    meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Atomically write an isolated per-chat status file (`chats/<safe_id>.json`)."""
+    ld = Path(live_dir).expanduser().resolve()
+    safe_id = _sanitize_id(chat_id, "chat")
+    now_ts = time.time()
+    payload: Dict[str, Any] = {
+        "id": safe_id,
+        "chat_id": safe_id,
+        "raw_chat_id": str(chat_id),
+        "host": str(host),
+        "discipline": str(discipline),
+        "track": str(discipline),
+        "label": str(title).strip() if title else f"{host} · {discipline}".strip(" ·"),
+        "status": str(status),
+        "phase": str(now or status),
+        "now": str(now),
+        "next_step": str(next_step or ""),
+        "title": str(title or ""),
+        "branch": str(branch or ""),
+        "worktree": str(worktree or ""),
+        "meta": dict(meta or {}),
+        "updated_at_utc": _utc_now_iso(),
+        "updated_ts": now_ts,
+    }
+    _atomic_write_json(ld / "chats" / f"{safe_id}.json", payload)
+    return payload
+
+
+def publish_canvas2d(
+    live_dir: str | Path,
+    cid: str,
+    *,
+    label: str,
+    kind: str,
+    html_path: Optional[str | Path] = None,
+    svg: Optional[str] = None,
+    image_path: Optional[str | Path] = None,
+    layers: Optional[Sequence[Dict[str, Any]]] = None,
+    badge: str = "",
+    meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Atomically publish a 2D canvas item (`canvas2d/<safe_id>.json` + compact `.meta.json`)."""
+    ld = Path(live_dir).expanduser().resolve()
+    cdir = ld / "canvas2d"
+    cdir.mkdir(parents=True, exist_ok=True)
+    safe_id = _sanitize_id(cid, "canvas2d")
+
+    resolved_html = str(Path(html_path).expanduser().resolve()) if html_path else None
+    resolved_img = str(Path(image_path).expanduser().resolve()) if image_path else None
+    src_uri: Optional[str] = None
+    if resolved_img and Path(resolved_img).is_file():
+        try:
+            from env_core.review_widget import encode_webp_data_uri
+
+            src_uri = encode_webp_data_uri(resolved_img, max_width=1440, quality=86)
+        except Exception:
+            src_uri = None
+
+    resolved_layers: List[Dict[str, Any]] = []
+    for ly in (layers or []):
+        if not isinstance(ly, dict):
+            continue
+        ly_out = dict(ly)
+        if ly_out.get("image_path") and not ly_out.get("src"):
+            ly_p = Path(str(ly_out["image_path"])).expanduser().resolve()
+            ly_out["image_path"] = str(ly_p)
+            if ly_p.is_file():
+                try:
+                    from env_core.review_widget import encode_webp_data_uri
+
+                    ly_out["src"] = encode_webp_data_uri(ly_p, max_width=1440, quality=86)
+                except Exception:
+                    pass
+        if ly_out.get("html_path"):
+            ly_out["html_path"] = str(Path(str(ly_out["html_path"])).expanduser().resolve())
+        resolved_layers.append(ly_out)
+
+    now_iso = _utc_now_iso()
+    now_ts = time.time()
+    payload: Dict[str, Any] = {
+        "id": safe_id,
+        "label": str(label),
+        "kind": str(kind),
+        "html_path": resolved_html,
+        "svg": svg if svg is not None else None,
+        "image_path": resolved_img,
+        "src": src_uri,
+        "layers": resolved_layers,
+        "badge": str(badge or ""),
+        "meta": dict(meta or {}),
+        "updated_at_utc": now_iso,
+        "updated_ts": now_ts,
+    }
+    _atomic_write_json(cdir / f"{safe_id}.json", payload)
+
+    meta_summary: Dict[str, Any] = {
+        "id": safe_id,
+        "label": str(label),
+        "kind": str(kind),
+        "html_path": resolved_html,
+        "image_path": resolved_img,
+        "has_svg": bool(svg),
+        "has_src": bool(src_uri),
+        "layer_count": len(resolved_layers),
+        "badge": str(badge or ""),
+        "meta": dict(meta or {}),
+        "updated_at_utc": now_iso,
+        "updated_ts": now_ts,
+    }
+    _atomic_write_json(cdir / f"{safe_id}.meta.json", meta_summary)
+    return payload
+
+
+def write_steer_note(
+    live_dir: str | Path,
+    *,
+    message: str,
+    target_chat: str = "",
+    discipline: str = "",
+    pick: Optional[Dict[str, Any]] = None,
+    action: str = "steer",
+    project_id: str = "",
+    author: str = "user",
+) -> Dict[str, Any]:
+    """Atomically enqueue a steer note in `steer/<ts>_<rand>.json` for hook/agent pickup."""
+    ld = Path(live_dir).expanduser().resolve()
+    now_ts = time.time()
+    ts_ms = int(now_ts * 1000)
+    rand_hex = secrets.token_hex(4)
+    note_id = f"{ts_ms}_{rand_hex}"
+    payload: Dict[str, Any] = {
+        "id": note_id,
+        "action": str(action or "steer"),
+        "message": str(message or ""),
+        "target_chat": str(target_chat or ""),
+        "discipline": str(discipline or ""),
+        "pick": pick,
+        "project_id": str(project_id or ""),
+        "author": str(author or "user"),
+        "created_at_utc": _utc_now_iso(),
+        "created_ts": now_ts,
+        "status": "pending",
+    }
+    _atomic_write_json(ld / "steer" / f"{note_id}.json", payload)
+    return payload
+
+
+def consume_steer_notes(
+    live_dir: str | Path,
+    *,
+    discipline: Optional[str] = None,
+    chat_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Read and atomically move matching steer notes to `steer/consumed/` (exactly-once delivery)."""
+    ld = Path(live_dir).expanduser().resolve()
+    steer_dir = ld / "steer"
+    if not steer_dir.is_dir():
+        return []
+    consumed_dir = steer_dir / "consumed"
+    consumed_dir.mkdir(parents=True, exist_ok=True)
+
+    want_disc = str(discipline).strip().lower() if discipline else ""
+    want_chat_raw = str(chat_id).strip() if chat_id else ""
+    want_chat_safe = _sanitize_id(want_chat_raw, "") if want_chat_raw else ""
+
+    candidates: List[Path] = []
+    try:
+        with os.scandir(steer_dir) as it:
+            for ent in it:
+                if ent.is_file() and ent.name.endswith(".json") and not ent.name.startswith("."):
+                    candidates.append(Path(ent.path))
+    except OSError:
+        return []
+
+    candidates.sort(key=lambda p: p.name)
+    consumed: List[Dict[str, Any]] = []
+    for src in candidates:
+        note = _safe_read_json(src)
+        if not note:
+            continue
+        note_target = str(note.get("target_chat") or "").strip()
+        note_disc = str(note.get("discipline") or "").strip().lower()
+
+        if want_chat_raw and note_target:
+            if note_target != want_chat_raw and _sanitize_id(note_target, "") != want_chat_safe:
+                continue
+        if want_disc and note_disc:
+            if note_disc != want_disc:
+                continue
+
+        dst = consumed_dir / src.name
+        # Cross-thread AND cross-process exact-once atomic claim (Win32 CREATE_NEW / POSIX O_EXCL).
+        # Note: Windows MoveFileExW/os.replace can return success to two concurrent threads racing
+        # on the same src->dst handle, whereas O_CREAT|O_EXCL guarantees a single winner kernel-wide.
+        try:
+            fd = os.open(str(dst), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+        except (FileExistsError, OSError):
+            continue
+
+        moved = False
+        for attempt in range(8):
+            try:
+                os.replace(src, dst)
+                moved = True
+                break
+            except PermissionError:
+                time.sleep(0.005 * (attempt + 1))
+            except FileNotFoundError:
+                moved = True
+                break
+            except OSError:
+                break
+        if not moved:
+            try:
+                dst.write_text(json.dumps(note, ensure_ascii=False), encoding="utf-8")
+                src.unlink(missing_ok=True)
+            except OSError:
+                pass
+        with _META_CACHE_LOCK:
+            _META_CACHE.pop(str(src), None)
+
+        note_copy = dict(note)
+        note_copy["status"] = "consumed"
+        note_copy["consumed_at_utc"] = _utc_now_iso()
+        consumed.append(note_copy)
+    return consumed
+
+
+def write_handoff(
+    live_dir: str | Path,
+    *,
+    host: str,
+    summary: str,
+    next_steps: Sequence[str] | str,
+    open_fails: int = 0,
+    active_scene_id: Optional[str] = None,
+    meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Atomically write the project-level cross-host `handoff.json`."""
+    ld = Path(live_dir).expanduser().resolve()
+    if isinstance(next_steps, str):
+        steps_list = [next_steps] if next_steps.strip() else []
+    else:
+        steps_list = [str(s) for s in (next_steps or []) if str(s).strip()]
+
+    payload: Dict[str, Any] = {
+        "host": str(host),
+        "summary": str(summary),
+        "next_steps": steps_list,
+        "open_fails": int(open_fails),
+        "active_scene_id": str(active_scene_id) if active_scene_id else None,
+        "meta": dict(meta or {}),
+        "updated_at_utc": _utc_now_iso(),
+        "updated_ts": time.time(),
+    }
+    _atomic_write_json(ld / "handoff.json", payload)
+    return payload
+
+
+def _extract_scene_meta_fast(
+    scene_path: Path,
+    scenes_dir: Path,
+    slide_hints: Dict[str, Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Extract 3D scene metadata without parsing multi-megabyte base64 mesh payloads."""
+    sid = scene_path.stem
+    try:
+        st = scene_path.stat()
+        mtime = float(st.st_mtime)
+        size_bytes = int(st.st_size)
+    except OSError:
+        return {"scene_id": sid, "id": sid, "title": sid, "label": sid, "kind": "cad", "size_bytes": 0, "updated_ts": 0.0}
+
+    sidecar = scenes_dir / f"{sid}.meta.json"
+    if sidecar.is_file():
+        try:
+            sc_st = sidecar.stat()
+            if sc_st.st_mtime >= mtime - 0.05:
+                meta = _read_small_json_cached(sidecar, sc_st)
+                if meta:
+                    meta.setdefault("scene_id", sid)
+                    meta.setdefault("id", sid)
+                    meta["size_bytes"] = size_bytes
+                    meta["updated_ts"] = max(float(meta.get("updated_ts") or 0.0), mtime)
+                    return meta
+        except OSError:
+            pass
+
+    hint = slide_hints.get(sid)
+    if hint:
+        return {
+            "scene_id": sid,
+            "id": sid,
+            "title": str(hint.get("label") or sid),
+            "label": str(hint.get("label") or sid),
+            "kind": str(hint.get("kind") or "cad"),
+            "caption": str(hint.get("caption") or ""),
+            "badge": str(hint.get("badge") or ""),
+            "size_bytes": size_bytes,
+            "updated_at_utc": str(hint.get("updated_at_utc") or ""),
+            "updated_ts": mtime,
+        }
+
+    # Small scene -> parse directly; large scene -> read only the leading 4 KiB header!
+    title = sid
+    kind = "cad"
+    caption = ""
+    body_count = 0
+    if size_bytes <= 131_072:
+        doc = _safe_read_json(scene_path)
+        if doc:
+            title = str(doc.get("title") or sid)
+            kind = str(doc.get("kind") or "cad")
+            caption = str(doc.get("caption") or "")
+            if isinstance(doc.get("bodies"), list):
+                body_count = len(doc["bodies"])
+    else:
+        try:
+            with scene_path.open("rb") as fh:
+                head = fh.read(4096).decode("utf-8", errors="ignore")
+            m_t = _HEAD_STR_RE["title"].search(head)
+            if m_t:
+                title = m_t.group(1)
+            m_k = _HEAD_STR_RE["kind"].search(head)
+            if m_k:
+                kind = m_k.group(1)
+            m_c = _HEAD_STR_RE["caption"].search(head)
+            if m_c:
+                caption = m_c.group(1)
+        except OSError:
+            pass
+
+    return {
+        "scene_id": sid,
+        "id": sid,
+        "title": title,
+        "label": title,
+        "kind": kind,
+        "caption": caption,
+        "badge": "",
+        "body_count": body_count,
+        "size_bytes": size_bytes,
+        "updated_at_utc": datetime.fromtimestamp(mtime, tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "updated_ts": mtime,
+    }
+
+
+def _is_chat_active(chat: Dict[str, Any]) -> bool:
+    st = str(chat.get("status") or "").strip().lower()
+    return st not in ("done", "completed", "closed", "idle", "stopped", "archived")
+
+
+def read_project_heartbeat(live_dir: str | Path) -> Dict[str, Any]:
+    """Ultra-fast (< 1 ms) live-state heartbeat for polling."""
+    ld = Path(live_dir).expanduser().resolve()
+    max_mtime = 0.0
+    file_count = 0
+    active_chats = 0
+    latest_scene_id: Optional[str] = None
+    latest_scene_mtime = -1.0
+    open_fails = 0
+    base_seq = 0
+
+    # 1. live_state.json (optional legacy/LiveSessionHub seq)
+    ls_path = ld / "live_state.json"
+    if ls_path.is_file():
+        try:
+            ls_st = ls_path.stat()
+            mt = ls_st.st_mtime
+            if mt > max_mtime:
+                max_mtime = mt
+            ls = _read_small_json_cached(ls_path, ls_st)
+            if ls:
+                base_seq = int(ls.get("seq", 0))
+                if ls.get("active_slide_id"):
+                    latest_scene_id = str(ls["active_slide_id"])
+        except OSError:
+            pass
+
+    # 2. handoff.json
+    hf_path = ld / "handoff.json"
+    if hf_path.is_file():
+        try:
+            hf_st = hf_path.stat()
+            mt = hf_st.st_mtime
+            if mt > max_mtime:
+                max_mtime = mt
+            file_count += 1
+            hf = _read_small_json_cached(hf_path, hf_st)
+            if hf:
+                open_fails = int(hf.get("open_fails", 0))
+                if hf.get("active_scene_id"):
+                    latest_scene_id = str(hf["active_scene_id"])
+        except OSError:
+            pass
+
+    # 3. chats/*.json
+    chats_dir = ld / "chats"
+    if chats_dir.is_dir():
+        try:
+            with os.scandir(chats_dir) as it:
+                for ent in it:
+                    if not (ent.is_file() and ent.name.endswith(".json") and not ent.name.startswith(".")):
+                        continue
+                    file_count += 1
+                    try:
+                        ent_st = ent.stat()
+                        mt = ent_st.st_mtime
+                        if mt > max_mtime:
+                            max_mtime = mt
+                    except OSError:
+                        ent_st = None
+                    chat = _read_small_json_cached(Path(ent.path), ent_st)
+                    if chat and _is_chat_active(chat):
+                        active_chats += 1
+        except OSError:
+            pass
+
+    # 4. scenes/*.json (stat-only scan!)
+    scenes_dir = ld / "scenes"
+    if scenes_dir.is_dir():
+        try:
+            with os.scandir(scenes_dir) as it:
+                for ent in it:
+                    if not (
+                        ent.is_file()
+                        and ent.name.endswith(".json")
+                        and not ent.name.endswith(".meta.json")
+                        and not ent.name.startswith(".")
+                    ):
+                        continue
+                    file_count += 1
+                    try:
+                        mt = ent.stat().st_mtime
+                        if mt > max_mtime:
+                            max_mtime = mt
+                        if mt > latest_scene_mtime:
+                            latest_scene_mtime = mt
+                            latest_scene_id = ent.name[:-5]
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    # 5. canvas2d/ & steer/ stat-only scan
+    for sub in ("canvas2d", "steer"):
+        sdir = ld / sub
+        if sdir.is_dir():
+            try:
+                with os.scandir(sdir) as it:
+                    for ent in it:
+                        if not (ent.is_file() and ent.name.endswith(".json") and not ent.name.startswith(".")):
+                            continue
+                        file_count += 1
+                        try:
+                            mt = ent.stat().st_mtime
+                            if mt > max_mtime:
+                                max_mtime = mt
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+
+    mtime_ms = int(round(max_mtime * 1000.0))
+    seq = base_seq + file_count + (mtime_ms % 1_000_000_000)
+    return {
+        "seq": seq,
+        "mtime": round(max_mtime, 6),
+        "active_chats": active_chats,
+        "open_fails": open_fails,
+        "latest_scene_id": latest_scene_id,
+    }
+
+
+def read_project_live_snapshot(live_dir: str | Path) -> Dict[str, Any]:
+    """Fast (< 2 ms) merged read of `chats/`, `scenes/` metadata, `canvas2d/` metadata, pending `steer/`, and `handoff.json`."""
+    ld = Path(live_dir).expanduser().resolve()
+    max_mtime = 0.0
+
+    # 1. Optional LiveSessionHub live_state.json
+    session_meta: Optional[Dict[str, Any]] = None
+    slide_hints: Dict[str, Dict[str, Any]] = {}
+    base_seq = 0
+    ls_path = ld / "live_state.json"
+    if ls_path.is_file():
+        try:
+            ls_st = ls_path.stat()
+            max_mtime = max(max_mtime, ls_st.st_mtime)
+        except OSError:
+            ls_st = None
+        ls = _read_small_json_cached(ls_path, ls_st)
+        if ls:
+            base_seq = int(ls.get("seq", 0))
+            for sl in ls.get("slides") or []:
+                if isinstance(sl, dict) and sl.get("id"):
+                    slide_hints[str(sl["id"])] = sl
+            session_meta = {
+                "seq": base_seq,
+                "status": ls.get("status", "idle"),
+                "session_title": ls.get("session_title", ""),
+                "active_slide_id": ls.get("active_slide_id"),
+                "updated_at_utc": ls.get("updated_at_utc", ""),
+                "phase_log": list(ls.get("phase_log") or [])[-8:],
+            }
+
+    # 2. chats/*.json
+    chats: List[Dict[str, Any]] = []
+    chats_dir = ld / "chats"
+    if chats_dir.is_dir():
+        try:
+            with os.scandir(chats_dir) as it:
+                for ent in it:
+                    if not (ent.is_file() and ent.name.endswith(".json") and not ent.name.startswith(".")):
+                        continue
+                    try:
+                        ent_st = ent.stat()
+                        max_mtime = max(max_mtime, ent_st.st_mtime)
+                    except OSError:
+                        ent_st = None
+                    item = _read_small_json_cached(Path(ent.path), ent_st)
+                    if item:
+                        chats.append(item)
+        except OSError:
+            pass
+    chats.sort(key=lambda c: float(c.get("updated_ts") or 0.0), reverse=True)
+
+    # 3. scenes/*.json metadata
+    scenes: List[Dict[str, Any]] = []
+    scenes_dir = ld / "scenes"
+    if scenes_dir.is_dir():
+        try:
+            with os.scandir(scenes_dir) as it:
+                for ent in it:
+                    if not (
+                        ent.is_file()
+                        and ent.name.endswith(".json")
+                        and not ent.name.endswith(".meta.json")
+                        and not ent.name.startswith(".")
+                    ):
+                        continue
+                    try:
+                        max_mtime = max(max_mtime, ent.stat().st_mtime)
+                    except OSError:
+                        pass
+                    scenes.append(_extract_scene_meta_fast(Path(ent.path), scenes_dir, slide_hints))
+        except OSError:
+            pass
+    scenes.sort(key=lambda s: float(s.get("updated_ts") or 0.0), reverse=True)
+
+    # 4. canvas2d/*.json metadata (prefers tiny `.meta.json` sidecar!)
+    canvas2d: List[Dict[str, Any]] = []
+    cdir = ld / "canvas2d"
+    if cdir.is_dir():
+        seen_cids = set()
+        try:
+            with os.scandir(cdir) as it:
+                entries = list(it)
+            for ent in entries:
+                if not (ent.is_file() and ent.name.endswith(".meta.json") and not ent.name.startswith(".")):
+                    continue
+                try:
+                    ent_st = ent.stat()
+                    max_mtime = max(max_mtime, ent_st.st_mtime)
+                except OSError:
+                    ent_st = None
+                m = _read_small_json_cached(Path(ent.path), ent_st)
+                if m and m.get("id"):
+                    seen_cids.add(str(m["id"]))
+                    canvas2d.append(m)
+            for ent in entries:
+                if not (
+                    ent.is_file()
+                    and ent.name.endswith(".json")
+                    and not ent.name.endswith(".meta.json")
+                    and not ent.name.startswith(".")
+                ):
+                    continue
+                cid_stem = ent.name[:-5]
+                if cid_stem in seen_cids:
+                    continue
+                try:
+                    max_mtime = max(max_mtime, ent.stat().st_mtime)
+                except OSError:
+                    pass
+                raw_c = _safe_read_json(Path(ent.path))
+                if raw_c:
+                    cid_val = str(raw_c.get("id") or cid_stem)
+                    seen_cids.add(cid_val)
+                    canvas2d.append(
+                        {
+                            "id": cid_val,
+                            "label": str(raw_c.get("label") or cid_val),
+                            "kind": str(raw_c.get("kind") or "2d"),
+                            "html_path": raw_c.get("html_path"),
+                            "image_path": raw_c.get("image_path"),
+                            "has_svg": bool(raw_c.get("svg")),
+                            "has_src": bool(raw_c.get("src")),
+                            "layer_count": len(raw_c.get("layers") or []),
+                            "badge": str(raw_c.get("badge") or ""),
+                            "meta": dict(raw_c.get("meta") or {}),
+                            "updated_at_utc": str(raw_c.get("updated_at_utc") or ""),
+                            "updated_ts": float(raw_c.get("updated_ts") or 0.0),
+                        }
+                    )
+        except OSError:
+            pass
+    canvas2d.sort(key=lambda c: float(c.get("updated_ts") or 0.0), reverse=True)
+
+    # 5. pending steer/*.json
+    pending_steer: List[Dict[str, Any]] = []
+    steer_dir = ld / "steer"
+    if steer_dir.is_dir():
+        try:
+            with os.scandir(steer_dir) as it:
+                for ent in it:
+                    if not (ent.is_file() and ent.name.endswith(".json") and not ent.name.startswith(".")):
+                        continue
+                    try:
+                        ent_st = ent.stat()
+                        max_mtime = max(max_mtime, ent_st.st_mtime)
+                    except OSError:
+                        ent_st = None
+                    note = _read_small_json_cached(Path(ent.path), ent_st)
+                    if note:
+                        pending_steer.append(note)
+        except OSError:
+            pass
+    pending_steer.sort(key=lambda n: float(n.get("created_ts") or 0.0))
+
+    # 6. handoff.json
+    handoff: Optional[Dict[str, Any]] = None
+    hf_path = ld / "handoff.json"
+    if hf_path.is_file():
+        try:
+            hf_st = hf_path.stat()
+            max_mtime = max(max_mtime, hf_st.st_mtime)
+        except OSError:
+            hf_st = None
+        handoff = _read_small_json_cached(hf_path, hf_st)
+
+    active_chats = sum(1 for c in chats if _is_chat_active(c))
+    open_fails = int((handoff or {}).get("open_fails", 0))
+    latest_scene_id = (
+        scenes[0]["scene_id"]
+        if scenes
+        else ((handoff or {}).get("active_scene_id") or (session_meta or {}).get("active_slide_id"))
+    )
+    mtime_ms = int(round(max_mtime * 1000.0))
+    file_count = len(chats) + len(scenes) + len(canvas2d) + len(pending_steer) + (1 if handoff else 0)
+    seq = base_seq + file_count + (mtime_ms % 1_000_000_000)
+
+    return {
+        "live_dir": str(ld),
+        "seq": seq,
+        "mtime": round(max_mtime, 6),
+        "active_chats": active_chats,
+        "open_fails": open_fails,
+        "latest_scene_id": latest_scene_id,
+        "chats": chats,
+        "scenes": scenes,
+        "canvas2d": canvas2d,
+        "pending_steer": pending_steer,
+        "handoff": handoff,
+        "session": session_meta,
+    }

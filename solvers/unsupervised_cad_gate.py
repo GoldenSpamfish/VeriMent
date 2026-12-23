@@ -2,8 +2,8 @@
 """Stateful Unsupervised CAD QA + Vision-Critic + Bounded-Retry Gate (`unsupervised_cad_gate.py`).
 
 Turns one-shot CAD verification into a self-healing, regression-guarded, bounded-retry commit gate
-built for long unsupervised agentic hardware runs (works across Quadrinator, Squid, or any SolidCraft
-/ VeriMent project with zero project hardcoding).
+built for long unsupervised agentic hardware runs (works across any SolidCraft or VeriMent project
+with zero project hardcoding).
 
 Features:
   1. Incremental SHA-256 Change Detection — only rescans modified `.sc` parts unless `--force` / `--parts`.

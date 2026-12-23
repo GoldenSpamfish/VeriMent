@@ -1,8 +1,8 @@
 {
   "name": "veriment",
   "displayName": "Veriment",
-  "version": "0.10.0",
-  "description": "Domain-agnostic hardware engineering, standalone photo-first parts inventory, first-launch personal workspace configurator, SolidCraft + STEP/STL CAD adapters, KiCad + ngspice EDA/EMI, build-ready wiring workbenches, and multi-physics verification.",
+  "version": "0.12.0",
+  "description": "Domain-agnostic hardware engineering, unified 100dvh 4-tab Workbench (3D solid-capped CAD inspector, 2D wiring/PCB, Specs/Critic, Voron Build), cross-host Antigravity/Claude/Codex hooks, standalone photo-first parts inventory, and multi-physics verification.",
   "author": "Veriment",
   "repository": "https://github.com/GoldenSpamfish/VeriMent",
   "suggestedPrompts": [

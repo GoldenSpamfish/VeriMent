@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "veriment"
-version = "0.10.0"
+version = "0.12.0"
 description = "Domain-agnostic hardware engineering, multi-physics verification, CAD/EDA integration, photo-first parts inventory, and personal workspace suite."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -47,6 +47,10 @@ env-setup = "env_core.cli:cmd_setup"
 env-tour = "env_core.cli:cmd_tour"
 env-profile = "env_core.cli:cmd_profile"
 env-inventory = "env_core.cli:cmd_inventory"
+env-workbench = "env_core.workbench_server:main"
+env-hooks = "env_core.agent_hooks:main"
+env-bench = "env_core.perf:main"
+env-hygiene = "env_core.hygiene:main"
 
 # Bundled SolidCraft CAD adapter utilities (cad_adapters/solidcraft/engine)
 agcad-collab = "cad_adapters.solidcraft.engine.collab:main"

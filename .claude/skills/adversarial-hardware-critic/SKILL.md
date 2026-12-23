@@ -3,7 +3,7 @@ name: adversarial-hardware-critic
 description: Mandatory default Gate-1 CDR read-only independent adversarial design review. Dispatches a fresh read-only critic subagent with zero authoring bias to hunt fail-open test harnesses, hidden collisions, thermal clearances, missing real mechanisms, understated FEA mass BCs, skewed CFD meshes, and unsupported flat FDM ceilings before recommending hardware spend.
 ---
 
-# Independent Adversarial Hardware Critic (Default Gate-1 CDR Gate)
+# Independent Adversarial Hardware Critic (Ever-Present + Gate-1 CDR)
 
 Deterministic verification scripts catch known mathematical bugs, but they **cannot** catch:
 - Silent fail-open verification scripts (e.g., an interference check script that reads an empty key and prints `0 collisions`),
@@ -12,7 +12,16 @@ Deterministic verification scripts catch known mathematical bugs, but they **can
 - Stale/partial FEA or CFD setups (e.g., `2×` understated moving mass in FEA BCs, loosened local deflection limits, or failed `checkMesh` skewness `>= 4.0`),
 - Giant unsupported horizontal FDM ceilings (`n_z < -0.95`) that pass thin-wall thickness checks.
 
-**Therefore, running a fresh, read-only Independent Adversarial Hardware Critic subagent is a MANDATORY DEFAULT Gate-1 CDR step (`sys.independent_adversarial_critic`) before recommending ANY hardware purchase.**
+**Therefore, running a fresh, read-only Independent Adversarial Hardware Critic subagent is BOTH an ever-present architectural guardrail and a MANDATORY DEFAULT Gate-1 CDR step (`sys.independent_adversarial_critic`) before recommending ANY hardware purchase.**
+
+---
+
+## When to Engage (Ever-Present & Situation-Dependent — Zero Rigid Caps)
+
+1. **Aggressive Mid-Horizon Premise Guard:** During long-horizon CAD, PCB, FEA/CFD, or harness tasks that lack natural user check-in points, invoke a quick read-only critic **early and whenever risk or assumption depth warrants it** — no rigid round cap or hard trigger count! Catching a flawed mounting datum, clearance assumption, or mis-read datasheet after 10 minutes prevents 4 hours of compounding bad geometry.
+2. **Non-Blocking Background Exploration on Requirement Tension:** Whenever a design appears blocked or seems to require relaxing user requirements, **ping the user concisely** with the tradeoff briefing (`env_core.briefing.build_static_briefing` + live Workbench 3D/Specs view) AND **keep the critic / alternative solver exploring in the background** while the user weighs the choice — if a non-relaxation fix exists, surface it cleanly instead of idling!
+3. **First-Ready Handoff Critic:** When a task first appears ready to hand off to the user, ping them AND run the independent critic in case they are away so the design keeps hardening automatically without blocking on human input.
+4. **Mandatory Gate-1 CDR Lock:** Full source-level teardown written to `reports/adversarial_critic_ledger.json` before any Gate-2/Gate-3 hardware spend.
 
 ---
 

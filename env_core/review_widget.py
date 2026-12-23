@@ -536,12 +536,25 @@ def _unwrap_ext_apps_sdk(js_txt: str) -> str:
     return f"{body}\nconst __EXT_APPS__ = {{{', '.join(pairs)}}};\n"
 
 
-def build_review_app_html(standalone_payload: Optional[Dict[str, Any]] = None) -> str:
-    """Build self-contained Unified 3D+2D Review Summary HTML (for `ui://` MCP App or offline HTML fallback)."""
+def build_review_app_html(
+    standalone_payload: Optional[Dict[str, Any]] = None,
+    *,
+    embed_mcp_sdk: Optional[bool] = None,
+) -> str:
+    """Build self-contained Unified 100dvh 4-Tab Workbench HTML (for `ui://` MCP App or offline HTML fallback).
+
+    Omits the unused 278 KB MCP Apps iframe SDK on offline standalone exports by default
+    (`embed_mcp_sdk=False` when `standalone_payload is not None`) while keeping it full in `ui://` MCP Apps.
+    """
     here = Path(__file__).resolve().parent
-    tpl = (here / "review_app.html").read_text(encoding="utf-8")
-    sdk_js = (here / "assets" / "ext_apps_with_deps.js").read_text(encoding="utf-8")
-    wrapped_sdk = _unwrap_ext_apps_sdk(sdk_js)
+    wb_path = here / "workbench.html"
+    tpl = wb_path.read_text(encoding="utf-8")
+    use_sdk = (standalone_payload is None) if embed_mcp_sdk is None else bool(embed_mcp_sdk)
+    if use_sdk:
+        sdk_js = (here / "assets" / "ext_apps_with_deps.js").read_text(encoding="utf-8")
+        wrapped_sdk = _unwrap_ext_apps_sdk(sdk_js)
+    else:
+        wrapped_sdk = "const __EXT_APPS__ = {};\n"
 
     three_path = here / "assets" / "three_viewer.min.js"
     three_js = (
@@ -551,7 +564,7 @@ def build_review_app_html(standalone_payload: Optional[Dict[str, Any]] = None) -
     )
 
     if standalone_payload is not None:
-        safe_json = json.dumps(standalone_payload, ensure_ascii=False).replace("</script", "<\\/script")
+        safe_json = json.dumps(standalone_payload, ensure_ascii=False, separators=(",", ":")).replace("</script", "<\\/script")
         data_js = f"window.__STANDALONE_PAYLOAD__ = {safe_json};"
     else:
         data_js = "window.__STANDALONE_PAYLOAD__ = null;"

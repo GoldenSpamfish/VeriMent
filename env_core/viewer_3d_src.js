@@ -15,23 +15,25 @@
  */
 
 import {
-  AmbientLight,
+  AlwaysStencilFunc,
   BackSide,
   Box3,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   Color,
   ConeGeometry,
   CylinderGeometry,
+  DecrementWrapStencilOp,
   DirectionalLight,
   DoubleSide,
   EdgesGeometry,
   Float32BufferAttribute,
   FrontSide,
-  GridHelper,
   Group,
   HemisphereLight,
+  IncrementWrapStencilOp,
   Line,
   LineBasicMaterial,
   LineSegments,
@@ -39,12 +41,17 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshPhongMaterial,
+  NotEqualStencilFunc,
   PerspectiveCamera,
   Plane,
+  PlaneGeometry,
   Points,
   PointsMaterial,
   Quaternion,
   Raycaster,
+  RepeatWrapping,
+  ReplaceStencilOp,
+  SRGBColorSpace,
   Scene,
   SphereGeometry,
   TorusGeometry,
@@ -103,6 +110,44 @@ async function decodeUint32Field(obj, rawKey, gzKey) {
     return new Uint32Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 4));
   }
   return obj[rawKey] ? b64ToUint32(obj[rawKey]) : null;
+}
+
+export async function decodePositionsField(body) {
+  if (body.positions_q16_gz_b64) {
+    const bytes = await b64GzToBytes(body.positions_q16_gz_b64);
+    const q = new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >>> 1);
+    const N = (q.length / 3) | 0;
+    const [mx, my, mz] = body.pos_min || [0, 0, 0];
+    const [sx, sy, sz] = body.pos_span || [1, 1, 1];
+    const kx = sx / 65535.0;
+    const ky = sy / 65535.0;
+    const kz = sz / 65535.0;
+    const pos = new Float32Array(N * 3);
+    const n2 = N * 2;
+    for (let i = 0; i < N; i++) {
+      const o = i * 3;
+      pos[o] = mx + q[i] * kx;
+      pos[o + 1] = my + q[N + i] * ky;
+      pos[o + 2] = mz + q[n2 + i] * kz;
+    }
+    return pos;
+  }
+  return decodeFloat32Field(body, 'positions_b64', 'positions_gz_b64');
+}
+
+export async function decodeIndicesField(body) {
+  if (body.indices_u16_shuf_gz_b64) {
+    const raw = await b64GzToBytes(body.indices_u16_shuf_gz_b64);
+    const M = raw.length >>> 1;
+    const idx = new Uint16Array(M);
+    for (let i = 0; i < M; i++) idx[i] = (raw[i] << 8) | raw[M + i];
+    return idx;
+  }
+  if (body.indices_u16_gz_b64) {
+    const bytes = await b64GzToBytes(body.indices_u16_gz_b64);
+    return new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >>> 1);
+  }
+  return decodeUint32Field(body, 'indices_b64', 'indices_gz_b64');
 }
 
 // ---------------------------------------------------------------------------
@@ -623,6 +668,40 @@ function makeToolSilhouette3D(toolSpec, clippingPlanes) {
   return grp;
 }
 
+function createSectionCapTexture() {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#60748e';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.16)';
+    ctx.lineWidth = 2;
+    for (let o = -size; o <= size * 2; o += 16) {
+      ctx.beginPath();
+      ctx.moveTo(o, size);
+      ctx.lineTo(o + size, 0);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.15)';
+    ctx.lineWidth = 1;
+    for (let o = -size + 2; o <= size * 2; o += 16) {
+      ctx.beginPath();
+      ctx.moveTo(o, size);
+      ctx.lineTo(o + size, 0);
+      ctx.stroke();
+    }
+  }
+  const tex = new CanvasTexture(canvas);
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  tex.colorSpace = SRGBColorSpace;
+  tex.repeat.set(36, 36);
+  return tex;
+}
+
 // ---------------------------------------------------------------------------
 // Main VeriMent3DViewport Controller
 // ---------------------------------------------------------------------------
@@ -632,15 +711,37 @@ export class VeriMent3DViewport {
     this.container = containerEl;
     this.onPick = typeof options.onPick === 'function' ? options.onPick : null;
     this.onHover = typeof options.onHover === 'function' ? options.onHover : null;
+    this.onHoverChange = typeof options.onHoverChange === 'function' ? options.onHoverChange : null;
+    this.onVisibilityChange = typeof options.onVisibilityChange === 'function' ? options.onVisibilityChange : null;
+    this.onMeasureChange = typeof options.onMeasureChange === 'function' ? options.onMeasureChange : null;
     this.onReplayTick = typeof options.onReplayTick === 'function' ? options.onReplayTick : null;
 
     this.sceneData = null;
     this.layerMode = 'result'; // 'setup' | 'result' | 'both'
     this.showEdges = true;
-    this.sectionAxis = 'off'; // 'off' | 'x' | 'y' | 'z'
+    this.sectionAxis = 'off'; // 'off' | 'x' | 'y' | 'z' | 'screw'
     this.sectionFrac = 0.5;
+    this.sectionFlipped = false;
     this.explodeFrac = 0.0;
     this.dispScale = 0.0;
+
+    // Onshape / SolidWorks hover-hide, restore & X-ray state
+    this._userHiddenSet = new Set();
+    this._userHiddenStack = [];
+    this._userXRaySet = new Set();
+    this._shiftGhostActive = false;
+    this.hoveredBodyName = null;
+    this._hoveredGhostName = null;
+    this._lastPickedBodyName = null;
+    this._hoveredRec = null;
+    this._lastHoverMs = 0;
+    this._lastPtrClient = null;
+
+    // 3D Point-to-Point Measure state
+    this.measureMode = false;
+    this._measurePts = [];
+    this._measureMidWorld = null;
+    this._measureLabelEl = null;
 
     // Assembly Replay state
     this.replaySteps = [];
@@ -671,6 +772,7 @@ export class VeriMent3DViewport {
 
     this._clipPlane = new Plane(new Vector3(-1, 0, 0), 1e9);
     this._activeClipPlanes = [];
+    this._activeClipPlaneActive = false;
 
     // Mount canvas + floating annotation overlay (NEVER clobber position:absolute on .stage3d-mount!)
     this.container.innerHTML = '';
@@ -681,7 +783,13 @@ export class VeriMent3DViewport {
     this._lastH = 0;
 
     try {
-      this.renderer = new WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+      this.renderer = new WebGLRenderer({
+        antialias: true,
+        alpha: false,
+        stencil: true,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+      });
     } catch (err) {
       this.container.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#a3a3a3;font-size:12px;padding:16px;text-align:center;">WebGL unavailable in this browser context (${String(err)}).</div>`;
       this.renderer = null;
@@ -739,6 +847,85 @@ export class VeriMent3DViewport {
     this.rootGroup.add(this.replayPinGroup);
     this.scene.add(this.rootGroup);
 
+    // Shared 3-pass stencil section-cap materials & full-bounds hatched cap plane
+    this._stencilBackMat = new MeshBasicMaterial({
+      side: BackSide,
+      colorWrite: false,
+      depthWrite: false,
+      depthTest: false,
+      stencilWrite: true,
+      stencilFunc: AlwaysStencilFunc,
+      stencilFail: IncrementWrapStencilOp,
+      stencilZFail: IncrementWrapStencilOp,
+      stencilZPass: IncrementWrapStencilOp,
+      clippingPlanes: this._activeClipPlanes,
+    });
+    this._stencilFrontMat = new MeshBasicMaterial({
+      side: FrontSide,
+      colorWrite: false,
+      depthWrite: false,
+      depthTest: false,
+      stencilWrite: true,
+      stencilFunc: AlwaysStencilFunc,
+      stencilFail: DecrementWrapStencilOp,
+      stencilZFail: DecrementWrapStencilOp,
+      stencilZPass: DecrementWrapStencilOp,
+      clippingPlanes: this._activeClipPlanes,
+    });
+    this._sectionCapTex = createSectionCapTexture();
+    const capMat = new MeshBasicMaterial({
+      color: 0xffffff,
+      map: this._sectionCapTex,
+      side: DoubleSide,
+      stencilWrite: true,
+      stencilRef: 0,
+      stencilFunc: NotEqualStencilFunc,
+      stencilFail: ReplaceStencilOp,
+      stencilZFail: ReplaceStencilOp,
+      stencilZPass: ReplaceStencilOp,
+    });
+    this._sectionCapMesh = new Mesh(new PlaneGeometry(1, 1), capMat);
+    this._sectionCapMesh.renderOrder = 60;
+    this._sectionCapMesh.frustumCulled = false;
+    this._sectionCapMesh.visible = false;
+    this.scene.add(this._sectionCapMesh);
+
+    // Shared translucent Shift-ghost preview materials for user-hidden parts
+    this._shiftGhostMat = new MeshPhongMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0c4a6e,
+      specular: 0x7dd3fc,
+      shininess: 22,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+      side: DoubleSide,
+      clippingPlanes: this._activeClipPlanes,
+    });
+    this._shiftGhostHoverMat = new MeshPhongMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x0369a1,
+      specular: 0xe0f2fe,
+      shininess: 32,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: DoubleSide,
+      clippingPlanes: this._activeClipPlanes,
+    });
+    this._shiftGhostEdgeMat = new LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.42,
+      clippingPlanes: this._activeClipPlanes,
+    });
+
+    // Dedicated unclipped group for 3D Point-to-Point measurements
+    this._measureGroup = new Group();
+    this.scene.add(this._measureGroup);
+
     // Selection sphere indicator
     const selGeo = new SphereGeometry(1, 16, 12);
     const selMat = new MeshBasicMaterial({ color: 0x3b82f6 });
@@ -758,10 +945,10 @@ export class VeriMent3DViewport {
 
   _bindPointerEvents() {
     const dom = this.renderer.domElement;
-    dom.addEventListener('pointerdown', (e) => {
+    this._onPtrDown = (e) => {
       this._ptrDown = { x: e.clientX, y: e.clientY, active: true };
-    });
-    dom.addEventListener('pointerup', (e) => {
+    };
+    this._onPtrUp = (e) => {
       if (!this._ptrDown.active) return;
       this._ptrDown.active = false;
       const dx = e.clientX - this._ptrDown.x;
@@ -769,37 +956,264 @@ export class VeriMent3DViewport {
       if (Math.hypot(dx, dy) <= 5) {
         this._handleClickPick(e);
       }
-    });
+    };
+    this._onPtrMove = (e) => {
+      this._lastPtrClient = { x: e.clientX, y: e.clientY };
+      // Skip hover raycasts while orbiting/panning with mouse button held
+      if (e.buttons !== 0) return;
+      const now = performance.now();
+      if (now - this._lastHoverMs < 35) return;
+      this._lastHoverMs = now;
+      this._performHoverRaycast(e.clientX, e.clientY);
+    };
+    this._onPtrLeave = () => {
+      this._lastPtrClient = null;
+      this._setHoveredTarget(null, false);
+    };
+    dom.addEventListener('pointerdown', this._onPtrDown);
+    dom.addEventListener('pointerup', this._onPtrUp);
+    dom.addEventListener('pointermove', this._onPtrMove);
+    dom.addEventListener('pointerleave', this._onPtrLeave);
   }
 
-  _handleClickPick(e) {
-    if (!this.renderer || !this.camera) return;
+  _setHoveredTarget(rec, isHiddenGhost) {
+    const prevRec = this._hoveredRec;
+    const prevWasGhost = Boolean(this._hoveredGhostName);
+    const nextName = rec ? rec.name : null;
+    const prevName = prevRec ? prevRec.name : null;
+    if (prevName === nextName && prevWasGhost === Boolean(isHiddenGhost && rec)) {
+      return;
+    }
+    if (prevRec) {
+      prevRec.isHovered = false;
+      this._applyBodyVisualState(prevRec);
+    }
+    this._hoveredRec = rec || null;
+    if (rec) {
+      rec.isHovered = true;
+      this.hoveredBodyName = isHiddenGhost ? null : rec.name;
+      this._hoveredGhostName = isHiddenGhost ? rec.name : null;
+      this._applyBodyVisualState(rec);
+      const info = { name: rec.name, isHiddenGhost: Boolean(isHiddenGhost) };
+      if (this.onHoverChange) this.onHoverChange(info);
+      if (this.onHover) this.onHover(info);
+    } else {
+      this.hoveredBodyName = null;
+      this._hoveredGhostName = null;
+      if (this.onHoverChange) this.onHoverChange(null);
+      if (this.onHover) this.onHover(null);
+    }
+  }
+
+  _performHoverRaycast(clientX, clientY) {
+    if (!this.renderer || !this.camera || this._disposed) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const ndc = new Vector2(
-      ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     this._raycaster.setFromCamera(ndc, this.camera);
-    if (this._pinPickables && this._pinPickables.length) {
-      const pinHits = this._raycaster.intersectObjects(this._pinPickables, false);
-      if (pinHits.length && pinHits[0].object.userData && pinHits[0].object.userData.pinIndex !== undefined) {
-        const pIdx = pinHits[0].object.userData.pinIndex;
-        this.setReplayPin(pIdx);
-        if (this.onPick) {
-          this.onPick({
-            body: pinHits[0].object.userData.pinName || 'Fastener',
-            defect: `Screw group (${pinHits[0].object.userData.pinQty || 1}×)`,
-            xyz_mm: pinHits[0].object.userData.pinOrigin || [0, 0, 0],
-            pinIndex: pIdx,
-          });
+
+    const pickFirstUnclipped = (targets) => {
+      if (!targets.length) return null;
+      const hits = this._raycaster.intersectObjects(targets, false);
+      for (const h of hits) {
+        if (!h.object.visible) continue;
+        if (this._activeClipPlanes.length > 0 && this._clipPlane.distanceToPoint(h.point) < -1e-4) {
+          continue;
         }
+        return h;
+      }
+      return null;
+    };
+
+    // Prioritize faint Shift-ghosted hidden bodies when Shift preview is active
+    if (this._shiftGhostActive && this._userHiddenSet.size > 0) {
+      const ghostTargets = [];
+      for (const rec of this._bodyRecords) {
+        if (rec.isPrevGhost || !rec.replayVisible || !rec.userHidden) continue;
+        if (rec.wrapper.visible && rec.cadMesh.visible) ghostTargets.push(rec.cadMesh);
+      }
+      const gHit = pickFirstUnclipped(ghostTargets);
+      if (gHit && gHit.object.userData && gHit.object.userData.record) {
+        this._setHoveredTarget(gHit.object.userData.record, true);
         return;
       }
     }
-    if (!this._pickables.length) return;
-    const hits = this._raycaster.intersectObjects(this._pickables, false);
-    // Filter out hits clipped away by active section plane
+
+    const visTargets = [];
+    for (const rec of this._bodyRecords) {
+      if (rec.isPrevGhost || !rec.replayVisible || rec.userHidden || !rec.wrapper.visible) continue;
+      if (rec.resultMesh && rec.resultMesh.visible) visTargets.push(rec.resultMesh);
+      else if (rec.cadMesh && rec.cadMesh.visible) visTargets.push(rec.cadMesh);
+    }
+    const vHit = pickFirstUnclipped(visTargets);
+    if (vHit && vHit.object.userData && vHit.object.userData.record) {
+      this._setHoveredTarget(vHit.object.userData.record, false);
+    } else {
+      this._setHoveredTarget(null, false);
+    }
+  }
+
+  _snapHitToVertex(hit, clickLocalX, clickLocalY, rect) {
+    const fallback = hit.point.clone();
+    const mesh = hit.object;
+    if (!mesh || !mesh.geometry) return fallback;
+    const posAttr = mesh.geometry.getAttribute('position');
+    if (!posAttr || posAttr.count === 0) return fallback;
+
+    mesh.updateMatrixWorld(true);
+    const matW = mesh.matrixWorld;
+    const snapPx = 14.0;
+    let bestPx = snapPx;
+    let bestPt = null;
+    const tmp = new Vector3();
+    const proj = new Vector3();
+
+    const evalVert = (idx) => {
+      if (idx < 0 || idx >= posAttr.count) return;
+      tmp.fromBufferAttribute(posAttr, idx).applyMatrix4(matW);
+      if (this._activeClipPlanes.length > 0 && this._clipPlane.distanceToPoint(tmp) < -1e-3) {
+        return;
+      }
+      proj.copy(tmp).project(this.camera);
+      if (proj.z < -1 || proj.z > 1) return;
+      const sx = (proj.x * 0.5 + 0.5) * rect.width;
+      const sy = (-proj.y * 0.5 + 0.5) * rect.height;
+      const dPx = Math.hypot(sx - clickLocalX, sy - clickLocalY);
+      if (dPx <= bestPx) {
+        bestPx = dPx;
+        bestPt = tmp.clone();
+      }
+    };
+
+    // Always evaluate the 3 vertices of the hit triangle first
+    if (hit.face) {
+      evalVert(hit.face.a);
+      evalVert(hit.face.b);
+      evalVert(hit.face.c);
+    }
+
+    // Also scan nearby surface vertices on the same body within a tight world-space radius
+    const vFovRad = ((this.camera.fov || 36) * Math.PI) / 180.0;
+    const worldPerPx = (2.0 * Math.max(1.0, hit.distance) * Math.tan(vFovRad * 0.5)) / Math.max(1.0, rect.height);
+    const maxWorldR = Math.max(1.5, worldPerPx * snapPx * 1.45);
+    const maxWorldRSq = maxWorldR * maxWorldR;
+    const hp = hit.point;
+    const step = posAttr.count > 60000 ? Math.ceil(posAttr.count / 60000) : 1;
+    for (let i = 0; i < posAttr.count; i += step) {
+      tmp.fromBufferAttribute(posAttr, i).applyMatrix4(matW);
+      if (tmp.distanceToSquared(hp) > maxWorldRSq) continue;
+      if (this._activeClipPlanes.length > 0 && this._clipPlane.distanceToPoint(tmp) < -1e-3) continue;
+      proj.copy(tmp).project(this.camera);
+      if (proj.z < -1 || proj.z > 1) continue;
+      const sx = (proj.x * 0.5 + 0.5) * rect.width;
+      const sy = (-proj.y * 0.5 + 0.5) * rect.height;
+      const dPx = Math.hypot(sx - clickLocalX, sy - clickLocalY);
+      if (dPx < bestPx) {
+        bestPx = dPx;
+        bestPt = tmp.clone();
+      }
+    }
+    return bestPt || fallback;
+  }
+
+  _clearMeasureLabel() {
+    if (this._measureLabelEl && this._measureLabelEl.parentNode) {
+      this._measureLabelEl.parentNode.removeChild(this._measureLabelEl);
+    }
+    this._measureLabelEl = null;
+    this._measureMidWorld = null;
+  }
+
+  _rebuildMeasureVisuals() {
+    this._clearGroup(this._measureGroup);
+    this._clearMeasureLabel();
+
+    if (!this._measurePts.length) return;
+
+    const r = Math.max(0.7, this._radius * 0.011);
+    for (const pt of this._measurePts) {
+      const sp = new Mesh(
+        new SphereGeometry(r, 14, 10),
+        new MeshBasicMaterial({
+          color: 0x22d3ee,
+          transparent: true,
+          opacity: 0.98,
+          depthTest: false,
+          depthWrite: false,
+        }),
+      );
+      sp.position.copy(pt);
+      sp.renderOrder = 998;
+      this._measureGroup.add(sp);
+    }
+
+    if (this._measurePts.length >= 2) {
+      const [p1, p2] = this._measurePts;
+      const ln = new Line(
+        new BufferGeometry().setFromPoints([p1, p2]),
+        new LineBasicMaterial({
+          color: 0x22d3ee,
+          transparent: true,
+          opacity: 0.98,
+          depthTest: false,
+          depthWrite: false,
+        }),
+      );
+      ln.renderOrder = 997;
+      this._measureGroup.add(ln);
+
+      const dx = Math.abs(p2.x - p1.x);
+      const dy = Math.abs(p2.y - p1.y);
+      const dz = Math.abs(p2.z - p1.z);
+      const dist = p1.distanceTo(p2);
+
+      this._measureMidWorld = p1.clone().add(p2).multiplyScalar(0.5);
+      const el = document.createElement('div');
+      el.style.cssText =
+        'position:absolute;transform:translate(-50%,-120%);padding:3px 7px;border-radius:3px;' +
+        'font-size:11px;font-weight:600;line-height:1.25;color:#f8fafc;white-space:nowrap;' +
+        'background:rgba(15,23,42,0.92);border:1px solid #22d3ee;pointer-events:none;' +
+        'font-variant-numeric:tabular-nums;box-shadow:0 2px 6px rgba(0,0,0,0.45);';
+      el.innerHTML =
+        `<div style="color:#67e8f9">${dist.toFixed(2)} mm</div>` +
+        `<div style="font-size:10px;font-weight:500;color:#cbd5e1">ΔX ${dx.toFixed(1)} · ΔY ${dy.toFixed(1)} · ΔZ ${dz.toFixed(1)}</div>`;
+      this._overlayEl.appendChild(el);
+      this._measureLabelEl = el;
+
+      if (this.onMeasureChange) {
+        const f2 = (n) => Number(n.toFixed(2));
+        this.onMeasureChange({
+          dist_mm: f2(dist),
+          dx_mm: f2(dx),
+          dy_mm: f2(dy),
+          dz_mm: f2(dz),
+          p1: [f2(p1.x), f2(p1.y), f2(p1.z)],
+          p2: [f2(p2.x), f2(p2.y), f2(p2.z)],
+        });
+      }
+    }
+  }
+
+  _handleMeasureClick(e) {
+    if (!this.renderer || !this.camera) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const localX = e.clientX - rect.left;
+    const localY = e.clientY - rect.top;
+    const ndc = new Vector2((localX / rect.width) * 2 - 1, -(localY / rect.height) * 2 + 1);
+    this._raycaster.setFromCamera(ndc, this.camera);
+
+    const targets = [];
+    for (const rec of this._bodyRecords) {
+      if (rec.isPrevGhost || !rec.replayVisible || rec.userHidden || !rec.wrapper.visible) continue;
+      if (rec.resultMesh && rec.resultMesh.visible) targets.push(rec.resultMesh);
+      else if (rec.cadMesh && rec.cadMesh.visible) targets.push(rec.cadMesh);
+    }
+    if (!targets.length) return;
+    const hits = this._raycaster.intersectObjects(targets, false);
     let hit = null;
     for (const h of hits) {
       if (!h.object.visible) continue;
@@ -811,7 +1225,101 @@ export class VeriMent3DViewport {
     }
     if (!hit) return;
 
+    const snapped = this._snapHitToVertex(hit, localX, localY, rect);
+    if (this._measurePts.length >= 2) {
+      this._measurePts = [snapped];
+      this._rebuildMeasureVisuals();
+      if (this.onMeasureChange) this.onMeasureChange(null);
+    } else {
+      this._measurePts.push(snapped);
+      this._rebuildMeasureVisuals();
+    }
+  }
+
+  setMeasureMode(flag) {
+    this.measureMode = Boolean(flag);
+    if (this.renderer && this.renderer.domElement) {
+      this.renderer.domElement.style.cursor = this.measureMode ? 'crosshair' : '';
+    }
+    if (!this.measureMode && this._measurePts.length === 1) {
+      this.clearMeasurements();
+    }
+    return this.measureMode;
+  }
+
+  clearMeasurements() {
+    this._measurePts = [];
+    this._clearGroup(this._measureGroup);
+    this._clearMeasureLabel();
+    if (this.onMeasureChange) this.onMeasureChange(null);
+  }
+
+  _handleClickPick(e) {
+    if (this.measureMode) {
+      this._handleMeasureClick(e);
+      return;
+    }
+    if (!this.renderer || !this.camera) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const ndc = new Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this._raycaster.setFromCamera(ndc, this.camera);
+    if (this._pinPickables && this._pinPickables.length) {
+      const pinHits = this._raycaster.intersectObjects(this._pinPickables, false);
+      const clipActive = Boolean(this._clipPlane && (this._activeClipPlaneActive || this._activeClipPlanes.length > 0));
+      const pinWorldPos = new Vector3();
+      let pinHit = null;
+      for (const h of pinHits) {
+        if (!h.object.visible) continue;
+        if (clipActive) {
+          h.object.getWorldPosition(pinWorldPos);
+          if (
+            this._clipPlane.distanceToPoint(pinWorldPos) < -1e-3 ||
+            this._clipPlane.distanceToPoint(h.point) < -1e-3
+          ) {
+            continue;
+          }
+        }
+        if (h.object.userData && h.object.userData.pinIndex !== undefined) {
+          pinHit = h;
+          break;
+        }
+      }
+      if (pinHit) {
+        const pIdx = pinHit.object.userData.pinIndex;
+        this.setReplayPin(pIdx);
+        if (this.onPick) {
+          this.onPick({
+            body: pinHit.object.userData.pinName || 'Fastener',
+            defect: `Screw group (${pinHit.object.userData.pinQty || 1}×)`,
+            xyz_mm: pinHit.object.userData.pinOrigin || [0, 0, 0],
+            pinIndex: pIdx,
+          });
+        }
+        return;
+      }
+    }
+    if (!this._pickables.length) return;
+    const hits = this._raycaster.intersectObjects(this._pickables, false);
+    // Filter out hidden bodies and hits clipped away by active section plane
+    let hit = null;
+    for (const h of hits) {
+      if (!h.object.visible) continue;
+      const urec = h.object.userData && h.object.userData.record;
+      if (urec && (!urec.wrapper.visible || urec.userHidden)) continue;
+      if (this._activeClipPlanes.length > 0 && this._clipPlane.distanceToPoint(h.point) < -1e-4) {
+        continue;
+      }
+      hit = h;
+      break;
+    }
+    if (!hit) return;
+
     const meta = hit.object.userData || {};
+    if (meta.bodyName) this._lastPickedBodyName = meta.bodyName;
     const pt = hit.point.clone();
     const r = Math.max(0.6, this._radius * 0.014);
     this._selectedMarker.scale.setScalar(r);
@@ -887,22 +1395,47 @@ export class VeriMent3DViewport {
     this.replayShowBlocked = false;
     this.replayPinIdx = -1;
     this._activeToolObj = null;
-    // Remove body wrappers directly on rootGroup (keep setupGroup & resultGroup)
+    // Remove body wrappers directly on rootGroup (keep setupGroup & resultGroup; preserve shared materials)
+    const sharedMats = new Set([
+      this._stencilBackMat,
+      this._stencilFrontMat,
+      this._shiftGhostMat,
+      this._shiftGhostHoverMat,
+      this._shiftGhostEdgeMat,
+    ]);
+    const disposedGeos = new Set();
     for (const rec of this._bodyRecords) {
       this.rootGroup.remove(rec.wrapper);
       rec.wrapper.traverse((obj) => {
-        if (obj.geometry) obj.geometry.dispose();
+        if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+          disposedGeos.add(obj.geometry);
+          obj.geometry.dispose();
+        }
         if (obj.material) {
-          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-          else obj.material.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m && !sharedMats.has(m)) m.dispose();
+          }
         }
       });
+      if (rec.cadMat && !sharedMats.has(rec.cadMat)) rec.cadMat.dispose();
+      if (rec.edgeMat && !sharedMats.has(rec.edgeMat)) rec.edgeMat.dispose();
     }
     this._bodyRecords = [];
     this._pickables = [];
     this._annotations = [];
     this._overlayEl.innerHTML = '';
     this._selectedMarker.visible = false;
+    this._userHiddenSet.clear();
+    this._userHiddenStack = [];
+    this._userXRaySet.clear();
+    this._shiftGhostActive = false;
+    this.hoveredBodyName = null;
+    this._hoveredGhostName = null;
+    this._hoveredRec = null;
+    this._lastPickedBodyName = null;
+    this.sectionFlipped = false;
+    this.clearMeasurements();
 
     const up = String(sceneData.up_axis || 'Z').toUpperCase();
     if (up === 'Y') this.camera.up.set(0, 1, 0);
@@ -919,10 +1452,10 @@ export class VeriMent3DViewport {
     const bodies = Array.isArray(sceneData.bodies) ? sceneData.bodies : [];
     for (let bi = 0; bi < bodies.length; bi++) {
       const b = bodies[bi];
-      const posArr = await decodeFloat32Field(b, 'positions_b64', 'positions_gz_b64');
+      const posArr = await decodePositionsField(b);
       if (!posArr || !posArr.length) continue;
       const nrmArr = await decodeFloat32Field(b, 'normals_b64', 'normals_gz_b64');
-      const idxArr = await decodeUint32Field(b, 'indices_b64', 'indices_gz_b64');
+      const idxArr = await decodeIndicesField(b);
       const dispArr = await decodeFloat32Field(b, 'disp_b64', 'disp_gz_b64');
       if (dispArr && dispArr.length === posArr.length) {
         maxDispScale = Math.max(maxDispScale, Number(b.default_disp_scale || 15.0));
@@ -931,12 +1464,19 @@ export class VeriMent3DViewport {
       const baseGeo = new BufferGeometry();
       baseGeo.setAttribute('position', new BufferAttribute(new Float32Array(posArr), 3));
       if (idxArr && idxArr.length) {
-        baseGeo.setIndex(new Uint32BufferAttribute(idxArr, 1));
+        baseGeo.setIndex(
+          idxArr instanceof Uint16Array
+            ? new BufferAttribute(idxArr, 1)
+            : new Uint32BufferAttribute(idxArr, 1),
+        );
       }
       const hasProvidedNormals = Boolean(nrmArr && nrmArr.length === posArr.length);
+      const needsSmoothNormals = Boolean(b.result_field && b.result_field.values_b64);
       if (hasProvidedNormals) {
         baseGeo.setAttribute('normal', new BufferAttribute(new Float32Array(nrmArr), 3));
-      } else {
+      } else if (needsSmoothNormals) {
+        // Compute indexed smooth vertex normals only when smooth shading (result_field) needs them;
+        // flatShading: true uses screen-space dFdx/dFdy flat normals automatically on GPU!
         baseGeo.computeVertexNormals();
       }
       baseGeo.computeBoundingBox();
@@ -972,9 +1512,10 @@ export class VeriMent3DViewport {
 
       // Feature crease edges (crisp slate on solid CAD; clean cyan lines on Prev Rev ghost!)
       let edgeLines = null;
+      let edgeMat = null;
       if (b.show_edges !== false) {
         const edgeGeo = new EdgesGeometry(baseGeo, Number(b.edge_angle_deg || 32));
-        const edgeMat = new LineBasicMaterial({
+        edgeMat = new LineBasicMaterial({
           color: isPrevGhost ? 0x38bdf8 : 0x0f172a,
           transparent: true,
           opacity: isPrevGhost ? 0.58 : 0.36,
@@ -982,6 +1523,24 @@ export class VeriMent3DViewport {
         });
         edgeLines = new LineSegments(edgeGeo, edgeMat);
         wrapper.add(edgeLines);
+      }
+
+      // Paired 3-pass stencil clipping group for solid section caps on opaque non-ghost bodies
+      let stencilGroup = null;
+      let stencilBack = null;
+      let stencilFront = null;
+      if (!isPrevGhost && alpha >= 0.45) {
+        stencilGroup = new Group();
+        stencilGroup.visible = false;
+        stencilBack = new Mesh(baseGeo, this._stencilBackMat);
+        stencilBack.renderOrder = 50;
+        stencilBack.frustumCulled = false;
+        stencilFront = new Mesh(baseGeo, this._stencilFrontMat);
+        stencilFront.renderOrder = 51;
+        stencilFront.frustumCulled = false;
+        stencilGroup.add(stencilBack);
+        stencilGroup.add(stencilFront);
+        wrapper.add(stencilGroup);
       }
 
       // Result scalar vertex-colored mesh (if result_field present)
@@ -1088,7 +1647,12 @@ export class VeriMent3DViewport {
         baseAlpha: alpha,
         wrapper,
         cadMesh,
+        cadMat,
         edgeLines,
+        edgeMat,
+        stencilGroup,
+        stencilBack,
+        stencilFront,
         resultMesh,
         ghostMesh,
         highlightMeshes,
@@ -1098,6 +1662,12 @@ export class VeriMent3DViewport {
         resultName,
         resultUnit,
         bodyCenter,
+        replayVisible: !isPrevGhost,
+        isActiveStep: false,
+        replayBlockerState: 'normal',
+        userHidden: false,
+        userXRay: false,
+        isHovered: false,
         explodeDir: Array.isArray(b.explode_dir)
           ? new Vector3(b.explode_dir[0], b.explode_dir[1], b.explode_dir[2])
           : null,
@@ -1122,6 +1692,14 @@ export class VeriMent3DViewport {
     const sizeVec = new Vector3();
     this._bounds.getSize(sizeVec);
     this._radius = Math.max(5, sizeVec.length() * 0.5);
+    if (this._sectionCapMesh) {
+      const capSpan = Math.max(40, sizeVec.length() * 3.2);
+      this._sectionCapMesh.scale.set(capSpan, capSpan, 1);
+      if (this._sectionCapTex) {
+        const rep = Math.max(20, Math.min(72, Math.round(capSpan / 14)));
+        this._sectionCapTex.repeat.set(rep, rep);
+      }
+    }
 
     for (const rec of this._bodyRecords) {
       if (!rec.explodeDir) {
@@ -1281,6 +1859,8 @@ export class VeriMent3DViewport {
         this.setViewPreset('iso');
       }
     }
+    this._syncSectionCapAndStencils();
+    this._notifyVisibilityChange();
 
     return {
       hasResult: hasResultField,
@@ -1373,13 +1953,362 @@ export class VeriMent3DViewport {
         bestCard = cd;
       }
     }
-    // Keep points behind the screw plane: keepNormal = -bestCard (points away from camera)
-    const keepNormal = bestCard.clone().negate();
+    // Keep points behind the screw plane (or flipped opposite side when sectionFlipped is true)
+    const keepNormal = this.sectionFlipped ? bestCard.clone() : bestCard.clone().negate();
     this._clipPlane.set(keepNormal, -keepNormal.dot(org) + 0.8);
     if (this._activeClipPlanes.length === 0) {
       this._activeClipPlanes.push(this._clipPlane);
     }
     this.sectionAxis = 'screw';
+    this._syncSectionCapAndStencils();
+    return true;
+  }
+
+  flipSection() {
+    this.sectionFlipped = !this.sectionFlipped;
+    if (this.sectionAxis === 'off' || this._activeClipPlanes.length === 0) {
+      return this.sectionFlipped;
+    }
+    if (this.sectionAxis === 'screw' && this.cutToScrewActive) {
+      this._clipPlane.negate();
+      this._syncSectionCapAndStencils();
+      return this.sectionFlipped;
+    }
+    this.setSection(this.sectionAxis, this.sectionFrac);
+    return this.sectionFlipped;
+  }
+
+  _findBodyRecord(name) {
+    if (!name) return null;
+    for (const rec of this._bodyRecords) {
+      if (!rec.isPrevGhost && rec.name === name) return rec;
+    }
+    return null;
+  }
+
+  _applyBodyVisualState(rec) {
+    if (!rec || rec.isPrevGhost) return;
+    const showSetup = this.layerMode === 'setup' || this.layerMode === 'both';
+    const showResult = this.layerMode === 'result' || this.layerMode === 'both';
+
+    rec.wrapper.visible = Boolean(rec.replayVisible);
+
+    if (rec.userHidden) {
+      if (rec.resultMesh) rec.resultMesh.visible = false;
+      if (rec.ghostMesh) rec.ghostMesh.visible = false;
+      for (const fh of rec.highlightMeshes) fh.visible = false;
+      if (this._shiftGhostActive && rec.replayVisible) {
+        rec.cadMesh.visible = true;
+        rec.cadMesh.material = rec.isHovered ? this._shiftGhostHoverMat : this._shiftGhostMat;
+        if (rec.edgeLines) {
+          rec.edgeLines.visible = true;
+          rec.edgeLines.material = this._shiftGhostEdgeMat;
+        }
+      } else {
+        rec.cadMesh.visible = false;
+        rec.cadMesh.material = rec.cadMat;
+        if (rec.edgeLines) {
+          rec.edgeLines.visible = false;
+          rec.edgeLines.material = rec.edgeMat;
+        }
+      }
+      return;
+    }
+
+    rec.cadMesh.material = rec.cadMat;
+    if (rec.edgeLines) rec.edgeLines.material = rec.edgeMat;
+
+    const mat = rec.cadMat;
+    let baseOpacity = rec.baseAlpha !== undefined ? rec.baseAlpha : 1.0;
+    let baseEmissive = 0x000000;
+    if (rec.replayBlockerState === 'blocker') {
+      mat.color.setHex(0xf59e0b);
+      baseEmissive = 0x3a1800;
+      baseOpacity = 1.0;
+    } else if (rec.replayBlockerState === 'muted') {
+      const lum = 0.299 * rec.baseColor.r + 0.587 * rec.baseColor.g + 0.114 * rec.baseColor.b;
+      mat.color.setRGB(lum, lum, lum).lerp(new Color(0x475569), 0.55);
+      baseEmissive = 0x000000;
+    } else if (rec.replayBlockerState === 'active') {
+      mat.color.copy(rec.baseColor).lerp(new Color(0x60a5fa), 0.16);
+      baseEmissive = 0x000000;
+    } else {
+      mat.color.copy(rec.baseColor);
+      baseEmissive = 0x000000;
+    }
+
+    if (mat.emissive) {
+      if (rec.isHovered) {
+        mat.emissive.setHex(rec.replayBlockerState === 'blocker' ? 0x542c08 : 0x1b2d42);
+      } else {
+        mat.emissive.setHex(baseEmissive);
+      }
+    }
+
+    if (rec.userXRay) {
+      rec.cadMesh.visible = true;
+      mat.opacity = 0.16;
+      mat.transparent = true;
+      mat.depthWrite = false;
+      if (rec.resultMesh) rec.resultMesh.visible = false;
+      if (rec.ghostMesh) rec.ghostMesh.visible = false;
+      if (rec.edgeLines) rec.edgeLines.visible = this.showEdges;
+      for (const fh of rec.highlightMeshes) fh.visible = false;
+      return;
+    }
+
+    mat.opacity = baseOpacity;
+    mat.transparent = baseOpacity < 0.99;
+    mat.depthWrite = true;
+
+    const useResultMesh = Boolean(rec.resultMesh && showResult);
+    rec.cadMesh.visible = !useResultMesh;
+    if (rec.resultMesh) {
+      rec.resultMesh.visible = useResultMesh;
+      if (rec.resultMesh.material && rec.resultMesh.material.emissive) {
+        rec.resultMesh.material.emissive.setHex(rec.isHovered ? 0x1b2d42 : 0x000000);
+      }
+    }
+    if (rec.ghostMesh) rec.ghostMesh.visible = Boolean(useResultMesh && this.dispScale > 0.01);
+    if (rec.edgeLines) rec.edgeLines.visible = this.showEdges && !useResultMesh;
+    for (const fh of rec.highlightMeshes) {
+      const fl = fh.userData.layer || 'result';
+      fh.visible =
+        fl === 'both' ||
+        (fl === 'setup' && showSetup) ||
+        (fl === 'result' && showResult);
+    }
+  }
+
+  _syncSectionCapAndStencils() {
+    const active = this._activeClipPlanes.length > 0;
+    this._activeClipPlaneActive = active;
+    if (this._sectionCapMesh) {
+      this._sectionCapMesh.visible = active;
+      if (active) {
+        const n = this._clipPlane.normal;
+        const pt = new Vector3();
+        this._clipPlane.projectPoint(this._center, pt);
+        this._sectionCapMesh.position.copy(pt);
+        if (Math.abs(n.y) > 0.95) this._sectionCapMesh.up.set(0, 0, 1);
+        else this._sectionCapMesh.up.set(0, 1, 0);
+        this._sectionCapMesh.lookAt(pt.x + n.x, pt.y + n.y, pt.z + n.z);
+      }
+    }
+    for (const rec of this._bodyRecords) {
+      if (rec.isPrevGhost) {
+        // High-contrast warm amber Prev Rev ghost during section cuts so bore-widening diffs pop vs #60748e cap
+        if (rec.cadMat) {
+          rec.cadMat.color.setHex(active ? 0xf59e0b : 0x38bdf8);
+          if (rec.cadMat.emissive) rec.cadMat.emissive.setHex(active ? 0x78350f : 0x0c4a6e);
+          rec.cadMat.opacity = active ? 0.22 : (rec.baseAlpha !== undefined ? rec.baseAlpha : 0.22);
+          rec.cadMat.transparent = true;
+          rec.cadMat.depthWrite = false;
+        }
+        if (rec.edgeMat) {
+          rec.edgeMat.color.setHex(active ? 0xf59e0b : 0x38bdf8);
+          rec.edgeMat.opacity = active ? 0.90 : 0.58;
+        }
+        if (rec.cadMesh) rec.cadMesh.renderOrder = active ? 65 : 0;
+        if (rec.edgeLines) rec.edgeLines.renderOrder = active ? 66 : 0;
+        continue;
+      }
+      if (!rec.stencilGroup) continue;
+      const bodySolidVisible =
+        active &&
+        rec.wrapper.visible &&
+        !rec.userHidden &&
+        !rec.userXRay &&
+        !rec.isPrevGhost &&
+        rec.baseAlpha >= 0.45 &&
+        (rec.cadMesh.visible || Boolean(rec.resultMesh && rec.resultMesh.visible));
+      rec.stencilGroup.visible = bodySolidVisible;
+      if (bodySolidVisible && rec.stencilBack && rec.stencilFront) {
+        const activeGeo = (rec.resultMesh && rec.resultMesh.visible)
+          ? rec.resultMesh.geometry
+          : rec.cadMesh.geometry;
+        if (rec.stencilBack.geometry !== activeGeo) rec.stencilBack.geometry = activeGeo;
+        if (rec.stencilFront.geometry !== activeGeo) rec.stencilFront.geometry = activeGeo;
+      }
+    }
+  }
+
+  _notifyVisibilityChange() {
+    if (this.onVisibilityChange) {
+      this.onVisibilityChange(this.getBodyTree());
+    }
+  }
+
+  getBodyTree() {
+    const tree = [];
+    for (const rec of this._bodyRecords) {
+      if (rec.isPrevGhost) continue;
+      tree.push({
+        name: rec.name,
+        visible: Boolean(rec.replayVisible && !rec.userHidden),
+        xray: Boolean(rec.userXRay),
+        colorHex: '#' + rec.baseColor.getHexString(),
+        isActiveStep: Boolean(rec.isActiveStep),
+      });
+    }
+    return tree;
+  }
+
+  hideHoveredBody() {
+    const targetName = this.hoveredBodyName || this._lastPickedBodyName;
+    if (!targetName) return null;
+    const rec = this._findBodyRecord(targetName);
+    if (!rec || rec.userHidden || !rec.replayVisible) return null;
+    this._userHiddenSet.add(rec.name);
+    this._userHiddenStack = this._userHiddenStack.filter((n) => n !== rec.name);
+    this._userHiddenStack.push(rec.name);
+    rec.userHidden = true;
+    if (this._hoveredRec === rec) {
+      this._setHoveredTarget(null, false);
+    }
+    this._applyBodyVisualState(rec);
+    this._syncSectionCapAndStencils();
+    this._notifyVisibilityChange();
+    if (this._lastPtrClient) {
+      this._performHoverRaycast(this._lastPtrClient.x, this._lastPtrClient.y);
+    }
+    return rec.name;
+  }
+
+  restoreLastHiddenBody() {
+    let targetName = null;
+    if (this._hoveredGhostName && this._userHiddenSet.has(this._hoveredGhostName)) {
+      targetName = this._hoveredGhostName;
+      this._userHiddenStack = this._userHiddenStack.filter((n) => n !== targetName);
+    } else {
+      while (this._userHiddenStack.length > 0) {
+        const cand = this._userHiddenStack.pop();
+        if (this._userHiddenSet.has(cand)) {
+          targetName = cand;
+          break;
+        }
+      }
+      if (!targetName && this._userHiddenSet.size > 0) {
+        const vals = Array.from(this._userHiddenSet);
+        targetName = vals[vals.length - 1];
+      }
+    }
+    if (!targetName) return null;
+    this._userHiddenSet.delete(targetName);
+    const rec = this._findBodyRecord(targetName);
+    if (rec) {
+      rec.userHidden = false;
+      if (this._hoveredRec === rec) {
+        this._hoveredGhostName = null;
+        this.hoveredBodyName = rec.name;
+      }
+      this._applyBodyVisualState(rec);
+    }
+    this._syncSectionCapAndStencils();
+    this._notifyVisibilityChange();
+    if (this._lastPtrClient) {
+      this._performHoverRaycast(this._lastPtrClient.x, this._lastPtrClient.y);
+    }
+    return targetName;
+  }
+
+  setShiftGhostPreview(flag) {
+    const next = Boolean(flag);
+    if (this._shiftGhostActive === next) return;
+    this._shiftGhostActive = next;
+    for (const rec of this._bodyRecords) {
+      if (rec.isPrevGhost || !rec.userHidden) continue;
+      if (!next && this._hoveredRec === rec) {
+        this._setHoveredTarget(null, false);
+      }
+      this._applyBodyVisualState(rec);
+    }
+    this._syncSectionCapAndStencils();
+    if (this._lastPtrClient) {
+      this._performHoverRaycast(this._lastPtrClient.x, this._lastPtrClient.y);
+    }
+  }
+
+  setBodyVisible(name, vis) {
+    const rec = this._findBodyRecord(name);
+    if (!rec) return false;
+    const wantVis = Boolean(vis);
+    if (wantVis) {
+      this._userHiddenSet.delete(rec.name);
+      this._userHiddenStack = this._userHiddenStack.filter((n) => n !== rec.name);
+      rec.userHidden = false;
+      rec.replayVisible = true;
+    } else {
+      this._userHiddenSet.add(rec.name);
+      this._userHiddenStack = this._userHiddenStack.filter((n) => n !== rec.name);
+      this._userHiddenStack.push(rec.name);
+      rec.userHidden = true;
+      if (this._hoveredRec === rec && !this._shiftGhostActive) {
+        this._setHoveredTarget(null, false);
+      }
+    }
+    this._applyBodyVisualState(rec);
+    this._syncSectionCapAndStencils();
+    this._notifyVisibilityChange();
+    return true;
+  }
+
+  setBodyXRay(name, xray) {
+    const rec = this._findBodyRecord(name);
+    if (!rec) return false;
+    const wantXRay = Boolean(xray);
+    if (wantXRay) this._userXRaySet.add(rec.name);
+    else this._userXRaySet.delete(rec.name);
+    rec.userXRay = wantXRay;
+    this._applyBodyVisualState(rec);
+    this._syncSectionCapAndStencils();
+    this._notifyVisibilityChange();
+    return true;
+  }
+
+  isolateBody(name) {
+    const targetName = name || this.hoveredBodyName || this._lastPickedBodyName;
+    if (!targetName) return false;
+    const targetRec = this._findBodyRecord(targetName);
+    if (!targetRec) return false;
+    for (const rec of this._bodyRecords) {
+      if (rec.isPrevGhost) continue;
+      if (rec.name === targetRec.name) {
+        this._userHiddenSet.delete(rec.name);
+        this._userHiddenStack = this._userHiddenStack.filter((n) => n !== rec.name);
+        rec.userHidden = false;
+        rec.replayVisible = true;
+      } else if (rec.replayVisible) {
+        this._userHiddenSet.add(rec.name);
+        this._userHiddenStack = this._userHiddenStack.filter((n) => n !== rec.name);
+        this._userHiddenStack.push(rec.name);
+        rec.userHidden = true;
+        if (this._hoveredRec === rec && !this._shiftGhostActive) {
+          this._setHoveredTarget(null, false);
+        }
+      }
+      this._applyBodyVisualState(rec);
+    }
+    this._syncSectionCapAndStencils();
+    this._notifyVisibilityChange();
+    return true;
+  }
+
+  showAllBodies() {
+    this._userHiddenSet.clear();
+    this._userHiddenStack = [];
+    this._userXRaySet.clear();
+    if (this._hoveredGhostName) {
+      this._setHoveredTarget(null, false);
+    }
+    for (const rec of this._bodyRecords) {
+      if (rec.isPrevGhost) continue;
+      rec.userHidden = false;
+      rec.userXRay = false;
+      this._applyBodyVisualState(rec);
+    }
+    this._syncSectionCapAndStencils();
+    this._notifyVisibilityChange();
     return true;
   }
 
@@ -1429,7 +2358,7 @@ export class VeriMent3DViewport {
     const box = new Box3();
     this.rootGroup.updateMatrixWorld(true);
     for (const rec of this._bodyRecords) {
-      if (!rec.wrapper.visible || rec.isPrevGhost) continue;
+      if (!rec.wrapper.visible || rec.isPrevGhost || rec.userHidden) continue;
       const b = new Box3().setFromObject(rec.wrapper);
       if (!b.isEmpty()) box.union(b);
     }
@@ -1541,7 +2470,7 @@ export class VeriMent3DViewport {
       const hiddenSetF = new Set(Array.isArray(ent.hidden_bodies) ? ent.hidden_bodies : []);
       const occluders = [];
       for (const rec of this._bodyRecords) {
-        if (rec.isPrevGhost || hiddenSetF.has(rec.name)) continue;
+        if (rec.isPrevGhost || hiddenSetF.has(rec.name) || rec.userHidden || rec.userXRay) continue;
         if (!rec.wrapper.visible || !rec.cadMesh.visible) continue;
         if (rec.baseAlpha !== undefined && rec.baseAlpha < 0.45) continue;
         occluders.push(rec.cadMesh);
@@ -1770,7 +2699,10 @@ export class VeriMent3DViewport {
       const isStaticHost = !allMentioned.has(rec.name);
       const isPast = isStaticHost || installedSet.has(rec.name);
       const isAct = activeSet.has(rec.name);
-      rec.wrapper.visible = !hiddenSet.has(rec.name) && (curStep.bench_only ? isAct : (isPast || isAct));
+      rec.replayVisible = !hiddenSet.has(rec.name) && (curStep.bench_only ? isAct : (isPast || isAct));
+      rec.isActiveStep = isAct;
+      rec.userHidden = this._userHiddenSet.has(rec.name);
+      rec.userXRay = this._userXRaySet.has(rec.name);
       if (isAct) {
         rec.wrapper.position.copy(activeOffset);
       } else {
@@ -1778,34 +2710,20 @@ export class VeriMent3DViewport {
       }
       // Unambiguous blocker contrast: in Blocked mode, desaturate all non-blocker parts (incl. ASA orange!)
       // to calm neutral slate so ONLY the true blocker glows vivid amber-gold!
-      if (rec.cadMesh && rec.cadMesh.material && rec.baseColor) {
-        if (blockerName && rec.name === blockerName) {
-          rec.cadMesh.material.color.setHex(0xf59e0b);
-          if (rec.cadMesh.material.emissive) rec.cadMesh.material.emissive.setHex(0x3a1800);
-          rec.cadMesh.material.opacity = 1.0;
-          rec.cadMesh.material.transparent = false;
-        } else if (blockerName) {
-          // True luminance grayscale + cool slate blend so native orange ASA parts become 100% cool neutral grey!
-          const lum = 0.299 * rec.baseColor.r + 0.587 * rec.baseColor.g + 0.114 * rec.baseColor.b;
-          rec.cadMesh.material.color.setRGB(lum, lum, lum).lerp(new Color(0x475569), 0.55);
-          if (rec.cadMesh.material.emissive) rec.cadMesh.material.emissive.setHex(0x000000);
-          const a = rec.baseAlpha !== undefined ? rec.baseAlpha : 1.0;
-          rec.cadMesh.material.opacity = a;
-          rec.cadMesh.material.transparent = a < 0.99;
-        } else if (isAct) {
-          rec.cadMesh.material.color.copy(rec.baseColor).lerp(new Color(0x60a5fa), 0.16);
-          if (rec.cadMesh.material.emissive) rec.cadMesh.material.emissive.setHex(0x000000);
-          const a = rec.baseAlpha !== undefined ? rec.baseAlpha : 1.0;
-          rec.cadMesh.material.opacity = a;
-          rec.cadMesh.material.transparent = a < 0.99;
-        } else {
-          rec.cadMesh.material.color.copy(rec.baseColor);
-          if (rec.cadMesh.material.emissive) rec.cadMesh.material.emissive.setHex(0x000000);
-          const a = rec.baseAlpha !== undefined ? rec.baseAlpha : 1.0;
-          rec.cadMesh.material.opacity = a;
-          rec.cadMesh.material.transparent = a < 0.99;
-        }
+      if (blockerName && rec.name === blockerName) {
+        rec.replayBlockerState = 'blocker';
+      } else if (blockerName) {
+        rec.replayBlockerState = 'muted';
+      } else if (isAct) {
+        rec.replayBlockerState = 'active';
+      } else {
+        rec.replayBlockerState = 'normal';
       }
+      this._applyBodyVisualState(rec);
+    }
+    this._syncSectionCapAndStencils();
+    if (stepMoved || stepChanged) {
+      this._notifyVisibilityChange();
     }
 
     // Render clean depth-tested 3D screw-group pins ONLY for inactive fasteners (active screw is shown directly by silver SHCS + bit!)
@@ -1832,7 +2750,12 @@ export class VeriMent3DViewport {
         const pAx = Array.isArray(pin.axis) ? new Vector3(pin.axis[0], pin.axis[1], pin.axis[2]).normalize() : new Vector3(0, 0, 1);
         const pCol = pin.status === 'fail' ? 0xef4444 : (pin.status === 'warn' ? 0xf59e0b : (pin.tier === 'standard' ? 0x10b981 : 0x38bdf8));
         const headGeo = new SphereGeometry(2.8, 12, 10);
-        const headMat = new MeshPhongMaterial({ color: pCol, emissive: new Color(pCol).multiplyScalar(0.35), depthTest: true });
+        const headMat = new MeshPhongMaterial({
+          color: pCol,
+          emissive: new Color(pCol).multiplyScalar(0.35),
+          depthTest: true,
+          clippingPlanes: this._activeClipPlanes,
+        });
         const headMesh = new Mesh(headGeo, headMat);
         headMesh.position.copy(pOrg).addScaledVector(pAx, 3.5);
         headMesh.userData = { pinIndex: pi, pinName: pin.name, pinQty: pin.qty, pinOrigin: pin.origin };
@@ -1840,7 +2763,13 @@ export class VeriMent3DViewport {
         this._pinPickables.push(headMesh);
 
         const stemGeo = new CylinderGeometry(0.75, 0.75, 11.0, 8);
-        const stemMat = new MeshBasicMaterial({ color: pCol, transparent: true, opacity: 0.72, depthTest: true });
+        const stemMat = new MeshBasicMaterial({
+          color: pCol,
+          transparent: true,
+          opacity: 0.72,
+          depthTest: true,
+          clippingPlanes: this._activeClipPlanes,
+        });
         const stemMesh = new Mesh(stemGeo, stemMat);
         stemMesh.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), pAx);
         stemMesh.position.copy(pOrg).addScaledVector(pAx, 7.5);
@@ -1939,20 +2868,10 @@ export class VeriMent3DViewport {
     this.resultGroup.visible = showResult;
 
     for (const rec of this._bodyRecords) {
-      const useResultMesh = Boolean(rec.resultMesh && showResult);
-      rec.cadMesh.visible = !useResultMesh;
-      if (rec.resultMesh) rec.resultMesh.visible = useResultMesh;
-      if (rec.ghostMesh) rec.ghostMesh.visible = Boolean(useResultMesh && this.dispScale > 0.01);
-      if (rec.edgeLines) rec.edgeLines.visible = this.showEdges && !useResultMesh;
-
-      for (const fh of rec.highlightMeshes) {
-        const fl = fh.userData.layer || 'result';
-        fh.visible =
-          fl === 'both' ||
-          (fl === 'setup' && showSetup) ||
-          (fl === 'result' && showResult);
-      }
+      if (rec.isPrevGhost) continue;
+      this._applyBodyVisualState(rec);
     }
+    this._syncSectionCapAndStencils();
   }
 
   setEdgesVisible(flag) {
@@ -1977,34 +2896,40 @@ export class VeriMent3DViewport {
       rec.resultMesh.geometry.computeBoundingSphere();
       if (rec.ghostMesh) {
         const showResult = this.layerMode === 'result' || this.layerMode === 'both';
-        rec.ghostMesh.visible = showResult && s > 0.01;
+        rec.ghostMesh.visible = showResult && s > 0.01 && !rec.userHidden && !rec.userXRay;
       }
     }
   }
 
   setSection(axis, frac) {
     this.sectionAxis = axis || 'off';
-    if (this.sectionAxis !== 'screw') this.cutToScrewActive = false;
+    if (this.sectionAxis === 'screw') {
+      return this.setCutToScrew(true);
+    }
+    this.cutToScrewActive = false;
     this.sectionFrac = Math.max(0.02, Math.min(0.98, Number(frac ?? 0.5)));
     if (this.sectionAxis === 'off') {
       this._activeClipPlanes.length = 0;
+      this._syncSectionCapAndStencils();
       return;
     }
     const minV = this._bounds.min;
     const maxV = this._bounds.max;
+    const sign = this.sectionFlipped ? 1 : -1;
     if (this.sectionAxis === 'x') {
       const cut = minV.x + (maxV.x - minV.x) * this.sectionFrac;
-      this._clipPlane.set(new Vector3(-1, 0, 0), cut);
+      this._clipPlane.set(new Vector3(sign, 0, 0), -sign * cut);
     } else if (this.sectionAxis === 'y') {
       const cut = minV.y + (maxV.y - minV.y) * this.sectionFrac;
-      this._clipPlane.set(new Vector3(0, -1, 0), cut);
+      this._clipPlane.set(new Vector3(0, sign, 0), -sign * cut);
     } else {
       const cut = minV.z + (maxV.z - minV.z) * this.sectionFrac;
-      this._clipPlane.set(new Vector3(0, 0, -1), cut);
+      this._clipPlane.set(new Vector3(0, 0, sign), -sign * cut);
     }
     if (this._activeClipPlanes.length === 0) {
       this._activeClipPlanes.push(this._clipPlane);
     }
+    this._syncSectionCapAndStencils();
   }
 
   setExplode(frac) {
@@ -2047,7 +2972,7 @@ export class VeriMent3DViewport {
   }
 
   _updateAnnotations() {
-    if (!this._annotations.length || !this.renderer) return;
+    if ((!this._annotations.length && !this._measureLabelEl) || !this.renderer) return;
     const w = this.container.clientWidth || 1;
     const h = this.container.clientHeight || 1;
     const showSetup = this.layerMode === 'setup' || this.layerMode === 'both';
@@ -2086,6 +3011,18 @@ export class VeriMent3DViewport {
       a.el.style.display = 'block';
       a.el.style.left = `${px.toFixed(1)}px`;
       a.el.style.top = `${py.toFixed(1)}px`;
+    }
+    if (this._measureLabelEl && this._measureMidWorld) {
+      v.copy(this._measureMidWorld).project(this.camera);
+      if (v.z > 1 || v.z < -1) {
+        this._measureLabelEl.style.display = 'none';
+      } else {
+        const px = Math.max(72, Math.min(w - 72, (v.x * 0.5 + 0.5) * w));
+        const py = Math.max(26, Math.min(h - 24, (-v.y * 0.5 + 0.5) * h));
+        this._measureLabelEl.style.display = 'block';
+        this._measureLabelEl.style.left = `${px.toFixed(1)}px`;
+        this._measureLabelEl.style.top = `${py.toFixed(1)}px`;
+      }
     }
   }
 
@@ -2127,6 +3064,24 @@ export class VeriMent3DViewport {
     this._disposed = true;
     if (this._rafId) cancelAnimationFrame(this._rafId);
     if (this._resizeObserver) this._resizeObserver.disconnect();
+    if (this.renderer && this.renderer.domElement) {
+      const dom = this.renderer.domElement;
+      if (this._onPtrDown) dom.removeEventListener('pointerdown', this._onPtrDown);
+      if (this._onPtrUp) dom.removeEventListener('pointerup', this._onPtrUp);
+      if (this._onPtrMove) dom.removeEventListener('pointermove', this._onPtrMove);
+      if (this._onPtrLeave) dom.removeEventListener('pointerleave', this._onPtrLeave);
+    }
+    this.clearMeasurements();
+    if (this._stencilBackMat) this._stencilBackMat.dispose();
+    if (this._stencilFrontMat) this._stencilFrontMat.dispose();
+    if (this._shiftGhostMat) this._shiftGhostMat.dispose();
+    if (this._shiftGhostHoverMat) this._shiftGhostHoverMat.dispose();
+    if (this._shiftGhostEdgeMat) this._shiftGhostEdgeMat.dispose();
+    if (this._sectionCapTex) this._sectionCapTex.dispose();
+    if (this._sectionCapMesh) {
+      if (this._sectionCapMesh.geometry) this._sectionCapMesh.geometry.dispose();
+      if (this._sectionCapMesh.material) this._sectionCapMesh.material.dispose();
+    }
     if (this.controls) this.controls.dispose();
     if (this.renderer) {
       this.renderer.dispose();

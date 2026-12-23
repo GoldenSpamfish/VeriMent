@@ -15,6 +15,7 @@ class ExclusiveThreadingHTTPServer(http.server.ThreadingHTTPServer):
     """ThreadingHTTPServer that prevents Windows dual-bind silent port hijacking."""
 
     allow_reuse_address = False
+    request_queue_size = 128
 
     def server_bind(self) -> None:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
