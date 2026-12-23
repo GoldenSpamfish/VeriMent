@@ -377,6 +377,58 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 )
             )
 
+    # Check builder script staleness against built .sc files (catches partial script rebuilds)
+    explicit_bmap = mech.get("builder_map") if isinstance(mech.get("builder_map"), dict) else {}
+    script_files: List[Path] = []
+    if (design.project_root / "scripts").exists():
+        script_files = sorted((design.project_root / "scripts").glob("build_*.py"))
+    script_texts: Dict[Path, str] = {}
+    for sf in script_files:
+        try:
+            script_texts[sf] = sf.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            script_texts[sf] = ""
+
+    for sc_src in cad_sources:
+        sc_mt = sc_src.stat().st_mtime
+        matched_builder: Optional[Path] = None
+        for k_map, v_map in explicit_bmap.items():
+            if Path(str(k_map)).name.lower() == sc_src.name.lower() or str(k_map) == str(sc_src.relative_to(design.project_root)).replace("\\", "/"):
+                cand_b = design.resolve_path(v_map)
+                if cand_b.exists():
+                    matched_builder = cand_b
+                break
+        if matched_builder is None and script_files:
+            # Match a build_*.py that cites this exact .sc filename and looks like its owning generator
+            stem_toks = [t for t in re.split(r"[^a-z0-9]+", sc_src.stem.lower()) if len(t) >= 2]
+            for sf, stxt in script_texts.items():
+                if sc_src.name not in stxt:
+                    continue
+                sf_low = sf.stem.lower()
+                is_master_builder = ("master" in sf_low or "assembly" in sf_low) and not (asm_sc and sc_src.resolve() == asm_sc.resolve())
+                if is_master_builder:
+                    continue
+                shares_prefix = len(stem_toks) >= 2 and stem_toks[0] in sf_low and stem_toks[1] in sf_low
+                looks_like_output = bool(
+                    re.search(rf'(?:OUT|SAVE|TARGET|PART)[^=\n]*=[^\n]*{re.escape(sc_src.name)}|save_file\s*=\s*[^\n]*{re.escape(sc_src.name)}', stxt, re.IGNORECASE)
+                )
+                if shares_prefix or looks_like_output:
+                    matched_builder = sf
+                    break
+        if matched_builder is not None and matched_builder.exists():
+            lag_b = matched_builder.stat().st_mtime - sc_mt
+            if lag_b > staleness_grace_s:
+                _bump("CAD Provenance", Status.FAIL)
+                stale_reports.append({"report": f"cad_builder:{sc_src.name}", "file": sc_src.name, "newer_source": matched_builder.name, "lag_s": round(lag_b, 1), "severity": "FAIL"})
+                culprits.append(
+                    Culprit(
+                        entity=f"StaleCADFromBuilder:{sc_src.name}",
+                        message=f"STALE CAD PART: `{sc_src.name}` predates its builder `{matched_builder.name}` by {_fmt_delta_min(lag_b)}!",
+                        severity=Status.FAIL,
+                        suggested_fix=f"Re-run `{matched_builder.name}` so `{sc_src.name}` reflects current source code.",
+                    )
+                )
+
     # Check retention_config.json freshness against retention_audit.json so edits cannot hide behind stale PASS
     ret_cfg_p = design.resolve_path(mech["retention_config"]) if "retention_config" in mech else None
     ret_rep_p = design.resolve_path(reports_cfg["retention_audit"]) if "retention_audit" in reports_cfg else None
@@ -986,6 +1038,40 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
         bodies = cad_eval["bodies"]
         body_names = [str(b.get("name", "")) for b in bodies]
 
+        # Audit CAD O-ring body dimensions against SAE AS568 lookup table
+        from env_core.cots_standards import find_nearest_as568, lookup_as568, parse_as568_dash, validate_as568_gland
+
+        for b in bodies:
+            bname_str = str(b.get("name", ""))
+            dash = parse_as568_dash(bname_str)
+            if not dash:
+                continue
+            bb = b.get("bbox_mm") or b.get("bbox")
+            if not (isinstance(bb, dict) and "min" in bb and "max" in bb):
+                continue
+            ext = [abs(float(bb["max"][i]) - float(bb["min"][i])) for i in range(3)]
+            rendered_od = max(ext)
+            std = lookup_as568(dash)
+            if std and rendered_od > 1.0:
+                truth_checks += 1
+                err_od = rendered_od - float(std["od_mm"])
+                if abs(err_od) > 2.5:
+                    truth_issues += 1
+                    _bump("CAD/KiCad Truth", Status.FAIL)
+                    near = find_nearest_as568(rendered_od, cs_mm=float(std["cs_mm"]))
+                    near_hint = f" (matches AS568-{near['dash']} OD={near['od_mm']:.2f} mm)" if near else ""
+                    culprits.append(
+                        Culprit(
+                            entity=f"CAD_AS568_ORing_Mismatch:{bname_str}",
+                            message=(
+                                f"CAD O-ring body `{bname_str}` has rendered OD={rendered_od:.2f} mm vs standard "
+                                f"AS568-{dash} OD={std['od_mm']:.2f} mm (error {err_od:+.2f} mm){near_hint}!"
+                            ),
+                            severity=Status.FAIL,
+                            suggested_fix=f"Update the SKU/label to match the gland's true AS568 dash size{near_hint} or re-size the groove.",
+                        )
+                    )
+
         # Count real wet penetrator bodies in CAD vs `software.available_wet_penetrators`
         pen_bodies = [n for n in body_names if n.lower().startswith("ref_pen_") or "penetrator" in n.lower()]
         if pen_bodies and sw.get("available_wet_penetrators") is not None:
@@ -1059,6 +1145,43 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                                 )
                             )
 
+    # Validate explicitly declared mechanical.o_ring_glands against AS568 standard (independent of CAD eval)
+    if mech.get("o_ring_glands"):
+        from env_core.cots_standards import validate_as568_gland
+
+        for gland in (mech.get("o_ring_glands") or []):
+            if not isinstance(gland, dict) or "dash" not in gland:
+                continue
+            truth_checks += 1
+            gres = validate_as568_gland(
+                gland["dash"],
+                float(gland.get("groove_id_mm", 0.0)),
+                float(gland.get("groove_od_mm", 0.0)),
+                float(gland.get("groove_depth_mm", 0.0)),
+                seal_type=str(gland.get("seal_type", "face")),
+            )
+            if gres["status"] == "FAIL":
+                truth_issues += 1
+                _bump("CAD/KiCad Truth", Status.FAIL)
+                culprits.append(
+                    Culprit(
+                        entity=f"CAD_ORing_Gland_Mismatch:{gland.get('name', gland['dash'])}",
+                        message="; ".join(gres["issues"]),
+                        severity=Status.FAIL,
+                        suggested_fix="Match AS568 dash number and groove ID/OD/depth dimensions cleanly.",
+                    )
+                )
+            elif gres["status"] == "WARN":
+                truth_issues += 1
+                _bump("CAD/KiCad Truth", Status.WARN)
+                culprits.append(
+                    Culprit(
+                        entity=f"CAD_ORing_Gland_Margin:{gland.get('name', gland['dash'])}",
+                        message="; ".join(gres["warnings"]),
+                        severity=Status.WARN,
+                    )
+                )
+
     # D2. Real KiCad Schematic Placed-Symbol Ground-Truth Audit (all boards)
     kicad_placed_count = 0
     placed_all: List[Dict[str, str]] = []
@@ -1111,6 +1234,47 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                             suggested_fix="Sync PCB refdes labels between KiCad schematic and `thermal.heat_loads`.",
                         )
                     )
+
+    # D3. COTS BOM Datasheet Provenance Check (guards against unverified COTS placeholder dimensions/ratings)
+    raw_bom = design.raw.get("bom_specs")
+    if not raw_bom:
+        raw_bom = getattr(design, "bom_specs", None)
+    if not raw_bom:
+        raw_bom = mech.get("bom_specs")
+    bom_entries: List[Tuple[str, Dict[str, Any]]] = []
+    if isinstance(raw_bom, dict):
+        bom_entries = [(str(k), v) for k, v in raw_bom.items() if isinstance(v, dict)]
+    elif isinstance(raw_bom, list):
+        for idx_b, v in enumerate(raw_bom):
+            if isinstance(v, dict):
+                label_b = str(v.get("sku") or v.get("part") or v.get("name") or f"bom_{idx_b}")
+                bom_entries.append((label_b, v))
+    if bom_entries:
+        truth_checks += 1
+        unverified_skus: List[str] = []
+        for sku_key, sku_val in bom_entries:
+            has_ver = bool(
+                sku_val.get("datasheet_verified") is True
+                or sku_val.get("datasheet_url")
+                or sku_val.get("verified_source")
+            )
+            if not has_ver:
+                unverified_skus.append(sku_key)
+        if unverified_skus:
+            truth_issues += 1
+            _bump("CAD/KiCad Truth", Status.WARN)
+            sample = ", ".join(unverified_skus[:8]) + (" ..." if len(unverified_skus) > 8 else "")
+            culprits.append(
+                Culprit(
+                    entity="COTS_Unverified_Specs",
+                    message=(
+                        f"{len(unverified_skus)}/{len(bom_entries)} COTS entries in `bom_specs` lack "
+                        f"`datasheet_verified: true` / `datasheet_url` / `verified_source`: {sample}"
+                    ),
+                    severity=Status.WARN,
+                    suggested_fix="Verify dimensions, electrical limits, and masses from official datasheets and mark `datasheet_verified: true` + `datasheet_url`.",
+                )
+            )
 
     # ------------------------------------------------------------------
     # Pillar E (Non-blocking hygiene): Project Git Repo & Source Tracking

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -84,8 +85,10 @@ DEFAULT_POLICY: Dict[str, Any] = {
     "check_flat_ceilings": True,
     "flat_ceiling_nz_max": -0.95,
     "flat_ceiling_bed_z_tol_mm": 0.40,
-    "flat_ceiling_warn_mm2": 400.0,
-    "flat_ceiling_fail_mm2": 2000.0,
+    "flat_ceiling_warn_mm2": 250.0,
+    "flat_ceiling_fail_mm2": 900.0,
+    "steep_overhang_nz_max": -0.715,
+    "steep_overhang_warn_mm2": 1500.0,
     "non_fdm_bodies": [],
     "non_fdm_prefixes": [],
     "stl_quality": "standard",
@@ -345,9 +348,12 @@ def analyze_mesh(
     # ------------------------------------------------------------------
     non_fdm = is_non_fdm_part(body_name, str(pol.get("_source_file", "")), pol)
     flat_ceil_area_mm2 = 0.0
+    steep_ov_area_mm2 = 0.0
     flat_ceil_hotspots: List[Dict[str, Any]] = []
-    fc_warn_mm2 = float(pol.get("flat_ceiling_warn_mm2", 400.0))
-    fc_fail_mm2 = float(pol.get("flat_ceiling_fail_mm2", 2000.0))
+    fc_warn_mm2 = float(pol.get("flat_ceiling_warn_mm2", 250.0))
+    fc_fail_mm2 = float(pol.get("flat_ceiling_fail_mm2", 900.0))
+    steep_nz_max = float(pol.get("steep_overhang_nz_max", -0.715))
+    steep_ov_warn_mm2 = float(pol.get("steep_overhang_warn_mm2", 1500.0))
     run_flat_ceil = bool(pol.get("check_flat_ceilings", True)) and (
         (not non_fdm) or bool(pol.get("force_fdm_flat_ceiling", False))
     )
@@ -358,7 +364,11 @@ def analyze_mesh(
         f_cents = mesh.triangles_center
         f_norms = mesh.face_normals
         f_areas = mesh.area_faces
-        ceil_mask = (f_norms[:, 2] < nz_max) & (f_cents[:, 2] > (z_bed + bed_tol))
+        above_bed = f_cents[:, 2] > (z_bed + bed_tol)
+        ceil_mask = (f_norms[:, 2] < nz_max) & above_bed
+        steep_ov_mask = (f_norms[:, 2] < steep_nz_max) & above_bed
+        if np.any(steep_ov_mask):
+            steep_ov_area_mm2 = float(np.sum(f_areas[steep_ov_mask]))
         if np.any(ceil_mask):
             flat_ceil_area_mm2 = float(np.sum(f_areas[ceil_mask]))
             # Group downward flat faces by elevation Z band (~0.5mm tolerance) for actionable hotspots
@@ -381,7 +391,13 @@ def analyze_mesh(
     status = "PASS"
     if n_crit > 0 or n_fail >= fail_min_hits or knife_len_mm > knife_fail_len or flat_ceil_area_mm2 >= fc_fail_mm2:
         status = "FAIL"
-    elif n_warn >= warn_min_hits or knife_len_mm > knife_warn_len or major_sharp_len_mm > sharp_warn_len or flat_ceil_area_mm2 >= fc_warn_mm2:
+    elif (
+        n_warn >= warn_min_hits
+        or knife_len_mm > knife_warn_len
+        or major_sharp_len_mm > sharp_warn_len
+        or flat_ceil_area_mm2 >= fc_warn_mm2
+        or steep_ov_area_mm2 >= steep_ov_warn_mm2
+    ):
         status = "WARN"
 
     return {
@@ -406,6 +422,7 @@ def analyze_mesh(
         "major_exposed_sharp_edges": major_sharp_clusters[:6],
         "flat_ceiling_area_mm2": round(flat_ceil_area_mm2, 1),
         "flat_ceiling_hotspots": flat_ceil_hotspots,
+        "steep_overhang_area_mm2": round(steep_ov_area_mm2, 1),
         "process": "non_fdm_metal" if non_fdm else "fdm",
         "flat_ceiling_exempted": bool(non_fdm and not pol.get("force_fdm_flat_ceiling", False)),
     }
@@ -714,7 +731,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         if float(p["knife_edge_total_len_mm"]) > k_fail:
             ke = p["knife_edge_hotspots"][0] if p["knife_edge_hotspots"] else {}
             reasons.append(f"knife_edges={p['knife_edge_total_len_mm']:.1f}mm (sharpest {ke.get('min_val', 0):.1f}° @ {ke.get('xyz_mm')})")
-        if float(p.get("flat_ceiling_area_mm2", 0.0)) >= float(pol.get("flat_ceiling_fail_mm2", 2000.0)):
+        if float(p.get("flat_ceiling_area_mm2", 0.0)) >= float(pol.get("flat_ceiling_fail_mm2", 900.0)):
             fc0 = (p.get("flat_ceiling_hotspots") or [{}])[0]
             reasons.append(f"unsupported_flat_ceiling={p['flat_ceiling_area_mm2']:.0f}mm² (n_z<-0.95 @ Z={fc0.get('z_mm')}mm)")
         culprits.append(
@@ -733,9 +750,11 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             reasons.append(f"minor knife_edge={p['knife_edge_total_len_mm']:.1f}mm")
         if float(p["major_sharp_edge_len_mm"]) > float(pol["sharp_corner_warn_len_mm"]):
             reasons.append(f"unfilleted sharp exterior ridges={p['major_sharp_edge_len_mm']:.0f}mm")
-        if float(p.get("flat_ceiling_area_mm2", 0.0)) >= float(pol.get("flat_ceiling_warn_mm2", 400.0)):
+        if float(p.get("flat_ceiling_area_mm2", 0.0)) >= float(pol.get("flat_ceiling_warn_mm2", 250.0)):
             fc0 = (p.get("flat_ceiling_hotspots") or [{}])[0]
             reasons.append(f"flat_ceiling_overhang={p['flat_ceiling_area_mm2']:.0f}mm² @ Z={fc0.get('z_mm')}mm")
+        if float(p.get("steep_overhang_area_mm2", 0.0)) >= float(pol.get("steep_overhang_warn_mm2", 1500.0)):
+            reasons.append(f"steep_>45.6deg_overhang={p['steep_overhang_area_mm2']:.0f}mm²")
         culprits.append(
             Culprit(
                 entity=p["body"],
@@ -745,10 +764,53 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             )
         )
 
-    # Save diagnostic chart + optional JSON report
+    # Save diagnostic chart + 3D FDM manufacturability scene + optional JSON report
     plot_png = out_dir / "thin_wall_sharp_edges.png"
     _plot_audit_summary(part_results, pol, plot_png)
     artifacts = [ArtifactRef("3D Thin-Wall & Knife-Edge Diagnostic Chart", str(plot_png), "image")]
+
+    try:
+        # Emit interactive 3D print-bed + painted overhang/ceiling scene for worst FDM part
+        rank_map = {"FAIL": 2, "WARN": 1, "PASS": 0}
+        worst_p = max(
+            part_results,
+            key=lambda p: (rank_map.get(str(p.get("status")), 0), float(p.get("flat_ceiling_area_mm2", 0.0))),
+        )
+        worst_mesh = None
+        wname = str(worst_p.get("body", ""))
+        for sp_cand in direct_stls:
+            if sp_cand.stem == wname:
+                m_tmp = trimesh.load(str(sp_cand), force="mesh")
+                if isinstance(m_tmp, trimesh.Trimesh) and len(m_tmp.faces) > 0:
+                    worst_mesh = m_tmp
+                break
+        if worst_mesh is None and sc_files and sc_exe:
+            for sc_p in sc_files:
+                loaded_m = load_cached_sc_meshes(sc_p, [wname], shared_stl_cache, sc_exe=sc_exe)
+                if wname in loaded_m and len(loaded_m[wname].faces) > 0:
+                    worst_mesh = loaded_m[wname]
+                    break
+        if worst_mesh is not None:
+            from env_core.live_viewer import LiveSessionHub, build_fdm_dfm_scene
+            dfm_scene = build_fdm_dfm_scene(
+                worst_mesh,
+                scene_id=f"dfm_{wname}",
+                part_name=wname,
+                audit_result=worst_p,
+            )
+            scene_p = out_dir / "thin_wall_dfm_scene3d.json"
+            scene_p.write_text(json.dumps(dfm_scene, ensure_ascii=False), encoding="utf-8")
+            artifacts.append(ArtifactRef(f"3D FDM Printability Scene ({wname})", str(scene_p), "json"))
+            if not os.environ.get("VERIMENT_LIVE_DISABLE"):
+                LiveSessionHub().publish_scene3d(
+                    f"dfm_{wname}",
+                    f"FDM · {wname}",
+                    dfm_scene,
+                    badge=str(worst_p.get("status", "DONE")),
+                    status="ready",
+                )
+    except Exception:
+        pass
 
     report_payload = {
         "status": overall_status.value,

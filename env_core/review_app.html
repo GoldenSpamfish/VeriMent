@@ -1,0 +1,1973 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="veriment-qa" content="pending" />
+  <title>VeriMent — Live Engineering Workbench &amp; Review</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: var(--color-background-primary, var(--background, #f8fafc));
+      --surface: var(--color-background-secondary, var(--card, #ffffff));
+      --surface-sub: var(--color-background-tertiary, var(--sidebar, #f1f5f9));
+      --border: var(--color-border-primary, var(--card-border, #e2e8f0));
+      --border-sub: var(--color-border-secondary, var(--border, #e2e8f0));
+      --fg: var(--color-text-primary, var(--foreground, #0f172a));
+      --muted: var(--color-text-secondary, var(--muted-foreground, #475569));
+      --primary: #d95a11;
+      --primary-fg: #ffffff;
+      --accent: #3b82f6;
+      --link: var(--color-text-info, #2563eb);
+      --error: var(--color-text-danger, #dc2626);
+      --warning: var(--color-text-warning, #d97706);
+      --success: var(--color-text-success, #16a34a);
+      --font: var(--font-sans, "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, Roboto, sans-serif);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: var(--color-background-primary, var(--background, #141414));
+        --surface: var(--color-background-secondary, var(--card, #1e1e1e));
+        --surface-sub: var(--color-background-tertiary, var(--sidebar, #252525));
+        --border: var(--color-border-primary, var(--card-border, #2f2f2f));
+        --border-sub: var(--color-border-secondary, var(--border, #2a2a2a));
+        --fg: var(--color-text-primary, var(--foreground, #e6e6e6));
+        --muted: var(--color-text-secondary, var(--muted-foreground, #a3a3a3));
+        --primary: #e86b24;
+        --link: var(--color-text-info, #60a5fa);
+        --error: var(--color-text-danger, #f87171);
+        --warning: var(--color-text-warning, #fbbf24);
+        --success: var(--color-text-success, #4ade80);
+      }
+    }
+    html[data-theme="dark"], html.dark {
+      color-scheme: dark;
+      --bg: var(--color-background-primary, #141414);
+      --surface: var(--color-background-secondary, #1e1e1e);
+      --surface-sub: var(--color-background-tertiary, #252525);
+      --border: var(--color-border-primary, #2f2f2f);
+      --border-sub: var(--color-border-secondary, #2a2a2a);
+      --fg: var(--color-text-primary, #e6e6e6);
+      --muted: var(--color-text-secondary, #a3a3a3);
+      --primary: #e86b24;
+      --primary-fg: #ffffff;
+      --accent: #3b82f6;
+      --link: var(--color-text-info, #60a5fa);
+      --error: var(--color-text-danger, #f87171);
+      --warning: var(--color-text-warning, #fbbf24);
+      --success: var(--color-text-success, #4ade80);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; overflow-x: hidden; max-width: 100%;
+      background: var(--bg); color: var(--fg);
+      font-family: var(--font); font-size: 13px; line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .tnum { font-variant-numeric: tabular-nums; }
+    .hidden { display: none !important; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 14px 14px 86px; }
+    @media (min-width: 640px) { .wrap { padding: 16px 20px 88px; } }
+
+    /* Live Workbench Status Strip */
+    .live-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+      padding: 6px 10px; margin-bottom: 12px; font-size: 12px;
+    }
+    .live-bar.waiting { border-color: var(--warning); }
+    .live-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .live-tag {
+      padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 700;
+      letter-spacing: 0.03em; background: #1e293b; color: #93c5fd; flex-shrink: 0;
+    }
+    .live-bar.waiting .live-tag { background: #451a03; color: #fbbf24; }
+    .live-phase { color: var(--fg); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .live-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; }
+    .chk-lbl { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; user-select: none; }
+    .chk-lbl input { accent-color: var(--accent); margin: 0; }
+    .live-log {
+      background: var(--surface); border: 1px solid var(--border); border-top: none;
+      border-radius: 0 0 6px 6px; margin: -12px 0 12px; padding: 6px 10px;
+      font-size: 11px; color: var(--muted); max-height: 120px; overflow-y: auto;
+    }
+    .live-log-row { display: flex; gap: 8px; padding: 2px 0; border-bottom: 1px solid var(--border-sub); }
+    .live-log-row:last-child { border-bottom: none; }
+
+    /* Header & KPIs */
+    .header { border-bottom: 1px solid var(--border-sub); padding-bottom: 8px; margin-bottom: 10px; }
+    .header-top { display: flex; flex-direction: column; gap: 2px; }
+    @media (min-width: 640px) { .header-top { flex-direction: row; align-items: baseline; justify-content: space-between; } }
+    .h1 { margin: 0; font-size: 16px; font-weight: 600; color: var(--fg); letter-spacing: -0.015em; }
+    .sub { font-size: 12px; color: var(--muted); }
+    .kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }
+    @media (min-width: 640px) { .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } }
+    .kpi-card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; min-width: 0; }
+    .kpi-lbl { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kpi-val { font-size: 13px; font-weight: 600; margin-top: 1px; color: var(--fg); }
+
+    .sec { margin-bottom: 20px; }
+    .sec-head {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+      border-bottom: 1px solid var(--border-sub); padding-bottom: 5px; margin-bottom: 10px;
+    }
+    .h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--fg); }
+    .sec-meta { font-size: 12px; font-weight: 600; color: var(--muted); flex-shrink: 0; }
+
+    /* Unified Inspector Bar */
+    .insp-bar {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+      border-bottom: 1px solid var(--border-sub); padding-bottom: 6px; margin-bottom: 8px;
+    }
+    @media (min-width: 640px) { .insp-bar { align-items: center; } }
+    .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; }
+    .tab-btn {
+      background: transparent; border: none; border-bottom: 2px solid transparent;
+      padding: 4px 0 6px; font-family: inherit; font-size: 12px; color: var(--muted);
+      cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px;
+      transition: color 0.12s, border-color 0.12s;
+    }
+    .tab-btn:hover { color: var(--fg); }
+    .tab-btn.active { color: var(--fg); border-bottom-color: var(--primary); font-weight: 600; }
+    .dim-tag {
+      font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 3px;
+      background: var(--surface-sub); border: 1px solid var(--border); color: var(--muted);
+    }
+    .tab-btn.active .dim-tag { border-color: var(--accent); color: var(--accent); }
+
+    .ctrl-grp { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .btn-sm {
+      border: 1px solid var(--border); background: var(--surface); color: var(--fg);
+      border-radius: 4px; padding: 3px 7px; font-family: inherit; font-size: 11px; cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-sm:hover { border-color: var(--fg); }
+    .btn-sm.on { background: #1e293b; border-color: var(--accent); color: #f8fafc; font-weight: 600; }
+    .btn-sm.fail-on { background: #450a0a; border-color: var(--error); color: #fecaca; font-weight: 600; }
+    .btn-ghost { background: transparent; color: var(--muted); }
+
+    /* Compact 3D & 2D Mode Toolbars */
+    .mode-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px;
+      background: var(--surface); border: 1px solid var(--border); border-bottom: none;
+      border-radius: 6px 6px 0 0; padding: 5px 8px; font-size: 11px; max-width: 100%;
+    }
+    .seg { display: inline-flex; max-width: 100%; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+    .seg button {
+      border: none; border-right: 1px solid var(--border); background: transparent;
+      color: var(--muted); padding: 3px 8px; font-family: inherit; font-size: 11px; cursor: pointer;
+      white-space: nowrap;
+    }
+    .seg button:last-child { border-right: none; }
+    .seg button:hover { color: var(--fg); }
+    .seg button.on { background: #2a3441; color: #ffffff; font-weight: 600; }
+    .slider-grp { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+    .slider-grp input[type="range"] { width: 78px; accent-color: var(--accent); margin: 0; cursor: pointer; }
+    .spacer { flex: 1; min-width: 4px; }
+
+    /* Viewport Stages */
+    .stage {
+      position: relative; width: 100%; aspect-ratio: 16 / 10; max-height: 400px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+      overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: zoom-in;
+    }
+    @media (min-width: 768px) { .stage { aspect-ratio: 16 / 9; max-height: 490px; } }
+    .stage.attached-top { border-radius: 0 0 6px 6px; }
+    .stage-3d {
+      background: #1c2026; cursor: grab; aspect-ratio: 16 / 10; min-height: 290px; max-height: 432px;
+    }
+    .stage-3d:active { cursor: grabbing; }
+    .stage3d-mount { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    /* In-Viewport Engineering Colorbar & Defect Legend */
+    .cbar-box {
+      position: absolute; right: 10px; bottom: 10px; z-index: 8; pointer-events: none;
+      background: rgba(20, 20, 20, 0.86); border: 1px solid #2f2f2f; border-radius: 4px;
+      padding: 5px 8px; width: 176px; color: #e6e6e6; font-size: 10px;
+    }
+    .cbar-title { font-weight: 600; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cbar-grad { height: 7px; border-radius: 2px; border: 1px solid rgba(255,255,255,0.18); }
+    .cbar-lims { display: flex; justify-content: space-between; margin-top: 2px; color: #cbd5e1; }
+
+    .legend-box {
+      position: absolute; left: 10px; top: 10px; z-index: 8; pointer-events: none;
+      background: rgba(20, 20, 20, 0.84); border: 1px solid #2f2f2f; border-radius: 4px;
+      padding: 5px 8px; color: #e6e6e6; font-size: 11px; display: flex; flex-direction: column; gap: 3px;
+    }
+    .leg-row { display: flex; align-items: center; gap: 6px; }
+    .leg-sw { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
+
+    .stage img.main-img { width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; display: block; pointer-events: none; }
+    .cmp-after { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+    .cmp-wrap { position: absolute; inset: 0; width: 50%; overflow: hidden; border-right: 2px solid #ffffff; pointer-events: none; }
+    .cmp-before { position: absolute; top: 0; left: 0; height: 100%; object-fit: contain; max-width: none; pointer-events: none; }
+    .cmp-lbl {
+      position: absolute; bottom: 8px; padding: 2px 6px; border-radius: 4px; font-size: 11px;
+      background: rgba(15, 23, 42, 0.80); color: #ffffff; pointer-events: none;
+    }
+    .cmp-lbl-l { left: 8px; }
+    .cmp-lbl-r { right: 8px; }
+    .cmp-knob {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 28px; height: 28px; border-radius: 999px; background: rgba(20, 20, 20, 0.88);
+      border: 1.5px solid #ffffff; color: #ffffff; display: flex; align-items: center;
+      justify-content: center; font-size: 12px; pointer-events: none;
+    }
+
+    /* Pick & Cut-In Strip */
+    .cutin-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      margin-top: 7px; padding: 6px 8px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 6px; font-size: 12px;
+    }
+    .pick-readout {
+      font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      max-width: 100%; min-width: 0; flex: 1 1 100%;
+    }
+    .pick-readout strong { color: var(--fg); }
+    .cutin-in {
+      flex: 1; min-width: 160px; border: 1px solid var(--border); border-radius: 4px;
+      padding: 4px 8px; background: var(--bg); color: var(--fg); font-family: inherit; font-size: 12px;
+    }
+    .cutin-in:focus { outline: 1px solid var(--accent); }
+
+    /* Compact Jitter-Free Discrete Assembly Replay Bar */
+    .replay-bar {
+      display: flex; flex-direction: column; gap: 5px;
+      background: var(--surface); border: 1px solid var(--border); border-top: none;
+      padding: 6px 9px; font-size: 11px; max-width: 100%; overflow: hidden;
+    }
+    .replay-row {
+      display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+      min-height: 25px; overflow-x: auto; scrollbar-width: none;
+    }
+    .replay-row::-webkit-scrollbar { display: none; }
+    .replay-pills {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+      min-height: 24px;
+    }
+    .step-pill {
+      border: 1px solid var(--border); background: var(--surface-sub); color: var(--muted);
+      border-radius: 4px; padding: 2px 7px; font-size: 11px; font-family: inherit;
+      cursor: pointer; flex-shrink: 0; font-variant-numeric: tabular-nums;
+      border-bottom: 2px solid transparent; white-space: nowrap;
+    }
+    .step-pill.sev-warn { border-bottom-color: var(--warning); }
+    .step-pill.sev-fail { border-bottom-color: var(--error); }
+    .step-pill.d-fixed { border-bottom-color: var(--success); }
+    .step-pill.d-regressed { border-bottom-color: var(--error); }
+    .step-pill.active { background: #2a3441; color: #ffffff; border-color: var(--accent); font-weight: 600; }
+    .d-gly { font-weight: 700; margin-right: 3px; }
+    .d-gly-fix { color: var(--success); }
+    .d-gly-reg { color: var(--error); }
+    .d-gly-upg { color: #38bdf8; }
+    /* Calm 1-Line Iteration Delta Strip (hidden when single baseline rev) */
+    .diff-strip {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 4px 8px; border-radius: 4px; background: var(--surface-sub); border: 1px solid var(--border);
+      font-size: 11px; color: var(--fg);
+    }
+    .diff-strip-txt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+    .diff-rev { font-weight: 700; color: #93c5fd; }
+    .diff-fix { color: var(--success); font-weight: 600; }
+    .diff-reg { color: var(--error); font-weight: 600; }
+    /* Compact Clickable Fastener Chips (zero hunting for tiny 3D dots on mobile!) */
+    .pin-strip {
+      display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none;
+      padding: 1px 0; min-height: 22px;
+    }
+    .pin-strip::-webkit-scrollbar { display: none; }
+    .pin-lbl { font-size: 10px; color: var(--muted); font-weight: 600; flex-shrink: 0; margin-right: 2px; }
+    .pin-chip {
+      border: 1px solid var(--border); background: var(--bg); color: var(--muted);
+      border-radius: 3px; padding: 1px 6px; font-size: 10.5px; font-family: inherit;
+      cursor: pointer; flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
+      border-left: 2.5px solid var(--border);
+    }
+    .pin-chip:hover { color: var(--fg); border-color: var(--muted); }
+    .pin-chip.p-fail { border-left-color: var(--error); color: #fca5a5; }
+    .pin-chip.p-warn { border-left-color: var(--warning); color: #fcd34d; }
+    .pin-chip.p-fixed { border-left-color: var(--success); color: #86efac; }
+    .pin-chip.p-pass { border-left-color: #334155; }
+    .pin-chip.active { background: #1e293b; color: #ffffff; border-color: var(--accent); font-weight: 600; }
+    .replay-step-txt { font-weight: 600; color: var(--fg); white-space: nowrap; flex-shrink: 0; }
+    .replay-scrub { flex: 1 1 90px; min-width: 72px; accent-color: var(--primary); cursor: pointer; margin: 0; }
+    .replay-bar .btn-sm { white-space: nowrap; flex-shrink: 0; }
+    .replay-callout {
+      width: 100%; min-height: 38px; font-size: 11px; line-height: 1.42;
+      color: var(--muted); border-top: 1px solid var(--border-sub); padding-top: 4px;
+      display: flex; flex-direction: column; justify-content: flex-start; gap: 2px;
+    }
+    .replay-callout-line { white-space: normal; overflow-wrap: anywhere; }
+    .replay-callout strong { color: var(--fg); }
+    .replay-warn { color: var(--warning); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+    .replay-fail { color: var(--error); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+    .replay-fixed { color: var(--success); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+    @media (max-width: 640px) {
+      .wrap { padding: 10px 10px 76px; }
+      .header { padding-bottom: 6px; margin-bottom: 8px; }
+      .h1 { font-size: 14.5px; line-height: 1.25; }
+      .sub { font-size: 11px; overflow-wrap: anywhere; }
+      .kpi-grid { gap: 5px; margin-top: 6px; }
+      .kpi-card { padding: 4px 8px; }
+      .kpi-val { font-size: 12px; }
+      .insp-bar { padding-bottom: 4px; margin-bottom: 6px; }
+      .mode-bar { gap: 5px 6px; padding: 5px 6px; }
+      .mode-bar .spacer { display: none; }
+      .seg button { padding: 3px 6px; font-size: 10.5px; }
+      .btn-sm { padding: 3px 6px; font-size: 10.5px; }
+      .stage-3d { min-height: 224px; max-height: 242px; }
+      .replay-bar { padding: 5px 7px; gap: 5px; }
+      .diff-strip { padding: 4px 6px; gap: 4px 6px; font-size: 10.5px; order: 1; }
+      .replay-row { flex-wrap: wrap; row-gap: 4px; overflow-x: visible; order: 2; }
+      .replay-scrub { flex: 1 1 110px; min-width: 90px; }
+      .pin-strip { flex-wrap: wrap; overflow-x: visible; row-gap: 4px; order: 3; }
+      .replay-callout { order: 4; font-size: 10.8px; line-height: 1.38; min-height: 0; }
+      .replay-pills { order: 5; border-top: 1px solid var(--border-sub); padding-top: 5px; }
+    }
+
+    .cap-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+    .cap-txt { min-width: 0; }
+    .cap-cnt { flex-shrink: 0; }
+
+    /* Findings & Decisions */
+    .grid-2 { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    @media (min-width: 768px) { .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .grid-3 { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    @media (min-width: 640px) { .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (min-width: 768px) { .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    .span-2 { grid-column: auto; }
+    @media (min-width: 768px) { .span-2 { grid-column: span 2 / span 2; } }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 12px; min-width: 0; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+    .eyebrow { font-size: 11px; font-weight: 600; color: var(--muted); }
+    .link-btn {
+      background: transparent; border: none; padding: 0; font-family: inherit; font-size: 12px;
+      color: var(--link); cursor: pointer; flex-shrink: 0;
+    }
+    .link-btn:hover { text-decoration: underline; }
+    .card-h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--fg); }
+    .field-p { margin: 0 0 5px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+    .field-p:last-child { margin-bottom: 0; }
+    .field-lbl { color: var(--fg); font-weight: 600; }
+
+    .list-box { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 12px; }
+    .list-box + .list-box { margin-top: 10px; }
+    .list-title { font-size: 12px; font-weight: 600; padding: 7px 0; border-bottom: 1px solid var(--border-sub); }
+    .list-row { display: flex; flex-direction: column; gap: 3px; padding: 8px 0; border-bottom: 1px solid var(--border-sub); }
+    .list-row:last-child { border-bottom: none; }
+    @media (min-width: 640px) { .list-row { flex-direction: row; align-items: baseline; gap: 12px; } }
+    .list-id { font-size: 12px; font-weight: 600; flex-shrink: 0; }
+    @media (min-width: 640px) { .list-id { width: 195px; } }
+    .list-desc { font-size: 12px; color: var(--muted); line-height: 1.45; flex: 1; min-width: 0; }
+
+    .tone-error { color: var(--error); }
+    .tone-warning { color: var(--warning); }
+    .tone-success { color: var(--success); }
+    .tone-primary { color: var(--primary); }
+    .tone-neutral { color: var(--fg); }
+
+    .dec-list { display: flex; flex-direction: column; gap: 10px; }
+    .dec-card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+    .dec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .dec-title { font-size: 13px; font-weight: 600; color: var(--fg); }
+    .dec-hint { font-size: 12px; color: var(--muted); }
+    .opt-grid { display: grid; grid-template-columns: 1fr; gap: 7px; }
+    @media (min-width: 640px) { .opt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .opt-card {
+      display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--bg); cursor: pointer; text-align: left;
+      transition: border-color 0.12s, background-color 0.12s;
+    }
+    .opt-card:hover { border-color: var(--muted); }
+    .opt-card.selected { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: var(--surface); }
+    .opt-ctrl { width: 15px; height: 15px; margin-top: 2px; flex-shrink: 0; accent-color: var(--primary); cursor: pointer; }
+    .opt-body { flex: 1; min-width: 0; }
+    .opt-lbl { font-size: 12px; font-weight: 600; color: var(--fg); line-height: 1.35; }
+    .opt-rec { color: var(--primary); font-weight: 600; margin-right: 4px; }
+    .opt-detail { font-size: 11px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+    .other-wrap { margin-top: 7px; }
+    .txt-in {
+      width: 100%; border: 1px solid var(--border); border-radius: 5px; padding: 7px 9px;
+      background: var(--bg); color: var(--fg); font-family: inherit; font-size: 12px;
+    }
+    .txt-in:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+    .notes-box { margin-top: 10px; }
+
+    .sticky-bar {
+      position: sticky; bottom: 0; z-index: 30;
+      background: var(--surface); border-top: 1px solid var(--border); padding: 9px 14px;
+    }
+    .sticky-inner {
+      max-width: 1080px; margin: 0 auto; padding: 0 6px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .bar-status { font-size: 12px; color: var(--muted); }
+    .bar-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+    .btn-sec {
+      border: 1px solid var(--border); background: var(--surface); color: var(--fg);
+      border-radius: 5px; padding: 6px 11px; font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    .btn-sec:hover { border-color: var(--fg); }
+    .btn-pri {
+      border: 1px solid var(--primary); background: var(--primary); color: var(--primary-fg);
+      border-radius: 5px; padding: 6px 12px; font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn-pri:disabled { opacity: 0.6; cursor: wait; }
+
+    .empty-box {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+      padding: 24px 18px; text-align: center; color: var(--muted); font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <main id="appRoot" class="wrap">
+    <div id="emptyState" class="empty-box">Loading VeriMent Workbench...</div>
+  </main>
+
+  <div id="stickyBar" class="sticky-bar hidden">
+    <div class="sticky-inner">
+      <div id="barStatus" class="bar-status tnum"></div>
+      <div class="bar-actions">
+        <button id="attachBtn" type="button" class="btn-sec hidden">Attach to Draft</button>
+        <button id="submitBtn" type="button" class="btn-pri">Submit Decisions</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    <!--__VERIMENT_3D_VIEWER__-->
+  </script>
+  <script type="module">
+    <!--__VERIMENT_EXT_APPS_SDK__-->
+    <!--__VERIMENT_STANDALONE_DATA__-->
+
+    const {
+      App,
+      applyDocumentTheme,
+      applyHostStyleVariables,
+      applyHostFonts,
+    } = __EXT_APPS__;
+
+    const V3D = window.__VERIMENT_3D__ || null;
+
+    const appRoot = document.getElementById('appRoot');
+    const stickyBar = document.getElementById('stickyBar');
+    const barStatus = document.getElementById('barStatus');
+    const attachBtn = document.getElementById('attachBtn');
+    const submitBtn = document.getElementById('submitBtn');
+
+    let payload = null;
+    let liveState = null;
+    let liveSeq = -1;
+    let liveAutoFollow = true;
+    let liveLogOpen = false;
+    let livePollTimer = null;
+    const sceneCache = new Map(); // cacheKey -> parsed scene3d or img_live object
+
+    let selections = {};
+    let otherText = {};
+    let generalNotes = '';
+    let idx = 0, zoom = 1, tx = 0, ty = 0;
+    let dragging = false, moved = false, sx = 0, sy = 0, stx = 0, sty = 0;
+    let cmpDrag = false;
+    let draftTimer = null;
+    let app = null;
+    let hostCaps = {};
+    let submittedDone = false;
+
+    let viewport3d = null;
+    let active3dSceneId = null;
+    let lastPick = null;
+    let activeLayer2dIdx = 0;
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function toneCls(tone) {
+      if (tone === 'error' || tone === 'danger' || tone === 'critical') return 'tone-error';
+      if (tone === 'warning' || tone === 'warn') return 'tone-warning';
+      if (tone === 'success' || tone === 'pass' || tone === 'ok') return 'tone-success';
+      if (tone === 'primary' || tone === 'accent') return 'tone-primary';
+      return 'tone-neutral';
+    }
+
+    function getMergedSlides() {
+      const revSlides = (payload && !payload.empty && Array.isArray(payload.slides))
+        ? payload.slides.map((s, i) => Object.assign({ _source: s.scene_source || 'review', _key: `rev_${i}` }, s))
+        : [];
+      const liveSlides = (liveState && Array.isArray(liveState.slides))
+        ? liveState.slides.map((s) => Object.assign({ _source: 'live', _key: `live_${s.id}` }, s))
+        : [];
+      // Avoid duplicating if a review slide already points to the same scene_id
+      const revSceneIds = new Set(revSlides.map(s => s.scene_id).filter(Boolean));
+      const uniqueLive = liveSlides.filter(s => !s.scene_id || !revSceneIds.has(s.scene_id));
+      return revSlides.concat(uniqueLive);
+    }
+
+    function initStateFromPayload(p) {
+      payload = p;
+      selections = Object.assign({}, (p && p.saved_draft && p.saved_draft.selections) || {});
+      otherText = Object.assign({}, (p && p.saved_draft && p.saved_draft.other_text) || {});
+      generalNotes = String((p && p.saved_draft && p.saved_draft.notes) || '');
+      submittedDone = Boolean(p && p.saved_submission);
+      if (p && p.saved_submission && !p.saved_draft) {
+        selections = Object.assign({}, p.saved_submission.selections || {});
+        otherText = Object.assign({}, p.saved_submission.other_text || {});
+        generalNotes = String(p.saved_submission.notes || '');
+      }
+      const decs = Array.isArray(p && p.decisions) ? p.decisions : [];
+      for (const d of decs) {
+        if (selections[d.id] === undefined && d.default_option_id) {
+          selections[d.id] = d.multi_select ? [d.default_option_id] : d.default_option_id;
+        }
+      }
+    }
+
+    function renderLiveBarHtml() {
+      if (!liveState) return '';
+      const hasLiveSlides = Array.isArray(liveState.slides) && liveState.slides.length > 0;
+      const st = liveState.status || 'idle';
+      if (!hasLiveSlides && st === 'idle') return '';
+      const log = Array.isArray(liveState.phase_log) ? liveState.phase_log : [];
+      const latest = log.length ? log[log.length - 1] : null;
+      const phaseTxt = latest ? `${latest.solver} · ${latest.phase}${latest.detail ? ` — ${latest.detail}` : ''}` : (liveState.session_title || 'Live session');
+      const ctrl = liveState.control || {};
+      const waiting = st === 'waiting_setup';
+      const tagTxt = waiting ? 'SETUP PAUSED' : (st === 'running' ? 'LIVE' : 'WORKBENCH');
+      return `
+      <div class="live-bar${waiting ? ' waiting' : ''}">
+        <div class="live-left">
+          <span class="live-tag">${tagTxt}</span>
+          <span class="live-phase tnum">${esc(phaseTxt)}</span>
+        </div>
+        <div class="live-right">
+          ${waiting ? `
+            <button type="button" id="setupContinueBtn" class="btn-sm on">Continue Solve</button>
+            <button type="button" id="setupAbortBtn" class="btn-sm">Abort</button>
+          ` : ''}
+          <label class="chk-lbl"><input type="checkbox" id="autoFollowChk" ${liveAutoFollow ? 'checked' : ''} /> Follow</label>
+          <label class="chk-lbl"><input type="checkbox" id="pauseSetupChk" ${ctrl.pause_at_setup ? 'checked' : ''} /> Pause @ Setup</label>
+          ${log.length ? `<button type="button" id="toggleLogBtn" class="btn-sm btn-ghost">${liveLogOpen ? '▴' : '▾'} ${log.length}</button>` : ''}
+        </div>
+      </div>
+      ${liveLogOpen && log.length ? `
+      <div class="live-log tnum">
+        ${log.slice().reverse().map(e => `
+          <div class="live-log-row">
+            <span>${esc((e.ts || '').slice(11, 19))}</span>
+            <strong>${esc(e.solver || '')}</strong>
+            <span>${esc(e.phase || '')}${e.detail ? ` · ${esc(e.detail)}` : ''}</span>
+          </div>`).join('')}
+      </div>` : ''}`;
+    }
+
+    function renderAll(opts = {}) {
+      if (viewport3d) {
+        viewport3d.dispose();
+        viewport3d = null;
+        active3dSceneId = null;
+      }
+
+      const slides = getMergedSlides();
+      const hasReview = Boolean(payload && !payload.empty);
+
+      if (!hasReview && !slides.length) {
+        appRoot.innerHTML = `${renderLiveBarHtml()}<div class="empty-box">${esc((payload && payload.message) || 'No VeriMent review or live scene loaded yet.')}</div>`;
+        wireLiveBar();
+        stickyBar.classList.add('hidden');
+        return;
+      }
+
+      const title = hasReview ? (payload.title || 'VeriMent Design Review') : ((liveState && liveState.session_title) || 'VeriMent Live Workbench');
+      const subtitle = hasReview ? (payload.subtitle || '') : ((liveState && liveState.project) || 'Live 3D + 2D Engineering Feed');
+
+      const kpis = hasReview && Array.isArray(payload.kpis) ? payload.kpis : [];
+      const kpiHtml = kpis.length ? `<div class="kpi-grid">${kpis.map(k => `
+        <div class="kpi-card">
+          <div class="kpi-lbl">${esc(k.label)}</div>
+          <div class="kpi-val tnum ${toneCls(k.tone)}">${esc(k.value)}</div>
+        </div>`).join('')}</div>` : '';
+
+      const inspHtml = slides.length ? `
+      <section id="inspector" class="sec">
+        <div class="insp-bar">
+          <div class="tabs">${slides.map((s, i) => {
+            const is3d = s.type === 'scene3d';
+            return `<button type="button" class="tab-btn${i === idx ? ' active' : ''}" data-slide="${i}">${esc(s.label)}${is3d ? '<span class="dim-tag">3D</span>' : ''}</button>`;
+          }).join('')}
+          </div>
+          <div class="ctrl-grp">
+            <button type="button" id="prevBtn" aria-label="Previous slide" class="btn-sm${slides.length <= 1 ? ' hidden' : ''}">←</button>
+            <button type="button" id="nextBtn" aria-label="Next slide" class="btn-sm${slides.length <= 1 ? ' hidden' : ''}">→</button>
+            <button type="button" id="zoomBtn" class="btn-sm tnum hidden">1×</button>
+            <button type="button" id="resetBtn" class="btn-sm btn-ghost hidden">Reset</button>
+          </div>
+        </div>
+
+        <!-- 3D Mode Controls -->
+        <div id="bar3d" class="mode-bar hidden">
+          <div id="layerSeg3d" class="seg" role="group" aria-label="3D Layer">
+            <button type="button" data-layer="setup">Setup</button>
+            <button type="button" data-layer="result">Result</button>
+            <button type="button" data-layer="both">Both</button>
+          </div>
+          <div class="seg" role="group" aria-label="Section Cut">
+            <button type="button" data-sec="off" class="on">Cut: Off</button>
+            <button type="button" data-sec="x">X</button>
+            <button type="button" data-sec="y">Y</button>
+            <button type="button" data-sec="z">Z</button>
+          </div>
+          <button type="button" id="cutScrewBtn" class="btn-sm hidden" title="Auto-slice housing through active screw plane (C)">Cut to Screw</button>
+          <label id="secSliderWrap" class="slider-grp hidden">
+            <input id="secSlider" type="range" min="5" max="95" value="50" />
+          </label>
+          <label id="dispSliderWrap" class="slider-grp hidden">
+            <span>Defl</span>
+            <input id="dispSlider" type="range" min="0" max="60" value="15" />
+            <span id="dispVal" class="tnum">15×</span>
+          </label>
+          <label id="expSliderWrap" class="slider-grp hidden">
+            <span>Explode</span>
+            <input id="expSlider" type="range" min="0" max="100" value="0" />
+          </label>
+          <div class="spacer"></div>
+          <div class="seg" role="group" aria-label="Camera View">
+            <button type="button" data-cam="iso">Iso</button>
+            <button type="button" data-cam="front">Front</button>
+            <button type="button" data-cam="top">Top</button>
+            <button type="button" data-cam="side">Side</button>
+            <button type="button" id="focusStepBtn" class="hidden" title="Raycast-verified unobstructed focus (F)">Focus</button>
+          </div>
+          <button type="button" id="prevGhostBtn" class="btn-sm hidden" title="Overlay previous iteration modified CAD geometry (G)">Prev Rev</button>
+          <button type="button" id="edgesBtn" class="btn-sm on">Edges</button>
+        </div>
+
+        <!-- 2D Multi-Layer Switcher (e.g., PCB F.Cu / In1 / B.Cu) -->
+        <div id="bar2dLayers" class="mode-bar hidden"></div>
+
+        <!-- 3D Viewport -->
+        <div id="stage3d" class="stage stage-3d attached-top hidden">
+          <div id="stage3dMount" class="stage3d-mount"></div>
+          <div id="legend3d" class="legend-box hidden"></div>
+          <div id="cbar3d" class="cbar-box hidden">
+            <div id="cbarTitle" class="cbar-title"></div>
+            <div id="cbarGrad" class="cbar-grad"></div>
+            <div class="cbar-lims tnum"><span id="cbarMin">0</span><span id="cbarMax">1</span></div>
+          </div>
+        </div>
+
+        <!-- Compact Jitter-Free Discrete Assembly Replay Bar -->
+        <div id="replayBar" class="replay-bar hidden">
+          <div id="rpDiffStrip" class="diff-strip hidden"></div>
+          <div class="replay-row">
+            <button type="button" id="rpPrevBtn" class="btn-sm" title="Previous step (←)">◀</button>
+            <button type="button" id="rpPlayBtn" class="btn-sm" title="Play/Pause current step (Space)">Play Step</button>
+            <button type="button" id="rpNextBtn" class="btn-sm" title="Next step (→)">▶</button>
+            <span id="rpStepLbl" class="replay-step-txt tnum">Step 1 / 1</span>
+            <input id="rpScrub" type="range" class="replay-scrub" min="0" max="100" value="86" title="Scrub within active step" />
+            <button type="button" id="rpFlaggedBtn" class="btn-sm hidden">Flagged Only</button>
+            <button type="button" id="rpAltToolBtn" class="btn-sm hidden">Next Tool</button>
+            <button type="button" id="rpBlockedBtn" class="btn-sm hidden">Compare Blocked</button>
+            <button type="button" id="rpSpeedBtn" class="btn-sm tnum">1×</button>
+          </div>
+          <div id="rpPills" class="replay-pills"></div>
+          <div id="rpPins" class="pin-strip hidden"></div>
+          <div id="rpCallout" class="replay-callout"></div>
+        </div>
+
+        <!-- 2D Zoomable Image Stage -->
+        <div id="imgStage" class="stage hidden"><img id="mainImg" class="main-img" src="" alt="Review visual" /></div>
+
+        <!-- 2D Before/After Comparison Stage -->
+        <div id="cmpStage" class="stage hidden">
+          <img id="cmpAfter" class="cmp-after" src="" alt="After" />
+          <div id="cmpWrap" class="cmp-wrap"><img id="cmpBefore" class="cmp-before" src="" alt="Before" /></div>
+          <span id="cmpLblL" class="cmp-lbl cmp-lbl-l">Before</span>
+          <span id="cmpLblR" class="cmp-lbl cmp-lbl-r">After</span>
+          <div id="cmpKnob" class="cmp-knob">◂▸</div>
+        </div>
+
+        <!-- Click-to-Inspect & Chat Cut-In Bar -->
+        <div id="cutinBar" class="cutin-bar hidden">
+          <div id="pickReadout" class="pick-readout tnum">Click any 3D face or hotspot to inspect</div>
+          <input id="cutinInput" type="text" class="cutin-in" placeholder="Cut in or flag an issue on this view..." />
+          <button type="button" id="cutinAttachBtn" class="btn-sm hidden">Attach</button>
+          <button type="button" id="cutinSendBtn" class="btn-sm on">Cut In</button>
+        </div>
+
+        <div class="cap-row">
+          <span id="cap" class="cap-txt"></span>
+          <span id="hint" class="cap-cnt tnum"></span>
+        </div>
+      </section>` : '';
+
+      const sections = hasReview && Array.isArray(payload.sections) ? payload.sections : [];
+      const secHtml = sections.map(sec => {
+        const metaCls = toneCls(sec.meta_tone);
+        const layout = sec.layout || 'cards_2col';
+        let bodyHtml = '';
+        if (layout === 'list') {
+          const groups = Array.isArray(sec.groups) ? sec.groups : [{ title: sec.group_title || '', tone: sec.meta_tone || 'neutral', items: sec.items || [] }];
+          bodyHtml = groups.map(g => `
+            <div class="list-box">
+              ${g.title ? `<div class="list-title ${toneCls(g.tone)}">${esc(g.title)}</div>` : ''}
+              ${(g.items || []).map(it => `
+                <div class="list-row">
+                  <span class="list-id tnum ${toneCls(it.tone || g.tone)}">${esc(it.eyebrow || it.title || it.id || '')}</span>
+                  <span class="list-desc">${esc(it.summary || '')}</span>
+                  ${it.slide_index !== undefined && it.slide_index !== null ? `<button type="button" class="link-btn" data-jump="${Number(it.slide_index)}">View</button>` : ''}
+                </div>`).join('')}
+            </div>`).join('');
+        } else {
+          const gridCls = layout === 'cards_3col' ? 'grid-3' : 'grid-2';
+          const items = Array.isArray(sec.items) ? sec.items : [];
+          bodyHtml = `<div class="${gridCls}">${items.map((it, k) => {
+            const spanLast = (layout === 'cards_2col' && items.length % 2 === 1 && k === items.length - 1) ? ' span-2' : '';
+            const fields = Array.isArray(it.fields) ? it.fields : [];
+            const fieldsHtml = fields.map(f => `<p class="field-p"><span class="field-lbl">${esc(f.label)}:</span> ${esc(f.text)}</p>`).join('') +
+              ((it.summary || it.body) && !fields.length ? `<p class="field-p">${esc(it.summary || it.body)}</p>` : '');
+            return `
+            <article class="card${spanLast}">
+              ${(it.eyebrow || it.badge || (it.slide_index !== undefined && it.slide_index !== null)) ? `
+              <div class="card-head">
+                <span class="eyebrow tnum ${toneCls(it.tone)}">${esc(it.eyebrow || it.badge || '')}</span>
+                ${it.slide_index !== undefined && it.slide_index !== null ? `<button type="button" class="link-btn" data-jump="${Number(it.slide_index)}">View</button>` : ''}
+              </div>` : ''}
+              ${it.title ? `<h3 class="card-h3">${esc(it.title)}</h3>` : ''}
+              ${fieldsHtml}
+            </article>`;
+          }).join('')}</div>`;
+        }
+        return `
+      <section class="sec">
+        <div class="sec-head">
+          <h2 class="h2">${esc(sec.title)}</h2>
+          ${sec.meta ? `<span class="sec-meta tnum ${metaCls}">${esc(sec.meta)}</span>` : ''}
+        </div>
+        ${bodyHtml}
+      </section>`;
+      }).join('');
+
+      const decs = hasReview && Array.isArray(payload.decisions) ? payload.decisions : [];
+      const decHtml = decs.length ? `
+      <section id="decisionsSec" class="sec">
+        <div class="sec-head">
+          <h2 class="h2">${esc(payload.decisions_title || 'Decisions Needed')}</h2>
+          <span class="sec-meta tnum">${decs.length} ${decs.length === 1 ? 'choice' : 'choices'}</span>
+        </div>
+        <div class="dec-list">
+          ${decs.map(d => renderDecisionCard(d)).join('')}
+        </div>
+        <div class="notes-box">
+          <input id="generalNotes" type="text" class="txt-in" placeholder="Optional notes or constraints..." value="${esc(generalNotes)}" />
+        </div>
+      </section>` : '';
+
+      appRoot.innerHTML = `
+        ${renderLiveBarHtml()}
+        <header class="header">
+          <div class="header-top">
+            <h1 class="h1">${esc(title)}</h1>
+            ${subtitle ? `<span class="sub tnum">${esc(subtitle)}</span>` : ''}
+          </div>
+          ${kpiHtml}
+        </header>
+        ${inspHtml}
+        ${secHtml}
+        ${decHtml}
+      `;
+
+      wireLiveBar();
+      wireInspector(slides, opts);
+      wireDecisions(decs);
+      updateStickyBar(decs);
+      if (location.hash && !/^#tab\d+$/.test(location.hash)) {
+        const targetEl = document.getElementById(location.hash.slice(1));
+        if (targetEl) targetEl.scrollIntoView({ behavior: 'auto', block: 'start' });
+      }
+    }
+
+    function wireLiveBar() {
+      const af = document.getElementById('autoFollowChk');
+      if (af) af.addEventListener('change', () => { liveAutoFollow = af.checked; });
+      const ps = document.getElementById('pauseSetupChk');
+      if (ps) {
+        ps.addEventListener('change', async () => {
+          if (app && hostCaps.serverTools) {
+            try {
+              await app.callServerTool({ name: 'set_live_control', arguments: { pause_at_setup: ps.checked } });
+            } catch (_e) {}
+          }
+        });
+      }
+      const cBtn = document.getElementById('setupContinueBtn');
+      if (cBtn) {
+        cBtn.addEventListener('click', async () => {
+          if (app && hostCaps.serverTools) {
+            await app.callServerTool({ name: 'set_live_control', arguments: { setup_action: 'continue' } });
+            pollLiveOnce(true);
+          }
+        });
+      }
+      const aBtn = document.getElementById('setupAbortBtn');
+      if (aBtn) {
+        aBtn.addEventListener('click', async () => {
+          if (app && hostCaps.serverTools) {
+            await app.callServerTool({ name: 'set_live_control', arguments: { setup_action: 'abort' } });
+            pollLiveOnce(true);
+          }
+        });
+      }
+      const logBtn = document.getElementById('toggleLogBtn');
+      if (logBtn) {
+        logBtn.addEventListener('click', () => {
+          liveLogOpen = !liveLogOpen;
+          renderAll();
+        });
+      }
+    }
+
+    function renderDecisionCard(d) {
+      const isMulti = Boolean(d.multi_select);
+      const cur = selections[d.id];
+      const isSel = (oid) => isMulti ? (Array.isArray(cur) && cur.includes(oid)) : (cur === oid);
+      const opts = Array.isArray(d.options) ? d.options : [];
+      const allowOther = d.allow_other !== false;
+      const slideJump = (d.slide_index !== undefined && d.slide_index !== null)
+        ? `<button type="button" class="link-btn" data-jump="${Number(d.slide_index)}">View</button>` : '';
+      return `
+      <div class="dec-card" data-dec-id="${esc(d.id)}">
+        <div class="dec-head">
+          <div>
+            <div class="dec-title">${esc(d.title)}</div>
+            ${d.prompt ? `<div class="dec-hint">${esc(d.prompt)}</div>` : ''}
+          </div>
+          ${slideJump}
+        </div>
+        <div class="opt-grid">
+          ${opts.map(o => {
+            const sel = isSel(o.id);
+            const inpType = isMulti ? 'checkbox' : 'radio';
+            return `
+            <label class="opt-card${sel ? ' selected' : ''}">
+              <input class="opt-ctrl" type="${inpType}" name="dec_${esc(d.id)}" value="${esc(o.id)}" data-dec="${esc(d.id)}" ${sel ? 'checked' : ''} />
+              <div class="opt-body">
+                <div class="opt-lbl">${o.recommended ? '<span class="opt-rec">Recommended:</span>' : ''}${esc(o.label)}</div>
+                ${o.detail ? `<div class="opt-detail">${esc(o.detail)}</div>` : ''}
+              </div>
+            </label>`;
+          }).join('')}
+          ${allowOther ? `
+            <label class="opt-card${isSel('__other__') ? ' selected' : ''}">
+              <input class="opt-ctrl" type="${isMulti ? 'checkbox' : 'radio'}" name="dec_${esc(d.id)}" value="__other__" data-dec="${esc(d.id)}" ${isSel('__other__') ? 'checked' : ''} />
+              <div class="opt-body">
+                <div class="opt-lbl">Other / custom direction</div>
+                <div class="opt-detail">Specify below.</div>
+              </div>
+            </label>` : ''}
+        </div>
+        ${allowOther ? `
+        <div class="other-wrap${isSel('__other__') ? '' : ' hidden'}" data-other-wrap="${esc(d.id)}">
+          <input type="text" class="txt-in" data-other-input="${esc(d.id)}" placeholder="Custom instruction for ${esc(d.title)}..." value="${esc(otherText[d.id] || '')}" />
+        </div>` : ''}
+      </div>`;
+    }
+
+    async function resolveSceneAsset(item) {
+      if (item.scene && typeof item.scene === 'object') return item.scene;
+      const cacheKey = `${item._source || 'auto'}:${item.scene_id}:${item.updated_at_utc || ''}`;
+      if (sceneCache.has(cacheKey)) return sceneCache.get(cacheKey);
+      if (app && hostCaps.serverTools && item.scene_id) {
+        const res = await app.callServerTool({
+          name: 'get_scene_data',
+          arguments: { scene_id: item.scene_id, source: item._source || 'auto' },
+        });
+        if (res && res.structuredContent && !res.isError) {
+          sceneCache.set(cacheKey, res.structuredContent);
+          return res.structuredContent;
+        }
+      }
+      return null;
+    }
+
+    function wireInspector(slides, opts = {}) {
+      appRoot.querySelectorAll('[data-jump]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const i = parseInt(btn.getAttribute('data-jump'), 10);
+          window.go(i);
+          const insp = document.getElementById('inspector');
+          if (insp) insp.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      });
+      if (!slides.length) return;
+
+      const bar3d = document.getElementById('bar3d');
+      const bar2dLayers = document.getElementById('bar2dLayers');
+      const stage3d = document.getElementById('stage3d');
+      const stage3dMount = document.getElementById('stage3dMount');
+      const legend3d = document.getElementById('legend3d');
+      const cbar3d = document.getElementById('cbar3d');
+      const cbarTitle = document.getElementById('cbarTitle');
+      const cbarGrad = document.getElementById('cbarGrad');
+      const cbarMin = document.getElementById('cbarMin');
+      const cbarMax = document.getElementById('cbarMax');
+      const cutinBar = document.getElementById('cutinBar');
+      const pickReadout = document.getElementById('pickReadout');
+      const cutinInput = document.getElementById('cutinInput');
+      const cutinSendBtn = document.getElementById('cutinSendBtn');
+      const cutinAttachBtn = document.getElementById('cutinAttachBtn');
+
+      const imgStage = document.getElementById('imgStage');
+      const cmpStage = document.getElementById('cmpStage');
+      const mainImg = document.getElementById('mainImg');
+      const cmpBefore = document.getElementById('cmpBefore');
+      const cmpAfter = document.getElementById('cmpAfter');
+      const cmpWrap = document.getElementById('cmpWrap');
+      const cmpKnob = document.getElementById('cmpKnob');
+      const cmpLblL = document.getElementById('cmpLblL');
+      const cmpLblR = document.getElementById('cmpLblR');
+      const zoomBtn = document.getElementById('zoomBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const cap = document.getElementById('cap');
+      const hint = document.getElementById('hint');
+
+      const secSliderWrap = document.getElementById('secSliderWrap');
+      const secSlider = document.getElementById('secSlider');
+      const dispSliderWrap = document.getElementById('dispSliderWrap');
+      const dispSlider = document.getElementById('dispSlider');
+      const dispVal = document.getElementById('dispVal');
+      const expSliderWrap = document.getElementById('expSliderWrap');
+      const expSlider = document.getElementById('expSlider');
+      const edgesBtn = document.getElementById('edgesBtn');
+      const cutScrewBtn = document.getElementById('cutScrewBtn');
+      const prevGhostBtn = document.getElementById('prevGhostBtn');
+      const replayBar = document.getElementById('replayBar');
+      const rpDiffStrip = document.getElementById('rpDiffStrip');
+      const rpPrevBtn = document.getElementById('rpPrevBtn');
+      const rpPlayBtn = document.getElementById('rpPlayBtn');
+      const rpNextBtn = document.getElementById('rpNextBtn');
+      const rpStepLbl = document.getElementById('rpStepLbl');
+      const rpScrub = document.getElementById('rpScrub');
+      const rpFlaggedBtn = document.getElementById('rpFlaggedBtn');
+      const rpAltToolBtn = document.getElementById('rpAltToolBtn');
+      const rpBlockedBtn = document.getElementById('rpBlockedBtn');
+      const rpSpeedBtn = document.getElementById('rpSpeedBtn');
+      const rpPills = document.getElementById('rpPills');
+      const rpPins = document.getElementById('rpPins');
+      const rpCallout = document.getElementById('rpCallout');
+      const focusStepBtn = document.getElementById('focusStepBtn');
+      let rpSpeed = 1.0;
+      let rpFlaggedOnly = false;
+      let rpChangedOnly = false;
+      let rpExpandClearPins = false;
+
+      if (focusStepBtn) {
+        focusStepBtn.addEventListener('click', () => {
+          if (viewport3d && viewport3d.replaySteps.length) viewport3d.focusReplayStep(viewport3d.replayStepIdx, true);
+        });
+      }
+      if (cutScrewBtn) {
+        cutScrewBtn.addEventListener('click', () => {
+          if (!viewport3d || !viewport3d.replaySteps.length) return;
+          const next = !viewport3d.cutToScrewActive;
+          const on = viewport3d.setCutToScrew(next);
+          cutScrewBtn.classList.toggle('on', Boolean(on));
+          if (on) {
+            bar3d.querySelectorAll('[data-sec]').forEach(b => b.classList.remove('on'));
+            secSliderWrap.classList.add('hidden');
+          } else {
+            bar3d.querySelectorAll('[data-sec]').forEach(b => b.classList.toggle('on', b.getAttribute('data-sec') === 'off'));
+          }
+        });
+      }
+      if (prevGhostBtn) {
+        prevGhostBtn.addEventListener('click', () => {
+          if (!viewport3d || !viewport3d.hasPrevGhost) return;
+          const next = !viewport3d.replayShowPrevGhost;
+          viewport3d.setReplayShowPrevGhost(next);
+          prevGhostBtn.classList.toggle('on', next);
+        });
+      }
+
+      function getFlaggedIndices() {
+        if (!viewport3d || !viewport3d.replaySteps) return [];
+        const out = [];
+        viewport3d.replaySteps.forEach((s, k) => {
+          if (s.severity === 'warn' || s.severity === 'fail') out.push(k);
+        });
+        return out;
+      }
+
+      function getChangedIndices() {
+        if (!viewport3d || !viewport3d.replaySteps) return [];
+        const out = [];
+        viewport3d.replaySteps.forEach((s, k) => {
+          if (s.delta_kind && s.delta_kind !== 'unchanged') out.push(k);
+        });
+        return out;
+      }
+
+      function stripTicks(s) {
+        return String(s || '').replace(/`/g, '');
+      }
+
+      function deltaGlyphHtml(dk) {
+        if (dk === 'fixed') return '<span class="d-gly d-gly-fix">↑</span>';
+        if (dk === 'regressed') return '<span class="d-gly d-gly-reg">↓</span>';
+        if (dk === 'upgraded') return '<span class="d-gly d-gly-upg">★</span>';
+        if (dk === 'tool_changed') return '<span class="d-gly d-gly-upg">Δ</span>';
+        return '';
+      }
+
+      function syncReplayUI(stepIdx, progress01, playing) {
+        if (!viewport3d || !viewport3d.replaySteps || !viewport3d.replaySteps.length) {
+          replayBar.classList.add('hidden');
+          if (focusStepBtn) focusStepBtn.classList.add('hidden');
+          if (cutScrewBtn) cutScrewBtn.classList.add('hidden');
+          if (prevGhostBtn) prevGhostBtn.classList.add('hidden');
+          return;
+        }
+        const steps = viewport3d.replaySteps;
+        const st = steps[stepIdx] || steps[0];
+        replayBar.classList.remove('hidden');
+        if (focusStepBtn) focusStepBtn.classList.remove('hidden');
+        if (cutScrewBtn) {
+          cutScrewBtn.classList.remove('hidden');
+          cutScrewBtn.classList.toggle('on', Boolean(viewport3d.cutToScrewActive));
+        }
+        if (prevGhostBtn) {
+          prevGhostBtn.classList.toggle('hidden', !viewport3d.hasPrevGhost);
+          prevGhostBtn.classList.toggle('on', Boolean(viewport3d.replayShowPrevGhost));
+        }
+        rpPlayBtn.textContent = playing ? 'Pause' : 'Play Step';
+        rpPlayBtn.classList.toggle('on', Boolean(playing));
+        rpStepLbl.textContent = `Step ${stepIdx + 1}/${steps.length} · ${st.phase}`;
+        rpScrub.max = '100';
+        rpScrub.value = String(Math.round(progress01 * 100));
+
+        // Optional 1-line Iteration Diff Strip (ONLY rendered when comparing Prev Rev -> Curr Rev!)
+        const itDiff = viewport3d.sceneData && viewport3d.sceneData.assembly_timeline && viewport3d.sceneData.assembly_timeline.iteration_diff;
+        const chg = getChangedIndices();
+        if (itDiff && rpDiffStrip) {
+          rpDiffStrip.classList.remove('hidden');
+          const pLbl = itDiff.prev_label || 'Prev';
+          const cLbl = itDiff.curr_label || 'Curr';
+          const scBits = [];
+          if (itDiff.mean_score_prev !== undefined && itDiff.mean_score_curr !== undefined) {
+            scBits.push(`Ergo ${itDiff.mean_score_prev} → ${itDiff.mean_score_curr}`);
+          }
+          if (Array.isArray(itDiff.changed_bodies) && itDiff.changed_bodies.length) {
+            scBits.push(`Edited: ${itDiff.changed_bodies.slice(0, 2).join(', ')}${itDiff.changed_bodies.length > 2 ? ` +${itDiff.changed_bodies.length - 2}` : ''}`);
+          }
+          rpDiffStrip.innerHTML = `
+            <div class="diff-strip-txt tnum">
+              <span class="diff-rev">${esc(pLbl)} → ${esc(cLbl)}</span>
+              <span class="${itDiff.regressed_count ? 'diff-reg' : 'diff-fix'}">${esc(itDiff.summary_line || '')}</span>
+              ${scBits.length ? `<span style="color:var(--muted);">${esc(scBits.join(' · '))}</span>` : ''}
+            </div>
+            ${chg.length > 0 && chg.length < steps.length
+              ? `<button type="button" id="rpChangedBtn" class="btn-sm${rpChangedOnly ? ' on' : ''}">${rpChangedOnly ? `Changed (${chg.length})` : `Filter Changed (${chg.length})`}</button>`
+              : ''}`;
+          const cBtn = document.getElementById('rpChangedBtn');
+          if (cBtn) {
+            cBtn.addEventListener('click', () => {
+              rpChangedOnly = !rpChangedOnly;
+              if (rpChangedOnly) rpFlaggedOnly = false;
+              viewport3d.setReplayPlaying(false);
+              if (rpChangedOnly && chg.length && !chg.includes(viewport3d.replayStepIdx)) {
+                rpExpandClearPins = false;
+                viewport3d.setReplayStep(chg[0], 0.86);
+                syncReplayUI(chg[0], 0.86, false);
+              } else {
+                syncReplayUI(viewport3d.replayStepIdx, viewport3d.replayProgress, false);
+              }
+            });
+          }
+        } else if (rpDiffStrip) {
+          rpDiffStrip.classList.add('hidden');
+          rpChangedOnly = false;
+        }
+
+        // Discrete clickable step pills using clean short_title + subtle delta glyph
+        const flg = getFlaggedIndices();
+        const showFilterBtn = !itDiff && flg.length > 0 && flg.length < steps.length;
+        if (!showFilterBtn) rpFlaggedOnly = false;
+        const visibleIndices = (rpChangedOnly && chg.length)
+          ? chg
+          : ((rpFlaggedOnly && flg.length) ? flg : steps.map((_, k) => k));
+        rpPills.innerHTML = visibleIndices.map(k => {
+          const s = steps[k];
+          const dCls = s.delta_kind === 'fixed' ? ' d-fixed' : (s.delta_kind === 'regressed' ? ' d-regressed' : '');
+          const sevCls = s.severity === 'fail' ? ' sev-fail' : (dCls || (s.severity === 'warn' ? ' sev-warn' : ''));
+          const actCls = k === stepIdx ? ' active' : '';
+          const lbl = s.short_title || s.title || `Step ${k + 1}`;
+          return `<button type="button" class="step-pill${sevCls}${actCls}" data-rstep="${k}" title="${esc(s.title)}">${deltaGlyphHtml(s.delta_kind)}${k + 1}. ${esc(lbl)}</button>`;
+        }).join('');
+        rpPills.querySelectorAll('[data-rstep]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const k = parseInt(btn.getAttribute('data-rstep'), 10);
+            rpExpandClearPins = false;
+            viewport3d.setReplayPlaying(false);
+            viewport3d.setReplayStep(k, 0.86);
+            syncReplayUI(k, 0.86, false);
+          });
+        });
+
+        rpFlaggedBtn.classList.toggle('hidden', !showFilterBtn);
+        rpFlaggedBtn.classList.toggle('on', rpFlaggedOnly);
+        rpFlaggedBtn.textContent = rpFlaggedOnly ? `Flagged (${flg.length})` : `All (${steps.length})`;
+
+        const ent = (viewport3d.getActiveStepEntity && viewport3d.getActiveStepEntity()) || st;
+
+        // Compact clickable fastener chips for active step (zero hunting for 2.8 mm 3D spheres on mobile!)
+        const pins = Array.isArray(st.fastener_pins) ? st.fastener_pins : [];
+        if (rpPins && pins.length > 1) {
+          const activePinIdx = viewport3d.replayPinIdx >= 0
+            ? viewport3d.replayPinIdx
+            : pins.findIndex(p => p.name === st.spotlight_name);
+          const pRank = (p, pi) => {
+            if (p.delta_kind === 'regressed') return 6;
+            if (p.status === 'fail') return 5;
+            if (p.delta_kind === 'fixed') return 4;
+            if (p.status === 'warn') return 3;
+            if (p.delta_kind === 'upgraded' || p.delta_kind === 'tool_changed') return 2;
+            if (p.blocked_tool || pi === activePinIdx) return 1;
+            return 0;
+          };
+          const indexed = pins.map((p, pi) => ({ p, pi, rk: pRank(p, pi) }));
+          indexed.sort((a, b) => (b.rk - a.rk) || (a.pi - b.pi));
+          const keyPins = indexed.filter(x => x.rk > 0 || x.pi === activePinIdx);
+          const clearPins = indexed.filter(x => x.rk === 0 && x.pi !== activePinIdx);
+          const shown = rpExpandClearPins ? indexed : (keyPins.length ? keyPins : indexed.slice(0, 4));
+          const hiddenClearCount = rpExpandClearPins ? 0 : Math.max(0, indexed.length - shown.length);
+
+          rpPins.classList.remove('hidden');
+          rpPins.innerHTML = `<span class="pin-lbl">Screws (${pins.length}):</span>` + shown.map(({ p, pi }) => {
+            const pCls = p.status === 'fail' ? ' p-fail'
+              : (p.delta_kind === 'fixed' ? ' p-fixed'
+              : (p.status === 'warn' ? ' p-warn' : ' p-pass'));
+            const selCls = pi === activePinIdx ? ' active' : '';
+            const gly = deltaGlyphHtml(p.delta_kind) || (p.status === 'fail' ? '<span class="d-gly d-gly-reg">✕</span>' : '');
+            return `<button type="button" class="pin-chip${pCls}${selCls}" data-rpin="${pi}" title="${esc(p.callout || p.name)}">${gly}${esc(p.name)} (${p.qty}×)</button>`;
+          }).join('') + (hiddenClearCount > 0
+            ? `<button type="button" id="rpMorePinsBtn" class="pin-chip p-pass">+${hiddenClearCount} clear</button>`
+            : (rpExpandClearPins && clearPins.length > 0
+              ? `<button type="button" id="rpMorePinsBtn" class="pin-chip p-pass">Hide clear</button>`
+              : ''));
+          rpPins.querySelectorAll('[data-rpin]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const pi = parseInt(btn.getAttribute('data-rpin'), 10);
+              viewport3d.setReplayPlaying(false);
+              viewport3d.setReplayPin(pi);
+              syncReplayUI(viewport3d.replayStepIdx, viewport3d.replayProgress, false);
+            });
+          });
+          const mBtn = document.getElementById('rpMorePinsBtn');
+          if (mBtn) {
+            mBtn.addEventListener('click', () => {
+              rpExpandClearPins = !rpExpandClearPins;
+              syncReplayUI(stepIdx, progress01, playing);
+            });
+          }
+        } else if (rpPins) {
+          rpPins.classList.add('hidden');
+        }
+
+        const alts = Array.isArray(ent.alt_tools) ? ent.alt_tools : [];
+        const hasPassTool = Boolean(alts.length || ent.tool);
+        const hasAlts = alts.length > 1;
+        const curAltIdx = Math.min(viewport3d.replayToolIdx || 0, Math.max(0, alts.length - 1));
+        const curAlt = alts[curAltIdx];
+        const showingBlk = Boolean(viewport3d.isShowingBlocked ? viewport3d.isShowingBlocked() : viewport3d.replayShowBlocked);
+
+        rpAltToolBtn.classList.toggle('hidden', !hasAlts);
+        rpAltToolBtn.classList.toggle('on', Boolean(hasAlts && !showingBlk && curAltIdx > 0));
+        if (hasAlts && curAlt) {
+          rpAltToolBtn.textContent = `Tool ${curAltIdx + 1}/${alts.length} ↻`;
+          rpAltToolBtn.title = `Cycle fitting tool archetypes (T): ${curAlt.label}`;
+        }
+
+        const hasBlk = Boolean(ent.blocked_tool);
+        rpBlockedBtn.classList.toggle('hidden', !hasBlk);
+        rpBlockedBtn.classList.toggle('on', Boolean(hasBlk && showingBlk && hasPassTool));
+        rpBlockedBtn.classList.toggle('fail-on', Boolean(hasBlk && !hasPassTool));
+        rpBlockedBtn.disabled = Boolean(hasBlk && !hasPassTool);
+        if (!hasPassTool && hasBlk) {
+          rpBlockedBtn.textContent = 'Blocked (No Tool)';
+        } else {
+          rpBlockedBtn.textContent = showingBlk ? 'Showing Blocked' : 'Compare Blocked';
+        }
+
+        const isPinSel = viewport3d.replayPinIdx >= 0;
+        const headTitle = (isPinSel && ent.name) ? `${st.title} → ${ent.name}` : st.title;
+        const tradeTxt = stripTicks(ent.tradeoff || st.tradeoff || '');
+        const cTxt = stripTicks(ent.callout || st.callout || '');
+        const entDeltaKind = isPinSel ? (ent.delta_kind || 'unchanged') : (st.delta_kind || 'unchanged');
+        const entDeltaNote = stripTicks(isPinSel ? (ent.delta_note || '') : (st.delta_note || ''));
+        const deltaHtml = (entDeltaKind !== 'unchanged' && entDeltaNote)
+          ? `<div class="${entDeltaKind === 'regressed' ? 'replay-fail' : 'replay-fixed'}">${esc(entDeltaNote)}</div>`
+          : '';
+
+        if (showingBlk && ent.blocked_tool) {
+          const bBody = ent.blocker_body || 'geometry';
+          const bDist = (ent.blocker_dist_mm !== null && ent.blocker_dist_mm !== undefined) ? ` @ ${ent.blocker_dist_mm} mm` : '';
+          const bLbl = ent.blocked_tool.label || 'Cordless Drill';
+          const line1 = !hasPassTool
+            ? `HARD FAIL · ${bLbl} blocked by ${bBody}${bDist} (no workshop tool fits)`
+            : `BLOCKED COMPARISON · ${bLbl} hits ${bBody}${bDist} — click "Showing Blocked" to return to working fallback`;
+          const line2 = !hasPassTool ? tradeTxt : (cTxt ? `Working fallback: ${cTxt}` : tradeTxt);
+          rpCallout.innerHTML = `${deltaHtml}<div class="replay-fail">${esc(headTitle)} — ${esc(line1)}</div>${line2 ? `<div class="replay-callout-line">${esc(line2)}</div>` : ''}`;
+        } else {
+          const activeToolNote = (curAlt && curAltIdx > 0) ? ` [Alt #${curAltIdx + 1}: ${curAlt.label}]` : '';
+          const entIsFail = !hasPassTool || String(ent.status || '').toLowerCase() === 'fail';
+          const tradeCls = entIsFail ? 'replay-fail' : 'replay-warn';
+          const tradeHtml = tradeTxt ? `<div class="${tradeCls}">${esc(tradeTxt)}</div>` : '';
+          rpCallout.innerHTML = `${deltaHtml}<div class="replay-callout-line"><strong>${esc(headTitle)}</strong>${cTxt ? ` — ${esc(cTxt)}` : ''}${esc(activeToolNote)}</div>${tradeHtml}`;
+        }
+      }
+
+      rpFlaggedBtn.addEventListener('click', () => {
+        if (!viewport3d || !viewport3d.replaySteps.length) return;
+        rpFlaggedOnly = !rpFlaggedOnly;
+        viewport3d.setReplayPlaying(false);
+        const flg = getFlaggedIndices();
+        if (rpFlaggedOnly && flg.length && !flg.includes(viewport3d.replayStepIdx)) {
+          viewport3d.setReplayStep(flg[0], 0.85);
+          syncReplayUI(flg[0], 0.85, false);
+        } else {
+          syncReplayUI(viewport3d.replayStepIdx, viewport3d.replayProgress, false);
+        }
+      });
+      rpPrevBtn.addEventListener('click', () => {
+        if (!viewport3d || !viewport3d.replaySteps.length) return;
+        viewport3d.setReplayPlaying(false);
+        rpExpandClearPins = false;
+        let nxt = Math.max(0, viewport3d.replayStepIdx - 1);
+        const filt = rpChangedOnly ? getChangedIndices() : (rpFlaggedOnly ? getFlaggedIndices() : []);
+        if (filt.length) {
+          const prevF = filt.filter(k => k < viewport3d.replayStepIdx);
+          nxt = prevF.length ? prevF[prevF.length - 1] : filt[filt.length - 1];
+        }
+        viewport3d.setReplayStep(nxt, 0.86);
+        syncReplayUI(nxt, 0.86, false);
+      });
+      rpNextBtn.addEventListener('click', () => {
+        if (!viewport3d || !viewport3d.replaySteps.length) return;
+        viewport3d.setReplayPlaying(false);
+        rpExpandClearPins = false;
+        let nxt = Math.min(viewport3d.replaySteps.length - 1, viewport3d.replayStepIdx + 1);
+        const filt = rpChangedOnly ? getChangedIndices() : (rpFlaggedOnly ? getFlaggedIndices() : []);
+        if (filt.length) {
+          const nextF = filt.filter(k => k > viewport3d.replayStepIdx);
+          nxt = nextF.length ? nextF[0] : filt[0];
+        }
+        viewport3d.setReplayStep(nxt, 0.86);
+        syncReplayUI(nxt, 0.86, false);
+      });
+      rpPlayBtn.addEventListener('click', () => {
+        if (!viewport3d || !viewport3d.replaySteps.length) return;
+        const nextPlay = !viewport3d.replayPlaying;
+        viewport3d.setReplayPlaying(nextPlay, rpSpeed);
+        syncReplayUI(viewport3d.replayStepIdx, viewport3d.replayProgress, nextPlay);
+      });
+      rpScrub.addEventListener('input', () => {
+        if (!viewport3d || !viewport3d.replaySteps.length) return;
+        viewport3d.setReplayPlaying(false);
+        const prog = Math.max(0, Math.min(1, Number(rpScrub.value) / 100.0));
+        viewport3d.setReplayStep(viewport3d.replayStepIdx, prog, { autoFocus: false });
+        syncReplayUI(viewport3d.replayStepIdx, prog, false);
+      });
+      rpAltToolBtn.addEventListener('click', () => {
+        if (!viewport3d) return;
+        viewport3d.setReplayToolVariant((viewport3d.replayToolIdx || 0) + 1);
+        syncReplayUI(viewport3d.replayStepIdx, viewport3d.replayProgress, viewport3d.replayPlaying);
+      });
+      rpBlockedBtn.addEventListener('click', () => {
+        if (!viewport3d) return;
+        viewport3d.setReplayShowBlocked(!viewport3d.replayShowBlocked);
+        syncReplayUI(viewport3d.replayStepIdx, viewport3d.replayProgress, viewport3d.replayPlaying);
+      });
+      rpSpeedBtn.addEventListener('click', () => {
+        rpSpeed = rpSpeed === 1.0 ? 2.0 : 1.0;
+        rpSpeedBtn.textContent = `${rpSpeed}×`;
+        if (viewport3d) viewport3d.replaySpeed = rpSpeed;
+      });
+
+      function clamp() {
+        const w = imgStage.clientWidth || 600, h = imgStage.clientHeight || 375;
+        tx = Math.min(0, Math.max(w - w * zoom, tx));
+        ty = Math.min(0, Math.max(h - h * zoom, ty));
+      }
+      function apply() {
+        clamp();
+        mainImg.style.transform = `translate(${tx}px, ${ty}px) scale(${zoom})`;
+        zoomBtn.textContent = zoom + '×';
+        resetBtn.classList.toggle('hidden', zoom === 1);
+        imgStage.style.cursor = zoom > 1 ? (dragging ? 'grabbing' : 'grab') : 'zoom-in';
+      }
+      function zoomAt(nz, cx, cy) {
+        const w = imgStage.clientWidth || 600, h = imgStage.clientHeight || 375;
+        const px = cx === undefined ? w / 2 : cx, py = cy === undefined ? h / 2 : cy;
+        const ix = (px - tx) / zoom, iy = (py - ty) / zoom;
+        zoom = nz; tx = px - ix * zoom; ty = py - iy * zoom;
+        apply();
+      }
+      function cycleZoom(cx, cy) {
+        const curType = slides[idx].type || 'img';
+        if (curType !== 'img' && curType !== 'img_live') return;
+        zoomAt(zoom === 1 ? 2.2 : (zoom < 3 ? 3.8 : 1), cx, cy);
+      }
+      function resetZoom() { zoom = 1; tx = 0; ty = 0; apply(); }
+      function syncCmp() { if (cmpStage.clientWidth > 0) cmpBefore.style.width = cmpStage.clientWidth + 'px'; }
+      function setCmp(pct) {
+        const v = Math.max(4, Math.min(96, pct));
+        cmpWrap.style.width = v + '%';
+        cmpKnob.style.left = v + '%';
+      }
+      function cmpFromEvent(e) {
+        const r = cmpStage.getBoundingClientRect();
+        if (r.width > 0) setCmp(((e.clientX - r.left) / r.width) * 100);
+      }
+
+      function update3dOverlaysUI(sceneData, layerMode) {
+        const showResult = layerMode === 'result' || layerMode === 'both';
+        // Colorbar
+        let rf = null;
+        for (const b of (sceneData.bodies || [])) {
+          if (b.result_field && b.result_field.values_b64) { rf = b.result_field; break; }
+        }
+        if (rf && showResult && V3D) {
+          cbarTitle.textContent = `${rf.name || 'Field'}${rf.unit ? ` (${rf.unit})` : ''}`;
+          cbarGrad.style.background = V3D.cssGradientForColormap(rf.cmap || 'inferno');
+          cbarMin.textContent = Number(rf.vmin ?? 0).toFixed(1);
+          cbarMax.textContent = Number(rf.vmax ?? 1).toFixed(1);
+          cbar3d.classList.remove('hidden');
+        } else {
+          cbar3d.classList.add('hidden');
+        }
+
+        // Defect / face highlight legend
+        const legItems = [];
+        for (const b of (sceneData.bodies || [])) {
+          for (const fh of (b.face_highlights || [])) {
+            const fl = fh.layer || 'result';
+            if (fl === 'both' || (fl === 'result' && showResult) || (fl === 'setup' && !showResult)) {
+              const c = fh.color_rgb || [0.94, 0.27, 0.27];
+              legItems.push({
+                label: fh.label || fh.id,
+                css: `rgb(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)})`,
+              });
+            }
+          }
+        }
+        if (legItems.length) {
+          legend3d.innerHTML = legItems.map(it =>
+            `<div class="leg-row"><span class="leg-sw" style="background:${it.css}"></span><span>${esc(it.label)}</span></div>`
+          ).join('');
+          legend3d.classList.remove('hidden');
+        } else {
+          legend3d.classList.add('hidden');
+        }
+      }
+
+      function formatCutInMessage() {
+        const item = slides[idx] || {};
+        const note = (cutinInput.value || '').trim();
+        const layerStr = (item.type === 'scene3d' && viewport3d) ? ` [${viewport3d.layerMode} view]` : '';
+        const head = `Cut-in on "${item.label || 'View'}"${layerStr}:`;
+        const parts = [head];
+        if (lastPick) {
+          const xyz = Array.isArray(lastPick.xyz_mm) ? `(${lastPick.xyz_mm.join(', ')}) mm` : '';
+          let loc = `Selected: ${lastPick.body} @ ${xyz}`;
+          if (lastPick.defect) loc += ` — ${lastPick.defect}`;
+          if (lastPick.scalar !== null && lastPick.scalar !== undefined) {
+            loc += ` (${lastPick.scalar_name || 'val'}=${lastPick.scalar} ${lastPick.scalar_unit || ''})`;
+          }
+          parts.push(loc);
+        }
+        if (note) parts.push(`Feedback: ${note}`);
+        return parts.join('\n');
+      }
+
+      const canMsg = Boolean(app && hostCaps && hostCaps.message);
+      const canCtx = Boolean(app && hostCaps && hostCaps.updateModelContext);
+      cutinAttachBtn.classList.toggle('hidden', !canCtx);
+      cutinSendBtn.textContent = canMsg ? 'Cut In' : 'Copy Flag';
+
+      cutinAttachBtn.addEventListener('click', async () => {
+        if (!app) return;
+        const txt = formatCutInMessage();
+        await app.updateModelContext({
+          content: [{
+            type: 'text',
+            text: txt,
+            _meta: { 'com.google.antigravity/ui': { label: `Flag: ${(slides[idx] && slides[idx].label) || 'View'}` } },
+          }],
+        });
+        pickReadout.innerHTML = '<strong>Attached</strong> selection to your next chat message';
+      });
+
+      cutinSendBtn.addEventListener('click', async () => {
+        const txt = formatCutInMessage();
+        if (!canMsg) {
+          await copyTextFallback(txt);
+          pickReadout.innerHTML = '<strong>Copied</strong> cut-in note to clipboard';
+          return;
+        }
+        cutinSendBtn.disabled = true;
+        try {
+          await app.sendMessage({ role: 'user', content: [{ type: 'text', text: txt }] });
+          cutinInput.value = '';
+          pickReadout.innerHTML = '<strong>Sent cut-in</strong> to chat';
+        } finally {
+          cutinSendBtn.disabled = false;
+        }
+      });
+
+      // Wire 3D toolbar controls
+      bar3d.querySelectorAll('[data-layer]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (!viewport3d || !viewport3d.sceneData) return;
+          const m = btn.getAttribute('data-layer');
+          viewport3d.setLayerMode(m);
+          bar3d.querySelectorAll('[data-layer]').forEach(b => b.classList.toggle('on', b.getAttribute('data-layer') === m));
+          update3dOverlaysUI(viewport3d.sceneData, m);
+        });
+      });
+
+      bar3d.querySelectorAll('[data-sec]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (!viewport3d) return;
+          const ax = btn.getAttribute('data-sec');
+          if (cutScrewBtn) cutScrewBtn.classList.remove('on');
+          bar3d.querySelectorAll('[data-sec]').forEach(b => b.classList.toggle('on', b.getAttribute('data-sec') === ax));
+          secSliderWrap.classList.toggle('hidden', ax === 'off');
+          viewport3d.setSection(ax, Number(secSlider.value) / 100);
+        });
+      });
+      secSlider.addEventListener('input', () => {
+        if (viewport3d) viewport3d.setSection(viewport3d.sectionAxis, Number(secSlider.value) / 100);
+      });
+      dispSlider.addEventListener('input', () => {
+        const v = Number(dispSlider.value);
+        dispVal.textContent = `${v}×`;
+        if (viewport3d) viewport3d.setDispScale(v);
+      });
+      expSlider.addEventListener('input', () => {
+        if (viewport3d) viewport3d.setExplode(Number(expSlider.value) / 100);
+      });
+      bar3d.querySelectorAll('[data-cam]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (viewport3d) viewport3d.setViewPreset(btn.getAttribute('data-cam'));
+        });
+      });
+      edgesBtn.addEventListener('click', () => {
+        if (!viewport3d) return;
+        const next = !viewport3d.showEdges;
+        viewport3d.setEdgesVisible(next);
+        edgesBtn.classList.toggle('on', next);
+      });
+
+      function render2dLayerStrip(layers) {
+        if (!Array.isArray(layers) || layers.length < 2) {
+          bar2dLayers.classList.add('hidden');
+          imgStage.classList.remove('attached-top');
+          return;
+        }
+        activeLayer2dIdx = Math.min(activeLayer2dIdx, layers.length - 1);
+        bar2dLayers.innerHTML = `<span style="color:var(--muted);font-weight:600;">2D Layer</span><div class="seg">${layers.map((ly, k) =>
+          `<button type="button" data-ly2d="${k}" class="${k === activeLayer2dIdx ? 'on' : ''}">${esc(ly.label)}</button>`
+        ).join('')}</div>`;
+        bar2dLayers.classList.remove('hidden');
+        imgStage.classList.add('attached-top');
+        bar2dLayers.querySelectorAll('[data-ly2d]').forEach(b => {
+          b.addEventListener('click', () => {
+            activeLayer2dIdx = parseInt(b.getAttribute('data-ly2d'), 10);
+            bar2dLayers.querySelectorAll('[data-ly2d]').forEach(x => x.classList.toggle('on', parseInt(x.getAttribute('data-ly2d'), 10) === activeLayer2dIdx));
+            mainImg.src = layers[activeLayer2dIdx].src || '';
+          });
+        });
+      }
+
+      window.go = async function goSlide(i) {
+        idx = ((i % slides.length) + slides.length) % slides.length;
+        appRoot.querySelectorAll('.tab-btn').forEach((b, k) => b.classList.toggle('active', k === idx));
+        const item = slides[idx];
+        lastPick = null;
+        cap.textContent = item.cap || item.caption || item.label || '';
+
+        if (item.type === 'scene3d') {
+          imgStage.classList.add('hidden');
+          cmpStage.classList.add('hidden');
+          bar2dLayers.classList.add('hidden');
+          zoomBtn.classList.add('hidden');
+          resetBtn.classList.add('hidden');
+          bar3d.classList.remove('hidden');
+          stage3d.classList.remove('hidden');
+          cutinBar.classList.remove('hidden');
+          hint.textContent = `${idx + 1} / ${slides.length} · 3D orbit/scroll`;
+          pickReadout.textContent = 'Click any 3D face or hotspot to inspect';
+
+          const sceneData = await resolveSceneAsset(item);
+          if (!sceneData || !V3D) {
+            stage3dMount.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#a3a3a3;font-size:12px;">3D scene data unavailable.</div>';
+            return;
+          }
+          if (!viewport3d) {
+            viewport3d = new V3D.VeriMent3DViewport(stage3dMount, {
+              onReplayTick: (sIdx, prog, playing) => syncReplayUI(sIdx, prog, playing),
+              onPick: (info) => {
+                lastPick = info;
+                const xyz = info.xyz_mm ? `(${info.xyz_mm.join(', ')}) mm` : '';
+                let extra = '';
+                if (info.defect) extra += ` · ${info.defect}`;
+                if (info.scalar !== null && info.scalar !== undefined) {
+                  extra += ` · ${info.scalar} ${info.scalar_unit || ''}`;
+                }
+                pickReadout.innerHTML = `<strong>${esc(info.body)}</strong> ${esc(xyz)}${esc(extra)}`;
+                if (info.pinIndex !== undefined && viewport3d) {
+                  syncReplayUI(viewport3d.replayStepIdx, viewport3d.replayProgress, viewport3d.replayPlaying);
+                }
+              },
+            });
+          }
+          const sameScene = active3dSceneId && active3dSceneId === (sceneData.scene_id || item.scene_id);
+          const info = await viewport3d.loadScene(sceneData, { preserveCamera: Boolean(sameScene || opts.preserveCamera) });
+          active3dSceneId = sceneData.scene_id || item.scene_id;
+          viewport3d.resize();
+
+          // Sync toolbar buttons to loaded scene (hide dead Setup/Result/Both controls when scene has no layers!)
+          const layerSeg3d = document.getElementById('layerSeg3d');
+          if (layerSeg3d) layerSeg3d.classList.toggle('hidden', !info.hasSetup && !info.hasResult);
+          bar3d.querySelectorAll('[data-layer]').forEach(b => b.classList.toggle('on', b.getAttribute('data-layer') === info.layerMode));
+          bar3d.querySelectorAll('[data-sec]').forEach(b => b.classList.toggle('on', b.getAttribute('data-sec') === 'off'));
+          secSliderWrap.classList.add('hidden');
+
+          dispSliderWrap.classList.toggle('hidden', !info.hasDisp);
+          if (info.hasDisp) {
+            const maxS = Math.max(40, Math.ceil(info.defaultDispScale * 2.5));
+            dispSlider.max = String(maxS);
+            dispSlider.value = String(Math.round(info.defaultDispScale));
+            dispVal.textContent = `${Math.round(info.defaultDispScale)}×`;
+          }
+          expSliderWrap.classList.toggle('hidden', info.bodyCount <= 1 || info.replayStepCount > 0);
+          expSlider.value = '0';
+          edgesBtn.classList.toggle('on', viewport3d.showEdges);
+          update3dOverlaysUI(sceneData, info.layerMode);
+          if (info.replayStepCount > 0) {
+            const qp = new URLSearchParams(window.location.search || '');
+            if (qp.get('changed') === '1') rpChangedOnly = true;
+            if (qp.has('rstep')) {
+              const rs = Math.max(0, Math.min(info.replayStepCount - 1, parseInt(qp.get('rstep'), 10) || 0));
+              if (qp.get('blocked') === '1') viewport3d.replayShowBlocked = true;
+              else if (qp.get('blocked') === '0') viewport3d.replayShowBlocked = false;
+              viewport3d.setReplayStep(rs, 0.86, { autoFocus: false });
+              if (qp.has('pin')) {
+                const pi = parseInt(qp.get('pin'), 10);
+                if (Number.isFinite(pi) && pi >= 0) viewport3d.setReplayPin(pi);
+              }
+              viewport3d.focusReplayStep(rs, false);
+            }
+            if (qp.get('ghost') === '1' && viewport3d.hasPrevGhost) {
+              viewport3d.setReplayShowPrevGhost(true);
+            }
+            if (qp.get('cut') === '1') {
+              viewport3d.setCutToScrew(true);
+              bar3d.querySelectorAll('[data-sec]').forEach(b => b.classList.remove('on'));
+            }
+            syncReplayUI(viewport3d.replayStepIdx, viewport3d.replayProgress, false);
+          } else {
+            replayBar.classList.add('hidden');
+          }
+        } else if (item.type === 'cmp') {
+          bar3d.classList.add('hidden');
+          stage3d.classList.add('hidden');
+          replayBar.classList.add('hidden');
+          bar2dLayers.classList.add('hidden');
+          imgStage.classList.add('hidden');
+          cmpStage.classList.remove('hidden');
+          cutinBar.classList.toggle('hidden', !liveState);
+          zoomBtn.classList.add('hidden');
+          resetBtn.classList.add('hidden');
+          cmpBefore.src = item.before || '';
+          cmpAfter.src = item.after || '';
+          cmpLblL.textContent = item.beforeLbl || item.before_label || 'Before';
+          cmpLblR.textContent = item.afterLbl || item.after_label || 'After';
+          hint.textContent = `${idx + 1} / ${slides.length} · drag divider`;
+          setCmp(50);
+          requestAnimationFrame(syncCmp);
+        } else {
+          bar3d.classList.add('hidden');
+          stage3d.classList.add('hidden');
+          replayBar.classList.add('hidden');
+          cmpStage.classList.add('hidden');
+          imgStage.classList.remove('hidden');
+          cutinBar.classList.toggle('hidden', !liveState);
+          zoomBtn.classList.remove('hidden');
+
+          let src = item.src || '';
+          let layers = item.layers || null;
+          if (item.type === 'img_live' && !src) {
+            const loaded = await resolveSceneAsset(item);
+            if (loaded) {
+              src = loaded.src || '';
+              layers = loaded.layers || null;
+            }
+          }
+          activeLayer2dIdx = 0;
+          render2dLayerStrip(layers);
+          mainImg.src = (layers && layers.length) ? (layers[0].src || src) : src;
+          hint.textContent = `${idx + 1} / ${slides.length} · 2D`;
+          resetZoom();
+        }
+      };
+
+      appRoot.querySelectorAll('.tab-btn').forEach(b => {
+        b.addEventListener('click', () => window.go(parseInt(b.getAttribute('data-slide'), 10)));
+      });
+      document.getElementById('prevBtn').addEventListener('click', () => window.go(idx - 1));
+      document.getElementById('nextBtn').addEventListener('click', () => window.go(idx + 1));
+      zoomBtn.addEventListener('click', () => cycleZoom());
+      resetBtn.addEventListener('click', () => resetZoom());
+
+      imgStage.addEventListener('pointerdown', (e) => {
+        dragging = true; moved = false; sx = e.clientX; sy = e.clientY; stx = tx; sty = ty;
+        imgStage.setPointerCapture(e.pointerId);
+        if (zoom > 1) imgStage.style.cursor = 'grabbing';
+      });
+      imgStage.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
+        if (zoom > 1) { tx = stx + dx; ty = sty + dy; apply(); }
+      });
+      imgStage.addEventListener('pointerup', (e) => {
+        if (!dragging) return;
+        dragging = false;
+        if (!moved) { const r = imgStage.getBoundingClientRect(); cycleZoom(e.clientX - r.left, e.clientY - r.top); }
+        else apply();
+      });
+
+      cmpStage.style.cursor = 'ew-resize';
+      cmpStage.addEventListener('pointerdown', (e) => { cmpDrag = true; cmpStage.setPointerCapture(e.pointerId); cmpFromEvent(e); });
+      cmpStage.addEventListener('pointermove', (e) => { if (cmpDrag) cmpFromEvent(e); });
+      cmpStage.addEventListener('pointerup', () => { cmpDrag = false; });
+      cmpStage.addEventListener('pointercancel', () => { cmpDrag = false; });
+
+      window.addEventListener('resize', () => { syncCmp(); apply(); if (viewport3d) viewport3d.resize(); });
+      const m = location.hash.match(/^#tab(\d+)$/);
+      window.go(m ? parseInt(m[1], 10) : Math.min(idx, slides.length - 1));
+    }
+
+    function wireDecisions(decs) {
+      if (!decs.length) return;
+      appRoot.querySelectorAll('.opt-ctrl').forEach(inp => {
+        inp.addEventListener('change', () => {
+          const decId = inp.getAttribute('data-dec');
+          const d = decs.find(x => x.id === decId);
+          if (!d) return;
+          if (d.multi_select) {
+            const vals = Array.from(appRoot.querySelectorAll(`input[data-dec="${CSS.escape(decId)}"]:checked`)).map(x => x.value);
+            selections[decId] = vals;
+          } else {
+            selections[decId] = inp.value;
+          }
+          const card = appRoot.querySelector(`.dec-card[data-dec-id="${CSS.escape(decId)}"]`);
+          if (card) {
+            card.querySelectorAll('.opt-card').forEach(lbl => {
+              const ci = lbl.querySelector('.opt-ctrl');
+              lbl.classList.toggle('selected', Boolean(ci && ci.checked));
+            });
+            const ow = card.querySelector(`[data-other-wrap="${CSS.escape(decId)}"]`);
+            if (ow) {
+              const hasOther = d.multi_select
+                ? (Array.isArray(selections[decId]) && selections[decId].includes('__other__'))
+                : selections[decId] === '__other__';
+              ow.classList.toggle('hidden', !hasOther);
+              if (hasOther) {
+                const oi = ow.querySelector('input');
+                if (oi) oi.focus();
+              }
+            }
+          }
+          submittedDone = false;
+          updateStickyBar(decs);
+          scheduleSaveDraft();
+        });
+      });
+
+      appRoot.querySelectorAll('[data-other-input]').forEach(oi => {
+        oi.addEventListener('input', () => {
+          otherText[oi.getAttribute('data-other-input')] = oi.value;
+          submittedDone = false;
+          updateStickyBar(decs);
+          scheduleSaveDraft();
+        });
+      });
+
+      const gn = document.getElementById('generalNotes');
+      if (gn) {
+        gn.addEventListener('input', () => {
+          generalNotes = gn.value;
+          submittedDone = false;
+          updateStickyBar(decs);
+          scheduleSaveDraft();
+        });
+      }
+    }
+
+    function countAnswered(decs) {
+      let n = 0;
+      for (const d of decs) {
+        const v = selections[d.id];
+        if (d.multi_select) {
+          if (Array.isArray(v) && v.length > 0) n += 1;
+        } else if (v !== undefined && v !== null && String(v).trim() !== '') {
+          n += 1;
+        }
+      }
+      return n;
+    }
+
+    function formatDecisionMessage() {
+      const decs = Array.isArray(payload && payload.decisions) ? payload.decisions : [];
+      const lines = [`Decisions for ${payload.title || 'VeriMent Review'} (${payload.review_id || 'review'}):`];
+      for (const d of decs) {
+        const opts = Array.isArray(d.options) ? d.options : [];
+        const raw = selections[d.id];
+        const chosenIds = d.multi_select ? (Array.isArray(raw) ? raw : []) : (raw ? [raw] : []);
+        const labels = chosenIds.map(cid => {
+          if (cid === '__other__') {
+            const custom = (otherText[d.id] || '').trim();
+            return custom ? `Other: ${custom}` : 'Other (unspecified)';
+          }
+          const hit = opts.find(o => o.id === cid);
+          return hit ? hit.label : cid;
+        });
+        lines.push(`- ${d.title}: ${labels.length ? labels.join('; ') : 'Undecided'}`);
+      }
+      const g = (generalNotes || '').trim();
+      if (g) lines.push(`Notes: ${g}`);
+      return lines.join('\n');
+    }
+
+    function updateStickyBar(decs) {
+      if (!decs || !decs.length) {
+        stickyBar.classList.add('hidden');
+        return;
+      }
+      stickyBar.classList.remove('hidden');
+      const answered = countAnswered(decs);
+      const canMsg = Boolean(app && hostCaps && hostCaps.message);
+      const canCtx = Boolean(app && hostCaps && hostCaps.updateModelContext);
+      attachBtn.classList.toggle('hidden', !canCtx);
+      submitBtn.textContent = canMsg ? (submittedDone ? 'Resubmit Decisions' : 'Submit Decisions') : 'Copy Decisions';
+      barStatus.textContent = submittedDone
+        ? `${answered} / ${decs.length} submitted to chat`
+        : `${answered} / ${decs.length} selected`;
+    }
+
+    function scheduleSaveDraft() {
+      if (!app || !payload || !payload.review_id || !(hostCaps && hostCaps.serverTools)) return;
+      if (draftTimer) clearTimeout(draftTimer);
+      draftTimer = setTimeout(async () => {
+        try {
+          await app.callServerTool({
+            name: 'save_review_draft',
+            arguments: { review_id: payload.review_id, selections, other_text: otherText, notes: generalNotes },
+          });
+        } catch (_e) {}
+      }, 220);
+    }
+
+    function copyTextFallback(txt) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(txt).catch(() => {});
+      }
+      const ta = document.createElement('textarea');
+      ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      return Promise.resolve();
+    }
+
+    attachBtn.addEventListener('click', async () => {
+      if (!app || !payload) return;
+      const msg = formatDecisionMessage();
+      try {
+        await app.updateModelContext({
+          content: [{
+            type: 'text', text: msg,
+            _meta: { 'com.google.antigravity/ui': { label: `Decisions: ${payload.title || 'Review'}` } },
+          }],
+        });
+        barStatus.textContent = 'Attached to your next message';
+      } catch (err) {
+        barStatus.textContent = `Attach failed: ${err && err.message ? err.message : err}`;
+      }
+    });
+
+    submitBtn.addEventListener('click', async () => {
+      if (!payload) return;
+      const msg = formatDecisionMessage();
+      const canMsg = Boolean(app && hostCaps && hostCaps.message);
+      if (!canMsg) {
+        await copyTextFallback(msg);
+        barStatus.textContent = 'Copied decisions — paste into chat';
+        return;
+      }
+      submitBtn.disabled = true;
+      barStatus.textContent = 'Submitting decisions...';
+      try {
+        if (hostCaps.serverTools) {
+          await app.callServerTool({
+            name: 'record_review_submission',
+            arguments: {
+              review_id: payload.review_id,
+              selections, other_text: otherText, notes: generalNotes, formatted_message: msg,
+            },
+          });
+        }
+        await app.sendMessage({ role: 'user', content: [{ type: 'text', text: msg }] });
+        submittedDone = true;
+        updateStickyBar(payload.decisions || []);
+      } catch (err) {
+        barStatus.textContent = `Submit failed: ${err && err.message ? err.message : err}`;
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      // In 3D Assembly Replay mode, arrow keys + shortcuts drive the replay cleanly (NEVER reload the 3D scene!)
+      if (viewport3d && viewport3d.replaySteps && viewport3d.replaySteps.length > 0) {
+        if (e.key === 'ArrowLeft') { e.preventDefault(); const b = document.getElementById('rpPrevBtn'); if (b) b.click(); return; }
+        if (e.key === 'ArrowRight') { e.preventDefault(); const b = document.getElementById('rpNextBtn'); if (b) b.click(); return; }
+        if (e.key === ' ') { e.preventDefault(); const b = document.getElementById('rpPlayBtn'); if (b) b.click(); return; }
+        if (e.key === 'f' || e.key === 'F') { const b = document.getElementById('focusStepBtn'); if (b) b.click(); return; }
+        if (e.key === 'c' || e.key === 'C') { const b = document.getElementById('cutScrewBtn'); if (b && !b.classList.contains('hidden')) b.click(); return; }
+        if (e.key === 'g' || e.key === 'G') { const b = document.getElementById('prevGhostBtn'); if (b && !b.classList.contains('hidden')) b.click(); return; }
+        if (e.key === 'b' || e.key === 'B') { const b = document.getElementById('rpBlockedBtn'); if (b && !b.classList.contains('hidden') && !b.disabled) b.click(); return; }
+        if (e.key === 't' || e.key === 'T') { const b = document.getElementById('rpAltToolBtn'); if (b && !b.classList.contains('hidden')) b.click(); return; }
+      }
+      if (typeof window.go === 'function' && getMergedSlides().length > 1) {
+        if (e.key === 'ArrowLeft') window.go(idx - 1);
+        else if (e.key === 'ArrowRight') window.go(idx + 1);
+      }
+    });
+
+    async function pollLiveOnce(force = false) {
+      if (!app || !(hostCaps && hostCaps.serverTools)) return;
+      if (!force && document.hidden) return;
+      try {
+        const res = await app.callServerTool({
+          name: 'poll_live_status',
+          arguments: force || liveSeq < 0 ? {} : { since_seq: liveSeq },
+        });
+        const sc = res && res.structuredContent;
+        if (!sc) return;
+        if (!sc.changed && !force) return;
+        liveSeq = Number(sc.seq ?? liveSeq);
+        liveState = sc;
+
+        // If Auto-follow is enabled, jump to newly active live slide while preserving camera on same scene_id
+        const merged = getMergedSlides();
+        let preserveCam = false;
+        if (liveAutoFollow && sc.active_slide_id) {
+          const hitIdx = merged.findIndex(s => s._source === 'live' && s.id === sc.active_slide_id);
+          if (hitIdx >= 0) {
+            preserveCam = Boolean(active3dSceneId && active3dSceneId === sc.active_slide_id);
+            idx = hitIdx;
+          }
+        }
+        renderAll({ preserveCamera: preserveCam });
+      } catch (_err) {
+        // Ignore transient poll errors while host reloads
+      }
+    }
+
+    function startLivePolling() {
+      if (livePollTimer) clearInterval(livePollTimer);
+      livePollTimer = setInterval(() => pollLiveOnce(false), 1500);
+    }
+
+    async function loadPayloadById(reviewId) {
+      if (!app) return;
+      try {
+        const res = await app.callServerTool({
+          name: 'get_review_payload',
+          arguments: { review_id: reviewId || 'latest' },
+        });
+        if (res && res.structuredContent) {
+          hostCaps = (app && app.getHostCapabilities && app.getHostCapabilities()) || hostCaps;
+          initStateFromPayload(res.structuredContent);
+          idx = 0;
+          renderAll();
+        }
+      } catch (err) {
+        appRoot.innerHTML = `<div class="empty-box">Failed to load VeriMent review payload: ${esc(err && err.message ? err.message : err)}</div>`;
+      }
+    }
+
+    async function boot() {
+      if (window.__STANDALONE_PAYLOAD__) {
+        initStateFromPayload(window.__STANDALONE_PAYLOAD__);
+        renderAll();
+      }
+      if (window.parent !== window) {
+        app = new App({ name: 'VeriMent Workbench', version: '0.12.0' }, {});
+        app.ontoolinput = () => {
+          if (!payload && !liveState) {
+            appRoot.innerHTML = '<div class="empty-box">Preparing VeriMent Workbench...</div>';
+          }
+        };
+        app.ontoolresult = (result) => {
+          const sc = (result && result.structuredContent) || {};
+          if (sc.sections || sc.slides || sc.decisions) {
+            initStateFromPayload(sc);
+            idx = 0;
+            renderAll();
+          }
+          if (sc.review_id) loadPayloadById(sc.review_id);
+          else loadPayloadById('latest');
+          pollLiveOnce(true);
+        };
+        app.ontoolcancelled = () => {
+          if (!payload && !liveState) appRoot.innerHTML = '<div class="empty-box">Review cancelled.</div>';
+        };
+        app.onhostcontextchanged = (ctx) => {
+          if (ctx && ctx.theme) applyDocumentTheme(ctx.theme);
+          if (ctx && ctx.styles && ctx.styles.variables) applyHostStyleVariables(ctx.styles.variables);
+          if (ctx && ctx.styles && ctx.styles.css && ctx.styles.css.fonts) applyHostFonts(ctx.styles.css.fonts);
+        };
+
+        try {
+          await app.connect();
+          hostCaps = app.getHostCapabilities() || {};
+          const ctx = app.getHostContext();
+          if (ctx && ctx.theme) applyDocumentTheme(ctx.theme);
+          if (ctx && ctx.styles && ctx.styles.variables) applyHostStyleVariables(ctx.styles.variables);
+          if (ctx && ctx.styles && ctx.styles.css && ctx.styles.css.fonts) applyHostFonts(ctx.styles.css.fonts);
+          if (!payload) await loadPayloadById('latest');
+          else updateStickyBar(payload.decisions || []);
+          await pollLiveOnce(true);
+          startLivePolling();
+        } catch (_err) {
+          if (payload) updateStickyBar(payload.decisions || []);
+        }
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>

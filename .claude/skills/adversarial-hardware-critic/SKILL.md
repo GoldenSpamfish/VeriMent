@@ -18,6 +18,8 @@ Deterministic verification scripts catch known mathematical bugs, but they **can
 
 ## Step 1 — Dispatch a Fresh Read-Only Critic Subagent
 
+Check AS568 O-ring glands against `env_core.cots_standards`, connector mated-plug keepouts (`Ref_KeepOut_Plug_*`), mid-span panel stiffening ribs, deflected flexure `+u/-u` sweeps, builder-script CAD mtime freshness (`StaleCADFromBuilder`), and harness route lengths + OCP/sequential-homing limits.
+
 Invoke a **read-only** subagent (`research` or read-only `self` with no edit tools) that has **zero shared conversation history** with the authoring session. Give it this exact mission brief:
 
 > You are an adversarial, skeptical Principal Hardware Design Critic performing a Gate-1 CDR teardown of `<project_root>`.
@@ -64,5 +66,6 @@ Write the critic's unmodified findings to `<project_root>/reports/adversarial_cr
 ## Step 3 — Gate-1 GO Criteria (Strict)
 
 - **`0` open `CRITICAL` findings** required for Gate-1 GO (`env-grade` automatically marks `sys.independent_adversarial_critic` as `FAIL` if any `CRITICAL` is `OPEN`, if `reviewer_mode != "independent_read_only_subagent"`, or if the ledger predates newer CAD/EDA/`system.yaml` edits!).
+- **Interactive Findings Presentation:** Deliver Gate-1 critic findings and resolution choices via `veriment_review:open_review_summary` (`env_core.review_widget.write_review_summary_spec(..., html_out=...)`) rather than walls of chat prose, placing the clickable link on the last line of a 1–3 line reply.
 - After fixing `CRITICAL` defects in CAD/EDA/FEA/CFD, **re-run the independent read-only critic** on the updated files to mark fixed findings `RESOLVED` (never silently edit `OPEN` -> `RESOLVED` without re-verification!).
 - Any `WAIVED_BY_HUMAN` entry requires explicit user approval in chat.

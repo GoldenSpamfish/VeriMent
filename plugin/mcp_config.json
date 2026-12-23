@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "review": {
+      "command": "env-review-mcp",
+      "args": [
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

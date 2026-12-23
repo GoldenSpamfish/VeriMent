@@ -63,29 +63,34 @@ render_brep_step(
 
 ---
 
-## 2. Design-Review Feedback Check-Ins (Inline Widgets Instead of `.md` Walls)
+## 2. Interactive Design Reviews (`veriment_review` MCP App Default + CLI/HTML Fallback)
 
-Whenever finishing a CAD, PCB, wiring, or simulation iteration and waiting for user input:
-1. **Chat message (<= 3 lines):** State what changed in 1 sentence + ask the **1–2 explicit decisions needed**. Zero raw JSON, zero internal CAD body IDs (`ForeBlend_Aft_Lower_v9_6`), zero re-explaining unchanged parts of the design.
-2. **Inline HTML Review Widget (`env_core.review_widget`):** Build a single self-contained HTML artifact (`<= 420px` tall) with **inline WebP data URIs** (NEVER relative `src="..."` paths, which fail on mobile!) and embed it directly in chat via `<agent-embed>`:
+Whenever finishing a CAD, PCB, wiring, simulation, or Gate-1 adversarial critic iteration with findings or open user choices:
+1. **Chat message (1–3 concise lines, link at bottom):** Summarize in 1–2 short sentences with zero wall of text, zero raw JSON, and zero internal CAD body IDs (`ForeBlend_Aft_Lower_v9_6`), then put the interactive summary access link on the **very last line** at the bottom.
+2. **Primary Path — VeriMent Review MCP App (`veriment_review:open_review_summary`):** Write a schema-driven review spec with `env_core.review_widget.write_review_summary_spec()` (inlining WebPs automatically + `auto_crop=True` via `compute_row_gradient_crop()` on solid-background renders), pass `html_out` so a zero-dependency standalone HTML copy (`build_review_app_html()`) is saved alongside it, and call `open_review_summary(spec_path=..., html_out=...)` (`ui://veriment/review-summary.html`). Reviewers inspect zoom/pan renders, Before/After sliders, metrics, and findings on the same page as interactive radio/checkbox/`Other` decision cards and tap **Submit Decisions** (`app.sendMessage()`), eliminating mobile modal popups (`ask_question`) that cover visuals.
+3. **Standalone HTML & Terminal Fallback:** In terminal/Claude Code CLI or non-MCP contexts, point the user to the generated `html_out` file (`Copy Decisions` fallback built in) or inline a compact read-only strip via `write_inline_review_widget()` (`<agent-embed>`, `<= 420px`, `setPointerCapture` zoom/pan & `◂▸` slider).
 
 ```python
-from env_core.review_widget import ReviewSlide, write_inline_review_widget
+from env_core.review_widget import write_review_summary_spec
 
-write_inline_review_widget(
-    artifact_dir / "review_step.html",
-    [
-        ReviewSlide("Overview", "Updated aft shroud wall (1.26 → 1.80 mm)", image_path="hero.png"),
-        ReviewSlide("Seam Detail", "Pre-zoomed 1:1 section cut at flange", image_path="detail_crop.png"),
-        ReviewSlide("Before / After", "Wall thickness comparison", before_path="old.png", after_path="new.png"),
-        ReviewSlide("FEA Proof", "Peak stress 19 MPa vs 42 MPa ASA yield", image_path="fea_plot.png"),
-    ],
+write_review_summary_spec(
+    "scratch/rev_spec.json",
+    {
+        "title": "Design Review Summary",
+        "subtitle": "Gate-1 Postmortem",
+        "decisions_out_path": "reports/decisions.json",
+        "slides": [
+            {"label": "Overview", "caption": "Updated shroud", "image_path": "hero.png", "auto_crop": True},
+            {"label": "Before / After", "caption": "Wall fix", "before_path": "old.png", "after_path": "new.png"},
+        ],
+        "sections": [{"id": "findings", "title": "Findings", "layout": "list", "items": []}],
+        "decisions": [{"id": "opt_a", "title": "Approve Fix", "options": [{"id": "yes", "label": "Yes"}]}],
+    },
+    html_out="reports/review_summary.html",
 )
 ```
 
-- Register the artifact via native `write_file` (`ArtifactMetadata: { UserFacing: true, RequestFeedback: false }`) or write skeleton via `write_file` and pack WebPs inline, then embed `<agent-embed src="file:///.../review_step.html"></agent-embed>`.
-- Uses direct `setPointerCapture` pointer-drag for BOTH zoom/pan (`1× / 2.2× / 3.8×`) and Before/After divider dragging (`◂▸`) — NEVER invisible `<input type="range">` overlays.
-- **When to still write `.md`:** Only for Git-tracked milestone docs (`PROJECT_STATE.md`, Gate-1 CDR summaries, repo READMEs) or when running in a terminal-only CLI agent that cannot render inline HTML.
+- **When to still write `.md`:** Only for Git-tracked milestone docs (`PROJECT_STATE.md`, repo READMEs) or when explicitly requested.
 
 ---
 

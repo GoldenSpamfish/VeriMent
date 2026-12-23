@@ -2199,6 +2199,43 @@ def run_assembly_planner(
     plan["target_sc"] = str(sc_path)
     plan["penetration_tol_mm"] = penetration_tol
 
+    # Tool-aware ergonomic & torque audit (drill vs. bit extension vs. right-angle ratchet vs. L-key)
+    try:
+        from env_core.assembleability import audit_fastener_assembleability, build_assembleability_scene
+        from env_core.live_viewer import LiveSessionHub
+        import os as _os
+
+        obs_meshes = {k: v.mesh for k, v in bodies.items() if v.mesh is not None}
+        fastener_dicts = [
+            {
+                "name": f.name,
+                "origin_xyz": f.origin_xyz.tolist(),
+                "axis_dir": f.axis_dir.tolist(),
+                "head_dia_mm": f.head_dia,
+                "size": f"M{int(round(f.shaft_dia))}" if abs(f.shaft_dia - round(f.shaft_dia)) < 0.15 else f"M{f.shaft_dia:.1f}",
+                "ignore_bodies": list(f.ignore_bodies),
+            }
+            for f in fasteners
+        ]
+        if fastener_dicts:
+            tool_rep = audit_fastener_assembleability(fastener_dicts, obs_meshes)
+            plan["tool_ergonomics"] = tool_rep
+            print(
+                f"[Tools] Power-tool ready: {tool_rep['power_tool_ready_pct']:.0f}% | "
+                f"Ergonomics: {tool_rep['mean_ergonomic_score']:.0f}/100 | Issues={len(tool_rep['issues'])}"
+            )
+            if not _os.environ.get("VERIMENT_LIVE_DISABLE"):
+                asm_scene = build_assembleability_scene(obs_meshes, tool_rep, scene_id=f"asm_{sc_path.stem}")
+                LiveSessionHub().publish_scene3d(
+                    f"asm_{sc_path.stem}",
+                    f"Assembly · {sc_path.stem}",
+                    asm_scene,
+                    badge=f"{tool_rep['power_tool_ready_pct']:.0f}% power",
+                    status="ready",
+                )
+    except Exception:
+        pass
+
     print(f"\n[Planner] {'100% ASSEMBLEABLE' if plan['assembleable'] else 'BLOCKED / TRAPPED'} "
           f"({plan['elapsed_s']}s) | Steps={plan['total_steps']} | Trapped={len(plan['trapped'])}")
     for st in plan["steps"]:

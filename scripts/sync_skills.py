@@ -81,6 +81,18 @@ def sync_skills(install_plugin: bool = False) -> int:
     if install_plugin:
         dst = Path.home() / ".gemini" / "config" / "plugins" / "veriment"
         _mirror_dir(PLUGIN_DIR, dst)
+        mcp_cfg_p = dst / "mcp_config.json"
+        if mcp_cfg_p.exists():
+            import json
+            try:
+                cfg = json.loads(mcp_cfg_p.read_text(encoding="utf-8"))
+                srv = (cfg.get("mcpServers") or {}).get("review")
+                if isinstance(srv, dict):
+                    srv["command"] = str(Path(sys.executable))
+                    srv["args"] = ["-m", "env_core.review_mcp_server", "--data-dir", "${PLUGIN_DATA}"]
+                    mcp_cfg_p.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+            except Exception as exc:
+                print(f"WARN: failed to patch installed mcp_config.json: {exc}", file=sys.stderr)
         print(f"Installed Antigravity plugin -> {dst}")
     return 0
 

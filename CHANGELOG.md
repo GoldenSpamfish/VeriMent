@@ -1,5 +1,12 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
+## v0.11.0 — 2026-12-22
+- **VeriMent Review MCP App (`env_core/review_mcp_server.py`, `env_core/review_app.html`, `env_core/review_widget.py`):** Reusable schema-driven SEP-1865 MCP App (`veriment_review` / `ui://veriment/review-summary.html`) with in-page radio/checkbox/custom-note decision cards, 1-tap **Submit Decisions** (`app.sendMessage()`), **Attach to Draft** (`app.updateModelContext()`), persistent drafts (`save_review_draft`), zoom/pan + Before/After CAD inspector, row-gradient auto-cropping (`compute_row_gradient_crop`), and zero-dependency standalone interactive HTML fallback (`build_review_app_html`) for terminal/Claude Code CLI.
+- **SAE AS568 O-Ring Standard & Provenance Guards (`env_core/cots_standards.py`, `solvers/integrity_audit.py`):** Full `-001..-475` AS568 lookup + gland validator (`validate_as568_gland`), `CAD_AS568_ORing_Mismatch` & `CAD_ORing_Gland_Mismatch` checks, `StaleCADFromBuilder` builder-script mtime audit, and `COTS_Unverified_Specs` datasheet provenance check.
+- **Tightened FDM Unbraced Overhang & Flat-Ceiling Guards (`solvers/thin_wall_audit.py`, `cad_adapters/solidcraft/engine/dfm_lint.py`):** Enforced `900 mm²` fail / `250 mm²` warn flat-ceiling ceilings (`800 mm²` fail in SolidCraft DFM + `UNSUPPORTED_OVERHANG` `>= 500 mm²` warn + `1500 mm²` `> 45.6°` steep overhang warn in thin-wall audit).
+- **Harness Length, OCP & Sequential Homing Audit (`solvers/harness_power.py`):** Enforced `cad_min_length_m` wire-length checks, `regulator_ocp_a` peak/margin checks, and `hardware_stall_a` unthrottled stall checks unless `sequential_homing_enforced: true`.
+- **Rules & Skills:** Updated `AGENTS.md`, `CLAUDE.md`, `plugin/rules/AGENTS.md`, `plugin/mcp_config.json`, `docs/UI_STYLE_GUIDE.md`, `build-guide-and-review-ui`, `solidcraft-cad-engineering`, and `adversarial-hardware-critic`.
+
 ## v0.10.0 — 2026-12-19
 - **`thin_wall_audit.py` `non_fdm_bodies` / `non_fdm_prefixes` Pass-Through & SLA Token Support (`solvers/thin_wall_audit.py`, `tests/test_v010_promotions.py`)**:
   - Added `"non_fdm_bodies": []` and `"non_fdm_prefixes": []` to `DEFAULT_POLICY` so `thin_wall_policy` overrides in `system.yaml` pass through cleanly to `is_non_fdm_part()` and per-body cache keys without being dropped.

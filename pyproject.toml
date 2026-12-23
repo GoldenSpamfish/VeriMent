@@ -12,6 +12,7 @@ dependencies = [
     "numpy>=1.26",
     "scipy>=1.12",
     "trimesh>=4.0",
+    "fast-simplification>=0.1.7",
     "matplotlib>=3.8",
     "pillow>=10.0",
     "pyyaml>=6.0",
@@ -63,7 +64,11 @@ agcad-cnc = "cad_adapters.solidcraft.engine.cnc_dfm:main"
 agcad-bambu = "cad_adapters.solidcraft.engine.bambu_print:main"
 agcad-wiring-lint = "cad_adapters.solidcraft.engine.wiring_lint:main"
 agcad-manual-render = "cad_adapters.solidcraft.engine.manual_renderer:main"
+env-review-mcp = "env_core.review_mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["env_core*", "solvers*", "cad_adapters*", "emulation*", "antigravity_cad*", "inventory_core*", "inventory_adapters*"]
+
+[tool.setuptools.package-data]
+env_core = ["assets/*", "*.html", "*.css"]

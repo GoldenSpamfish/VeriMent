@@ -540,6 +540,46 @@ def run_cnc_machinability_solver(design: DesignIR, out_dir: Path) -> List[GradeC
     rep_json = out_dir / "cnc_machinability_report.json"
     rep_json.write_text(json.dumps({"status": overall.value, "parts": part_results}, indent=2), encoding="utf-8")
 
+    cnc_scene_artifacts: List[ArtifactRef] = []
+    try:
+        # Emit interactive 3D CNC billet + setup-axis arrows scene for worst CNC mesh
+        rank_map = {"FAIL": 2, "WARN": 1, "PASS": 0}
+        worst_cnc = max(part_results, key=lambda p: (rank_map.get(str(p.get("status")), 0), float(p.get("undercut_pct", 0.0))))
+        wc_name = str(worst_cnc.get("part", ""))
+        wc_mesh = None
+        for rel in cnc_cfg.get("stl_files", []):
+            sp = design.resolve_path(rel)
+            if sp.exists() and sp.stem == wc_name:
+                m_tmp = trimesh.load(str(sp), force="mesh")
+                wc_mesh = trimesh.util.concatenate(list(m_tmp.geometry.values())) if isinstance(m_tmp, trimesh.Scene) else m_tmp
+                break
+        if wc_mesh is None and sc_bodies and (cnc_cfg.get("assembly_sc") or mech.get("assembly_sc")):
+            sc_path = design.resolve_path(cnc_cfg.get("assembly_sc") or mech["assembly_sc"])
+            if sc_path.exists():
+                wc_mesh = load_cached_sc_meshes(sc_path, [wc_name], design.project_root / ".stl_cache").get(wc_name)
+        if isinstance(wc_mesh, trimesh.Trimesh) and len(wc_mesh.faces) > 0:
+            from env_core.live_viewer import LiveSessionHub, build_cnc_dfm_scene
+            cnc_scene = build_cnc_dfm_scene(
+                wc_mesh,
+                scene_id=f"cnc_{wc_name}",
+                part_name=wc_name,
+                setups=worst_cnc.get("setups") or ["+Z"],
+                undercut_pct=float(worst_cnc.get("undercut_pct", 0.0)),
+            )
+            cnc_scene_p = out_dir / "cnc_dfm_scene3d.json"
+            cnc_scene_p.write_text(json.dumps(cnc_scene, ensure_ascii=False), encoding="utf-8")
+            cnc_scene_artifacts.append(ArtifactRef(f"3D CNC Setups Scene ({wc_name})", str(cnc_scene_p), "json"))
+            if not os.environ.get("VERIMENT_LIVE_DISABLE"):
+                LiveSessionHub().publish_scene3d(
+                    f"cnc_{wc_name}",
+                    f"CNC · {wc_name}",
+                    cnc_scene,
+                    badge=f"{worst_cnc.get('n_setups', 1)} setups",
+                    status="ready",
+                )
+    except Exception:
+        pass
+
     return [
         GradeCard(
             check_id="printer.cnc_machinability",
@@ -565,6 +605,7 @@ def run_cnc_machinability_solver(design: DesignIR, out_dir: Path) -> List[GradeC
             artifacts=[
                 ArtifactRef("CNC Machinability & Setup Diagnostic", str(plot_png), "image"),
                 ArtifactRef("CNC Machinability JSON", str(rep_json), "json"),
+                *cnc_scene_artifacts,
                 *step_dfm_artifacts,
             ],
             raw={"parts": part_results},

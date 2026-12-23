@@ -2317,7 +2317,13 @@ def check_fdm_printability(
         # walls on BOTH +dir and -dir within <= 6.5 mm (total <= 13 mm bridge or horizontal M3 hole top!)
         unsup_area = raw_ov_area
         bridged_area = 0.0
+        flat_ceil_area = float(np.sum(tri_areas[ov_idx][dots[ov_idx] > 0.95])) if len(ov_idx) > 0 else 0.0
         worst_ov_xyz = tri_centroids[ov_idx[int(np.argmax(tri_areas[ov_idx]))]].tolist() if len(ov_idx) > 0 else [0.0, 0.0, 0.0]
+        worst_fc_xyz = (
+            tri_centroids[ov_idx[dots[ov_idx] > 0.95][int(np.argmax(tri_areas[ov_idx][dots[ov_idx] > 0.95]))]].tolist()
+            if np.any(dots[ov_idx] > 0.95)
+            else worst_ov_xyz
+        )
 
         if len(ov_idx) > 0 and bed_area >= 20.0:
             # Subsample/evaluate unique overhang triangles (group by area; fast for <= 2500 tris!)
@@ -2351,6 +2357,11 @@ def check_fdm_printability(
             is_bridged = sup_u | sup_v
             bridged_area = float(np.sum(ea[is_bridged])) * scale
             unsup_area = max(0.0, raw_ov_area - bridged_area)
+            fc_mask = (~is_bridged) & (dots[eval_idx] > 0.95)
+            flat_ceil_area = float(np.sum(ea[fc_mask])) * scale
+            if np.any(fc_mask):
+                fc_sub = eval_idx[fc_mask]
+                worst_fc_xyz = tri_centroids[fc_sub[int(np.argmax(tri_areas[fc_sub]))]].tolist()
             if np.any(~is_bridged):
                 unb_idx = eval_idx[~is_bridged]
                 worst_ov_xyz = tri_centroids[unb_idx[int(np.argmax(tri_areas[unb_idx]))]].tolist()
@@ -2364,15 +2375,35 @@ def check_fdm_printability(
             "bridged_mm2": round(bridged_area, 1),
             "unsupported_overhang_mm2": round(unsup_area, 1),
             "unsupported_overhang_pct": round(unsup_pct, 2),
+            "flat_ceiling_mm2": round(flat_ceil_area, 1),
             "worst_overhang_xyz": [round(float(c), 2) for c in worst_ov_xyz],
+            "worst_flat_ceiling_xyz": [round(float(c), 2) for c in worst_fc_xyz],
         })
 
     # Choose optimal print orientation (require viable bed contact >= 50 mm² if available)
     viable = [r for r in results if r["bed_contact_mm2"] >= 50.0] or results
-    best = min(viable, key=lambda r: (r["unsupported_overhang_pct"], -r["bed_contact_mm2"]))
+    best = min(
+        viable,
+        key=lambda r: (r["flat_ceiling_mm2"] >= 800.0, r["unsupported_overhang_pct"], -r["bed_contact_mm2"]),
+    )
 
     defects: List[Dict[str, Any]] = []
-    if best["unsupported_overhang_pct"] > 3.0 and best["unsupported_overhang_mm2"] > 45.0:
+    if best["flat_ceiling_mm2"] >= 250.0:
+        fc_sev = "FAIL" if best["flat_ceiling_mm2"] >= 800.0 else "WARN"
+        defects.append({
+            "check": "Check 4: FDM Printability",
+            "code": "UNSUPPORTED_FLAT_CEILING",
+            "severity": fc_sev,
+            "xyz": best["worst_flat_ceiling_xyz"],
+            "orientation": best["orientation"],
+            "flat_ceiling_mm2": best["flat_ceiling_mm2"],
+            "bed_contact_mm2": best["bed_contact_mm2"],
+            "message": (
+                f"FDM unsupported horizontal flat ceiling in '{best['orientation']}': "
+                f"{best['flat_ceiling_mm2']:.1f} mm² (normal aligned with bed down, >13 mm bridge)."
+            ),
+        })
+    if (best["unsupported_overhang_pct"] > 3.0 and best["unsupported_overhang_mm2"] > 45.0) or best["unsupported_overhang_mm2"] >= 500.0:
         defects.append({
             "check": "Check 4: FDM Printability",
             "code": "UNSUPPORTED_OVERHANG",
@@ -2498,6 +2529,7 @@ def _select_balanced_defects(defects: Sequence[Dict[str, Any]], max_items: int) 
         ("INCONSISTENT_PARTIAL_FILLET", 2),
         ("UNFILLETED_INTERIOR_CORNER", 1),
         ("THIN_HOLE_WALL", 1),
+        ("UNSUPPORTED_FLAT_CEILING", 2),
         ("UNSUPPORTED_OVERHANG", 1),
         ("MISSING_BED_CHAMFER", 1),
     ]

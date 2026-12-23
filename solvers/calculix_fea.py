@@ -575,13 +575,13 @@ def _render_calculix_plot(
     excitation_hz: Optional[float],
     min_first_mode_hz: float,
 ) -> None:
-    d = np.load(surf_npz)
-    coords = d["coords"]
-    disp = d["disp"]
-    vm = d["vm"]
-    u_mag = d["u_mag"]
-    tris = d["surf_tris"]
-    fixed_idx = d["fixed_idx"]
+    with np.load(surf_npz) as d:
+        coords = d["coords"]
+        disp = d["disp"]
+        vm = d["vm"]
+        u_mag = d["u_mag"]
+        tris = d["surf_tris"]
+        fixed_idx = d["fixed_idx"]
 
     fig = plt.figure(figsize=(14.5, 4.9), dpi=145)
     fig.patch.set_facecolor("#0f172a")
@@ -750,6 +750,54 @@ rm -rf "$WORK"
 """
         (host_dir / "run_ccx.sh").write_text(run_sh, encoding="utf-8", newline="\n")
 
+        # Publish pre-solve 3D FEA Setup scene to Live Workbench before launching CalculiX
+        _live_slide_id = f"fea_{re.sub(r'[^a-zA-Z0-9]+', '_', name.lower()).strip('_')[:28] or 'part'}"
+        _load_arrows: List[Dict[str, Any]] = []
+        try:
+            _bmin, _bmax = mesh.bounds[0], mesh.bounds[1]
+            _ctr = 0.5 * (_bmin + _bmax)
+            _span = float(np.max(_bmax - _bmin)) if len(mesh.vertices) else 50.0
+            for _lr in (load_regions or []):
+                _fvec = np.asarray(_lr.get("force_N") or [0.0, 0.0, 0.0], dtype=np.float64)
+                _fmag = float(np.linalg.norm(_fvec))
+                if _fmag <= 1e-6:
+                    continue
+                _orig = _ctr.copy()
+                if "center" in _lr and len(_lr["center"]) >= 3:
+                    _orig = np.asarray(_lr["center"][:3], dtype=np.float64)
+                elif _lr.get("kind") == "plane" and _lr.get("axis") in ("x", "y", "z"):
+                    _ax_i = {"x": 0, "y": 1, "z": 2}[_lr["axis"]]
+                    _orig[_ax_i] = _bmin[_ax_i] if _lr.get("side") == "min" else _bmax[_ax_i]
+                _load_arrows.append({
+                    "origin": [round(float(v), 2) for v in _orig],
+                    "dir": [round(float(v / _fmag), 4) for v in _fvec],
+                    "length": round(max(10.0, 0.28 * _span), 2),
+                    "color_rgb": [0.94, 0.27, 0.27],
+                    "label": f"{_fmag:.1f} N",
+                    "kind": "force",
+                })
+            if not os.environ.get("VERIMENT_LIVE_DISABLE"):
+                from env_core.live_viewer import LiveSessionHub, build_fea_scene
+                _hub = LiveSessionHub()
+                _setup_scene = build_fea_scene(
+                    scene_id=_live_slide_id,
+                    title=f"FEA Setup — {name}",
+                    coords=np.asarray(mesh.vertices, dtype=np.float32),
+                    surf_tris=np.asarray(mesh.faces, dtype=np.int64),
+                    load_arrows=_load_arrows,
+                    part_name=name,
+                    fdm_z_axis=bool(mat.get("orthotropic")),
+                    caption=f"Pre-solve setup · {mat['name']} · {len(load_regions)} load(s), {len(fixed_regions)} constraint(s)",
+                    default_layer="setup",
+                )
+                _hub.publish_scene3d(_live_slide_id, f"FEA · {name}", _setup_scene, badge="Setup Ready", status="running")
+                if _hub.wait_if_setup_paused(_live_slide_id) == "abort":
+                    raise RuntimeError(f"CalculiX FEA on `{name}` aborted by user at Setup gate.")
+        except RuntimeError:
+            raise
+        except Exception:
+            pass
+
         proc = run_in_docker(
             "bash /workspace/run_ccx.sh",
             host_dir,
@@ -800,6 +848,43 @@ rm -rf "$WORK"
             min_first_mode_hz=min_first_mode_hz,
         )
         summary["plot_path"] = str(plot_path)
+
+        # Emit solid-shaded 3D Setup+Result scene JSON and push live update (preserving camera!)
+        try:
+            from env_core.live_viewer import LiveSessionHub, build_fea_scene
+            with np.load(work_out / "fea_surface.npz") as _d_npz:
+                _res_scene = build_fea_scene(
+                    scene_id=_live_slide_id,
+                    title=f"CalculiX FEA — {name}",
+                    coords=_d_npz["coords"],
+                    surf_tris=_d_npz["surf_tris"],
+                    fixed_idx=_d_npz["fixed_idx"],
+                    vm_mpa=_d_npz["vm"],
+                    disp_mm=_d_npz["disp"],
+                    load_arrows=_load_arrows,
+                    hotspots=summary.get("hotspots"),
+                    part_name=name,
+                    fdm_z_axis=bool(mat.get("orthotropic")),
+                    caption=(
+                        f"VM p99={summary['vm_p99_MPa']:.1f} MPa (SF={summary['safety_factor_p99']:.1f}x) · "
+                        f"u_max={summary['u_max_mm']:.3f} mm"
+                    ),
+                    default_layer="result",
+                )
+            scene_path = out_dir / "calculix_fea_scene3d.json"
+            scene_path.write_text(json.dumps(_res_scene, ensure_ascii=False), encoding="utf-8")
+            summary["scene3d_path"] = str(scene_path)
+            if not os.environ.get("VERIMENT_LIVE_DISABLE"):
+                LiveSessionHub().publish_scene3d(
+                    _live_slide_id,
+                    f"FEA · {name}",
+                    _res_scene,
+                    badge=f"SF {summary['safety_factor_p99']:.1f}x",
+                    status="ready",
+                )
+        except Exception:
+            pass
+
         report_path = out_dir / "calculix_fea_report.json"
         summary["report_path"] = str(report_path)
         report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")

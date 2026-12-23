@@ -22,11 +22,21 @@ from `VeriMent/` core maintenance chats & automated promotion evaluations withou
 
 ## Open Items
 
+- [ ] **[DRAFT / UNTESTED] [MicroBuoy / `solvers/thin_wall_audit.py` Declared Living-Hinge Zone Thresholds]**: Add native optional `declared_hinge_zones` (per-body print-coordinate AABBs from CAD/FEA metadata) in `solvers/thin_wall_audit.py` so compliant living hinges inside declared AABBs are verified against `hinge_fail_wall_mm` (e.g. `>= 0.78 mm` for `0.80 mm` designed hinges) while all structural regions outside those AABBs strictly enforce the global `fail_wall_mm` (`1.50 mm`) floor—eliminating false `THIN_WALL` fails without `ignore_bodies` waivers.
+
 - [ ] **[BLOCKED / AWAITING HARDWARE] [Squid / Bench Coupon]** Record measured physical coupon results for ASA orthotropic `E_z`, bolted-clamp friction `mu`, and sealed-tube thermal resistance in `calibration/records/` once printed/assembled coupons are tested (structured calibration schema template promoted in `templates/bench_coupon_record.yaml`).
 
 ---
 
 ## Promoted / Closed
+
+### 2026-12-22 — [v0.11.0] VeriMent Review MCP App & Rev-7 Guardrail Hardening
+- **VeriMent Review MCP App (`veriment_review`):** Built pure-stdlib MCP App server (`env_core/review_mcp_server.py`), inlined `@modelcontextprotocol/ext-apps@2.2.0` HTML SPA (`env_core/review_app.html`), and `env_core/review_widget.py` helpers (`write_review_summary_spec`, `build_review_app_html`, `compute_row_gradient_crop`) + `plugin/mcp_config.json` & `scripts/sync_skills.py --install-plugin` wiring.
+  - **Test Evidence:** `pytest -v tests/test_v011_review_mcp_and_guards.py` (protocol, stdio subprocess, CSP zero-CDN check, draft/submission persistence, standalone HTML fallback) + Edge desktop/mobile visual QA.
+- **AS568 O-Ring Standard & Provenance Guards (`env_core/cots_standards.py`, `solvers/integrity_audit.py`):** Added full AS568 `-001..-475` lookup (`lookup_as568`, `find_nearest_as568`, `validate_as568_gland`), CAD/declared gland validation (`CAD_AS568_ORing_Mismatch`, `CAD_ORing_Gland_Mismatch`), `StaleCADFromBuilder`, and `COTS_Unverified_Specs`.
+  - **Test Evidence:** 57-size AS568 cross-check (`0` mismatches) + `pytest -v tests/test_v011_review_mcp_and_guards.py`.
+- **Tightened FDM Unbraced Ceiling/Overhang & Harness/OCP Audits (`solvers/thin_wall_audit.py`, `cad_adapters/solidcraft/engine/dfm_lint.py`, `solvers/harness_power.py`):** Tightened flat ceiling & steep overhang gates, CAD route minimum wire length, regulator OCP peak/margin, and sequential-homing stall checks.
+  - **Test Evidence:** `pytest -v tests/test_v011_review_mcp_and_guards.py`.
 
 - [x] **2026-12-20 — [MicroBuoy / `solvers/thin_wall_audit.py` `non_fdm_bodies` / `non_fdm_prefixes` Pass-Through & SLA Token Fix] (v0.10.0)**: Added `"non_fdm_bodies": []` and `"non_fdm_prefixes": []` to `DEFAULT_POLICY` with isolated list copying in `run_thin_wall_audit()` plus `"sla_"`/`"_sla_"`/`"_sla"` SLA resin recognition in `is_non_fdm_part()` so non-FDM parts exempt FDM-only flat-ceiling checks while preserving full 3D ray-cast `min_wall`, `knife_edges`, and `watertight` auditing (`tests/test_v010_promotions.py`).
 

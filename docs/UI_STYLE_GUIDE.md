@@ -77,18 +77,25 @@ Modeled on **OpenFlexure**, **Flipper Docs**, **SolidWorks**, and **Ansys**:
 
 ---
 
-## 3. Design-Review Feedback Loop Briefs (Inline Widgets vs. `.md`)
+## 3. Design-Review Feedback Loop Briefs
 
-For day-to-day CAD/PCB/simulation feedback loops when pausing for user input:
-- **Prefer Inline HTML Review Widgets (`env_core.review_widget`) over `.md` text walls:**
-  - Keep chat prose to **3 lines**: 1-sentence delta + **the 1–2 explicit decisions needed**.
-  - Render one compact self-contained HTML widget (`<= 420px` tall) via `<agent-embed>` in Antigravity (or via a VeriMent MCP App `ui://` resource in Claude/VS Code/Cursor/ChatGPT):
-    - **100% inline WebP data URIs** (`data:image/webp;base64,...`) — NEVER relative `src="..."` paths, which break in mobile and sandboxed artifact viewers.
-    - **Tap/click-to-zoom (`1× / 2.2× / 3.8×`) + pointer drag-to-pan** using native `setPointerCapture`.
-    - **Before/After slider** using direct `setPointerCapture` pointer-dragging with a visible `◂▸` handle (NEVER invisible `<input type="range">` overlays, which fail drag inside iframes).
-    - **Pre-zoomed `1:1` detail crops** of changed seams/bosses/pins alongside the overview so mobile reviewers don't have to hunt.
-    - Use host theme tokens (`var(--foreground)`, `var(--card)`, `var(--card-border)`, `var(--primary)`) with `bg-transparent` flush layout.
-- **Keep `.md` files for Git-tracked records & CLI fallback only:** `PROJECT_STATE.md`, milestone CDR dossiers, repo docs, and terminal-only CLI agents (Claude Code / Codex) that cannot render inline HTML.
+Whenever presenting a design review, Gate-1 critic postmortem, or milestone with open user choices, default to the reusable **VeriMent Review MCP App** (`veriment_review:open_review_summary` -> `ui://veriment/review-summary.html`) via `env_core.review_widget.write_review_summary_spec()`, passing `html_out` so a standalone interactive HTML file (`build_review_app_html`) is saved cleanly as CLI/browser fallback:
+- Use in-page radio/checkbox/`Other` decision cards (`Submit Decisions` via `app.sendMessage()`) rather than modal popups (`ask_question`) that cover data on mobile.
+- Keep chat prose to **1–3 concise lines** with zero wall of text, placing the summary access link on the **very last line** at the bottom.
+- **100% inline WebP data URIs** (`data:image/webp;base64,...`) + `compute_row_gradient_crop()` auto-framing (`setPointerCapture` zoom/pan + `◂▸` Before/After slider, zero `<input type="range">`).
+- Reserve `write_inline_review_widget()` (`<agent-embed>`, `<= 420px`) for compact read-only visual strips, and keep `.md` files for Git-tracked records (`PROJECT_STATE.md`, repo READMEs) only.
+
+---
+
+## 3.5. Zero-Crater 3D CAD Viewer Rule (Hard Ban on Voxel/Grid Clustering)
+
+Whenever rendering or packing 3D CAD geometry for WebGL / Three.js viewers (`env_core/live_viewer.py`, `viewer_3d_src.js`, or any future 3D feature):
+- **HARD BAN:** NEVER decimate B-Rep CAD meshes with voxel/vertex-grid clustering, spatial coordinate averaging, or naive face dropping. Averaging vertices across flat planes and thin ribs punches lunar craters into machined faces and crumbles thin walls into staircases.
+- **Required LOD pipeline (in priority order):**
+  1. Direct coarse B-Rep tessellation from `.sc`/STEP (`chord_tolerance = 0.25–0.40 mm`), OR
+  2. Planar-preserving **Garland-Heckbert Quadric Error Metrics** via `env_core.live_viewer.decimate_cad_for_viewer()` (`fast-simplification`, `agg=5`, `< 0.01 mm` surface error — preserves mirror-flat planes and sharp edges), OR
+  3. Exact lossless undecimated indexed geometry (`positions_gz_b64` + `indices_gz_b64`).
+- **Three.js normal & edge hygiene:** Always call `baseGeo.setIndex(...)` **before** `baseGeo.computeVertexNormals()`, keep CAD feature crease edges (`EdgesGeometry`) enabled, and never clobber `position: absolute` on `.stage3d-mount`.
 
 ---
 

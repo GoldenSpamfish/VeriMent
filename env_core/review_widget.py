@@ -18,12 +18,15 @@ Key guarantees:
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+import numpy as np
 from PIL import Image
 
 
@@ -366,3 +369,212 @@ def _esc(s: str) -> str:
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
+
+
+def compute_row_gradient_crop(
+    image_path: str | Path,
+    *,
+    pad_frac: float = 0.08,
+    min_pad_px: int = 24,
+    target_ar: float = 2.10,
+) -> Tuple[int, int, int, int]:
+    """Compute a tight row-gradient-aware crop box expanded cleanly toward ``target_ar``."""
+    im = Image.open(image_path).convert("RGB")
+    w_img, h_img = im.size
+    arr = np.asarray(im, dtype=np.int16)
+
+    sample_cols = [
+        min(4, max(0, w_img - 1)),
+        min(10, max(0, w_img - 1)),
+        max(0, w_img - 11),
+        max(0, w_img - 5),
+    ]
+    row_bg = np.median(arr[:, sample_cols, :], axis=1, keepdims=True)
+    diff = np.abs(arr - row_bg).max(axis=2)
+    ys, xs = np.where(diff > 14)
+    if len(xs) == 0:
+        return (0, 0, w_img, h_img)
+
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    obj_w = x1 - x0
+    obj_h = y1 - y0
+
+    pad_x = max(min_pad_px, int(round(obj_w * pad_frac)))
+    pad_y = max(min_pad_px, int(round(obj_h * pad_frac)))
+
+    req_w = min(w_img, obj_w + 2 * pad_x)
+    req_h = min(h_img, obj_h + 2 * pad_y)
+
+    crop_h = req_h
+    crop_w = max(req_w, int(round(crop_h * target_ar)))
+    if crop_w > w_img:
+        crop_w = w_img
+        crop_h = max(req_h, min(h_img, int(round(crop_w / target_ar))))
+
+    cx = 0.5 * (x0 + x1)
+    cy = 0.5 * (y0 + y1)
+
+    cx0 = int(round(cx - 0.5 * crop_w))
+    cy0 = int(round(cy - 0.5 * crop_h))
+
+    cx0 = min(cx0, max(0, x0 - pad_x))
+    cx0 = max(cx0, min(w_img - crop_w, x1 + pad_x - crop_w))
+    cx0 = max(0, min(w_img - crop_w, cx0))
+
+    cy0 = min(cy0, max(0, y0 - pad_y))
+    cy0 = max(cy0, min(h_img - crop_h, y1 + pad_y - crop_h))
+    cy0 = max(0, min(h_img - crop_h, cy0))
+    return (cx0, cy0, cx0 + crop_w, cy0 + crop_h)
+
+
+def _resolve_media_path(raw: str | Path, base_dir: Optional[Path]) -> Path:
+    p = Path(raw)
+    if p.is_absolute() or base_dir is None:
+        return p
+    return (base_dir / p).resolve()
+
+
+def prepare_review_payload(
+    spec: Dict[str, Any],
+    base_dir: Optional[str | Path] = None,
+) -> Dict[str, Any]:
+    """Resolve image paths on a VeriMent review summary spec into inline WebP data URIs."""
+    payload: Dict[str, Any] = copy.deepcopy(spec)
+    base = Path(base_dir).resolve() if base_dir is not None else None
+    slides_in = payload.get("slides") or []
+    slides_out: List[Dict[str, Any]] = []
+
+    for idx_s, s in enumerate(slides_in):
+        if not isinstance(s, dict):
+            continue
+        item = dict(s)
+        max_w = int(item.get("max_width", 1440))
+        qual = int(item.get("quality", 86))
+        auto_crop = bool(item.get("auto_crop", False))
+        explicit_crop = item.get("crop_box")
+        crop_tuple: Optional[Tuple[int, int, int, int]] = (
+            tuple(int(v) for v in explicit_crop) if explicit_crop is not None else None  # type: ignore[assignment]
+        )
+
+        if item.get("type") == "scene3d" or item.get("scene_path") or item.get("scene") or item.get("scene_data"):
+            item["type"] = "scene3d"
+            if item.get("scene_data") and not item.get("scene"):
+                item["scene"] = item.pop("scene_data")
+            if item.get("scene_path"):
+                sp3 = _resolve_media_path(item["scene_path"], base)
+                item["scene"] = json.loads(sp3.read_text(encoding="utf-8"))
+            if isinstance(item.get("scene"), dict):
+                item.setdefault("caption", item["scene"].get("caption", ""))
+                item.setdefault("scene_id", item["scene"].get("scene_id", f"scene_{idx_s}"))
+            elif not item.get("scene_id"):
+                raise ValueError(f"Review 3D slide {idx_s} ({item.get('label')!r}) missing scene, scene_path, or scene_id")
+            item.pop("scene_path", None)
+        elif item.get("before_path") and item.get("after_path"):
+            bp = _resolve_media_path(item["before_path"], base)
+            ap = _resolve_media_path(item["after_path"], base)
+            item["type"] = "cmp"
+            item["before"] = encode_webp_data_uri(bp, max_width=max_w, quality=qual)
+            item["after"] = encode_webp_data_uri(ap, max_width=max_w, quality=qual)
+        elif item.get("image_path"):
+            ip = _resolve_media_path(item["image_path"], base)
+            if crop_tuple is None and auto_crop:
+                crop_tuple = compute_row_gradient_crop(ip)
+            item["type"] = "img"
+            item["src"] = encode_webp_data_uri(ip, max_width=max_w, quality=qual, crop_box=crop_tuple)
+        elif item.get("src") or (item.get("before") and item.get("after")):
+            item.setdefault("type", "cmp" if (item.get("before") and item.get("after")) else "img")
+        elif isinstance(item.get("layers"), list) and item["layers"]:
+            item["type"] = "img"
+        else:
+            raise ValueError(f"Review slide {idx_s} ({item.get('label')!r}) missing image_path, scene_path, layers, or data URI")
+
+        # Resolve optional 2D multi-layer stack (e.g. PCB F.Cu / In1 / B.Cu)
+        if isinstance(item.get("layers"), list) and item["layers"]:
+            resolved_layers: List[Dict[str, Any]] = []
+            for ly in item["layers"]:
+                if not isinstance(ly, dict):
+                    continue
+                ly_out: Dict[str, Any] = {"label": str(ly.get("label", "Layer"))}
+                if ly.get("image_path"):
+                    lp = _resolve_media_path(ly["image_path"], base)
+                    ly_out["src"] = encode_webp_data_uri(lp, max_width=max_w, quality=qual)
+                elif ly.get("src"):
+                    ly_out["src"] = str(ly["src"])
+                else:
+                    continue
+                resolved_layers.append(ly_out)
+            if resolved_layers:
+                item["layers"] = resolved_layers
+                if not item.get("src"):
+                    item["src"] = resolved_layers[0]["src"]
+
+        for k_drop in ("image_path", "before_path", "after_path", "crop_box", "auto_crop", "max_width", "quality"):
+            item.pop(k_drop, None)
+        slides_out.append(item)
+
+    payload["slides"] = slides_out
+    return payload
+
+
+def _unwrap_ext_apps_sdk(js_txt: str) -> str:
+    """Convert ESM trailing `export{...};` into `const __EXT_APPS__ = {...};` for inline `<script type=\"module\">`."""
+    m = re.search(r"export\s*\{([^}]+)\}\s*;?\s*$", js_txt)
+    if not m:
+        raise ValueError("ext_apps_with_deps.js missing trailing export block")
+    pairs: List[str] = []
+    for raw_part in m.group(1).split(","):
+        part = raw_part.strip()
+        if not part:
+            continue
+        if " as " in part:
+            local, exported = [x.strip() for x in part.split(" as ", 1)]
+            pairs.append(f"{exported}: {local}")
+        else:
+            pairs.append(f"{part}: {part}")
+    body = js_txt[: m.start()].replace("</script", "<\\/script")
+    return f"{body}\nconst __EXT_APPS__ = {{{', '.join(pairs)}}};\n"
+
+
+def build_review_app_html(standalone_payload: Optional[Dict[str, Any]] = None) -> str:
+    """Build self-contained Unified 3D+2D Review Summary HTML (for `ui://` MCP App or offline HTML fallback)."""
+    here = Path(__file__).resolve().parent
+    tpl = (here / "review_app.html").read_text(encoding="utf-8")
+    sdk_js = (here / "assets" / "ext_apps_with_deps.js").read_text(encoding="utf-8")
+    wrapped_sdk = _unwrap_ext_apps_sdk(sdk_js)
+
+    three_path = here / "assets" / "three_viewer.min.js"
+    three_js = (
+        three_path.read_text(encoding="utf-8").replace("</script", "<\\/script")
+        if three_path.is_file()
+        else "var __VERIMENT_3D__ = null;"
+    )
+
+    if standalone_payload is not None:
+        safe_json = json.dumps(standalone_payload, ensure_ascii=False).replace("</script", "<\\/script")
+        data_js = f"window.__STANDALONE_PAYLOAD__ = {safe_json};"
+    else:
+        data_js = "window.__STANDALONE_PAYLOAD__ = null;"
+
+    html_out = tpl.replace("<!--__VERIMENT_EXT_APPS_SDK__-->", wrapped_sdk, 1)
+    html_out = html_out.replace("<!--__VERIMENT_3D_VIEWER__-->", three_js, 1)
+    html_out = html_out.replace("<!--__VERIMENT_STANDALONE_DATA__-->", data_js, 1)
+    return html_out
+
+
+def write_review_summary_spec(
+    spec_path: str | Path,
+    payload: Dict[str, Any],
+    *,
+    html_out: Optional[str | Path] = None,
+) -> Path:
+    """Persist a portable VeriMent review spec JSON and optionally emit a self-contained HTML fallback."""
+    sp = Path(spec_path).resolve()
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    if html_out is not None:
+        prepared = prepare_review_payload(payload, base_dir=sp.parent)
+        out_p = Path(html_out).resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(build_review_app_html(standalone_payload=prepared), encoding="utf-8")
+    return sp

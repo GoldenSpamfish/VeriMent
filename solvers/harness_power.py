@@ -230,6 +230,62 @@ def run_harness_power(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 )
             )
 
+        # CAD 3D route length check (catches hand-estimated wire lengths shorter than real routed CAD paths)
+        cad_min_len_m = float(br.get("cad_min_length_m", 0.0) or 0.0)
+        decl_route_m = float(br["length_one_way_m"]) if "length_one_way_m" in br else (total_len_mm / 1000.0)
+        if cad_min_len_m > 0.0 and decl_route_m < cad_min_len_m * 0.98:
+            br_status = Status.FAIL
+            culprits.append(
+                Culprit(
+                    entity=f"Harness_Shorter_Than_CAD_Route:{name}",
+                    message=f"Branch '{name}' declared route ({decl_route_m:.2f} m) is shorter than CAD 3D path ({cad_min_len_m:.2f} m)!",
+                    severity=Status.FAIL,
+                    suggested_fix=f"Update branch length in system.yaml to >= {cad_min_len_m:.2f} m + service slack.",
+                )
+            )
+
+        # Regulator OCP & multi-actuator hardware stall margin checks
+        reg_ocp_a = float(br.get("regulator_ocp_a", 0.0) or 0.0)
+        hw_stall_a = float(br.get("hardware_stall_a", 0.0) or 0.0)
+        if hw_stall_a <= 0.0 and br.get("actuator_count") and br.get("unit_stall_a"):
+            hw_stall_a = float(br["actuator_count"]) * float(br["unit_stall_a"])
+        seq_homing = bool(br.get("sequential_homing_enforced", False))
+        if reg_ocp_a > 0.0:
+            if i_peak > reg_ocp_a * 1.001:
+                br_status = Status.FAIL
+                culprits.append(
+                    Culprit(
+                        entity=f"Peak_Exceeds_Regulator_OCP:{name}",
+                        message=f"Branch '{name}' peak load {i_peak:.2f} A exceeds regulator OCP limit {reg_ocp_a:.2f} A!",
+                        severity=Status.FAIL,
+                        suggested_fix="Upsize regulator OCP/buck rating or reduce concurrent branch peak load.",
+                    )
+                )
+            elif i_peak >= reg_ocp_a * 0.95 and br_status != Status.FAIL:
+                br_status = Status.WARN
+                culprits.append(
+                    Culprit(
+                        entity=f"Zero_Regulator_OCP_Margin:{name}",
+                        message=f"Branch '{name}' peak load {i_peak:.2f} A leaves <5% margin below regulator OCP ({reg_ocp_a:.2f} A).",
+                        severity=Status.WARN,
+                        suggested_fix="Upsize regulator current capability or add sequential actuator throttling.",
+                    )
+                )
+            if hw_stall_a > reg_ocp_a * 1.001 and not seq_homing:
+                if br_status == Status.PASS:
+                    br_status = Status.WARN
+                culprits.append(
+                    Culprit(
+                        entity=f"Unthrottled_Stall_Exceeds_OCP:{name}",
+                        message=(
+                            f"Branch '{name}' hardware stall sum ({hw_stall_a:.2f} A) exceeds regulator OCP ({reg_ocp_a:.2f} A) "
+                            "without `sequential_homing_enforced: true`."
+                        ),
+                        severity=Status.WARN,
+                        suggested_fix="Enforce single-axis sequential homing + current caps in firmware or upsize the regulator.",
+                    )
+                )
+
         results.append({
             "name": name,
             "v_nom": v_nom,

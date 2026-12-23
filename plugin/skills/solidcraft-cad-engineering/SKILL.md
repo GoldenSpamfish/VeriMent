@@ -60,6 +60,6 @@ Do **not** declare production CAD print/order-ready until all applicable gates p
 5. `fea_check` → `OK` (zero clamp slip, safe deflection, stress & Z-layer margins).
 6. `assembly_planner` + `verify_design` (+ `agcad-cnc` for CNC parts) → `PASS` (`0` interferences, `assembleable=true`).
 
-**Visuals & Walkthrough (Mandatory):**
+**Visuals & Interactive Review (Mandatory):**
 - Always render CAD visuals via SolidCraft's native Vulkan GPU `sc_client.snapshot_cad(..., quality="ultra", no_grid=True, no_axes=True)` — **NEVER** matplotlib 3D meshes.
-- Visually inspect every PNG via `read_file`, copy images into the artifact directory, and create/update a user-facing `.md` walkthrough embedding hero, isolated changed parts, hatched cross-sections, plain-language deltas, and verification/simulation tables.
+- Visually inspect every PNG via `read_file`, then present hero/cutaway/plot evidence and any open choices via the **VeriMent Review MCP App** (`veriment_review:open_review_summary` / `env_core.review_widget.write_review_summary_spec(..., html_out=...)`), keeping chat replies to 1–3 concise lines with the access link at the bottom.
