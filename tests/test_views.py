@@ -45,6 +45,66 @@ def test_mistakes_are_named_and_the_rest_still_draws(tmp_path):
         assert views.load(tmp_path)[0]["problems"]
 
 
+HARNESS = """
+title: Wiring
+tab: wiring
+kind: harness
+images: {board: {file: img/board.webp, pins: {CAN_1: [0.1, 0.5], CAN_2: [0.1, 0.6]}}}
+harnesses:
+  - {id: H-CAN, type: twisted, colors: [ylw, grn], length: 880 mm, parts: [Wire_CAN]}
+sheets:
+  - title: Whole machine
+    boxes: [{id: q1, image: board, at: [400, 200, 380, 340], label: Quadrant board, text: [590, 180, middle]}]
+    runs:
+      - harness: H-CAN
+        trunk: [[200, 300], [360, 300]]
+        b: {at: [360, 300, R], wires: [{to: q1.CAN_1, dir: L, color: ylw}, {to: q1.CAN_2, color: GRN}]}
+"""
+
+
+def picture(root: Path) -> None:
+    (root / "views" / "img").mkdir(parents=True, exist_ok=True)
+    (root / "views" / "img" / "board.webp").write_bytes(b"x")
+
+
+def test_a_harness_drawing_reads_boards_bundles_and_pins(tmp_path):
+    picture(tmp_path)
+    put(tmp_path, "wiring.yaml", HARNESS)
+    (v,) = views.load(tmp_path)
+    assert v["problems"] == [] and v["nodes"][0]["label"] == "Quadrant board"
+    assert (v["links"][0]["type"], v["links"][0]["colors"], v["links"][0]["length"]) == ("twisted", ["YLW", "GRN"], "880 mm")
+    (run,) = v["sheets"][0]["runs"]
+    assert [w["to"] for w in run["b"]["wires"]] == ["q1.CAN_1", "q1.CAN_2"] and run["a"] is None
+
+
+def test_a_wire_to_a_pin_that_is_not_there_is_named_and_left_out(tmp_path):
+    put(tmp_path, "wiring.yaml", HARNESS.replace("q1.CAN_2", "q1.CAN_9").replace("twisted", "spaghetti"))
+    (v,) = views.load(tmp_path)
+    text = " ".join(v["problems"])
+    assert "CAN_9" in text and "spaghetti" in text and "picture for board is missing" in text
+    assert len(v["sheets"][0]["runs"][0]["b"]["wires"]) == 1
+
+
+@pytest.mark.parametrize("bad", ["sheets: 5", "sheets: [5]", "sheets: [{boxes: 3, runs: x, wires: 1}]", "sheets: [{boxes: [1], runs: [2], wires: [{harness: H}]}]", "harnesses: {a: 1}", "images: [1]"])
+def test_a_broken_harness_file_reports_and_does_not_stop_the_page(tmp_path, bad):
+    put(tmp_path, "wiring.yaml", f"title: W\nkind: harness\n{bad}\n")
+    assert views.load(tmp_path)[0]["problems"]
+
+
+def test_pictures_stay_inside_the_views_folder(tmp_path):
+    picture(tmp_path)
+    (tmp_path / "secret.png").write_bytes(b"x")
+    assert views.picture(tmp_path, "img/board.webp")
+    assert views.picture(tmp_path, "../secret.png") is None and views.picture(tmp_path, "wiring.yaml") is None
+
+
+def test_every_bundle_type_can_be_drawn():
+    js = (CORE / "assets" / "views.js").read_text(encoding="utf-8")
+    block = js[js.index("JACKET = {"):]
+    block = block[:block.index("};")]
+    assert [b for b in views.BUNDLES if not re.search(rf"\b{b}\b", block)] == []
+
+
 def test_the_stamp_changes_with_content_only(tmp_path):
     put(tmp_path, "loop.yaml", GOOD)
     first = views.load(tmp_path)[0]["stamp"]

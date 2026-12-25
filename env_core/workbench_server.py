@@ -1769,7 +1769,21 @@ def create_workbench_handler(
                     return
 
                 if sub == "views" and len(parts) == 2:
-                    self._send_json(200, {"views": [{**v, "page_url": f"/api/project/{pid}/view_page/{v['id']}"} if v.get("page") else v for v in views.load(root)]}, extra_headers=cookie_hdrs)
+                    found = views.load(root)
+                    for v in found:
+                        if v.get("page"):
+                            v["page_url"] = f"/api/project/{pid}/view_page/{v['id']}"
+                        for im in (v.get("images") or {}).values():
+                            im["url"] = f"/api/project/{pid}/view_image/{im['file']}" if im["file"] else ""
+                    self._send_json(200, {"views": found}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "view_image" and len(parts) >= 3:
+                    pic = views.picture(root, "/".join(parts[2:]))
+                    if pic is None:
+                        self._send_json(404, {"error": "No such picture"})
+                        return
+                    self._stream_file_with_etag(pic, views.PICTURES[pic.suffix.lower()], extra_headers=cookie_hdrs)
                     return
 
                 if sub == "view_page" and len(parts) == 3:

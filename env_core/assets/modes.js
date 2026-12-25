@@ -70,6 +70,7 @@ button.mdFind:hover{border-color:var(--ink3)}.mdFind.on{border-color:var(--accen
 details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);border-bottom:1px solid var(--line)}details.mdFold2>summary:hover{color:var(--ink)}
 .mdLen{height:4px;border-radius:2px;background:var(--line);margin-top:8px;overflow:hidden}.mdLen i{display:block;height:100%;background:var(--ink3)}.mdItem.on .mdLen i{background:var(--accent)}
 .mdEnd{background:var(--raise);border-radius:8px;padding:9px 12px;font-size:13px}.mdEnd b{display:block;margin-bottom:2px}
+.mdWires{display:grid;grid-template-columns:5px 1fr 1fr;gap:0 10px;font-size:13px;margin-top:12px}.mdWires b{font-weight:600;font-size:12.5px;color:var(--ink3);padding-bottom:6px}.mdWires b:first-child{padding:0}.mdWires span{padding:5px 0;border-top:1px solid var(--line)}.mdWires i{border-radius:2px;margin:4px 0;box-shadow:0 0 0 1px light-dark(rgba(0,0,0,.28),rgba(255,255,255,.62))}
 .mdPins{display:grid;grid-template-columns:auto 58px 1fr;gap:0 10px;align-items:center;padding:4px 12px;font-size:13px;margin:0}.mdPins span{padding:4px 0}.mdPins .pn2{font-variant-numeric:tabular-nums;color:var(--ink2)}.mdPins i{display:block;height:4px;border-radius:2px;background:var(--line);box-shadow:0 0 0 1px light-dark(rgba(0,0,0,.28),rgba(255,255,255,.62))}
 .modes.inDesign:not(.writing) #cmNew{display:none}.modes.inDesign #pane3d .ftr #cmBtn.fl{display:none}.modes #cmPanel{color:inherit}.modes #cmNew{padding:16px 18px}
 .mdStep{cursor:pointer;border-radius:9px;padding:12px 14px}.mdStep:not(.cur){max-height:5.4em;overflow:hidden;color:var(--ink3)}.mdStep:not(.cur) img,.mdStep:not(.cur) .mdFind,.mdStep:not(.cur) h4{display:none}.mdStep.cur{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);opacity:1!important;cursor:auto}
@@ -81,6 +82,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .mdTag{font-size:12px;font-weight:600;color:var(--link);margin-left:7px}.mdLinks .mdTag{margin-left:0;flex-shrink:0}.modes #mTb{overflow-x:auto;scrollbar-width:none}.modes .mb{flex-shrink:0;white-space:nowrap}.modes #mTb select{height:32px;max-width:150px;margin:auto 6px;border:1px solid transparent;border-radius:7px;background:none;color:var(--ink2);font-weight:500}.modes #mTb select.on{color:var(--ink);background:var(--pick)}
 #mdArea{height:32px;max-width:170px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:0 8px;font-size:13px}#mdArea.on{border-color:var(--accent);background:var(--pick)}#mdArea[hidden]{display:none}
 .mdArea{margin:12px 0 2px;font-size:13px;color:var(--ink3)}
+.mdGrip{position:absolute;z-index:3;touch-action:none}.mdGrip.right{right:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.left{left:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.low{left:12px;right:12px;bottom:0;height:9px;cursor:ns-resize}.mdGrip::after{content:'';position:absolute;border-radius:2px;background:transparent;transition:background .12s}.mdGrip.right::after,.mdGrip.left::after{top:calc(50% - 18px);height:36px;width:3px;left:3px}.mdGrip.low::after{left:calc(50% - 18px);width:36px;height:3px;top:3px}.mdGrip:hover::after,.mdGrip:focus-visible::after,.mdGrip.on::after{background:var(--accent)}.mdGrip:focus-visible{outline:none}@media(max-width:860px){.mdGrip{display:none}.modes #mdTree,.modes #mdSide{max-width:none}}
+.modes #mdTree{container-type:inline-size}@container (max-width:262px){.mdMat{display:none}}.mdGroup.on{background:var(--pick)}
 /* The model fills the window. Everything else floats over it, and stays away until it is needed. */
 .modes #pane3d{left:0;right:0}.modes #mdTree,.modes #mdSide{top:12px;bottom:auto;border:1px solid var(--line);border-radius:12px;background:var(--glass);box-shadow:0 8px 28px rgba(0,0,0,.18);overflow:hidden;display:none}
 .modes #mdTree{left:12px;width:318px;max-height:calc(100% - 24px)}.modes #mdSide{right:12px;top:62px;width:344px;max-height:calc(100% - 74px)}
@@ -199,7 +202,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const S = {
       mode: '', parts: [], sizes: {}, picked: '', open: new Set(), filter: '',
       checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, from: 'design',
-      sync: null, notes: {}, sure: '', working: '', failed: null, field: '', groups: [], lit: '', views: null, view: '', area: '', unfolded: new Set(),
+      sync: null, notes: {}, sure: '', working: '', failed: null, field: '', groups: [], group: null, sheet: {}, lit: '', views: null, view: '', area: '', unfolded: new Set(),
     };
     let marks = new Map(); // body name -> color
     let only = null; // when set, every other body is faded
@@ -214,6 +217,13 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     function hook() {
       const vp = bridge.vp();
       if (!vp || vp._mdHooked || !vp._applyBodyVisualState) return vp;
+      if (vp._loop && vp.renderer) { // no drawing while the 3D view is out of sight
+        const turn = vp._loop;
+        vp._loop = function () {
+          if (!this._disposed && !this.renderer.domElement.clientWidth) { this._lastFrameMs = performance.now(); this._rafId = requestAnimationFrame(() => this._loop()); return; }
+          turn.call(this);
+        };
+      }
       const plain = vp._applyBodyVisualState;
       vp._applyBodyVisualState = function (rec) {
         plain.call(this, rec);
@@ -243,14 +253,45 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     /** Show or hide the details card. Each tab decides whether it needs it, and the person can always change that. */
     function info(on) { shell.classList.toggle('info', !!on); infoB.classList.toggle('on', !!on); infoV.classList.toggle('on', !!on); aside(); }
-    /** Slide the picture sideways so the floating card doesn't cover the middle of it. */
+    /** Keep the model in the middle of whatever space the floating panels leave, and small enough to fit there. */
+    const cam = { dx: 0, zoom: 1, key: '', run: 0 };
     function aside() {
       const vp = bridge.vp(); const c = vp && vp.camera; if (!c || !c.setViewOffset) return;
-      const w = bridge.host.clientWidth; const h = bridge.host.clientHeight; const inset = shell.classList.contains('hasView') && !shell.classList.contains('swap');
-      const dx = shell.classList.contains('info') && !inset && w > 860 ? Math.round((side.offsetWidth + 12) / 2) : 0;
-      const key = `${w}x${h}+${dx}`; if (c._mdAside === key) return; c._mdAside = key;
-      if (dx) c.setViewOffset(w, h, dx, 0, w, h); else c.clearViewOffset();
-      if (vp.resize) vp.resize();
+      const w = bridge.host.clientWidth; const h = bridge.host.clientHeight; if (!w || !h) return;
+      const inset = shell.classList.contains('hasView') && !shell.classList.contains('swap');
+      const wide = !inset && w > 860;
+      const left = wide && tree.offsetWidth ? tree.offsetWidth + 12 : 0; const right = wide && side.offsetWidth ? side.offsetWidth + 12 : 0;
+      const free = Math.max(160, w - left - right);
+      const to = { dx: (right - left) / 2, zoom: Math.max(0.3, Math.min(1, free / Math.min(w, h * 0.95))) };
+      const key = `${w}x${h}/${to.dx}/${to.zoom.toFixed(3)}/${c.uuid}`; if (cam.key === key) return;
+      const fresh1 = !cam.key.endsWith(c.uuid) || matchMedia('(prefers-reduced-motion:reduce)').matches; cam.key = key;
+      const from = { dx: cam.dx, zoom: cam.zoom }; const t0 = performance.now(); const id = ++cam.run;
+      const step = () => {
+        if (id !== cam.run) return;
+        const p = fresh1 || dragging ? 1 : Math.min(1, (performance.now() - t0) / 220); const e = 1 - (1 - p) ** 3;
+        cam.dx = from.dx + (to.dx - from.dx) * e; cam.zoom = from.zoom + (to.zoom - from.zoom) * e;
+        c.zoom = cam.zoom; if (Math.abs(cam.dx) > 0.5) c.setViewOffset(w, h, cam.dx, 0, w, h); else { c.clearViewOffset(); c.updateProjectionMatrix(); }
+        if (p < 1) requestAnimationFrame(step);
+      };
+      step();
+    }
+    let dragging = false;
+    /** Drag a panel's edge to resize it. The size is remembered, and a double-click puts it back. */
+    function grip(panel, name, edge) {
+      const g = el('div', `mdGrip ${edge}`); g.tabIndex = 0; g.setAttribute('role', 'separator'); g.setAttribute('aria-label', `Resize ${name}`); g.title = 'Drag to resize. Double-click to reset';
+      const key = `veriment_size_${panel.id}_${edge}`; const tall = edge === 'low'; const prop = tall ? 'maxHeight' : 'width';
+      const room = () => (tall ? bridge.host.clientHeight - panel.offsetTop - 12 : Math.min(720, bridge.host.clientWidth * 0.6));
+      const set = (v) => { const n = Math.round(Math.min(room(), Math.max(tall ? 120 : 190, v))); panel.style[prop] = `${n}px`; aside(); return n; };
+      const saved = store(key); if (saved && innerWidth > 860) panel.style[prop] = `${saved}px`;
+      g.onpointerdown = (e) => {
+        e.preventDefault(); g.setPointerCapture(e.pointerId); dragging = true; g.classList.add('on');
+        const x = e.clientX; const y = e.clientY; const w0 = panel.offsetWidth; const h0 = panel.offsetHeight; let n = 0;
+        g.onpointermove = (q) => { n = set(tall ? h0 + q.clientY - y : edge === 'right' ? w0 + q.clientX - x : w0 + x - q.clientX); };
+        g.onpointerup = g.onpointercancel = () => { g.onpointermove = null; dragging = false; g.classList.remove('on'); if (n) store(key, n); if (D && !viewBox.hidden) D.reveal(); };
+      };
+      g.ondblclick = () => { panel.style[prop] = ''; store(key, 0); aside(); };
+      g.onkeydown = (e) => { const k = { ArrowLeft: -16, ArrowRight: 16, ArrowUp: -16, ArrowDown: 16 }[e.key]; if (!k) return; e.preventDefault(); store(key, set((tall ? panel.offsetHeight : panel.offsetWidth) + (edge === 'left' ? -k : k))); };
+      panel.append(g);
     }
 
     /** Color some bodies and fade the rest. `show(null)` puts the whole model back. */
@@ -365,7 +406,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         if (!kid) r.append(folder(label, raw, opened));
         const n = el('button', 'mdName', label);
         n.title = raw;
-        n.onclick = () => { pick({ body: bodies[0] }, true); };
+        n.onclick = () => { const p = partOf(bodies[0]); if (!kid && bodies.length > 1 && p) pickGroup(S.group && S.group.raw === raw ? null : { name: label, raw, parts: [p] }); else pick({ body: bodies[0] }, true); };
+        if (S.group && S.group.raw === raw && !kid) r.classList.add('on');
         n.ondblclick = () => frame(bodies);
         const tint1 = paintOf.get(bodies[0]);
         if (tint1) { const sw = el('span', 'mdSw'); sw.style.background = tint1; r.append(sw); }
@@ -402,7 +444,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         const [eye, off] = eyeFor(g, bodies);
         h.classList.toggle('off', off);
         const n = el('button', 'mdName', g);
-        n.onclick = () => { S.open[opened ? 'delete' : 'add'](key); drawTree(); };
+        if (S.group && S.group.name === g) h.classList.add('on');
+        n.onclick = () => pickGroup(S.group && S.group.name === g ? null : { name: g, parts: l });
         h.append(folder(g, key, opened), n, el('span', 'mdCnt', l.length), eye);
         rows.splice(at, 0, h);
       }
@@ -414,7 +457,33 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
 
     /** One selection for the tree, the 3D view and the panel. */
+    /** Select a subassembly, or a part made of several bodies. It lights up, and the details card adds it up. */
+    function pickGroup(g) {
+      if (S.mode !== 'design') go('design');
+      if (S.picked) { bridge.select(null); pick(null); }
+      S.group = g; only = null; marks = new Map(g ? groupBodies(g).map((b) => [b, isLight() ? LIGHT.show : PICKED]) : []);
+      shell.classList.remove('writing'); drawings.hidden = !!g; info(!!g); repaint(); drawTree(); card();
+    }
+    const groupBodies = (g) => g.parts.flatMap((p) => p.bodies);
+    function groupCard(g) {
+      const all = groupBodies(g); const m = all.map((b) => S.sizes[b]).filter(Boolean);
+      const lo = [0, 1, 2].map((i) => Math.min(...m.map((q) => q.center_mm[i] - q.size_mm[i] / 2))); const hi = [0, 1, 2].map((i) => Math.max(...m.map((q) => q.center_mm[i] + q.size_mm[i] / 2)));
+      const made = new Map(); for (const p of g.parts) if (p.material) made.set(p.material, (made.get(p.material) || 0) + 1);
+      cardBox.replaceChildren(el('h1', '', g.name), facts([
+        ['Contains', g.raw ? plural(all.length, 'body', 'bodies') : plural(g.parts.length, 'part')], ['Made of', [...made].sort((a, b) => b[1] - a[1]).map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(', ')],
+        ['Overall', m.length ? `${hi.map((v, i) => +(v - lo[i]).toFixed(1)).join(' × ')} mm` : ''], ['Volume', m.length ? `${(m.reduce((t, q) => t + q.volume_mm3, 0) / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} cm³` : ''],
+      ]));
+      const vp = bridge.vp(); const gone = new Set((vp && vp._userHiddenSet) || []); const off = all.every((b) => gone.has(b));
+      const acts = el('div', 'mdBtns');
+      acts.append(btn('Zoom to it', () => frame(all)), btn(only ? 'Show everything' : 'Show only this', () => { if (only) pickGroup(g); else { show(all, 'show', false); groupCard(g); } }), btn(off ? 'Show it' : 'Hide it', () => { for (const b of all) vp.setBodyVisible(b, off); groupCard(g); }), btn('Comment', () => { write(); const t = side.querySelector('#cmNew textarea'); if (t && !t.value) t.value = `${g.name}: `; }), btn('Clear', () => pickGroup(null)));
+      cardBox.append(acts);
+      const found = ((S.checks || {}).checks || []).map((c) => [c, c.findings.filter((f) => f.bodies.some((b) => all.includes(b))).length]).filter(([, n]) => n);
+      if (found.length) cardBox.append(el('h3', '', 'Checks'), ...found.map(([c, n]) => btn(`${plainCheck(c)}: ${plural(n, 'finding')}`, () => { S.openItem = c.check_id; go('checks'); }, 'mdFind')));
+      if (!g.raw) { const l = el('div', 'mdLinks'); for (const p of g.parts) { const b = btn('', () => { if (p.bodies.length > 1) pickGroup({ name: nice(p.name, prefix), raw: p.name, parts: [p] }); else pick({ body: p.bodies[0] }, true); }, ''); b.append(el('span', '', nice(p.name, prefix)), el('span', 'mdMat', p.material || '')); l.append(b); } const d = el('div', 'mdBox'); d.append(l); cardBox.append(folded(plural(g.parts.length, 'part'), d)); }
+    }
+
     function pick(p, fromTree) {
+      if (S.group && p) { S.group = null; marks = new Map(); only = null; }
       S.picked = (p && p.body) || '';
       S.at = p && p.xyz_mm;
       shell.classList.toggle('picked', !!S.picked);
@@ -422,7 +491,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const owner = partOf(S.picked);
       if (owner && owner.bodies.length > 1 && !fromTree) S.open.add(owner.name);
       if (S.mode === 'design') info(!!S.picked);
-      drawings.hidden = !!S.picked;
+      drawings.hidden = !!(S.picked || S.group);
       if (fromTree) { if (innerWidth <= 860) shell.classList.remove('treeOpen'); const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
       S.scroll = !fromTree;
       if (S.mode === 'wiring' && S.wiring && !fromTree) {
@@ -484,6 +553,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     function about() {
       const b = S.picked;
+      if (S.group) return void groupCard(S.group);
       if (!b) {
         overview();
         return;
@@ -509,7 +579,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
 
     function drawDrawings() {
-      drawings.hidden = !!S.picked;
+      drawings.hidden = !!(S.picked || S.group);
       const list = bridge.canvases().map((c, i) => [c, i]).filter(([c]) => c.kind !== 'wiring' && c.kind !== 'build');
       drawings.replaceChildren();
       if (!list.length) return;
@@ -529,6 +599,20 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (h.state === 'short') return [`Short by ${mm(-spare)}`, 'bad'];
       if (h.state === 'close') return ['Too close to call', 'warn'];
       return [`${mm(spare)} spare`, h.state === 'ok' ? 'ok' : ''];
+    }
+
+    /** What the drawing knows about a harness, with every wire from pin to pin. */
+    function wired(l) {
+      const box = el('div'); const kind = V() && V().JACKET[l.type];
+      box.append(facts([['Bundle', kind && l.type !== 'plain' ? kind[0] : ''], ['Wire', l.gauge], ['Protection', l.protection]]));
+      if (l.pins && l.pins.length) {
+        const t = el('div', 'mdWires'); const e = l.ends || [];
+        t.append(el('b'), el('b', '', e[0] || 'From'), el('b', '', e[1] || 'To'));
+        for (const p of l.pins) { const i = el('i'); if (INK[p.color] || p.color === 'PE') i.style.background = p.color === 'PE' ? 'repeating-linear-gradient(0deg,#2f9e4f 0 4px,#e8c400 4px 8px)' : INK[p.color]; t.append(i, el('span', '', p.from), el('span', '', p.to)); }
+        box.append(t);
+      }
+      if (l.note) { const n = el('div', 'mdNote mdClamp', l.note); n.style.marginTop = '10px'; n.onclick = () => n.classList.toggle('mdClamp'); box.append(n); }
+      return box;
     }
 
     /** Both ends of a harness with every wire between them, in the wires' own colors. */
@@ -577,6 +661,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         top.append(el('div', 'mdNote', w.missing_table ? `The harness list ${w.missing_table} is missing.` : 'This project has no harness list. Add a CSV with a harness ID column and a length column in mm.'));
       }
       if (!(v && S.openItem)) body.append(top); // what was picked comes first
+      const node1 = v && S.openItem && v.nodes.find((n) => n.id === S.openItem);
+      if (node1) { const b = el('div', 'mdBox'); b.append(el('div', 'mdBig', node1.label), el('div', 'mdNote', node1.note)); if (node1.parts.length) b.append(el('div', 'mdNote', 'Lit in the 3D view.')); body.append(b); }
       const longest = Math.max(1, ...w.harnesses.map((h) => h.cut_mm || 0));
       const rest1 = el('div');
       for (const h of w.harnesses) {
@@ -586,7 +672,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         hd.append(el('b', '', h.id), el('span', `mdSt ${tone}`, t));
         it.append(hd);
         if (h.cut_mm) { const l = el('div', 'mdLen'); const f = el('i'); f.style.width = `${(100 * h.cut_mm) / longest}%`; l.append(f); it.append(l); }
-        it.onclick = () => { S.openItem = S.openItem === h.id ? '' : h.id; if (D) D.pick(S.openItem ? 'link' : null, h.id); if (D && S.openItem) requestAnimationFrame(() => D && D.reveal()); const at = body.scrollTop; drawWiring(); body.scrollTop = at; const l = S.openItem ? wiresOf(h.id) : []; if (!l.length || !show(l, h.state === 'short' ? 'fail' : 'show')) rest(); };
+        it.onclick = () => { S.openItem = S.openItem === h.id ? '' : h.id; if (S.openItem) toSheet(h.id); if (D) D.pick(S.openItem ? 'link' : null, h.id); if (D && S.openItem) requestAnimationFrame(() => D && D.reveal()); const at = body.scrollTop; drawWiring(); body.scrollTop = at; const l = S.openItem ? wiresOf(h.id) : []; if (!l.length || !show(l, h.state === 'short' ? 'fail' : 'show')) rest(); else if (v && v.kind === 'harness') quiet(false); };
         (v && S.openItem !== h.id ? rest1 : body).append(it);
         if (S.openItem === h.id) {
           const more = el('div', 'mdMore');
@@ -601,9 +687,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
           }
           const drawn1 = v && v.links.find((l) => l.id === h.id);
           if (!h.routes.length) more.append(el('div', 'mdNote', wiresOf(h.id).length ? 'Lit in 3D from the diagram. Its length is not checked yet.' : 'Not linked to any wire in this assembly.'));
-          if (drawn1 && drawn1.note) more.append(el('div', '', drawn1.note));
+          if (drawn1 && drawn1.type) more.append(wired(drawn1)); else if (drawn1 && drawn1.note) more.append(el('div', '', drawn1.note));
           if (drawn1 && drawn1.warn) more.append(el('div', 'mdSt warn', drawn1.warn));
-          more.append(cable(h));
+          if (drawn1 && drawn1.pins && drawn1.pins.length) { const d = el('div', 'mdBox'); d.append(facts([...h.details.map((q) => [q.label, q.value]), ['From', h.source]])); more.append(folded('Order sheet', d)); } else more.append(cable(h));
           body.append(more);
         }
       }
@@ -613,8 +699,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (extra.length) {
         const rest2 = el('div');
         for (const l of extra) {
-          const it = el('button', `mdItem${S.openItem === l.id ? ' on' : ''}`); it.append(el('b', '', l.label || l.id)); if (S.openItem === l.id) it.append(...[l.note && el('div', 'mdNote', l.note), l.warn && el('div', 'mdSt warn', l.warn)].filter(Boolean));
-          it.onclick = () => { const off = S.openItem === l.id; if (D) D.pick(off ? null : 'link', l.id); pickIn(off ? null : 'link', l.id); }; (S.openItem === l.id ? body : rest2).append(it);
+          const it = el('button', `mdItem${S.openItem === l.id ? ' on' : ''}`); it.append(el('b', '', l.label || l.id)); if (S.openItem === l.id && !l.type) it.append(...[l.note && el('div', 'mdNote', l.note), l.warn && el('div', 'mdSt warn', l.warn)].filter(Boolean));
+          it.onclick = () => { const off = S.openItem === l.id; if (!off) toSheet(l.id); if (D) D.pick(off ? null : 'link', l.id); pickIn(off ? null : 'link', l.id); }; (S.openItem === l.id ? body : rest2).append(it); if (S.openItem === l.id && l.type) { const m = el('div', 'mdMore'); if (l.length) m.append(facts([['Cut length', l.length], ['Quantity', l.count]])); m.append(wired(l)); body.append(m); }
         }
         if (rest2.childNodes.length) body.append(folded(w.harnesses.length ? `${extra.length} drawn, not on the harness list` : 'Lines', rest2));
       }
@@ -1213,11 +1299,23 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const v = current(); if (!v) return;
       S.openItem = kind ? id : '';
       if (kind) info(true);
-      if (S.mode === 'wiring' && kind !== 'node') { const at = body.scrollTop; drawWiring(); const on = body.querySelector('.mdItem.on'); if (on) on.scrollIntoView({ block: 'nearest' }); else body.scrollTop = at; } else drawView(kind);
+      if (S.mode === 'wiring') { const at = body.scrollTop; drawWiring(); const on = body.querySelector('.mdItem.on'); if (on) on.scrollIntoView({ block: 'nearest' }); else body.scrollTop = at; } else drawView(kind);
       if (kind && D) requestAnimationFrame(() => D && D.reveal());
       const parts = kind === 'link' ? wiresOf(id) : kind === 'node' ? v.nodes.find((n) => n.id === id).parts : [];
-      if (!parts.length || !show(parts, 'show')) rest();
+      const lit = parts.length && show(parts, 'show'); if (!lit) rest(); else if (v.kind === 'harness') quiet(false);
     }
+
+    function drawHarness(v) {
+      const look = store('veriment_wiring_look') || {};
+      D = V().harness(viewBox, v, { simple: !!look.simple, sheet: S.sheet[v.id] || 0, corner: () => quiet(!shell.classList.contains('quiet')), change: (c) => {
+        if ('simple' in c) store('veriment_wiring_look', { simple: c.simple }); else S.sheet[v.id] = c.sheet;
+        drawHarness(v); if (S.openItem) D.pick(v.nodes.some((n) => n.id === S.openItem) ? 'node' : 'link', S.openItem);
+      } }, pickIn);
+    }
+    /** The small 3D view stays away from a wiring drawing until something is lit in it. */
+    function quiet(on) { shell.classList.toggle('quiet', on); const b = viewBox.querySelector('[data-corner]'); if (b) b.classList.toggle('on', !on); requestAnimationFrame(() => { const vp = bridge.vp(); if (vp && !on) { vp.resize(); if (only) frame([...only]); } }); }
+    /** A harness picked from the list may be on another sheet. */
+    function toSheet(id) { const v = current(); if (!v || v.kind !== 'harness' || !D || D.has(id)) return; const i = v.sheets.findIndex((q) => [...q.runs, ...q.wires].some((r) => r.harness === id)); if (i >= 0) { S.sheet[v.id] = i; drawHarness(v); } }
 
     /** Put this tab's diagram or page in the main area, or clear it. The 3D view moves to the corner. */
     function stage() {
@@ -1227,6 +1325,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const has3d = v && (S.mode === 'wiring' ? S.wiring && S.wiring.wires.length : 0 || partsIn(v).length || S.lit === v.id);
       shell.classList.toggle('hasView', !!v);
       shell.classList.toggle('no3d', !!v && !has3d);
+      if (!v || v.kind !== 'harness') shell.classList.remove('quiet');
       if (!v) shell.classList.remove('swap');
       viewBox.hidden = !v;
       const key = cur ? `${bridge.pid()}/${cur.id}/${cur.stamp}` : '';
@@ -1234,11 +1333,13 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         viewBox.dataset.key = key; D = null; frameEl = null; painted = null; viewBox.replaceChildren();
         if (cur && cur.kind === 'page' && cur.page_url) {
           frameEl = el('iframe'); frameEl.title = cur.title; frameEl.setAttribute('sandbox', 'allow-scripts'); frameEl.src = cur.page_url; frameEl.onload = () => { themePage(); sendModel(); }; if (v) viewBox.append(frameEl);
-        } else if (v && v.nodes.length) { D = V().diagram(viewBox, v, pickIn); }
+        } else if (v && v.kind === 'harness' && v.sheets.length) { drawHarness(v); quiet(true); }
+        else if (v && v.nodes.length) { D = V().diagram(viewBox, v, pickIn); }
       }
       if (cur) saw(`view:${cur.id}`, cur.stamp);
       if (was !== shell.className) requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) { vp.resize(); if (!only) roomy(vp, true); } });
     }
+    const dimPictures = () => viewBox.style.setProperty('--dim', isLight() ? 1 : 0.84);
     const themePage = () => { if (frameEl && frameEl.contentWindow) frameEl.contentWindow.postMessage({ veriment: 'theme', theme: isLight() ? 'light' : 'dark' }, '*'); };
     /** What a page may know about the model: names, material and volume. */
     function sendModel() {
@@ -1421,7 +1522,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       areaB.classList.toggle('on', !!S.area);
     }
     nav.id = 'mTb';
-    const treeB = btn('Parts', () => { treeB.classList.toggle('on', shell.classList.toggle('treeOpen')); drawTree(); }, 'fl'); treeB.id = 'mdTreeB';
+    const treeB = btn('Parts', () => { treeB.classList.toggle('on', shell.classList.toggle('treeOpen')); drawTree(); aside(); }, 'fl'); treeB.id = 'mdTreeB';
     const infoB = btn('Details', () => { info(!shell.classList.contains('info')); if (S.mode === 'design' && shell.classList.contains('info')) card(); }, 'fl'); infoB.id = 'mdInfoB';
     const exB = btn('Explode', () => { const on = shell.classList.toggle('exp'); exB.classList.toggle('on', on); if (!on) { expR.value = 0; const vp = bridge.vp(); if (vp) vp.setExplode(0); } }, 'fl mdIc'); exB.id = 'mdExB'; exB.title = 'Explode'; exB.setAttribute('aria-label', 'Explode');
     const fit = btn('Fit', () => { const vp = bridge.vp(); if (!vp) return; home = null; if (only) show(null); roomy(vp, true); }, 'fl');
@@ -1453,9 +1554,11 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       vp._mdTint = c;
       if (vp.scene.background && vp.scene.background.set) vp.scene.background.set(c);
       vp.renderer.setClearColor(c, 1);
+      dimPictures(); themePage();
       repaint();
     }
     setInterval(() => { tint(); aside(); }, 400);
+    grip(tree, 'the parts list', 'right'); grip(tree, 'the parts list', 'low'); grip(side, 'the details', 'left'); grip(side, 'the details', 'low');
     const pill = el('div'); pill.id = 'mdPill'; bridge.host.parentElement.append(pill);
     /** The one or two things worth knowing before anything is opened. */
     function drawPill() {
@@ -1493,6 +1596,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     function go(mode, stay) {
       const same = mode === S.mode;
+      if (!same && S.group) { S.group = null; drawTree(); }
       const page = bridge.tab() !== '3d';
       S.mode = mode;
       if (!same) {
@@ -1569,7 +1673,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); load(true); if (S.mode === 'checks') drawChecks(); if ((S.mode === 'wiring' || (S.mode || '').startsWith('view:')) && !S.openItem) rest(); if (motion) motion.drawn(); },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body
-      project: () => { Object.assign(S, { parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, views: null, view: '', area: store(`veriment_area_${bridge.pid()}`) || '', progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); S.open.clear(); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAWN(); first = true; load(true); } },
+      project: () => { Object.assign(S, { group: null, sheet: {}, parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, views: null, view: '', area: store(`veriment_area_${bridge.pid()}`) || '', progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); S.open.clear(); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAWN(); first = true; load(true); } },
     };
   }
 

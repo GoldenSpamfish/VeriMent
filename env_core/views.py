@@ -14,6 +14,18 @@ model. When boxes and lines can't show it, a `page` view brings its own HTML, wh
       - {id: tank, label: Water tank, symbol: tank, note: 5 L, col: 1, parts: [Tank_Shell]}
     links:
       - {id: L1, from: tank, to: valve, label: Feed line, colors: [BLU], note: 3/8 in tube, parts: [Tube_Feed]}
+    # kind: harness draws a real wiring drawing: board pictures, wires landing on pins, and bundles by type
+    images: {board: {file: img/board.webp, pins: {CAN_1: [0.05, 0.42]}}}    # pin positions as fractions of the picture
+    harnesses:
+      - {id: H-CAN, type: twisted, colors: [YLW, GRN], length: 880 mm, pins: [{color: YLW, from: "HAT 1, CAN_H", to: "XH-4"}]}
+    sheets:
+      - title: Whole machine
+        boxes: [{id: q1, image: board, at: [400, 200, 380, 340], label: Quadrant board, note: SKR 3 EZ, text: [590, 180, middle]}]
+        runs:                     # trunk is the bundle's path. a and b are its ends: where it opens, on which side, and each wire
+          - harness: H-CAN
+            trunk: [[200, 300], [360, 300]]
+            b: {at: [360, 300, R], wires: [{to: q1.CAN_1, dir: L, color: YLW}]}
+        wires: [{harness: H-CAN, color: BLU, path: [[200, 320], [400, 320]]}]     # single wires that aren't in a bundle
     page: injector.html         # for kind: page. A file beside this one
     layout: card                # for kind: page. card floats over the 3D model (the default), full takes the whole tab
 
@@ -34,7 +46,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import yaml
 
 DIR = "views"
-KINDS = ("diagram", "page")
+KINDS = ("diagram", "harness", "page")
+BUNDLES = ("braid", "ribbon", "twisted", "shielded", "mains", "heatshrink", "flex", "hose", "plain")
+PICTURES = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg"}
 SYMBOLS = ("board", "supply", "motor", "sensor", "switch", "heater", "fan", "camera", "tank", "valve", "regulator", "relief", "check", "filter", "pump", "nozzle", "connector")
 COLORS = ("RED", "ORG", "YLW", "GRN", "BLU", "VIO", "BRN", "BLK", "WHT", "GRY", "PNK", "PE")
 WHOLE = "Whole project"
@@ -150,6 +164,8 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
             out["links"].append({"id": l["id"], "from": ends[0], "to": ends[1], "label": _text(l.get("label"), 80), "note": _text(l.get("note")), "warn": _text(l.get("warn")), "count": _text(l.get("count"), 12), "colors": [c for c in colors if c in COLORS][:8], "parts": _names(l.get("parts"))})
         if not out["nodes"]:
             bad("There is nothing to draw yet: add nodes")
+    elif out["kind"] == "harness":
+        _harness(root, d, out, items)
     else:
         page = _inside(root / DIR, _text(d.get("page")) or f"{vid}.html")
         if page is None or page.suffix.lower() not in (".html", ".htm"):
@@ -163,6 +179,92 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
     out["values"] = vals
     stamp.update(json.dumps([vals.get("items"), vals.get("headline")], sort_keys=True).encode())
     return {**out, "stamp": stamp.hexdigest()[:16]}
+
+
+def _list(v: Any) -> List[Any]:
+    return v if isinstance(v, list) else []
+
+
+def _points(v: Any) -> List[List[float]]:
+    ok = lambda p: isinstance(p, list) and len(p) == 2 and all(type(x) in (int, float) and abs(x) < 1e5 for x in p)  # noqa: E731
+    return v if isinstance(v, list) and 0 < len(v) < 200 and all(ok(p) for p in v) else []
+
+
+def picture(root: Path, name: str) -> Optional[Path]:
+    """A picture in the views folder, or None."""
+    p = _inside(Path(root).resolve() / DIR, name)
+    return p if p and p.suffix.lower() in PICTURES else None
+
+
+def _harness(root: Path, d: Dict[str, Any], out: Dict[str, Any], items: Any) -> None:
+    """Check a harness drawing. What can't be placed is named and left out."""
+    bad = out["problems"].append
+    images: Dict[str, Any] = {}
+    for k, v in (d.get("images") if isinstance(d.get("images"), dict) else {}).items():
+        v = v if isinstance(v, dict) else {}
+        if picture(root, _text(v.get("file"))) is None:
+            bad(f"The picture for {k} is missing")
+        pins = {str(n): p for n, p in (v.get("pins") if isinstance(v.get("pins"), dict) else {}).items() if _points([p])}
+        images[str(k)] = {"file": _text(v.get("file")) if picture(root, _text(v.get("file"))) else "", "pins": pins}
+    for h in items("harnesses"):
+        t = _text(h.get("type")) or "plain"
+        if t not in BUNDLES:
+            bad(f"{h['id']}: there is no bundle type called {t}")
+            t = "plain"
+        pins = [{k: _text(p.get(k)) for k in ("color", "from", "to")} for p in (h.get("pins") if isinstance(h.get("pins"), list) else []) if isinstance(p, dict)]
+        out["links"].append({"id": h["id"], "label": _text(h.get("label"), 80), "type": t, "note": _text(h.get("note"), 900), "warn": _text(h.get("warn")), "count": _text(h.get("count"), 12), "gauge": _text(h.get("gauge"), 80), "length": _text(h.get("length"), 80), "protection": _text(h.get("protection")), "ends": _names(h.get("ends"))[:2], "colors": [c.upper() for c in _names(h.get("colors")) if c.upper() in COLORS][:12], "pins": pins[:80], "parts": _names(h.get("parts"))})
+    known, boxes, sheets = {h["id"] for h in out["links"]}, {}, []
+    for i, s in enumerate((d.get("sheets") if isinstance(d.get("sheets"), list) else [])[:20]):
+        if not isinstance(s, dict):
+            continue
+        sh: Dict[str, Any] = {"title": _text(s.get("title"), 60) or f"Sheet {i + 1}", "boxes": [], "runs": [], "wires": []}
+        at: Dict[str, Any] = {}
+        for b in _list(s.get("boxes")):
+            r = b.get("at") if isinstance(b, dict) else None
+            if not isinstance(r, list) or len(r) != 4 or not all(type(x) in (int, float) for x in r) or not _text(b.get("id")):
+                bad(f"{sh['title']}: a box needs an id and at: [x, y, width, height]")
+                continue
+            if _text(b.get("image")) and b["image"] not in images:
+                bad(f"{b['id']}: there is no picture called {b['image']}")
+            tx = b.get("text") if isinstance(b.get("text"), list) and len(b["text"]) == 3 and _points([b["text"][:2]]) else None
+            box = {"id": _text(b["id"], 60), "image": _text(b.get("image")), "at": r, "label": _text(b.get("label"), 80) or _text(b["id"], 60), "note": _text(b.get("note")), "text": tx, "parts": _names(b.get("parts"))}
+            at[box["id"]] = box
+            sh["boxes"].append(box)
+            boxes.setdefault(box["id"], {"id": box["id"], "label": box["label"], "note": box["note"], "symbol": "", "count": "", "col": None, "parts": box["parts"]})
+
+        def place(to: Any, who: str) -> Any:
+            if _points([to]):
+                return to
+            b, _, pin = _text(to).partition(".")
+            if b in at and pin in images.get(at[b]["image"], {}).get("pins", {}):
+                return _text(to)
+            bad(f"{who}: there is no pin {_text(to) or 'given'} on {sh['title']}")
+            return None
+
+        def end(e: Any, who: str) -> Optional[Dict[str, Any]]:
+            if not isinstance(e, dict) or not isinstance(e.get("at"), list) or len(e["at"]) != 3 or not _points([e["at"][:2]]) or e["at"][2] not in ("L", "R", "U", "D"):
+                return None
+            ws = []
+            for w in _list(e.get("wires")):
+                to = place(w.get("to"), who) if isinstance(w, dict) else None
+                if to is not None:
+                    ws.append({"to": to, "dir": w.get("dir") if w.get("dir") in ("L", "R", "U", "D") else "", "color": _text(w.get("color")).upper(), "via": _points(w.get("via"))})
+            return {"at": e["at"], "wires": ws}
+
+        for kind in ("runs", "wires"):
+            for r in _list(s.get(kind)):
+                who = _text(r.get("harness")) if isinstance(r, dict) else ""
+                path = _points(r.get("trunk" if kind == "runs" else "path")) if who else []
+                if who not in known or len(path) < 2:
+                    bad(f"{sh['title']}: {who or 'a run'} needs a harness from the list and a path of two or more points")
+                    continue
+                sh[kind].append({"harness": who, "trunk": path, "a": end(r.get("a"), who), "b": end(r.get("b"), who)} if kind == "runs" else {"harness": who, "path": path, "color": _text(r.get("color")).upper()})
+        if not sh["boxes"]:
+            bad(f"{sh['title']}: there is nothing to draw yet, add boxes")
+        sheets.append(sh)
+    if not sheets:
+        bad("There is nothing to draw yet: add sheets")
+    out.update(images=images, sheets=sheets, nodes=list(boxes.values()))
 
 
 def load(root: Path) -> List[Dict[str, Any]]:

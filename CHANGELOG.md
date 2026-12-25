@@ -6,7 +6,9 @@
 - **The model fills the window:** parts, details and tools float over it and stay hidden until needed.
 - **Parts list:** color, material and subassembly for each part, from the new `parts.yaml` or SolidCraft.
 - **"+" menu:** asks the AI for a new view, and suggests what this project is missing. Closing a tab hides it for you only.
-- **Wiring tab:** the diagram fills the tab, with the lit-up harness in a small 3D view beside it.
+- **Wiring tab draws a real harness drawing (`kind: harness`):** wires land on pins and join into bundles, drawn by type (braid, ribbon, twisted, shielded and so on). **Detailed** shows pictures of the boards and every wire color. **Simple** shows outlines and one line per harness. Clicking a harness opens its pin table and lights it in a small 3D view.
+- **The model stays centered** in the space left between open panels. Panels can be resized by dragging an edge, and a double-click resets them.
+- **Groups can be selected:** click a group's name, such as "XY gantry", for its parts, materials, size, volume and findings.
 - **One look for the workbench:** every panel shares one set of colors and text sizes, in light and dark. It follows the device, with a switch in the top bar.
 - **Plain names:** parts and checks show readable names, with the CAD name or formal title in the tooltip and details. The tree groups made parts, sheet metal, bought parts, fasteners and wiring.
 - **Each mode opens with the answer:** Design and Checks start with what failed. Passed and never-run checks are folded. "Next finding" moves the camera from one finding to the next.
@@ -15,6 +17,7 @@
 - **Build shows one step at a time**, lights up its parts, and "Done, next step" moves on.
 - **Explode and Fit are on the 3D toolbar**, and loading a model says so.
 - **Fixed:** pictures inside check reports didn't load in the workbench.
+- **Fixed:** the 3D view kept drawing while it was hidden, which used power and could stall the page when it came back.
 - **Heavy solvers on another computer (`env_core/machines.py`, `env-machines`):** FEA and flow jobs can run on any machine you can reach over SSH that has Docker. VeriMent doesn't have to be installed there. `env-grade`, `env-fea`, `env-cfd` and `env-prop` take `--on NAME`.
   - `env-machines compare NAME` runs the same FEA on both and compares the answers. `copy-image` sends this computer's solvers, so both run the same programs.
   - A machine that can't be reached is reported. A job never moves to another computer by itself, and a broken transfer changes no files.
