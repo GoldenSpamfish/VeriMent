@@ -1,5 +1,12 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
+## Unreleased
+- **Results view (`env-results`, `env_core/results_view.py`, `env_core/results_view.html`):** writes one self-contained web page from every `*_scene3d.json` in the given output folders. No server, network or install is needed to open it. Switchable fields, adjustable color range, areas over a limit in magenta, click-to-read values, exaggerated bending, sections and board-layer separation.
+- **OpenFOAM now feeds the 3D view (`solvers/openfoam_drag.py`):** `build_cfd_scene` existed but no solver called it. Runs now export surface Cp and nearby velocity, and write `openfoam_cfd_scene3d.json` with streamlines and the top drag areas.
+- **Board temperature in 3D (`solvers/pcb_physics.py`):** one solid per copper layer, with cutouts left out.
+- **CalculiX scenes carry a deflection field, limits and a readout (`solvers/calculix_fea.py`).**
+- **Viewer:** added `getResultFields()` and `setResultField()` to `viewer_3d_src.js`, and gzip decoding for result values.
+
 ## v0.12.0 — 2026-12-23
 - **Unified Full-Bleed `100vw × 100dvh` 4-Tab Workbench (`env_core/workbench.html`, `env_core/workbench_server.py`, `env-workbench`):**
   - Replaced scattered legacy review/requirements UIs (`env_core/review_app.html`, `env_core/reqs_ui.html` — 4,197 lines retired, safely archived at Git tag `v0.11.1-pre-workbench`) with ONE portable monochrome CAD shell (`3D | 2D | Specs | Build` + top-left `Projects / Shop Inventory / Workshop Profile / + New Project` switcher + top-right `Live (N)` Multi-Chat Radar & `Steer` + `⛶` Fullscreen).
