@@ -5,10 +5,10 @@
   const CSS = `
 .dmBox summary{cursor:pointer;font-weight:600;padding:2px 0}
 .dmBox label{display:grid;grid-template-columns:1fr 104px;gap:8px;align-items:center;margin-top:6px;overflow-wrap:anywhere}
-.dmBox h4{margin:10px 0 0;font-size:12px;font-weight:600;color:#bdbdbd;overflow-wrap:anywhere}
-.dmBox input.changed{border-color:#4c8dff}
-.dmBox table{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}.dmBox td{padding:3px 6px 3px 0;vertical-align:top}
-.dmWarn{color:#e2b04a;margin-top:6px;font-size:12px}.dmBad{color:#f07a7a;margin-top:6px;font-size:12px}`;
+.dmBox h4{margin:10px 0 0;font-size:13px;font-weight:600;color:var(--ink2);overflow-wrap:anywhere}
+.dmBox input.changed{border-color:var(--accent)}
+.dmBox table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}.dmBox td{padding:3px 6px 3px 0;vertical-align:top}
+.dmWarn{color:var(--warn);margin-top:6px;font-size:13px}.dmBad{color:var(--bad);margin-top:6px;font-size:13px}`;
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
   /** bridge: as in comments.js, plus swap(modelId, bodies|null) and reload() */

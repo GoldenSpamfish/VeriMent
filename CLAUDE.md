@@ -13,18 +13,20 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 7. **Parallel Multi-Agent CAD & FEA Runs:** Freeze an `interfaces.yaml` ICD (`templates/interfaces.template.yaml`) + `Ref_KeepOut_*.sc` boundary ghosts before spawning parallel workers, escalate boundary conflicts via ICR (`send_message`, never silent sibling edits), verify pairwise seams (`env_core.multi_agent_icd`) before master integration, and serialize heavy WSL2 Docker runs under named containers with `OMP_NUM_THREADS=4`.
 8. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, UI standards, and skim-first responses).
 
-## Quick CLI Commands (from VeriMent `.venv`)
-```bash
-# Unified multi-project 100dvh 4-tab Workbench & cross-host lifecycle hooks (v0.12.0)
-env-workbench                                      # Launch shared 3D|2D|Specs|Build daemon (127.0.0.1:8765)
-env-workbench --remote                             # Tokenized remote mode (Tailscale/LAN/phone)
-env-hooks install --global                         # Install Antigravity + Claude Code + Codex hooks
+## Working in the Workbench
 - **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment.
 - **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.
 - **Shared projects:** before changing a `.sc` file, run `env-sync status`. If someone else has it checked out, stop and tell the user. Otherwise run `env-sync checkout <file>`. Check in (`env-sync checkin`, which commits and pushes) and take over (`--take-over`) only when the user asks.
 - **Motion:** if a mechanism moves and the assembly has no SolidCraft joint for it, describe the axis under `motion.axes` in `system.yaml` (format at the top of `env_core/motion.py`), so the user can move it in the workbench and SolidCraft can find what it hits. List cables, belts and tubes under `motion.flexible`; they are not checked, so say so.
 - **Heavy solvers on another computer:** the user can send FEA and flow jobs to another machine (`env-machines`, or `--on NAME` for one run). If that machine can't be reached the check is skipped; say so, and ask before switching back with `--on here`. Never add a machine or change which one is used without being asked.
 - **Harness lengths:** the workbench compares each harness's cut length with its route in CAD. The cut lengths come from a CSV with a harness ID column and a length column in mm. Add `harness.routes` to `system.yaml` to say which wire bodies each harness runs through (format at the top of `env_core/harnesses.py`). Never guess a route: leave it out and say so. In a build guide, name each harness by its ID in the step that plugs it in; Build mode then shows its length, both ends and its route in that step.
+
+## Quick CLI Commands (from VeriMent `.venv`)
+```bash
+# The workbench (Design | Wiring | Checks | Build | Changes) and lifecycle hooks
+env-workbench                                      # Open it at 127.0.0.1:8765
+env-workbench --remote                             # Tokenized remote mode (Tailscale/LAN/phone)
+env-hooks install --global                         # Install Antigravity + Claude Code + Codex hooks
 env-bench                                          # Run core speed/size regression suite
 env-hygiene                                        # Audit repo for leaks, bloat, and skill parity
 
