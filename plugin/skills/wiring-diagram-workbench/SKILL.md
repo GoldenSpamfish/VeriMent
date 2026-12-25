@@ -21,7 +21,11 @@ description: >-
 
 **For the Wiring tab, write data, not a page.** Create `views/wiring.yaml` with `tab: wiring` (the format is at the top of `env_core/views.py`), then run `env-view check`. The workbench draws it in its own style, and clicking a harness lights its wires in 3D.
 
-- Boxes are boards, supplies, motors and sensors. Links are harnesses.
+- **Use `kind: harness` for wiring.** It is a real harness drawing: board pictures, wires landing on pins, and bundles by type. The person switches between Detailed (pictures and every wire) and Simple (outlines and one line per harness), so draw it once. `kind: diagram` is only for a rough plan before the boards are chosen.
+- Get board pictures and pin positions with `wiring_cutout` (Rule 3 below). Save the pictures as `.webp` in `views/img/`, and give pins as fractions of the picture. Never guess a pin position.
+- Give every harness its bundle `type`, wire `colors`, `length` and `pins`. Leave out what no source gives.
+- Split a large machine into `sheets`: one for the whole machine, then one for each area.
+- Leave out banners, badges and notes drawn on the sheet. Facts about a harness go in its fields and show when it is clicked.
 - Use the same harness IDs as the order sheet, so lengths and pinouts come from there and are never typed twice.
 - Put the wire bodies' CAD names in `parts`.
 - Draw repeated hardware once, with `count: "×4"`.

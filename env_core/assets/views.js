@@ -9,6 +9,12 @@
 .vwN{cursor:pointer}.vwN rect{fill:var(--panel);stroke:var(--line);stroke-width:1.2}.vwN:hover rect,.vwN.on rect{stroke:var(--accent);stroke-width:2}.vwN.bad rect{stroke:var(--bad);stroke-width:2}.vwN .t{fill:var(--ink);font-size:16px;font-weight:600}.vwN .s{fill:var(--ink2);font-size:14px}.vwN .g{stroke:var(--ink2);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.vwN .v{fill:var(--ink);font-size:15px;font-weight:600}.vwN .v.bad{fill:var(--bad)}.vwN .v.warn{fill:var(--warn)}
 .vwL{cursor:pointer}.vwL .hit{stroke:transparent;stroke-width:16;fill:none}.vwL .edge{stroke:light-dark(rgba(0,0,0,.28),rgba(255,255,255,.62));fill:none}.vwL .ln{fill:none}.vwL text{font-size:14px;fill:var(--ink2);paint-order:stroke;stroke:var(--view);stroke-width:4px;stroke-linejoin:round}.vwL:hover text,.vwL.on text{fill:var(--ink);font-weight:600}.vwL .nm{opacity:0}.vwL:hover .nm,.vwL.on .nm,.vwL:focus-visible .nm{opacity:1}.vwL .bad{fill:var(--bad)}.vwL .warn{fill:var(--warn)}.vwL .glow{stroke:var(--accent);opacity:0;fill:none}.vwL:hover .glow{opacity:.25}.vwL.on .glow{opacity:.5}
 .vwL,.vwN{transition:opacity .15s}svg.vw.pick .vwL:not(.on){opacity:.12}svg.vw.pick .vwN:not(.on){opacity:.35}.vwL:focus-visible,.vwN:focus-visible{outline:none}.vwL:focus-visible .glow{opacity:.5}.vwN:focus-visible rect{stroke:var(--accent);stroke-width:3}
+.vwBar select{height:30px;max-width:190px;border:0;border-radius:6px;background:none;color:var(--ink);font-size:13px;padding:0 6px}.vwBar select:hover{background:var(--raise)}@media (max-width:640px){.vwBar [data-zoom]{display:none}.vwBar .fl{padding:0 8px}.vwBar select{max-width:104px}}.vwBar .fl.on{background:var(--pick)}
+svg.hn text{font-size:calc(var(--fs,14)*1px);paint-order:stroke;stroke:var(--view);stroke-width:calc(var(--fs,14)*.28px);stroke-linejoin:round}svg.hn .vwN .t{font-size:calc(var(--fs,14)*1px);font-weight:600}svg.hn .vwN .s{font-size:calc(var(--fs,14)*.92px);fill:var(--ink3)}svg.hn.far .vwN .s{display:none}
+svg.hn image{filter:saturate(.5) brightness(var(--dim,1));transition:filter .15s}svg.hn .vwN:hover image{filter:saturate(.75) brightness(var(--dim,1))}svg.hn .aim{fill:transparent;stroke:transparent}svg.hn .vwN .body{fill:var(--panel);stroke:var(--ink3);stroke-width:1.2}svg.hn .plug{fill:var(--raise);stroke:var(--ink3);stroke-width:.8}
+svg.hn.simple .vwN text{stroke:var(--panel)}svg.hn .pin{stroke:var(--view);stroke-width:.8;pointer-events:none}svg.hn .dot{stroke:var(--panel);stroke-width:1.4}svg.hn .boot{fill:#1d1f22;stroke:light-dark(rgba(0,0,0,.4),rgba(255,255,255,.6));stroke-width:.8}
+svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .nm{font-weight:600;opacity:0;pointer-events:none}svg.hn:not(.far) .nm.room{opacity:.9}.vwN.words{pointer-events:none}svg.hn .vwL:hover .nm,svg.hn .vwL.on .nm{opacity:1}svg.hn.pick .pin{opacity:.25}svg.hn.pick .vwL:not(.on) .nm.room{opacity:0}
+.modes.page #mdView,.modes.page #mdInfoV,.modes.hasView.quiet:not(.swap) #pane3d{display:none!important}
 .modes.hasView:not(.swap) #mdTree{display:none}
 .modes.hasView:not(.swap) #pane3d{top:auto;right:auto;left:12px;bottom:12px;width:min(300px,34%);height:min(230px,36%);z-index:6;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.22)}
 .modes.hasView:not(.swap) #pane3d .ftr>*:not(#vwSwap){display:none!important}.modes.hasView:not(.swap) #pane3d .ftr{top:6px;right:6px}.modes.hasView:not(.swap) #pane3d #scB{display:none}
@@ -93,6 +99,171 @@
     return d;
   }
 
+  /** Drag to move, wheel or pinch to zoom, for anything drawn in `root`. `bounds()` gives [x0, y0, x1, y1]. */
+  function panzoom(host, svg, root, bounds, most, onZoom) {
+    let k = 1; let px = 0; let py = 0; let moved = false;
+    const put = () => { root.setAttribute('transform', `translate(${px} ${py}) scale(${k})`); if (onZoom) onZoom(k); };
+    function fit() {
+      const r = host.getBoundingClientRect(); if (!r.width) return;
+      const [x0, y0, x1, y1] = bounds(); if (!Number.isFinite(x0 + y0 + x1 + y1)) return;
+      const card = document.querySelector('#mdSide'); const cr = card && r.width > 860 ? card.getBoundingClientRect() : null; const w = r.width - (cr && cr.width ? cr.width + 12 : 0); // leave room for the floating card
+      k = Math.min(most, (w - 40) / (x1 - x0), (r.height - 84) / (y1 - y0)); px = (w - (x1 - x0) * k) / 2 - x0 * k; py = 58 + (r.height - 76 - (y1 - y0) * k) / 2 - y0 * k; put();
+    }
+    function zoom(f, x, y) { const r = host.getBoundingClientRect(); const cx = x == null ? r.width / 2 : x - r.left; const cy = y == null ? r.height / 2 : y - r.top; const n = Math.min(5, Math.max(0.1, k * f)); px = cx - ((cx - px) * n) / k; py = cy - ((cy - py) * n) / k; k = n; put(); }
+    svg.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX, e.clientY); }, { passive: false });
+    const fingers = new Map(); let far = 0;
+    svg.addEventListener('pointerdown', (e) => { fingers.set(e.pointerId, [e.clientX, e.clientY]); if (fingers.size === 1) { moved = false; far = 0; } });
+    svg.addEventListener('pointermove', (e) => {
+      const was = fingers.get(e.pointerId); if (!was) return;
+      const now = [e.clientX, e.clientY]; far += Math.hypot(now[0] - was[0], now[1] - was[1]);
+      if (far > 5 && !moved) { moved = true; svg.classList.add('drag'); try { svg.setPointerCapture(e.pointerId); } catch (_) { /* already gone */ } }
+      if (fingers.size === 1) { if (moved) { px += now[0] - was[0]; py += now[1] - was[1]; put(); } } else {
+        const o = [...fingers].find(([id]) => id !== e.pointerId)[1]; const a = Math.hypot(was[0] - o[0], was[1] - o[1]); const b = Math.hypot(now[0] - o[0], now[1] - o[1]); if (a > 0) zoom(b / a, (now[0] + o[0]) / 2, (now[1] + o[1]) / 2);
+      }
+      fingers.set(e.pointerId, now);
+    });
+    const up = (e) => { fingers.delete(e.pointerId); svg.classList.remove('drag'); };
+    svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up); svg.addEventListener('lostpointercapture', up);
+    /** Slide the picture so what was picked isn't under the details card. */
+    function reveal() {
+      const card = document.querySelector('#mdSide'); const c = card && card.getBoundingClientRect(); const r = host.getBoundingClientRect();
+      const l = [...svg.querySelectorAll('.on')].map((n) => n.getBoundingClientRect()); if (!c || !c.width || !l.length || r.width <= 860) return;
+      const right = Math.max(...l.map((q) => q.right)); const left = Math.min(...l.map((q) => q.left)); const over = right - (c.left - 24);
+      if (over > 0) { px -= Math.min(over, Math.max(0, left - r.left - 12)); put(); }
+    }
+    const button = (text, label, run) => { const b = document.createElement('button'); b.className = 'fl'; b.textContent = text; b.title = label; b.setAttribute('aria-label', label); if (text === '−' || text === '+') b.setAttribute('data-zoom', ''); b.onclick = run; return b; };
+    return { fit, zoom, reveal, button, moved: () => moved, buttons: () => [button('Fit', 'See the whole drawing', fit), button('−', 'Zoom out', () => zoom(0.8)), button('+', 'Zoom in', () => zoom(1.25))] };
+  }
+
+  const DIR = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] };
+  /** Straight runs with rounded corners. */
+  function bends(pts, rad) {
+    let d = `M${pts[0]}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]]; const p = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; const q = Math.hypot(c[0] - b[0], c[1] - b[1]) || 1; const r = Math.min(rad, p / 2, q / 2);
+      d += `L${b[0] + ((a[0] - b[0]) * r) / p} ${b[1] + ((a[1] - b[1]) * r) / p}Q${b} ${b[0] + ((c[0] - b[0]) * r) / q} ${b[1] + ((c[1] - b[1]) * r) / q}`;
+    }
+    return `${d}L${pts[pts.length - 1]}`;
+  }
+  /** How each kind of bundle is drawn: jacket color, width, then what makes it recognizable. */
+  const JACKET = {
+    braid: ['Braided sleeve', '#3b3e44', 8, [['#8b9098', 5, '2 2.6']]], twisted: ['Twisted wires', '#33475f', 7, [['#93aac4', 2.6, '7 5']]], shielded: ['Factory cable', '#6f6c67', 6, [['#a9a59f', 1.4, '']]],
+    mains: ['Mains wiring', '#26342c', 8, [['#dfe5e1', 8, '2 30']]], heatshrink: ['Heat-shrink trunk', '#241f1d', 10, [['#6b5f59', 2, '']]], flex: ['Flexible jacket', '#54402f', 8, [['#a97f5b', 2, '']]],
+    hose: ['Air hose', '#5f9fc4', 13, [['#c4e2f2', 6, '']]], ribbon: ['Flat ribbon', '', 0, []], plain: ['Loose wires', '#5b6068', 6, []],
+  };
+  const lead = (h) => (h.type === 'hose' ? '#5f9fc4' : h.type === 'mains' ? '#7c828b' : INK[(h.type === 'ribbon' ? [] : h.colors).find((c) => !/^(BLK|WHT|GRY)$/.test(c))] || INK.GRY);
+
+  /**
+   * A wiring drawing. `simple` shows boards as plain outlines and each harness as one line.
+   * Detailed shows the board pictures, every wire to its pin, and what each bundle is made of. Both share one layout.
+   */
+  function harness(host, view, opts, onPick) {
+    const sheet = view.sheets[opts.sheet] || view.sheets[0];
+    const root = s('g', {}); const svg = s('svg', { class: `vw hn ${opts.simple ? 'simple' : 'full'}`, role: 'group', 'aria-label': `${view.title}, ${sheet.title}` }, root);
+    const low = s('g', {}); const mid = s('g', {}); const top = s('g', {}); const words = s('g', {}); root.append(low, mid, top);
+    const B = new Map(sheet.boxes.map((b) => [b.id, b])); const H = new Map(view.links.map((h) => [h.id, h]));
+    const L = new Map(); const N = new Map(); const joins = new Map(); // harness id -> boxes it lands on
+    const where = (to) => { if (Array.isArray(to)) return to; const [id, ...p] = to.split('.'); const b = B.get(id); const [u, v] = view.images[b.image].pins[p.join('.')]; return [b.at[0] + u * b.at[2], b.at[1] + v * b.at[3]]; };
+    const lands = (id, p) => { for (const b of sheet.boxes) if (p[0] >= b.at[0] - 3 && p[0] <= b.at[0] + b.at[2] + 3 && p[1] >= b.at[1] - 3 && p[1] <= b.at[1] + b.at[3] + 3) { if (!joins.has(id)) joins.set(id, new Set()); joins.get(id).add(b.id); } };
+    const act = (n, label, run) => { n.setAttribute('tabindex', '0'); n.setAttribute('role', 'button'); n.setAttribute('aria-label', label); n.addEventListener('click', (e) => { e.stopPropagation(); if (!pz.moved()) run(); }); n.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(); } }); };
+    const group = (id) => {
+      if (L.has(id)) return L.get(id);
+      const h = H.get(id); const n = s('g', { class: 'vwL' }); const o = { n, h, under: s('g', {}), over: s('g', {}), long: 0, at: null };
+      n.append(o.under, o.over); act(n, `${id}${h.label ? `, ${h.label}` : ''}`, () => pick('link', id, true)); L.set(id, o); low.append(n); return o;
+    };
+    const line = (o, d, stroke, w, dash, cls) => o.push(s('path', { d, stroke, 'stroke-width': w, class: cls || 'ln', ...(dash ? { 'stroke-dasharray': dash } : {}) }));
+    const run = (g, d, w) => { g.under.append(s('path', { class: 'hit', d }), s('path', { class: 'glow', d, 'stroke-width': w + 9 }), s('path', { class: 'edge', d, 'stroke-width': w + 1.8 })); };
+    const label = (g, pts) => { for (let i = 1; i < pts.length; i++) { const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (len > g.long) { g.long = len; g.at = [(pts[i][0] + pts[i - 1][0]) / 2, (pts[i][1] + pts[i - 1][1]) / 2, Math.abs(pts[i][0] - pts[i - 1][0]) < 1]; } } };
+    /** One end of a bundle: every wire curves from where the bundle opens to its own pin. */
+    const open = (g, e, w) => {
+      if (!e) return;
+      const [x, y, side] = e.at; const v = DIR[side]; const pts = e.wires.map((q) => where(q.to)); pts.forEach((p) => lands(g.h.id, p));
+      if (opts.simple) {
+        const by = new Map(); e.wires.forEach((q, k) => { const key = typeof q.to === 'string' ? q.to.replace(/_?[A-Z]*\d*$/i, '') : `${Math.round(pts[k][0] / 60)},${Math.round(pts[k][1] / 60)}`; if (!by.has(key)) by.set(key, []); by.get(key).push(k); });
+        for (const l of by.values()) {
+          const c = [0, 1].map((n) => l.reduce((a, k) => a + pts[k][n], 0) / l.length); const pd = DIR[e.wires[l[0]].dir] || [0, 0]; const q = [c[0] + pd[0] * 10, c[1] + pd[1] * 10]; const m = Math.max(12, Math.hypot(q[0] - x, q[1] - y) * 0.45);
+          const via = e.wires[l[0]].via; // a wire drawn around a board stays around it here too
+          const d = via.length ? `${bends([c, ...via], 6)}L${x} ${y}` : `M${x} ${y}C${x + v[0] * m} ${y + v[1] * m} ${q[0] + pd[0] * m} ${q[1] + pd[1] * m} ${q}L${c}`; run(g, d, 3.4); g.over.append(s('path', { class: 'ln', d, stroke: lead(g.h), 'stroke-width': 3.4 }), s('circle', { class: 'dot', cx: c[0], cy: c[1], r: 4.5, fill: lead(g.h) }));
+        }
+        return;
+      }
+      e.wires.forEach((q, i) => {
+        const p = pts[i]; const pd = DIR[q.dir] || [0, 0]; const off = (i - (e.wires.length - 1) / 2) * Math.min(1.7, w / Math.max(1, e.wires.length)); const end = v[0] ? [x, y + off] : [x + off, y];
+        let from = p; let head = '';
+        if (q.via.length) { head = bends([p, ...q.via], 5); from = q.via[q.via.length - 1]; } else { from = [p[0] + pd[0] * 9, p[1] + pd[1] * 9]; head = `M${p}L${from}`; }
+        const m = Math.max(9, Math.min(46, Math.hypot(end[0] - from[0], end[1] - from[1]) * 0.5));
+        const d = `${head}C${from[0] + pd[0] * m} ${from[1] + pd[1] * m} ${end[0] + v[0] * m} ${end[1] + v[1] * m} ${end}`;
+        const c = INK[q.color] || INK.GRY;
+        g.over.append(s('path', { class: 'edge', d, 'stroke-width': 3.2 }), s('path', { class: 'ln', d, stroke: c, 'stroke-width': 2.2 })); if (q.color === 'PE') g.over.append(s('path', { class: 'ln', d, stroke: '#f2d21b', 'stroke-width': 1, 'stroke-dasharray': '4 4' }));
+        top.append(s('circle', { class: 'pin', cx: p[0], cy: p[1], r: 2.6, fill: c }));
+      });
+      if (g.h.type !== 'ribbon' && w) { const long = 7; g.cap.push(s('rect', { class: 'boot', x: x - (v[0] ? long / 2 : w / 2 + 1), y: y - (v[0] ? w / 2 + 1 : long / 2), width: v[0] ? long : w + 2, height: v[0] ? w + 2 : long, rx: 1.6 })); }
+    };
+    for (const r of sheet.runs) {
+      const g = group(r.harness); g.cap = []; const h = g.h; const d = bends(r.trunk, 10); label(g, r.trunk);
+      const [, jacket, wide, marks] = JACKET[h.type] || JACKET.plain;
+      if (opts.simple) { run(g, d, 3.4); g.over.append(s('path', { class: 'ln', d, stroke: lead(h), 'stroke-width': 3.4 })); } else if (h.type === 'ribbon') {
+        const c = h.colors.length ? h.colors : ['GRY']; const all = c.length * 2.1; run(g, d, all);
+        // Offsetting the points keeps the wires side by side round corners
+        c.forEach((q, i) => { const o = (i - (c.length - 1) / 2) * 2.1; g.over.append(s('path', { class: 'ln', d: bends(beside(r.trunk, o), 10), stroke: INK[q] || INK.GRY, 'stroke-width': 2.2 })); });
+      } else { run(g, d, wide); const all = []; line(all, d, jacket, wide); for (const [c, w, dash] of marks) line(all, d, c, w, dash); g.over.append(...all); }
+      const w = opts.simple ? 0 : wide || h.colors.length * 2.1; open(g, r.a, w); open(g, r.b, w); g.over.append(...g.cap);
+      if (!r.a) lands(h.id, r.trunk[0]); if (!r.b) lands(h.id, r.trunk[r.trunk.length - 1]);
+    }
+    for (const w of sheet.wires) {
+      const g = group(w.harness); const h = g.h; const d = bends(w.path, 8); label(g, w.path); lands(h.id, w.path[0]); lands(h.id, w.path[w.path.length - 1]);
+      const [, jacket, wide, marks] = h.type === 'hose' ? JACKET.hose : ['', INK[w.color] || INK.GRY, 2.6, []]; const c = opts.simple ? lead(h) : jacket; const k = opts.simple ? (h.type === 'hose' ? 7 : 2.4) : wide;
+      run(g, d, k); g.over.append(s('path', { class: 'ln', d, stroke: c, 'stroke-width': k })); if (!opts.simple) { for (const [q, z, dash] of marks) g.over.append(s('path', { class: 'ln', d, stroke: q, 'stroke-width': z, ...(dash ? { 'stroke-dasharray': dash } : {}) })); if (w.color === 'PE') g.over.append(s('path', { class: 'ln', d, stroke: '#f2d21b', 'stroke-width': 1.2, 'stroke-dasharray': '5 5' })); }
+      if (h.type !== 'hose') for (const p of [w.path[0], w.path[w.path.length - 1]]) top.append(s('circle', { class: 'pin', cx: p[0], cy: p[1], r: 2.6, fill: c }));
+    }
+    for (const b of sheet.boxes) {
+      const [x, y, w, h] = b.at; const im = view.images[b.image]; const n = s('g', { class: 'vwN' });
+      n.append(s('title', {}, [b.label, b.note].filter(Boolean).join('. ')));
+      if (!opts.simple && im && im.url) n.append(s('rect', { class: 'aim', x: x - 4, y: y - 4, width: w + 8, height: h + 8, rx: 6 }), s('image', { href: im.url, x, y, width: w, height: h, preserveAspectRatio: 'none' }));
+      else {
+        n.append(s('rect', { class: 'body', x, y, width: w, height: h, rx: 6 }));
+        const by = new Map(); for (const [p, uv] of Object.entries((im && im.pins) || {})) { const key = p.replace(/_?[A-Z]*\d*$/i, '') || p; if (!by.has(key)) by.set(key, []); by.get(key).push(uv); }
+        for (const [key, l] of by) { const X = l.map((q) => x + q[0] * w); const Y = l.map((q) => y + q[1] * h); const x0 = Math.min(...X) - 5; const y0 = Math.min(...Y) - 5; n.append(s('rect', { class: 'plug', x: x0, y: y0, width: Math.max(...X) - x0 + 5, height: Math.max(...Y) - y0 + 5, rx: 2 }, s('title', {}, key.replace(/_/g, ' ')))); }
+      }
+      const inside = opts.simple && h > 40 && w > b.label.length * 12.5; let [tx, ty, al] = !inside && b.text ? b.text : [x + w / 2, inside ? y + h / 2 : y - 8, 'middle'];
+      if (!inside && b.note && ty < y && ty > y - 30) ty = y - 30; // the note goes under the name, not onto the picture
+      const w1 = s('g', { class: 'vwN words' }, s('text', { class: 't', x: tx, y: ty, 'text-anchor': al }, b.label)); if (b.note) w1.append(s('text', { class: 's', x: tx, y: ty, dy: '1.25em', 'text-anchor': al }, b.note));
+      act(n, b.label, () => pick('node', b.id, true)); mid.append(n); words.append(w1); N.set(b.id, { classList: { add: (c) => { n.classList.add(c); w1.classList.add(c); } } });
+    }
+    // Wires are drawn over the boards, because that is where they end
+    root.append(mid, low, top, words);
+    // A harness name shows by itself only where it has room. Otherwise it appears when pointed at or picked.
+    const taken = sheet.boxes.map((b) => [b.at[0], b.at[1] - 40, b.at[0] + b.at[2], b.at[1] + b.at[3] + 40]);
+    for (const g of [...L.values()].sort((a, b) => b.long - a.long)) if (g.at) {
+      const [x, y, up] = g.at; const text = `${g.h.id}${g.h.length ? `  ${g.h.length}` : ''}`; const w = text.length * 8.6;
+      const r = [x - w / 2, y - 26, x + w / 2, y + 4]; const room = !up && g.long > w && !taken.some((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (room) taken.push(r);
+      g.n.append(s('text', { class: `nm${room ? ' room' : ''}`, x, y, 'text-anchor': 'middle', dy: '-0.8em', ...(up ? { transform: `rotate(-90 ${x} ${y})` } : {}) }, text));
+    }
+    let on = '';
+    function pick(kind, id, tell) {
+      if (tell && on === `${kind}:${id}`) { kind = null; id = null; }
+      on = kind ? `${kind}:${id}` : '';
+      for (const n of svg.querySelectorAll('.on')) n.classList.remove('on');
+      const hit = kind === 'link' ? L.get(id) : kind === 'node' ? N.get(id) : null; svg.classList.toggle('pick', !!hit);
+      if (hit) for (const [h, g] of L) { const at = joins.get(h) || new Set(); if (kind === 'link' ? h === id : at.has(id)) { g.n.classList.add('on'); low.append(g.n); if (kind === 'link') for (const b of at) N.get(b).classList.add('on'); } }
+      if (hit && kind === 'node') hit.classList.add('on');
+      if (tell) onPick(hit ? kind : null, hit ? id : null);
+    }
+    const box = () => { const X = []; const Y = []; for (const b of sheet.boxes) { X.push(b.at[0], b.at[0] + b.at[2]); Y.push(b.at[1] - 34, b.at[1] + b.at[3] + 34); if (b.text) { const w = b.label.length * 13; X.push(b.text[2] === 'end' ? b.text[0] - w : b.text[0] - (b.text[2] === 'middle' ? w / 2 : 0), b.text[2] === 'start' ? b.text[0] + w : b.text[0] + (b.text[2] === 'middle' ? w / 2 : 0)); } } for (const r of [...sheet.runs.map((q) => q.trunk), ...sheet.wires.map((q) => q.path)]) for (const p of r) { X.push(p[0]); Y.push(p[1]); } return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
+    const pz = panzoom(host, svg, root, box, 1.4, (k) => { svg.style.setProperty('--fs', Math.min(26, Math.max(6, 12.5 / k))); svg.classList.toggle('far', k < 0.72); });
+    svg.addEventListener('click', () => { if (!pz.moved() && on) pick(null, null, true); });
+    const bar = document.createElement('div'); bar.className = 'vwBar';
+    for (const [text, simple, tip] of [['Simple', true, 'Plain outlines, one line per harness'], ['Detailed', false, 'Board pictures, every wire and pin']]) { const b = pz.button(text, tip, () => opts.change({ simple })); b.setAttribute('aria-pressed', String(!!opts.simple === simple)); if (!!opts.simple === simple) b.classList.add('on'); bar.append(b); }
+    if (view.sheets.length > 1) { const q = document.createElement('select'); q.setAttribute('aria-label', 'Sheet'); view.sheets.forEach((x, i) => q.append(new Option(x.title, i, false, x === sheet))); q.onchange = () => opts.change({ sheet: +q.value }); bar.append(q); }
+    { const l = pz.buttons(); l[0].setAttribute('data-zoom', ''); bar.append(...l); } const q3 = pz.button('3D', 'Show or hide the small 3D view', () => opts.corner()); q3.setAttribute('data-corner', ''); bar.append(q3); host.replaceChildren(svg, bar); pz.fit();
+    return { fit: pz.fit, reveal: pz.reveal, has: (id) => L.has(id), pick: (kind, id) => pick(kind, id, false) };
+  }
+  /** The same path, moved sideways by `o`. */
+  function beside(pts, o) {
+    const dir = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; };
+    return pts.map((p, i) => { const a = i ? dir(pts[i - 1], p) : null; const b = i < pts.length - 1 ? dir(p, pts[i + 1]) : null; if (!a || !b) { const n = a || b; return [p[0] + n[0] * o, p[1] + n[1] * o]; } const k = 1 + a[0] * b[0] + a[1] * b[1]; return k < 0.2 ? [p[0] + a[0] * o, p[1] + a[1] * o] : [p[0] + ((a[0] + b[0]) * o) / k, p[1] + ((a[1] + b[1]) * o) / k]; });
+  }
+
   /** Draw a diagram into `host`. `onPick(kind, item)` gets what was clicked, or nulls for the background. */
   function diagram(host, view, onPick) {
     const g = layout(view);
@@ -101,8 +272,7 @@
     const svg = s('svg', { class: 'vw', role: 'group', 'aria-label': view.title }, root);
     const under = s('g', {}); const over = s('g', {}); root.append(under, over);
     const L = new Map(); const N = new Map();
-    const act = (n, label, run) => { n.setAttribute('tabindex', '0'); n.setAttribute('role', 'button'); n.setAttribute('aria-label', label); n.addEventListener('click', (e) => { e.stopPropagation(); if (!moved) run(); }); n.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(); } }); };
-    let moved = false;
+    const act = (n, label, run) => { n.setAttribute('tabindex', '0'); n.setAttribute('role', 'button'); n.setAttribute('aria-label', label); n.addEventListener('click', (e) => { e.stopPropagation(); if (!view1.moved()) run(); }); n.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(); } }); };
     for (const l of g.links) {
       const d = curve(l); const n = s('g', { class: 'vwL' });
       const colors = l.colors.length ? l.colors : ['GRY']; const w = colors.length > 1 ? 2.6 : 3.4; const all = colors.length * w;
@@ -140,43 +310,13 @@
       }
       if (tell) onPick(hit ? kind : null, hit ? id : null);
     }
-    let k = 1; let px = 0; let py = 0;
-    const put = () => root.setAttribute('transform', `translate(${px} ${py}) scale(${k})`);
-    function fit() {
-      const r = host.getBoundingClientRect(); if (!r.width || !g.nodes.length) return;
-      const x1 = Math.max(...g.nodes.map((n) => n.x)) + W; const y0 = Math.min(...g.nodes.map((n) => n.y), ...g.links.flatMap((l) => l.pts.map((p) => p[1] - 20))); const y1 = Math.max(...g.nodes.map((n) => n.y + n.h));
-      const card = document.querySelector('#mdSide'); const cr = card && r.width > 860 ? card.getBoundingClientRect() : null; const w = r.width - (cr && cr.width ? cr.width + 12 : 0); // leave room for the floating card
-      k = Math.min(1.15, (w - 40) / x1, (r.height - 84) / (y1 - y0)); px = (w - x1 * k) / 2; py = 58 + (r.height - 76 - (y1 - y0) * k) / 2 - y0 * k; put();
-    }
-    function zoom(f, x, y) { const r = host.getBoundingClientRect(); const cx = x == null ? r.width / 2 : x - r.left; const cy = y == null ? r.height / 2 : y - r.top; const n = Math.min(3, Math.max(0.15, k * f)); px = cx - ((cx - px) * n) / k; py = cy - ((cy - py) * n) / k; k = n; put(); }
-    svg.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX, e.clientY); }, { passive: false });
-    const fingers = new Map(); let far = 0;
-    svg.addEventListener('pointerdown', (e) => { fingers.set(e.pointerId, [e.clientX, e.clientY]); if (fingers.size === 1) { moved = false; far = 0; } });
-    svg.addEventListener('pointermove', (e) => {
-      const was = fingers.get(e.pointerId); if (!was) return;
-      const now = [e.clientX, e.clientY]; far += Math.hypot(now[0] - was[0], now[1] - was[1]);
-      if (far > 5 && !moved) { moved = true; svg.classList.add('drag'); try { svg.setPointerCapture(e.pointerId); } catch (_) { /* already gone */ } }
-      if (fingers.size === 1) { if (moved) { px += now[0] - was[0]; py += now[1] - was[1]; put(); } } else {
-        const o = [...fingers].find(([id]) => id !== e.pointerId)[1]; const a = Math.hypot(was[0] - o[0], was[1] - o[1]); const b = Math.hypot(now[0] - o[0], now[1] - o[1]); if (a > 0) zoom(b / a, (now[0] + o[0]) / 2, (now[1] + o[1]) / 2);
-      }
-      fingers.set(e.pointerId, now);
-    });
-    const up = (e) => { fingers.delete(e.pointerId); svg.classList.remove('drag'); };
-    svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up); svg.addEventListener('lostpointercapture', up);
-    svg.addEventListener('click', () => { if (!moved && on) pick(null, null, true); });
-    const bar = document.createElement('div'); bar.className = 'vwBar';
-    for (const [t, label, run] of [['Fit', 'See the whole diagram', fit], ['−', 'Zoom out', () => zoom(0.8)], ['+', 'Zoom in', () => zoom(1.25)]]) { const b = document.createElement('button'); b.className = 'fl'; b.textContent = t; b.title = label; b.setAttribute('aria-label', label); b.onclick = run; bar.append(b); }
+    const view1 = panzoom(host, svg, root, () => { const x1 = Math.max(...g.nodes.map((n) => n.x)) + W; const y0 = Math.min(...g.nodes.map((n) => n.y), ...g.links.flatMap((l) => l.pts.map((p) => p[1] - 20))); return [0, y0, x1, Math.max(...g.nodes.map((n) => n.y + n.h))]; }, 1.15);
+    svg.addEventListener('click', () => { if (!view1.moved() && on) pick(null, null, true); });
+    const bar = document.createElement('div'); bar.className = 'vwBar'; bar.append(...view1.buttons());
     host.replaceChildren(svg, bar);
-    fit();
-    /** Slide the diagram so what was picked isn't under the details card. */
-    function reveal() {
-      const card = document.querySelector('#mdSide'); const c = card && card.getBoundingClientRect(); const r = host.getBoundingClientRect();
-      const l = [...svg.querySelectorAll('.on')].map((n) => n.getBoundingClientRect()); if (!c || !c.width || !l.length || r.width <= 860) return;
-      const right = Math.max(...l.map((q) => q.right)); const left = Math.min(...l.map((q) => q.left)); const over = right - (c.left - 24);
-      if (over > 0) { px -= Math.min(over, Math.max(0, left - r.left - 12)); put(); }
-    }
-    return { fit, reveal, pick: (kind, id) => pick(kind, id, false) };
+    view1.fit();
+    return { fit: view1.fit, reveal: view1.reveal, pick: (kind, id) => pick(kind, id, false) };
   }
 
-  window.__VERIMENT_VIEWS__ = { CSS, INK, diagram, layout, SYMBOLS: Object.keys(GLYPH) };
+  window.__VERIMENT_VIEWS__ = { CSS, INK, JACKET, diagram, harness, layout, SYMBOLS: Object.keys(GLYPH) };
 })();
