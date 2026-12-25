@@ -12,7 +12,7 @@ from pathlib import Path
 import tempfile
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import zipfile
 
 import yaml
@@ -65,6 +65,8 @@ def model_status(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
         state = "none"
     elif state == "ready" and not scene_p.is_file():
         state = "none"
+    elif state == "ready" and not st.get("measured"):
+        state = "stale"  # drawn by an older version, without sizes
     elif state in ("ready", "error") and float(st.get("source_mtime") or 0) != mtime:
         state = "stale" if scene_p.is_file() else "none"
     return {
@@ -120,6 +122,32 @@ def _export(sc: Path, cache: Path) -> tuple[Dict[str, Any], List[str]]:
     return {n: meshes[n] for n in names if n in meshes}, [n for n in names if n not in meshes]
 
 
+def add_measures(scene: Dict[str, Any], meshes: Dict[str, Any]) -> None:
+    """Store each body's size, volume and surface with its drawing, taken before the drawing is simplified."""
+    for b in scene["bodies"]:
+        m = meshes[b["name"]]
+        lo, hi = m.bounds
+        b["measure"] = {
+            "size_mm": [round(float(x), 2) for x in m.extents], "center_mm": [round(float(x), 2) for x in (lo + hi) / 2],
+            "volume_mm3": round(abs(float(m.volume)), 1), "area_mm2": round(float(m.area), 1), "closed": bool(m.is_watertight),
+        }
+
+
+_measures: Dict[str, Tuple[int, Dict[str, Any]]] = {}
+
+
+def measures(live_dir: Path, model_id: str) -> Dict[str, Dict[str, Any]]:
+    """Sizes of every drawn body, or {} before the model has been drawn."""
+    p = _files(live_dir, model_id)[0]
+    try:
+        when = p.stat().st_mtime_ns
+    except OSError:
+        return {}
+    if _measures.get(str(p), (0,))[0] != when:
+        _measures[str(p)] = (when, {b["name"]: b["measure"] for b in (_safe_read_json(p) or {}).get("bodies") or [] if b.get("measure")})
+    return _measures[str(p)][1]
+
+
 def build_model(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
     """Build and store the scene. Always leaves a status that says what happened."""
     sc: Path = model["path"]
@@ -140,10 +168,11 @@ def build_model(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
                 meshes, scene_id=model["id"], title=sc.stem, caption=caption, colors=_colors(sc),
                 fast_indexed=True, viewer_max_faces=MAX_FACES_PER_BODY,
             )
+            add_measures(scene, meshes)
         scene["source_file"] = model["rel_path"]
         scene["missing_parts"] = missing
         _atomic_write_json(scene_p, scene)
-        status = {**base, "state": "ready", "bodies": len(meshes), "missing_parts": missing,
+        status = {**base, "state": "ready", "measured": True, "bodies": len(meshes), "missing_parts": missing,
                   "built_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     except Exception as exc:  # noqa: BLE001 - the reason is shown to the user
         status = {**base, "state": "error", "error": f"{exc}"[:400]}

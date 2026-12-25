@@ -30,7 +30,7 @@
 @media(max-width:640px){#cmPanel{top:auto;height:62%;left:8px;width:auto}}`;
 
   /**
-   * bridge: { pid(), vp(), pick(), scene(), measured(), step(), chats(), sceneIndex(id), openScene(i), synced(), drawn(), dims(host, located), api(path, body), toast(text), host, bar }
+   * bridge: { pid(), vp(), pick(), scene(), measured(), step(), chats(), sceneIndex(id), openScene(i), synced(), drawn(), dims(host, located), api(path, body), toast(text), host, bar, dock?, reveal?() }
    */
   function init(bridge) {
     let list = [];
@@ -63,7 +63,8 @@
     compose.append(about, cad, text, row, hint, dims);
     const items = el('div'); items.id = 'cmList';
     panel.append(head, compose, items);
-    bridge.host.append(pins, panel);
+    bridge.host.append(pins);
+    (bridge.dock || bridge.host).append(panel);
     // The 3D view has one-key shortcuts (Y hides a part, M measures) that must not fire while typing
     for (const ev of ['keydown', 'keyup', 'keypress']) panel.addEventListener(ev, (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
 
@@ -285,6 +286,7 @@
     }
 
     function toggle(on) {
+      if (on && bridge.reveal) bridge.reveal(); // the panel is part of a page that may not be showing
       open = on;
       panel.hidden = !on;
       button.classList.toggle('on', on);
@@ -297,7 +299,7 @@
       text.focus();
     }
 
-    button.onclick = () => (open ? toggle(false) : openComposer());
+    button.onclick = () => (open && !bridge.dock ? toggle(false) : openComposer());
     close.onclick = () => toggle(false);
     send.onclick = submit;
     text.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit(); };
@@ -317,6 +319,8 @@
 
     return {
       open: openComposer,
+      /** The page showed or hid the panel itself. */
+      dock: (on) => { open = on; panel.hidden = !on; button.classList.toggle('on', on); if (on) { setTarget(bridge.pick()); drawChats(); } },
       picked: (p) => { if (open) setTarget(p); },
       project: () => { list = []; active = null; loadedFor = null; setTarget(null); draw(true); refresh(); },
       write: (t) => { openComposer(); if (t) text.value = t; },

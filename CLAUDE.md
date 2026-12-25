@@ -21,6 +21,7 @@ env-workbench --remote                             # Tokenized remote mode (Tail
 env-hooks install --global                         # Install Antigravity + Claude Code + Codex hooks
 - **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment.
 - **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.
+- **Harness lengths:** the workbench compares each harness's cut length with its route in CAD. The cut lengths come from a CSV with a harness ID column and a length column in mm. Add `harness.routes` to `system.yaml` to say which wire bodies each harness runs through (format at the top of `env_core/harnesses.py`). Never guess a route: leave it out and say so.
 env-bench                                          # Run core speed/size regression suite
 env-hygiene                                        # Audit repo for leaks, bloat, and skill parity
 

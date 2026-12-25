@@ -37,7 +37,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import cad_context, cad_model, check_freshness, comments, part_edit
+from env_core import cad_context, cad_model, check_freshness, comments, harnesses, part_edit, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -92,6 +92,7 @@ WORKBENCH_HTML_PATH = ENV_CORE_DIR / "workbench.html"
 ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "guide_markdown.js": (ASSETS_DIR / "guide_markdown.js", "application/javascript; charset=utf-8"),
     "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
+    "modes.js": (ASSETS_DIR / "modes.js", "application/javascript; charset=utf-8"),
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
     "ext_apps_with_deps.js": (ASSETS_DIR / "ext_apps_with_deps.js", "application/javascript; charset=utf-8"),
@@ -1707,6 +1708,33 @@ def create_workbench_handler(
                         self._send_json(404, {"error": "This model has not been drawn yet"})
                     return
 
+                if sub in ("tree", "checks", "wiring") and len(parts) == 2:
+                    # What the page shows beside the 3D view, for the drawn model it names
+                    models = cad_model.find_models(root)
+                    want = (qs.get("model") or [""])[0]
+                    mdl = next((m for m in models if m["id"] == want), models[0] if models else None)
+                    try:
+                        tree = workbench_modes.product_tree(root, mdl["path"]) if mdl else []
+                        sizes = cad_model.measures(live_dir, mdl["id"]) if mdl else {}
+                        if sub == "tree":
+                            out = {"model": mdl["id"] if mdl else "", "parts": tree, "measures": sizes}
+                        elif sub == "checks":
+                            out = workbench_modes.checks(root, tree)
+                        else:
+                            out = harnesses.load(root, sizes)
+                        self._send_json(200, out, extra_headers=cookie_hdrs)
+                    except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                        self._send_json(500, {"error": str(exc)[:300]})
+                    return
+
+                if sub == "changes" and len(parts) == 2:
+                    self._send_json(200, workbench_modes.changes(root, live_dir), extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "progress" and len(parts) == 2:
+                    self._send_json(200, {"progress": workbench_modes.progress(live_dir)}, extra_headers=cookie_hdrs)
+                    return
+
                 if sub == "edits" and len(parts) == 2:
                     self._send_json(200, {"edits": part_edit.history(live_dir)}, extra_headers=cookie_hdrs)
                     return
@@ -2159,6 +2187,16 @@ def create_workbench_handler(
                         author=str(body.get("author") or "user"),
                     )
                     self._send_json(200, {"ok": True, "note": note}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/progress: one build step done or not
+                if parts[1] == "progress" and len(parts) == 2:
+                    try:
+                        d = workbench_modes.tick(live_dir, body.get("guide"), body.get("step"), bool(body.get("done")))
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200, {"progress": d}, extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/locate: which CAD feature is under this point

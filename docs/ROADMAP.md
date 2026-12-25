@@ -53,6 +53,8 @@ Inventory and the workshop profile move out of the main tabs. "Not checked" is i
 
 ## Build order
 
+**Status, 2026-12-25:** steps 0 and 1 are done, on branches waiting to be merged. The owner also added comments on parts and dimension editing ahead of step 1's layout; both are done. Step 2 is partly done: Build mode shows a written guide by section, with steps to tick off and their parts lit up, and it fits a phone. It still needs each harness step tied to its route and length.
+
 | Step | Work | Done when |
 |---|---|---|
 | 0 | Fix the false GO described below | Both cases show "Not checked" or NO_GO, with tests |

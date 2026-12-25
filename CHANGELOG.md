@@ -1,6 +1,14 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **New workbench layout (`env_core/assets/modes.js`, `env_core/workbench_modes.py`):** one product tree, one 3D view and one selection stay on screen, and five modes change what sits beside them.
+  - **Design:** the selected part's file, size, volume, findings, comments and dimensions.
+  - **Wiring:** each harness lit up on its route.
+  - **Checks:** click a finding to see the part, or the exact spot inside it. Checks that never ran are listed separately.
+  - **Build:** the written guide one section at a time, with steps to tick off and the parts of each step lit up. Fits a phone.
+  - **Changes:** checks to run again, dimension changes with undo, uncommitted files and Git history. Click a file or commit to see its parts.
+  - Pages opened as a single file, or inside a chat, keep the old tabs.
+- **Harness lengths against CAD (`env_core/harnesses.py`):** cut lengths from the order sheet are compared with the routed wire, measured from its shape to within about 2 %. Two order sheets that disagree are pointed out. A harness with no given route is never judged.
 - **Change a dimension in the workbench (`env_core/part_edit.py`, `env_core/assets/dimensions.js`):** click a part, change its numbers, and preview the rebuilt shape before anything is saved. Apply changes the `.sc` part and every assembly that links it, with backups. Undo puts the files back, and is refused if they have changed since. A change that breaks the part can't be applied. The connected AI is told about each change.
 - **Out-of-date check results (`env_core/check_freshness.py`):** each grading run records which CAD it saw. Specs lists the results to run again after the CAD changes, and GO becomes CONDITIONAL GO until they are. Results from before this version are compared by file date and marked "maybe".
 - **Comments on the 3D model (`env_core/comments.py`, `env_core/assets/comments.js`, `env-comments`):** click a part, write what should change, and send it to whichever AI is connected. The AI gets a picture with the spot ringed, the part file, the feature that made the face, its dimensions, and what was on screen. Replies show beside the model. Works through hooks, MCP (`list_comments`, `reply_to_comment`) or the command line.

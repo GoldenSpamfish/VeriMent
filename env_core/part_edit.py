@@ -166,6 +166,7 @@ def preview(root: Path, part: Path, changes: Dict[str, str]) -> Dict[str, Any]:
                 placed[name] = meshes[src].copy().apply_transform(at)
         if placed:
             scene = build_cad_scene(placed, scene_id="preview", colors=colors, fast_indexed=True, viewer_max_faces=cad_model.MAX_FACES_PER_BODY)
+            cad_model.add_measures(scene, placed)
             bodies.append({"model": m["id"], "bodies": scene["bodies"]})
     script = build_script(root, part)
     if script:

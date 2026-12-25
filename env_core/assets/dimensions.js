@@ -133,7 +133,7 @@
               await bridge.reload();
               bridge.toast('Dimension changed');
               const again = bridge.outdated();
-              slot.replaceChildren(el('div', 'cmNote', again ? `Saved. ${plural(again, 'check result')} may be out of date. See Specs.` : 'Saved.'));
+              slot.replaceChildren(el('div', 'cmNote', again ? `Saved. ${plural(again, 'check result')} may be out of date. See Checks.` : 'Saved.'));
               await recent();
             });
             go.append(ok);
