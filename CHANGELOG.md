@@ -1,6 +1,9 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Move an axis and find what it hits (`env_core/motion.py`, `env_core/assets/motion.js`):** Design has a slider for each axis. After a check in SolidCraft it stops where two parts meet, turns them red, names them and says how much travel is left.
+  - An axis is a slider or hinge joint in the assembly, or an entry under `motion.axes` in `system.yaml`.
+  - Cables, belts and tubes listed as flexible stay where drawn and are not checked. One axis moves at a time.
 - **Share a project between computers (`env_core/sync.py`, `env-sync`):** check a part out so nobody else changes it, check it in, and get other people's updates, in the workbench or on the command line. It uses the project's own Git remote, so there is no server to run.
   - Two people can change different parts of one assembly. The newest assembly is taken and its links are refreshed, but only when the records show that nothing else in it changed. Any other overlap stops and says why.
   - If sending fails, the files, the commit and the check-out go back to how they were.

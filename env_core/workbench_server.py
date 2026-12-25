@@ -37,7 +37,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import cad_context, cad_model, check_freshness, comments, harnesses, part_edit, sync, workbench_modes
+from env_core import cad_context, cad_model, check_freshness, comments, harnesses, motion, part_edit, sync, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -93,6 +93,7 @@ ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "guide_markdown.js": (ASSETS_DIR / "guide_markdown.js", "application/javascript; charset=utf-8"),
     "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
     "modes.js": (ASSETS_DIR / "modes.js", "application/javascript; charset=utf-8"),
+    "motion.js": (ASSETS_DIR / "motion.js", "application/javascript; charset=utf-8"),
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
     "ext_apps_with_deps.js": (ASSETS_DIR / "ext_apps_with_deps.js", "application/javascript; charset=utf-8"),
@@ -1727,6 +1728,15 @@ def create_workbench_handler(
                         self._send_json(500, {"error": str(exc)[:300]})
                     return
 
+                if sub == "motion" and len(parts) == 2:
+                    mdl = next((m for m in cad_model.find_models(root) if m["id"] == (qs.get("model") or [""])[0]), None)
+                    try:
+                        found = motion.state(root, live_dir, mdl, workbench_modes.product_tree(root, mdl["path"])) if mdl else []
+                        self._send_json(200, {"axes": found}, extra_headers=cookie_hdrs)
+                    except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                        self._send_json(500, {"error": str(exc)[:300]})
+                    return
+
                 if sub == "changes" and len(parts) == 2:
                     self._send_json(200, workbench_modes.changes(root, live_dir), extra_headers=cookie_hdrs)
                     return
@@ -2218,6 +2228,12 @@ def create_workbench_handler(
                 # POST /api/project/<id>/sync: check out, check in, release, take over or update. Poll /edit/<job> for the result
                 if parts[1] == "sync" and len(parts) == 2:
                     jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))
+                    self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/motion: how far an axis gets before it hits something. Poll /edit/<job>
+                if parts[1] == "motion" and len(parts) == 2:
+                    jid = part_edit.start("motion", root, live_dir, model=str(body.get("model") or ""), axis=str(body.get("axis") or ""))
                     self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
                     return
 

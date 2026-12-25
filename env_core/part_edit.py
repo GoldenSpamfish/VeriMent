@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from env_core import cad_context, cad_model, sync
+from env_core import cad_context, cad_model, motion, sync
 from env_core.live_viewer import _atomic_write_json, _safe_read_json, build_cad_scene, write_steer_note
 
 TIMEOUT_S = 300
@@ -307,7 +307,7 @@ _busy = threading.Semaphore(1)
 
 
 def start(kind: str, root: Path, live_dir: Path, **kw: Any) -> str:
-    """Run preview, apply, undo or a sync action in the background and return a job id for `job`."""
+    """Run preview, apply, undo, a sync action or a motion check in the background and return a job id for `job`."""
     jid = os.urandom(8).hex()
     with _jobs_lock:
         for old in list(_jobs)[:-20]:
@@ -327,6 +327,8 @@ def start(kind: str, root: Path, live_dir: Path, **kw: Any) -> str:
                     result = apply(root, live_dir, source["result"])
                 elif kind == "sync":
                     result = sync.act(root, live_dir, kw["what"], kw["paths"], kw["note"])
+                elif kind == "motion":
+                    result = {"ways": motion.check(root, live_dir, kw["model"], kw["axis"])["ways"]}
                 else:
                     result = undo(root, live_dir, kw["edit_id"])
             _jobs[jid].update(state="done", result=result)

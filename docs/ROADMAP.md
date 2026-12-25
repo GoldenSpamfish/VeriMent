@@ -53,7 +53,7 @@ Inventory and the workshop profile move out of the main tabs. "Not checked" is i
 
 ## Build order
 
-**Status, 2026-12-25:** steps 0 and 1 are done, on branches waiting to be merged. The owner also added comments on parts and dimension editing ahead of step 1's layout; both are done. Step 2 is built: Build mode shows a written guide by section, with steps to tick off, their parts lit up, and the length, ends and route of each harness a step names, and it fits a phone. Step 3 is built (`env_core/sync.py`): check-out, check-in and updates go through the project's own Git remote, with no server. It was tried with two copies of Quadrinator on one computer sharing a folder, not yet with two computers or GitHub. Quadrinator's guide still has to name its harnesses by ID, and its `system.yaml` needs `harness.routes`.
+**Status, 2026-12-25:** steps 0 and 1 are done, on branches waiting to be merged. The owner also added comments on parts and dimension editing ahead of step 1's layout; both are done. Step 2 is built: Build mode shows a written guide by section, with steps to tick off, their parts lit up, and the length, ends and route of each harness a step names, and it fits a phone. Step 3 is built (`env_core/sync.py`): check-out, check-in and updates go through the project's own Git remote, with no server. It was tried with two copies of Quadrinator on one computer sharing a folder, not yet with two computers or GitHub. Quadrinator's guide still has to name its harnesses by ID, and its `system.yaml` needs `harness.routes` and `motion.axes`. Step 4 is built (`env_core/motion.py`), using SolidCraft's own `joint.sweep` instead of an export: on a copy of Quadrinator, Z stops 202.3 mm above and 13.8 mm below its drawn pose. X and Y were not tried, and the check leaves out cables, belts and tubes.
 
 | Step | Work | Done when |
 |---|---|---|
@@ -61,7 +61,7 @@ Inventory and the workshop profile move out of the main tabs. "Not checked" is i
 | 1 | Project index and the new layout | Quadrinator opens with its 3D model, wiring, checks and build guide, with no hand-made review file |
 | 2 | Build mode, harness steps included | Someone can follow one Quadrinator subassembly, wiring included, from a phone |
 | 3 | Sync, check-out and update notices | Two computers edit different parts. Each sees the other's lock and is offered the update |
-| 4 | Joint preview from SolidCraft's URDF or MJCF export | One Quadrinator axis moves through its travel and stops at a collision |
+| 4 | Joint preview | One Quadrinator axis moves through its travel and stops at a collision |
 | 5 | Job runner on other machines, then a multi-station test | The same FEA job gives the same answer locally and remotely |
 
 SolidCraft 0.72 already has linked components with a "changed" flag, `component.update_links`, `file.locks`, `inspect.parameter_sweep`, and URDF, SDF and MJCF export. Use these rather than rebuilding them.

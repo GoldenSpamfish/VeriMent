@@ -90,8 +90,7 @@
         if (Array.isArray(pick.xyz_mm)) {
           // Exploded or mid-assembly parts are drawn away from home. Store the point where the part really sits.
           const r = record(pick.body);
-          const o = r ? r.wrapper.position.toArray() : [0, 0, 0];
-          a.xyz_mm = pick.xyz_mm.map((v, i) => v - o[i]);
+          a.xyz_mm = r ? r.wrapper.position.clone().fromArray(pick.xyz_mm).sub(r.wrapper.position).applyQuaternion(r.wrapper.quaternion.clone().invert()).toArray() : pick.xyz_mm;
         }
         if (pick.scalar != null) a.result = { name: pick.scalar_name, value: pick.scalar, unit: pick.scalar_unit };
       }
@@ -105,7 +104,7 @@
       const r = a.body ? record(a.body) : null;
       if (a.body ? !r || !r.wrapper.visible || r.userHidden : a.scene_id !== (bridge.scene() || {}).scene_id) return null;
       const p = vp.camera.position.clone().fromArray(a.xyz_mm);
-      if (r) p.add(r.wrapper.position);
+      if (r) p.applyQuaternion(r.wrapper.quaternion).add(r.wrapper.position);
       p.project(vp.camera);
       if (p.z > 1 || Math.abs(p.x) > 1.02 || Math.abs(p.y) > 1.02) return null;
       const c = vp.renderer.domElement;

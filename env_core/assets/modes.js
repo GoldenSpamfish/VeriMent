@@ -291,6 +291,9 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
 
     const cardBox = el('div', 'mdBox');
     const drawings = el('div');
+    const motion = window.__VERIMENT_MOTION__ ? window.__VERIMENT_MOTION__.init(bridge, {
+      show: (b, c) => { show(b, c, false); }, point, wait: (j) => waitJob(j), model: () => (bridge.scene() || {}).scene_id || '',
+    }) : null;
 
     function facts(pairs) {
       const d = el('dl', 'mdFacts');
@@ -846,7 +849,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     // --- Switching -------------------------------------------------------------
 
     const DRAW = {
-      design: () => { body.replaceChildren(cardBox, dock, drawings); card(); drawDrawings(); },
+      design: () => { body.replaceChildren(cardBox, ...(motion ? [motion.box] : []), dock, drawings); card(); drawDrawings(); },
       wiring: drawWiring, checks: drawChecks, build: drawBuild, changes: drawChanges,
     };
 
@@ -875,6 +878,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       S.mode = mode;
       if (!same) {
         turn++;
+        if (motion) motion.home(); // checks, wires and steps are about the drawn pose
         show(null);
         shell.classList.remove('tall');
         body.scrollTop = 0;
@@ -932,10 +936,10 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       mode: () => S.mode,
       picked: (p) => pick(p),
       /** The 3D view finished drawing a scene. */
-      drawn: () => { hook(); repaint(); load(true); },
+      drawn: () => { hook(); repaint(); load(true); if (motion) motion.drawn(); },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body
-      project: () => { Object.assign(S, { parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); count(); sync(); S.open.clear(); marks = new Map(); only = null; if (S.mode) { DRAW[S.mode](); first = true; load(true); } },
+      project: () => { Object.assign(S, { parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); S.open.clear(); marks = new Map(); only = null; if (S.mode) { DRAW[S.mode](); first = true; load(true); } },
     };
   }
 
