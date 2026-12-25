@@ -21,6 +21,8 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 - **Shared projects:** before changing a `.sc` file, run `env-sync status`. If someone else has it checked out, stop and tell the user. Otherwise run `env-sync checkout <file>`. Check in (`env-sync checkin`, which commits and pushes) and take over (`--take-over`) only when the user asks.
 - **Motion:** if a mechanism moves and the assembly has no SolidCraft joint for it, describe the axis under `motion.axes` in `system.yaml` (format at the top of `env_core/motion.py`), so the user can move it in the workbench and SolidCraft can find what it hits. List cables, belts and tubes under `motion.flexible`; they are not checked, so say so.
 - **Heavy solvers on another computer:** the user can send FEA and flow jobs to another machine (`env-machines`, or `--on NAME` for one run). If that machine can't be reached the check is skipped; say so, and ask before switching back with `--on here`. Never add a machine or change which one is used without being asked.
+- **Build plan (`assembly.yaml`):** write one for each assembly (format at the top of `env_core/assembly.py`; `env-build draft` makes a first one from CAD). While you design, run `env-build check` after each CAD change, `env-build try --before A B` or `--tool STEP TOOL` for a what-if, and `env-build improve` for order changes that help. It is fast, so use it in a loop. Fix access problems in the part when no order helps. Ask the user before a change that costs them something else, such as stiffness, looks or a part they chose. Say what it doesn't check: hands, bending parts and tilting. Never set `kinds`, `path` or `after` just to make a problem go away.
+- **Connectors:** in `views/wiring.yaml`, give every port its connector type and the signal on each pin, and every wire both ends as `device.PORT.pin` (format at the top of `env_core/connectors.py`). Take pins from a data sheet or the project's own list. Leave an unknown pin out: the drawing then says so.
 - **Harness lengths:** the workbench compares each harness's cut length with its route in CAD. The cut lengths come from a CSV with a harness ID column and a length column in mm. Add `harness.routes` to `system.yaml` to say which wire bodies each harness runs through (format at the top of `env_core/harnesses.py`). Never guess a route: leave it out and say so. In a build guide, name each harness by its ID in the step that plugs it in; Build mode then shows its length, both ends and its route in that step.
 
 ## Quick CLI Commands (from VeriMent `.venv`)
@@ -30,6 +32,7 @@ env-workbench                                      # Open it at 127.0.0.1:8765
 env-workbench --remote                             # Tokenized remote mode (Tailscale/LAN/phone)
 env-hooks install --global                         # Install Antigravity + Claude Code + Codex hooks
 env-bench                                          # Run core speed/size regression suite
+env-build check --project <dir>                     # Can it be assembled? Tool room, order, harness pull-through
 env-hygiene                                        # Audit repo for leaks, bloat, and skill parity
 
 # Optional personal workspace tour/preferences & standalone shop parts inventory

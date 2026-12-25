@@ -38,7 +38,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import cad_context, cad_model, check_freshness, comments, harnesses, motion, part_edit, parts_info, sync, views, workbench_modes
+from env_core import assembly, cad_context, cad_model, check_freshness, comments, harnesses, motion, part_edit, parts_info, sync, views, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -95,6 +95,8 @@ ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
     "views.js": (ASSETS_DIR / "views.js", "application/javascript; charset=utf-8"),
     "modes.js": (ASSETS_DIR / "modes.js", "application/javascript; charset=utf-8"),
+    "inspect.js": (ASSETS_DIR / "inspect.js", "application/javascript; charset=utf-8"),
+    "build3d.js": (ASSETS_DIR / "build3d.js", "application/javascript; charset=utf-8"),
     "motion.js": (ASSETS_DIR / "motion.js", "application/javascript; charset=utf-8"),
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
@@ -1794,6 +1796,12 @@ def create_workbench_handler(
                     self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8", extra_headers={**(cookie_hdrs or {}), "Content-Security-Policy": views.PAGE_CSP})
                     return
 
+                if sub == "assembly" and len(parts) == 2:
+                    # The build plan checked against the model. The first time takes a while, so the page asks again
+                    out = assembly.ask(root, live_dir, (qs.get("model") or [""])[0], (qs.get("style") or [""])[0], assembly.stamp(root, live_dir))
+                    self._send_json(200, out, extra_headers=cookie_hdrs)
+                    return
+
                 if sub == "motion" and len(parts) == 2:
                     mdl = next((m for m in cad_model.find_models(root) if m["id"] == (qs.get("model") or [""])[0]), None)
                     try:
@@ -2299,6 +2307,14 @@ def create_workbench_handler(
                 if parts[1] == "sync" and len(parts) == 2:
                     jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))
                     self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/assembly: change the build plan
+                if parts[1] == "assembly" and len(parts) == 2:
+                    try:
+                        self._send_json(200, assembly.edit(root, live_dir, body), extra_headers=cookie_hdrs)
+                    except (ValueError, LookupError) as exc:
+                        self._send_json(409, {"error": str(exc)}, extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/motion: how far an axis gets before it hits something. Poll /edit/<job>

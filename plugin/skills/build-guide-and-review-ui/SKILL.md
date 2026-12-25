@@ -18,6 +18,12 @@ description: >-
 
 ---
 
+## 0. The Build tab: write `assembly.yaml`
+
+The Build tab plays the assembly in 3D from `assembly.yaml` (format at the top of `env_core/assembly.py`). Run `env-build draft` for a first one, then give steps plain titles, stages, benches, harness work and notes. Run `env-build check` until what is left is real, and tell the user about it. A written guide (below) is for longer text and pictures.
+
+---
+
 ## 1. Build Guides & Assembly Manuals (B-Rep `unlit_visible` + Voron Mobile Docs)
 
 NEVER generate dark 4-up collage plates or post-process shaded meshes when native B-Rep CAD (`.sc` / `.step`) exists.
