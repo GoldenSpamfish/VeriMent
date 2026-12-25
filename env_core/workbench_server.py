@@ -606,20 +606,23 @@ def _parse_critic_ledger(project_root: Path) -> Dict[str, Any]:
     if not data:
         return {"exists": True, "rel_path": "reports/adversarial_critic_ledger.json", "error": "Unreadable JSON", "open_critical": 0, "findings": []}
 
-    findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
+    from solvers.adversarial_critic_gate import classify_finding  # the gate owns the rules for what counts as open
+
+    findings = [dict(f) for f in (data.get("findings") or []) if isinstance(f, dict)]
     summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
 
-    closed_statuses = {"RESOLVED", "CLOSED", "FIXED", "DISMISSED", "WONTFIX", "DEFERRED"}
     open_crit = 0
     open_maj = 0
     open_min = 0
     resolved_cnt = 0
+    waived_cnt = 0
     for f in findings:
-        sev = str(f.get("severity") or "").upper()
-        st = str(f.get("status") or "OPEN").upper()
-        if st in closed_statuses:
-            if st == "RESOLVED":
+        sev, f["is_open"] = classify_finding(f)
+        if not f["is_open"]:
+            if str(f.get("status")).strip().upper() == "RESOLVED":
                 resolved_cnt += 1
+            else:
+                waived_cnt += 1
             continue
         if sev == "CRITICAL":
             open_crit += 1
@@ -636,13 +639,14 @@ def _parse_critic_ledger(project_root: Path) -> Dict[str, Any]:
         "rel_path": "reports/adversarial_critic_ledger.json",
         "generated_utc": data.get("generated_utc") or data.get("reviewed_at_utc") or "",
         "revision": data.get("revision") or "",
-        "verdict": summary.get("verdict") or data.get("verdict") or ("NO_GO" if open_crit > 0 else "GO"),
+        "verdict": "NO_GO" if open_crit > 0 else (summary.get("verdict") or data.get("verdict")),
         "summary": summary,
         "total_findings": len(findings) or int(summary.get("total_findings", 0)),
         "open_critical": open_crit,
         "open_major": open_maj,
         "open_minor": open_min,
         "resolved_count": resolved_cnt,
+        "waived_count": waived_cnt,
         "findings": findings,
     }
 
@@ -692,7 +696,8 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
         if counts.get("FAIL", 0) > 0 or counts.get("ERROR", 0) > 0:
             verdict = "NO_GO"
         elif counts.get("PASS", 0) > 0:
-            verdict = "CONDITIONAL_GO" if (counts.get("WARN", 0) or counts.get("MARGINAL", 0)) else "GO"
+            # Without the coverage report, nobody knows which required checks are missing
+            verdict = "CONDITIONAL_GO"
 
     try:
         mtime = cards_path.stat().st_mtime
@@ -709,6 +714,20 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
         "total": len(compact),
         "cards": compact,
     }
+
+
+def project_verdict(grade_cards: Dict[str, Any], critic: Dict[str, Any]) -> str:
+    """One verdict for the project. Only finished checks can give GO; the critic can only block."""
+    declared = str(critic.get("verdict") or "").upper().replace("-", "_").replace(" ", "_")
+    if int(critic.get("open_critical") or 0) > 0 or declared == "NO_GO":
+        return "NO_GO"
+    graded = str(grade_cards.get("verdict") or "NOT_CHECKED")
+    if graded == "NO_GO":
+        return graded
+    counts = grade_cards.get("counts") or {}
+    if not any(counts.get(k, 0) for k in ("PASS", "WARN", "MARGINAL", "FAIL", "ERROR")):
+        return "NOT_CHECKED"
+    return graded
 
 
 def _discover_calibration_records(project_root: Path) -> List[Dict[str, Any]]:
@@ -1610,9 +1629,7 @@ def create_workbench_handler(
                         int(snap.get("open_fails", 0)),
                         int(gc_counts.get("FAIL", 0)) + int(gc_counts.get("ERROR", 0)),
                     )
-                    verdict = gc.get("verdict") or cl.get("verdict") or "UNVERIFIED"
-                    if int(cl.get("open_critical", 0)) > 0:
-                        verdict = "NO_GO"
+                    verdict = project_verdict(gc, cl)
 
                     self._send_json(
                         200,

@@ -277,9 +277,16 @@ def evaluate_coverage(
             )
 
     verified_count = g1_pass + g1_marg + g1_fail
-    cov_pct = (100.0 * verified_count / g1_req_tot) if g1_req_tot > 0 else 100.0
+    cov_pct = (100.0 * verified_count / g1_req_tot) if g1_req_tot > 0 else 0.0
 
-    if g1_fail > 0:
+    if verified_count == 0:
+        verdict = "NOT_CHECKED"
+        reason = (
+            f"None of the {g1_req_tot} required Gate-1 CDR checks has a result yet."
+            if g1_req_tot
+            else "This checklist has no required Gate-1 CDR checks, so nothing has been verified."
+        )
+    elif g1_fail > 0:
         verdict = "NO_GO"
         reason = f"{g1_fail} required Gate-1 CDR check(s) FAILED — resolve blockers before ordering hardware."
     elif g1_unv > 0:

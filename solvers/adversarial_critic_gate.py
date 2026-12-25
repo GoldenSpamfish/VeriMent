@@ -24,7 +24,15 @@ from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
 
 VALID_SEVERITIES = {"CRITICAL", "MAJOR", "MINOR"}
-VALID_STATUSES = {"OPEN", "RESOLVED", "WAIVED_BY_HUMAN"}
+CLOSED_STATUSES = {"RESOLVED", "WAIVED_BY_HUMAN"}
+VALID_STATUSES = CLOSED_STATUSES | {"OPEN"}
+
+
+def classify_finding(finding: Dict[str, Any]) -> tuple[str, bool]:
+    """Return `(severity, is_open)`. Any status other than resolved or human-waived is still open."""
+    sev = str(finding.get("severity") or "MAJOR").strip().upper()
+    status = str(finding.get("status") or "OPEN").strip().upper()
+    return (sev if sev in VALID_SEVERITIES else "MAJOR"), status not in CLOSED_STATUSES
 
 
 def _newest_project_source_mtime(design: DesignIR) -> tuple[float, Optional[Path]]:
@@ -139,22 +147,16 @@ def run_adversarial_critic_gate(design: DesignIR, out_dir: Path) -> List[GradeCa
         if not isinstance(f, dict):
             continue
         fid = str(f.get("id", f"F-{idx + 1:02d}"))
-        sev = str(f.get("severity", "MAJOR")).strip().upper()
-        st = str(f.get("status", "OPEN")).strip().upper()
+        sev, is_open = classify_finding(f)
         summary = str(f.get("summary", f.get("message", ""))).strip()
         fpath = str(f.get("file", "")).strip()
         loc = str(f.get("location", "")).strip()
         ev = str(f.get("evidence", "")).strip()
 
-        if sev not in VALID_SEVERITIES:
-            sev = "MAJOR"
-        if st not in VALID_STATUSES:
-            st = "OPEN"
-
         if not fpath or not ev:
             missing_evidence += 1
 
-        if st == "OPEN":
+        if is_open:
             if sev == "CRITICAL":
                 open_crit += 1
                 culprits.append(

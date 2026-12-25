@@ -1,5 +1,10 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
+## Unreleased
+- **No more GO for unchecked work (`env_core/workbench_server.py`, `env_core/coverage.py`):** a project with no finished checks now shows "Not checked". Only finished checks can give GO; the critic can only block it.
+- **One rule for open critic findings (`solvers/adversarial_critic_gate.py`):** the workbench now uses the gate's own rule. Only `RESOLVED` and `WAIVED_BY_HUMAN` close a finding, so `DEFERRED`, `DISMISSED` and `WONTFIX` stay open.
+- `env-grade` returns exit code 1 when none of the required checks has a result.
+
 ## v0.12.0 — 2026-12-23
 - **Unified Full-Bleed `100vw × 100dvh` 4-Tab Workbench (`env_core/workbench.html`, `env_core/workbench_server.py`, `env-workbench`):**
   - Replaced scattered legacy review/requirements UIs (`env_core/review_app.html`, `env_core/reqs_ui.html` — 4,197 lines retired, safely archived at Git tag `v0.11.1-pre-workbench`) with ONE portable monochrome CAD shell (`3D | 2D | Specs | Build` + top-left `Projects / Shop Inventory / Workshop Profile / + New Project` switcher + top-right `Live (N)` Multi-Chat Radar & `Steer` + `⛶` Fullscreen).

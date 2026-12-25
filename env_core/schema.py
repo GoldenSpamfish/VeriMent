@@ -195,7 +195,7 @@ class CoverageItem:
 class CoverageReport:
     project_id: str
     domain: str
-    verdict: str                       # GO | CONDITIONAL_GO | NO_GO
+    verdict: str                       # GO | CONDITIONAL_GO | NO_GO | NOT_CHECKED
     verdict_reason: str
     gate1_pass_count: int
     gate1_marginal_count: int

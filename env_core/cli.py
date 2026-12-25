@@ -133,7 +133,7 @@ def cmd_grade(argv: list[str] | None = None) -> int:
 
     if args.open:
         webbrowser.open(html_path.as_uri())
-    return 1 if cov.verdict == "NO_GO" else 0
+    return 1 if cov.verdict in ("NO_GO", "NOT_CHECKED") else 0
 
 
 def cmd_dossier(argv: list[str] | None = None) -> int:
