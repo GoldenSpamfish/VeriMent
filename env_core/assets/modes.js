@@ -484,7 +484,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
         };
         more.append(n);
       }
-      if (k.when) more.append(el('div', 'mdNote', `Checked ${new Date(k.when).toLocaleString()}`));
+      if (k.when) more.append(el('div', 'mdNote', `Checked ${new Date(k.when).toLocaleString()}${k.ran_on ? ` on ${k.ran_on}` : ''}`));
       return more;
     }
 

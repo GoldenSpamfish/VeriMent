@@ -134,6 +134,18 @@ docker build -f solvers/wsl_templates/Dockerfile.tier2 -t ag-env-tier2:latest .
 docker build -f solvers/wsl_templates/Dockerfile.ardupilot --build-arg VEHICLE=Copter -t ag-env-ardupilot:copter .
 ```
 
+### Run them on another computer
+
+Any machine you can reach over SSH with a key, and that has Docker, can run these solvers. VeriMent isn't needed there.
+
+```bash
+env-machines add lab --ssh me@lab      # Windows with WSL: add --shell "wsl -d Ubuntu-24.04 -- bash -s"
+env-machines copy-image lab            # send this computer's solvers
+env-machines compare lab               # the same FEA on both, side by side
+env-fea system.yaml --on lab           # one run there
+env-machines use lab                   # every run there, until `env-machines use here`
+```
+
 ## Running the Self-Contained Test Suite
 
 ```bash

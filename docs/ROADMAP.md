@@ -29,7 +29,7 @@ Everything under "Architecture", "Layout" and "Build order" below. Confirm a ste
 |---|---|---|
 | Project repo | Plain files in Git: CAD, wiring, requirements, results | One master for each fact. Generated files say so |
 | Core | Rules, checks, project index | No AI vendor code |
-| Job runner | Runs a solver here, on another machine or in the cloud | Replaces the single function `run_in_docker` |
+| Job runner | Runs a solver here, on another machine or in the cloud | Everything goes through `run_in_docker`, which hands over to `env_core/machines.py` |
 | Web interface | One build, used as a side pane, a browser page or a static file | Reads the project index, never guesses from file names |
 | Agents | Claude Code, Codex, Antigravity and others | Connect through MCP and the command line |
 
@@ -53,7 +53,7 @@ Inventory and the workshop profile move out of the main tabs. "Not checked" is i
 
 ## Build order
 
-**Status, 2026-12-25:** steps 0 and 1 are done, on branches waiting to be merged. The owner also added comments on parts and dimension editing ahead of step 1's layout; both are done. Step 2 is built: Build mode shows a written guide by section, with steps to tick off, their parts lit up, and the length, ends and route of each harness a step names, and it fits a phone. Step 3 is built (`env_core/sync.py`): check-out, check-in and updates go through the project's own Git remote, with no server. It was tried with two copies of Quadrinator on one computer sharing a folder, not yet with two computers or GitHub. Quadrinator's guide still has to name its harnesses by ID, and its `system.yaml` needs `harness.routes` and `motion.axes`. Step 4 is built (`env_core/motion.py`), using SolidCraft's own `joint.sweep` instead of an export: on a copy of Quadrinator, Z stops 202.3 mm above and 13.8 mm below its drawn pose. X and Y were not tried, and the check leaves out cables, belts and tubes.
+**Status, 2026-12-25:** steps 0 and 1 are done, on branches waiting to be merged. The owner also added comments on parts and dimension editing ahead of step 1's layout; both are done. Step 2 is built: Build mode shows a written guide by section, with steps to tick off, their parts lit up, and the length, ends and route of each harness a step names, and it fits a phone. Step 3 is built (`env_core/sync.py`): check-out, check-in and updates go through the project's own Git remote, with no server. It was tried with two copies of Quadrinator on one computer sharing a folder, not yet with two computers or GitHub. Quadrinator's guide still has to name its harnesses by ID, and its `system.yaml` needs `harness.routes` and `motion.axes`. Step 4 is built (`env_core/motion.py`), using SolidCraft's own `joint.sweep` instead of an export: on a copy of Quadrinator, Z stops 202.3 mm above and 13.8 mm below its drawn pose. X and Y were not tried, and the check leaves out cables, belts and tubes. Step 5's job runner is built (`env_core/machines.py`): a beam FEA gave the same answer to every printed digit here and over SSH, but the SSH machine was a container on the same computer. Trying it on a second real computer, and the multi-station test, are still to do.
 
 | Step | Work | Done when |
 |---|---|---|

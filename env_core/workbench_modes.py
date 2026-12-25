@@ -92,6 +92,7 @@ def checks(root: Path, tree: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
         out.append({
             "check_id": c.get("check_id", ""), "title": c.get("title") or c.get("check_id", ""), "status": str(c.get("status") or "UNVERIFIED").upper(),
             "summary": c.get("summary", ""), "when": c.get("timestamp_utc", ""), "note": c.get("confidence_note") or "",
+            "ran_on": str(c.get("backend") or "").partition(" on ")[2],
             "metrics": [{k: m.get(k) for k in ("name", "value", "unit", "limit", "status")} for m in c.get("metrics") or [] if isinstance(m, dict)],
             "findings": findings, "outdated": old.get(c.get("check_id")),
         })

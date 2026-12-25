@@ -820,6 +820,7 @@ rm -rf "$WORK"
         sf_z = mat["interlayer_yield_MPa"] / max(summary["z_peel_p99_MPa"], 1e-6)
 
         summary["part_name"] = name
+        summary["ran_on"] = getattr(proc, "ran_on", "")
         summary["material"] = mat
         summary["safety_factor_p99"] = round(min(sf_p99, 999.0), 3)
         summary["safety_factor_peak"] = round(min(sf_peak, 999.0), 3)
@@ -993,7 +994,7 @@ def build_calculix_grade_card(summary: Dict[str, Any]) -> GradeCard:
             f"u_max={u_max:.3f} mm, VM_p99={summary['vm_p99_MPa']:.2f} MPa (SF={sf_p99:.1f}x), Z-peel={summary['z_peel_p99_MPa']:.2f} MPa{f1_str}."
         ),
         solver="env.calculix_fea (Gmsh + CalculiX 2.21)",
-        backend="docker:ag-env-tier2",
+        backend="docker:ag-env-tier2" + (f" on {summary['ran_on']}" if summary.get("ran_on") else ""),
         margin=round(min(sf_p99 - min_sf, (max_u - u_max) / max(max_u, 1e-6)), 2),
         confidence_note=f"3D quadratic tetrahedral FEM ({summary['material']['name']}); orthotropic={summary['material']['orthotropic']}.",
         elapsed_s=float(summary.get("elapsed_s", 0.0)),

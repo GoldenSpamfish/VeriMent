@@ -1,6 +1,9 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Heavy solvers on another computer (`env_core/machines.py`, `env-machines`):** FEA and flow jobs can run on any machine you can reach over SSH that has Docker. VeriMent doesn't have to be installed there. `env-grade`, `env-fea`, `env-cfd` and `env-prop` take `--on NAME`.
+  - `env-machines compare NAME` runs the same FEA on both and compares the answers. `copy-image` sends this computer's solvers, so both run the same programs.
+  - A machine that can't be reached is reported. A job never moves to another computer by itself, and a broken transfer changes no files.
 - **Move an axis and find what it hits (`env_core/motion.py`, `env_core/assets/motion.js`):** Design has a slider for each axis. After a check in SolidCraft it stops where two parts meet, turns them red, names them and says how much travel is left.
   - An axis is a slider or hinge joint in the assembly, or an entry under `motion.axes` in `system.yaml`.
   - Cables, belts and tubes listed as flexible stay where drawn and are not checked. One axis moves at a time.

@@ -1738,6 +1738,7 @@ rm -rf "$WORK"
 
         work_out = host_dir / "out"
         summary = json.loads((work_out / "foam_summary.json").read_text(encoding="utf-8"))
+        summary["ran_on"] = getattr(proc, "ran_on", "")
         summary["bounds_m"] = case_info["bounds_m"]
         summary["dims_m"] = case_info["dims_m"]
         summary["speed_mps"] = speed_mps
@@ -1949,7 +1950,7 @@ def build_cfd_grade_card(design: DesignIR, summary: Dict[str, Any]) -> GradeCard
             f"{summary['pressure_drag_share_pct']:.0f}% form / {summary['viscous_drag_share_pct']:.0f}% viscous).{comp_note}{spd_note}"
         ),
         solver="env.openfoam_drag (OpenFOAM v2606)",
-        backend="docker:ag-env-tier2",
+        backend="docker:ag-env-tier2" + (f" on {summary['ran_on']}" if summary.get("ran_on") else ""),
         margin=round((0.55 - cd_stl) / 0.55, 2) if converged else -0.25,
         confidence_note=f"Parallel steady RANS k-ω SST ({summary['mesh_level']} mesh, {summary['n_procs']} MPI cores, Re={summary['reynolds_number']:.2e}).",
         elapsed_s=float(summary.get("elapsed_s", 0.0)),
