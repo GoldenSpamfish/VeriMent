@@ -2,7 +2,7 @@
 
 Applies whenever working in a mechanical, electrical, robotics, CAD, PCB, UAV/ROV, 3D printer, CNC, or embedded hardware project powered by **Veriment** (any project containing `system.yaml`, or inside the `VeriMent` repo itself).
 
-> **Quickstart & Deep Playbook:** New users can run `env-setup` (or read **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**). Read **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** before starting a new hardware project or major redesign.
+> **Quickstart & Deep Playbook:** New users can run `env-setup` (or read **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**). Read **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** before starting a new hardware project or major redesign. Before changing VeriMent itself, read **[docs/ROADMAP.md](docs/ROADMAP.md)**.
 
 ---
 
@@ -11,6 +11,12 @@ All reusable multi-domain solvers, CAD platform adapters (`cad_adapters/`), gene
 
 Run CLIs from VeriMent's virtual environment (or PATH once activated via `scripts/setup.ps1` / `scripts/setup.sh`):
 - **Unified Multi-Project Workbench & Hooks (`v0.12.0`):** `env-workbench [--remote]` (one `100dvh` 4-tab `3D | 2D | Specs | Build` shell across all projects, zero API keys), `env-hooks install --global` (Antigravity + Claude Code + Codex lifecycle hooks), `env-bench`, `env-hygiene`
+- **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment.
+- **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.
+- **Shared projects:** before changing a `.sc` file, run `env-sync status`. If someone else has it checked out, stop and tell the user. Otherwise run `env-sync checkout <file>`. Check in (`env-sync checkin`, which commits and pushes) and take over (`--take-over`) only when the user asks.
+- **Motion:** if a mechanism moves and the assembly has no SolidCraft joint for it, describe the axis under `motion.axes` in `system.yaml` (format at the top of `env_core/motion.py`), so the user can move it in the workbench and SolidCraft can find what it hits. List cables, belts and tubes under `motion.flexible`; they are not checked, so say so.
+- **Heavy solvers on another computer:** the user can send FEA and flow jobs to another machine (`env-machines`, or `--on NAME` for one run). If that machine can't be reached the check is skipped; say so, and ask before switching back with `--on here`. Never add a machine or change which one is used without being asked.
+- **Harness lengths:** the workbench compares each harness's cut length with its route in CAD. The cut lengths come from a CSV with a harness ID column and a length column in mm. Add `harness.routes` to `system.yaml` to say which wire bodies each harness runs through (format at the top of `env_core/harnesses.py`). Never guess a route: leave it out and say so. In a build guide, name each harness by its ID in the step that plugs it in; Build mode then shows its length, both ends and its route in that step.
 - **Personal Profile, Tour & Shop Inventory:** `env-setup`, `env-tour`, `env-profile --agent-brief`, `env-inventory` (standalone Git photo inventory + locator)
 - **Bootstrap New Project:** `env-init <project_dir> [--name "..."] [--domain general]`
 - **Requirements & Declared-Joints Studio:** `env-reqs <path/to/system.yaml> [--cli]`

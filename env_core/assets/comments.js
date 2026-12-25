@@ -1,0 +1,330 @@
+/* Comments on parts in the 3D view. The page passes in a small bridge (see `init`); everything else is here. */
+(function () {
+  'use strict';
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const CSS = `
+#cmBtn b{font-weight:600}
+#cmPins{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4}
+.cmPin{position:absolute;left:0;top:0;min-width:22px;height:22px;padding:0 6px;border-radius:11px;border:1px solid #fff;background:#3b6fb6;color:#fff;font:600 12px/20px inherit;text-align:center;pointer-events:auto;cursor:pointer}
+.cmPin.done{background:#2e7d4f}.cmPin.resolved{background:#555;opacity:.75}.cmPin.on{outline:2px solid #fff;outline-offset:1px}
+#cmPanel{position:absolute;top:44px;right:8px;bottom:8px;width:min(340px,calc(100% - 16px));background:#1f1f1f;border:1px solid #3a3a3a;border-radius:6px;z-index:20;display:flex;flex-direction:column}
+#cmPanel[hidden]{display:none}
+#cmHead{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #333}
+#cmNew{padding:10px;border-bottom:1px solid #333;display:flex;flex-direction:column;gap:6px}
+#cmPanel textarea{width:100%;min-height:64px;resize:vertical;background:#141414;border:1px solid #3a3a3a;border-radius:4px;padding:7px 8px;font:inherit;color:inherit}
+#cmPanel textarea:focus,#cmPanel input:focus{outline:1px solid #4c8dff}
+#cmNew{max-height:65%;overflow:auto}
+#cmList{overflow:auto;flex:1;min-height:0}
+.cmItem{padding:10px;border-bottom:1px solid #2c2c2c}
+.cmItem.on{background:#262b33}
+.cmTop{display:flex;gap:6px;align-items:baseline;cursor:pointer}
+.cmTop b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmText{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.cmNote{color:#9a9a9a;font-size:12px;overflow-wrap:anywhere}
+.cmReply{margin:6px 0;padding-left:8px;border-left:2px solid #444;white-space:pre-wrap;overflow-wrap:anywhere}
+.cmReply.user{border-left-color:#3b6fb6}
+.cmRow{display:flex;gap:6px;align-items:center;margin-top:6px}
+.cmRow input{flex:1;min-width:0}
+.cmItem img{width:100%;border-radius:4px;margin-top:6px;display:block}
+.cmSt{font-size:12px;color:#9a9a9a;white-space:nowrap}.cmSt.done{color:#5fd08a}
+@media(max-width:640px){#cmPanel{top:auto;height:62%;left:8px;width:auto}}`;
+
+  /**
+   * bridge: { pid(), vp(), pick(), scene(), measured(), step(), chats(), sceneIndex(id), openScene(i), synced(), drawn(), dims(host, located), api(path, body), toast(text), host, bar, dock?, reveal?() }
+   */
+  function init(bridge) {
+    let list = [];
+    let open = false;
+    let active = null;
+    let target = null; // what the new comment is about
+    let loadedFor = null;
+    let sending = false;
+
+    document.head.appendChild(el('style', '', CSS));
+    const button = el('button', 'fl');
+    button.id = 'cmBtn';
+    bridge.bar.prepend(button);
+    const pins = el('div'); pins.id = 'cmPins';
+    const panel = el('aside'); panel.id = 'cmPanel'; panel.hidden = true;
+    panel.setAttribute('aria-label', 'Comments');
+    const head = el('div'); head.id = 'cmHead';
+    const close = el('button', 'bt', '×'); close.title = 'Close';
+    head.append(el('b', '', 'Comments'), close);
+    const compose = el('div'); compose.id = 'cmNew';
+    const about = el('div', 'b');
+    const cad = el('div', 'cmNote');
+    const text = el('textarea'); text.setAttribute('aria-label', 'New comment');
+    const row = el('div', 'cmRow');
+    const to = el('select', 'in f1'); to.setAttribute('aria-label', 'Send to');
+    const send = el('button', 'bt pri', 'Send');
+    row.append(to, send);
+    const hint = el('div', 'cmNote');
+    const dims = el('div');
+    compose.append(about, cad, text, row, hint, dims);
+    const items = el('div'); items.id = 'cmList';
+    panel.append(head, compose, items);
+    bridge.host.append(pins);
+    (bridge.dock || bridge.host).append(panel);
+    // The 3D view has one-key shortcuts (Y hides a part, M measures) that must not fire while typing
+    for (const ev of ['keydown', 'keyup', 'keypress']) panel.addEventListener(ev, (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
+
+    const record = (name) => ((bridge.vp() || {})._bodyRecords || []).find((r) => r.name === name && !r.isPrevGhost);
+
+    /** Everything about the current view that helps someone find the spot again. */
+    function anchorNow(pick) {
+      const vp = bridge.vp();
+      const sc = bridge.scene() || {};
+      const a = { scene_id: sc.scene_id || '', scene_label: sc.label || '' };
+      if (vp && vp.camera) {
+        a.camera = { position: vp.camera.position.toArray(), target: vp.controls.target.toArray() };
+        if (vp.sectionAxis && vp.sectionAxis !== 'off') a.section = { axis: vp.sectionAxis, frac: vp.sectionFrac, flipped: !!vp.sectionFlipped };
+        a.explode = vp.explodeFrac || 0;
+        a.hidden = [...(vp._userHiddenSet || [])];
+      }
+      a.measured_mm = bridge.measured();
+      a.step = bridge.step();
+      if (pick) {
+        a.body = pick.body;
+        a.defect = pick.defect;
+        a.scene_kind = pick.scene_kind;
+        if (Array.isArray(pick.xyz_mm)) {
+          // Exploded or mid-assembly parts are drawn away from home. Store the point where the part really sits.
+          const r = record(pick.body);
+          a.xyz_mm = r ? r.wrapper.position.clone().fromArray(pick.xyz_mm).sub(r.wrapper.position).applyQuaternion(r.wrapper.quaternion.clone().invert()).toArray() : pick.xyz_mm;
+        }
+        if (pick.scalar != null) a.result = { name: pick.scalar_name, value: pick.scalar, unit: pick.scalar_unit };
+      }
+      return a;
+    }
+
+    /** Where a stored point is on screen now, or null if its part isn't shown or it is behind the camera. */
+    function onScreen(a) {
+      const vp = bridge.vp();
+      if (!vp || !vp.camera || !a || !a.xyz_mm) return null;
+      const r = a.body ? record(a.body) : null;
+      if (a.body ? !r || !r.wrapper.visible || r.userHidden : a.scene_id !== (bridge.scene() || {}).scene_id) return null;
+      const p = vp.camera.position.clone().fromArray(a.xyz_mm);
+      if (r) p.applyQuaternion(r.wrapper.quaternion).add(r.wrapper.position);
+      p.project(vp.camera);
+      if (p.z > 1 || Math.abs(p.x) > 1.02 || Math.abs(p.y) > 1.02) return null;
+      const c = vp.renderer.domElement;
+      return [(p.x + 1) / 2 * c.clientWidth, (1 - p.y) / 2 * c.clientHeight];
+    }
+
+    function picture(a) {
+      const vp = bridge.vp();
+      if (!vp || !vp.renderer) return '';
+      const src = vp.renderer.domElement;
+      const k = Math.min(1, 1600 / Math.max(src.width, src.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(src.width * k); c.height = Math.round(src.height * k);
+      const g = c.getContext('2d');
+      g.drawImage(src, 0, 0, c.width, c.height);
+      const at = onScreen(a);
+      if (at) {
+        const s = c.width / src.clientWidth;
+        const [x, y] = [at[0] * s, at[1] * s];
+        for (const [color, w] of [['#000', 7], ['#ff3df2', 3.5]]) {
+          g.strokeStyle = color; g.lineWidth = w * s; g.beginPath(); g.arc(x, y, 20 * s, 0, 7); g.stroke();
+        }
+      }
+      return c.toDataURL('image/jpeg', 0.88);
+    }
+
+    function cadText(x) {
+      if (!x || !x.state) return '';
+      if (x.state === 'pending') return 'Finding the CAD feature…';
+      if (x.state !== 'located') return x.reason || 'CAD feature not identified.';
+      const f = (x.features || [])[0];
+      return [f && f.name, x.surface, x.part_file].filter(Boolean).join(' · ');
+    }
+
+    async function setTarget(pick) {
+      target = pick || null;
+      about.textContent = pick ? pick.body : 'Whole view';
+      text.placeholder = pick ? 'What should change here?' : 'Click a part first to comment on it, or comment on the whole view';
+      cad.textContent = '';
+      bridge.dims(dims, null);
+      if (!pick || !pick.body) return;
+      const pid = bridge.pid();
+      const a = anchorNow(pick);
+      // The first lookup on a part runs SolidCraft, so don't start one for every part clicked in passing
+      await new Promise((ok) => setTimeout(ok, 400));
+      for (let i = 0; i < 150 && open && target === pick && bridge.pid() === pid; i++) {
+        let r;
+        try { r = await bridge.api('/locate', { body: a.body, xyz_mm: a.xyz_mm }); } catch (_) { return; }
+        if (target !== pick) return;
+        cad.textContent = cadText(r);
+        if (r.state !== 'pending') return bridge.dims(dims, r);
+        await new Promise((ok) => setTimeout(ok, 2000));
+      }
+    }
+
+    async function submit() {
+      if (sending || !text.value.trim()) return text.focus();
+      sending = true; send.disabled = true;
+      try {
+        await bridge.drawn(); // a half-loaded model would make a misleading picture
+        const a = anchorNow(target);
+        const r = await bridge.api('/comments', { text: text.value, anchor: a, picture: picture(a), target_chat: to.value });
+        text.value = '';
+        active = r.comment.number;
+        await refresh();
+        bridge.toast(`Comment #${active} sent`);
+      } catch (e) {
+        bridge.toast('The comment was not sent. Is the workbench still running?');
+      } finally { sending = false; send.disabled = false; }
+    }
+
+    async function act(n, body) {
+      try { await bridge.api(`/comments/${n}/reply`, body); await refresh(true); } catch (_) { bridge.toast('That was not saved. Is the workbench still running?'); }
+    }
+
+    function statusText(c) {
+      if (c.status === 'resolved') return 'Resolved';
+      if (c.status === 'done') return 'Done, please check';
+      if (c.replies.some((r) => r.author !== 'user')) return 'Answered';
+      return c.seen_by.length ? `Seen by ${c.seen_by[c.seen_by.length - 1]}` : 'Not picked up yet';
+    }
+
+    function show(c) {
+      active = c.number;
+      const vp = bridge.vp();
+      const a = c.anchor || {};
+      const go = () => {
+        const v = bridge.vp();
+        if (!v || !a.camera) return;
+        v._camAnim = null;
+        v.setSection(a.section ? a.section.axis : 'off', a.section ? a.section.frac : 0.5);
+        v.camera.position.fromArray(a.camera.position);
+        v.controls.target.fromArray(a.camera.target);
+        v.controls.update();
+        bridge.synced();
+      };
+      const i = a.scene_id && !(a.body && record(a.body)) ? bridge.sceneIndex(a.scene_id) : -1;
+      if (vp && i >= 0 && (bridge.scene() || {}).scene_id !== a.scene_id) Promise.resolve(bridge.openScene(i)).then(go); else go();
+      draw(true);
+    }
+
+    function draw(force) {
+      const left = list.filter((c) => c.status !== 'resolved');
+      const check = list.filter((c) => c.status === 'done').length;
+      button.textContent = left.length ? `Comments (${left.length})` : 'Comments';
+      button.title = check ? `${check} done and waiting for you to check` : 'Comment on a part';
+      pins.replaceChildren(...left.filter((c) => c.anchor && c.anchor.xyz_mm).map((c) => {
+        const p = el('button', `cmPin ${c.status}${c.number === active ? ' on' : ''}`, c.number);
+        p.title = c.text.slice(0, 200);
+        p.style.display = 'none';
+        p._anchor = c.anchor;
+        p.onclick = () => { active = c.number; toggle(true); draw(true); const it = items.querySelector('.on'); if (it) it.scrollIntoView({ block: 'nearest' }); };
+        return p;
+      }));
+      // Don't wipe a reply the user is typing
+      if (!force && [...items.querySelectorAll('input')].some((i) => i.value || i === document.activeElement)) return;
+      const order = { done: 0, open: 1, resolved: 2 };
+      items.replaceChildren(...[...list].sort((x, y) => order[x.status] - order[y.status] || y.number - x.number).map((c) => {
+        const it = el('div', `cmItem${c.number === active ? ' on' : ''}`);
+        const top = el('div', 'cmTop');
+        top.append(el('b', '', `#${c.number} ${(c.anchor && c.anchor.body) || 'Whole view'}`), el('span', `cmSt ${c.status}`, statusText(c)));
+        top.title = 'Show this spot';
+        top.onclick = () => show(c);
+        it.append(top, el('div', 'cmText', c.text));
+        for (const r of c.replies) {
+          const q = el('div', `cmReply${r.author === 'user' ? ' user' : ''}`);
+          q.append(el('div', 'cmNote', r.author === 'user' ? 'You' : r.author), el('div', '', r.text));
+          it.append(q);
+        }
+        if (c.number === active) {
+          const where = cadText(c.context) || (c.anchor && c.anchor.body ? 'Finding the CAD feature…' : '');
+          if (where) it.append(el('div', 'cmNote', where));
+          if (c.has_picture) { const im = el('img'); im.src = `/api/project/${encodeURIComponent(bridge.pid())}/comments/${c.number}/picture`; im.alt = 'The view when this was written'; it.append(im); }
+          const rr = el('div', 'cmRow');
+          const inp = el('input', 'in'); inp.placeholder = 'Reply'; inp.setAttribute('aria-label', `Reply to comment ${c.number}`);
+          const reply = () => inp.value.trim() && act(c.number, { text: inp.value });
+          inp.onkeydown = (e) => { if (e.key === 'Enter') reply(); };
+          const b1 = el('button', 'bt', 'Reply'); b1.onclick = reply;
+          const b2 = el('button', 'bt', c.status === 'resolved' ? 'Reopen' : 'Resolve');
+          b2.onclick = () => act(c.number, { status: c.status === 'resolved' ? 'open' : 'resolved' });
+          rr.append(inp, b1, b2);
+          it.append(rr);
+        }
+        return it;
+      }));
+      if (!list.length) items.append(el('div', 'cmNote cmItem', 'No comments yet.'));
+    }
+
+    function drawChats() {
+      const chats = bridge.chats().filter((c) => c.status !== 'closed');
+      const key = chats.map((c) => c.id).join();
+      if (to._key !== key) {
+        const keep = to.value;
+        to._key = key;
+        to.replaceChildren(new Option(chats.length ? 'Any connected AI' : 'Next AI to connect', ''), ...chats.map((c) => new Option(`${c.host || 'AI'}: ${c.now || c.title || c.id}`.slice(0, 60), c.id)));
+        to.value = chats.some((c) => c.id === keep) ? keep : '';
+      }
+      hint.textContent = chats.length ? '' : 'No AI is connected to this project right now. The comment waits until one is.';
+    }
+
+    async function refresh(force) {
+      const pid = bridge.pid();
+      if (!pid) return;
+      let r;
+      try { r = await bridge.api('/comments'); } catch (_) { return; }
+      if (pid !== bridge.pid()) return;
+      const next = r.comments || [];
+      const changed = loadedFor !== pid || JSON.stringify(next) !== JSON.stringify(list);
+      if (loadedFor === pid) for (const c of next) {
+        const was = list.find((o) => o.number === c.number);
+        const last = c.replies[c.replies.length - 1];
+        if (was && c.replies.length > was.replies.length && last.author !== 'user') bridge.toast(`${last.author} answered comment #${c.number}`);
+      }
+      loadedFor = pid;
+      list = next;
+      if (changed || force) draw(force);
+      drawChats();
+    }
+
+    function toggle(on) {
+      if (on && bridge.reveal) bridge.reveal(); // the panel is part of a page that may not be showing
+      open = on;
+      panel.hidden = !on;
+      button.classList.toggle('on', on);
+    }
+
+    function openComposer() {
+      toggle(true);
+      setTarget(bridge.pick());
+      drawChats();
+      text.focus();
+    }
+
+    button.onclick = () => (open && !bridge.dock ? toggle(false) : openComposer());
+    close.onclick = () => toggle(false);
+    send.onclick = submit;
+    text.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit(); };
+
+    (function frame() {
+      requestAnimationFrame(frame);
+      if (document.hidden || !pins.childElementCount || !pins.offsetParent) return;
+      for (const p of pins.children) {
+        const at = onScreen(p._anchor);
+        p.style.display = at ? '' : 'none';
+        if (at) p.style.transform = `translate(${at[0] - 11}px,${at[1] - 32}px)`;
+      }
+    })();
+    setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+    draw();
+    refresh();
+
+    return {
+      open: openComposer,
+      /** The page showed or hid the panel itself. */
+      dock: (on) => { open = on; panel.hidden = !on; button.classList.toggle('on', on); if (on) { setTarget(bridge.pick()); drawChats(); } },
+      picked: (p) => { if (open) setTarget(p); },
+      project: () => { list = []; active = null; loadedFor = null; setTarget(null); draw(true); refresh(); },
+      write: (t) => { openComposer(); if (t) text.value = t; },
+    };
+  }
+
+  window.__VERIMENT_COMMENTS__ = { init };
+})();

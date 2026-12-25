@@ -37,6 +37,7 @@ import urllib.request
 import webbrowser
 import yaml
 
+from env_core import cad_context, cad_model, check_freshness, comments, harnesses, motion, part_edit, sync, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -89,6 +90,11 @@ BRANDS_ASSETS_DIR = DOCS_ASSETS_DIR / "brands"
 WORKBENCH_HTML_PATH = ENV_CORE_DIR / "workbench.html"
 
 ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
+    "guide_markdown.js": (ASSETS_DIR / "guide_markdown.js", "application/javascript; charset=utf-8"),
+    "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
+    "modes.js": (ASSETS_DIR / "modes.js", "application/javascript; charset=utf-8"),
+    "motion.js": (ASSETS_DIR / "motion.js", "application/javascript; charset=utf-8"),
+    "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
     "ext_apps_with_deps.js": (ASSETS_DIR / "ext_apps_with_deps.js", "application/javascript; charset=utf-8"),
     "ui_theme.css": (ENV_CORE_DIR / "ui_theme.css", "text/css; charset=utf-8"),
@@ -606,20 +612,23 @@ def _parse_critic_ledger(project_root: Path) -> Dict[str, Any]:
     if not data:
         return {"exists": True, "rel_path": "reports/adversarial_critic_ledger.json", "error": "Unreadable JSON", "open_critical": 0, "findings": []}
 
-    findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
+    from solvers.adversarial_critic_gate import classify_finding  # the gate owns the rules for what counts as open
+
+    findings = [dict(f) for f in (data.get("findings") or []) if isinstance(f, dict)]
     summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
 
-    closed_statuses = {"RESOLVED", "CLOSED", "FIXED", "DISMISSED", "WONTFIX", "DEFERRED"}
     open_crit = 0
     open_maj = 0
     open_min = 0
     resolved_cnt = 0
+    waived_cnt = 0
     for f in findings:
-        sev = str(f.get("severity") or "").upper()
-        st = str(f.get("status") or "OPEN").upper()
-        if st in closed_statuses:
-            if st == "RESOLVED":
+        sev, f["is_open"] = classify_finding(f)
+        if not f["is_open"]:
+            if str(f.get("status")).strip().upper() == "RESOLVED":
                 resolved_cnt += 1
+            else:
+                waived_cnt += 1
             continue
         if sev == "CRITICAL":
             open_crit += 1
@@ -636,13 +645,14 @@ def _parse_critic_ledger(project_root: Path) -> Dict[str, Any]:
         "rel_path": "reports/adversarial_critic_ledger.json",
         "generated_utc": data.get("generated_utc") or data.get("reviewed_at_utc") or "",
         "revision": data.get("revision") or "",
-        "verdict": summary.get("verdict") or data.get("verdict") or ("NO_GO" if open_crit > 0 else "GO"),
+        "verdict": "NO_GO" if open_crit > 0 else (summary.get("verdict") or data.get("verdict")),
         "summary": summary,
         "total_findings": len(findings) or int(summary.get("total_findings", 0)),
         "open_critical": open_crit,
         "open_major": open_maj,
         "open_minor": open_min,
         "resolved_count": resolved_cnt,
+        "waived_count": waived_cnt,
         "findings": findings,
     }
 
@@ -653,7 +663,10 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
     cov_path = dossier_dir / "coverage_report.json"
 
     cov = _safe_read_json(cov_path) if cov_path.is_file() else None
-    if not cards_path.is_file():
+    partial = not cards_path.is_file()
+    # No full grading run: use the per-subsystem runs, newest result for each check
+    sources = sorted(dossier_dir.glob("subsystem_*_cards.json")) if partial else [cards_path]
+    if not sources:
         return {
             "exists": False,
             "rel_path": "reports/env_dossier/grade_cards.json",
@@ -661,12 +674,18 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
             "counts": {},
             "cards": [],
         }
-    try:
-        raw_cards = json.loads(cards_path.read_text(encoding="utf-8"))
-        if not isinstance(raw_cards, list):
-            raw_cards = []
-    except Exception:
-        raw_cards = []
+    raw_cards: List[Any] = []
+    for src in sources:
+        try:
+            got = json.loads(src.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        raw_cards.extend(c for c in got if isinstance(c, dict)) if isinstance(got, list) else None
+    if partial:
+        cov = None
+        # File dates reset when a project is cloned, so go by the time stored in each result
+        raw_cards.sort(key=lambda c: str(c.get("timestamp_utc") or ""))
+        raw_cards = list({str(c.get("check_id")): c for c in raw_cards}.values())
 
     counts: Dict[str, int] = {}
     compact: List[Dict[str, Any]] = []
@@ -684,6 +703,7 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
                 "status": st,
                 "summary": c.get("summary", ""),
                 "margin": c.get("margin"),
+                "timestamp_utc": c.get("timestamp_utc", ""),
             }
         )
 
@@ -692,16 +712,18 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
         if counts.get("FAIL", 0) > 0 or counts.get("ERROR", 0) > 0:
             verdict = "NO_GO"
         elif counts.get("PASS", 0) > 0:
-            verdict = "CONDITIONAL_GO" if (counts.get("WARN", 0) or counts.get("MARGINAL", 0)) else "GO"
+            # Without the coverage report, nobody knows which required checks are missing
+            verdict = "CONDITIONAL_GO"
 
     try:
-        mtime = cards_path.stat().st_mtime
+        mtime = max(p.stat().st_mtime for p in sources)
     except OSError:
         mtime = 0.0
 
     return {
         "exists": True,
-        "rel_path": "reports/env_dossier/grade_cards.json",
+        "partial": partial,
+        "rel_path": sources[-1].relative_to(project_root).as_posix(),
         "mtime": mtime,
         "verdict": verdict,
         "coverage_pct": (cov or {}).get("coverage_pct"),
@@ -709,6 +731,20 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
         "total": len(compact),
         "cards": compact,
     }
+
+
+def project_verdict(grade_cards: Dict[str, Any], critic: Dict[str, Any]) -> str:
+    """One verdict for the project. Only finished checks can give GO; the critic can only block."""
+    declared = str(critic.get("verdict") or "").upper().replace("-", "_").replace(" ", "_")
+    if int(critic.get("open_critical") or 0) > 0 or declared == "NO_GO":
+        return "NO_GO"
+    graded = str(grade_cards.get("verdict") or "NOT_CHECKED")
+    if graded == "NO_GO":
+        return graded
+    counts = grade_cards.get("counts") or {}
+    if not any(counts.get(k, 0) for k in ("PASS", "WARN", "MARGINAL", "FAIL", "ERROR")):
+        return "NOT_CHECKED"
+    return graded
 
 
 def _discover_calibration_records(project_root: Path) -> List[Dict[str, Any]]:
@@ -1610,9 +1646,10 @@ def create_workbench_handler(
                         int(snap.get("open_fails", 0)),
                         int(gc_counts.get("FAIL", 0)) + int(gc_counts.get("ERROR", 0)),
                     )
-                    verdict = gc.get("verdict") or cl.get("verdict") or "UNVERIFIED"
-                    if int(cl.get("open_critical", 0)) > 0:
-                        verdict = "NO_GO"
+                    verdict = project_verdict(gc, cl)
+                    outdated = check_freshness.outdated(root, gc.get("cards") or [])
+                    if outdated and verdict == "GO":
+                        verdict = "CONDITIONAL_GO"  # passed, but on CAD that has changed since
 
                     self._send_json(
                         200,
@@ -1621,8 +1658,11 @@ def create_workbench_handler(
                             "live": snap,
                             "discovered": disc,
                             "canvas2d": merged_canvas,
+                            "models": [cad_model.model_status(live_dir, m) for m in cad_model.find_models(root)],
                             "health_summary": {
+                                "partial": bool(gc.get("partial")),
                                 "verdict": verdict,
+                                "outdated": outdated,
                                 "open_fails": open_fails,
                                 "open_critical_critic": int(cl.get("open_critical", 0)),
                                 "grade_pass": int(gc_counts.get("PASS", 0)),
@@ -1653,6 +1693,96 @@ def create_workbench_handler(
                         "application/json; charset=utf-8",
                         extra_headers=cookie_hdrs,
                     )
+                    return
+
+                if sub == "model" and len(parts) in (3, 4):
+                    model = next((m for m in cad_model.find_models(root) if m["id"] == parts[2]), None)
+                    if model is None:
+                        self._send_json(404, {"error": f"Unknown model '{parts[2]}'"})
+                    elif len(parts) == 3:
+                        self._send_json(200, cad_model.model_status(live_dir, model), extra_headers=cookie_hdrs)
+                    elif parts[3] == "scene" and cad_model.scene_path(live_dir, model["id"]):
+                        self._stream_file_with_etag(
+                            cad_model.scene_path(live_dir, model["id"]), "application/json; charset=utf-8", extra_headers=cookie_hdrs
+                        )
+                    else:
+                        self._send_json(404, {"error": "This model has not been drawn yet"})
+                    return
+
+                if sub in ("tree", "checks", "wiring") and len(parts) == 2:
+                    # What the page shows beside the 3D view, for the drawn model it names
+                    models = cad_model.find_models(root)
+                    want = (qs.get("model") or [""])[0]
+                    mdl = next((m for m in models if m["id"] == want), models[0] if models else None)
+                    try:
+                        tree = workbench_modes.product_tree(root, mdl["path"]) if mdl else []
+                        sizes = cad_model.measures(live_dir, mdl["id"]) if mdl else {}
+                        if sub == "tree":
+                            out = {"model": mdl["id"] if mdl else "", "parts": tree, "measures": sizes}
+                        elif sub == "checks":
+                            out = workbench_modes.checks(root, tree)
+                        else:
+                            out = harnesses.load(root, sizes)
+                        self._send_json(200, out, extra_headers=cookie_hdrs)
+                    except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                        self._send_json(500, {"error": str(exc)[:300]})
+                    return
+
+                if sub == "motion" and len(parts) == 2:
+                    mdl = next((m for m in cad_model.find_models(root) if m["id"] == (qs.get("model") or [""])[0]), None)
+                    try:
+                        found = motion.state(root, live_dir, mdl, workbench_modes.product_tree(root, mdl["path"])) if mdl else []
+                        self._send_json(200, {"axes": found}, extra_headers=cookie_hdrs)
+                    except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                        self._send_json(500, {"error": str(exc)[:300]})
+                    return
+
+                if sub == "changes" and len(parts) == 2:
+                    self._send_json(200, workbench_modes.changes(root, live_dir), extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "sync" and len(parts) == 2:
+                    try:
+                        self._send_json(200, sync.state(root, live_dir), extra_headers=cookie_hdrs)
+                    except ValueError as exc:
+                        self._send_json(200, {"shared": False, "why": str(exc)}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "progress" and len(parts) == 2:
+                    self._send_json(200, {"progress": workbench_modes.progress(live_dir)}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "edits" and len(parts) == 2:
+                    self._send_json(200, {"edits": part_edit.history(live_dir)}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "edit" and len(parts) == 3:
+                    j = part_edit.job(root, parts[2])
+                    self._send_json(200 if j else 404, j or {"error": "No such job"}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "comments" and len(parts) == 2:
+                    self._send_json(200, {"comments": comments.load_all(live_dir)}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "comments" and len(parts) == 4 and parts[2].isdigit() and parts[3] == "picture":
+                    pic = comments.picture_path(live_dir, int(parts[2]))
+                    if pic is None:
+                        self._send_json(404, {"error": "No picture"})
+                    else:
+                        self._stream_file_with_etag(pic, mimetypes.guess_type(pic.name)[0] or "image/jpeg", extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "doc_image" and len(parts) >= 3:
+                    # Pictures used by the project's own Markdown guides. Raster files under docs/ only.
+                    docs = (root / "docs").resolve()
+                    img = docs.joinpath(*parts[2:]).resolve()
+                    if not _is_within(img, docs) or img.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+                        self._send_json(403, {"error": "Forbidden image path"})
+                    elif not img.is_file():
+                        self._send_json(404, {"error": "No such image"})
+                    else:
+                        self._stream_file_with_etag(img, mimetypes.guess_type(img.name)[0] or "image/png", extra_headers=cookie_hdrs)
                     return
 
                 if sub == "canvas2d" and len(parts) == 3:
@@ -1742,7 +1872,7 @@ def create_workbench_handler(
                         preview = ""
                         if _is_within(mp_md, root) and mp_md.is_file():
                             try:
-                                preview = mp_md.read_text(encoding="utf-8", errors="replace")[:65536]
+                                preview = mp_md.read_text(encoding="utf-8", errors="replace")[:1_000_000]
                             except OSError:
                                 pass
                         md_guides.append({**mg, "content": preview})
@@ -2074,6 +2204,91 @@ def create_workbench_handler(
                         author=str(body.get("author") or "user"),
                     )
                     self._send_json(200, {"ok": True, "note": note}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/progress: one build step done or not
+                if parts[1] == "progress" and len(parts) == 2:
+                    try:
+                        d = workbench_modes.tick(live_dir, body.get("guide"), body.get("step"), bool(body.get("done")))
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200, {"progress": d}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/locate: which CAD feature is under this point
+                if parts[1] == "locate" and len(parts) == 2:
+                    a = comments.clean_anchor(body)
+                    if not a.get("body"):
+                        self._send_json(400, {"error": "Needs `body`"})
+                        return
+                    self._send_json(200, cad_context.locate_soon(root, live_dir, a["body"], a.get("xyz_mm")), extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/sync: check out, check in, release, take over or update. Poll /edit/<job> for the result
+                if parts[1] == "sync" and len(parts) == 2:
+                    jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))
+                    self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/motion: how far an axis gets before it hits something. Poll /edit/<job>
+                if parts[1] == "motion" and len(parts) == 2:
+                    jid = part_edit.start("motion", root, live_dir, model=str(body.get("model") or ""), axis=str(body.get("axis") or ""))
+                    self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/edit (preview), /edit/<job>/apply and /edits/<edit>/undo
+                if parts[1] in ("edit", "edits"):
+                    if parts[1:] == ["edit"]:
+                        jid = part_edit.start("preview", root, live_dir, part_file=body.get("part_file"), changes=body.get("changes"))
+                    elif len(parts) == 4 and parts[1] == "edit" and parts[3] == "apply":
+                        jid = part_edit.start("apply", root, live_dir, preview=parts[2])
+                    elif len(parts) == 4 and parts[1] == "edits" and parts[3] == "undo":
+                        jid = part_edit.start("undo", root, live_dir, edit_id=parts[2])
+                    else:
+                        self._send_json(404, {"error": "Unknown edit route"})
+                        return
+                    self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/comments and /comments/<number>/reply
+                if parts[1] == "comments" and (len(parts) == 2 or (len(parts) == 4 and parts[2].isdigit() and parts[3] == "reply")):
+                    try:
+                        if len(parts) == 4:
+                            c = comments.add_event(
+                                live_dir, int(parts[2]), author="user", text=body.get("text") or "", status=str(body.get("status") or "")
+                            )
+                        else:
+                            c = comments.create(
+                                live_dir,
+                                text=body.get("text") or "",
+                                anchor=body.get("anchor"),
+                                picture=comments.decode_picture(body.get("picture")),
+                                target_chat=str(body.get("target_chat") or ""),
+                            )
+                            a = c["anchor"]
+                            if a.get("body"):
+                                n = c["number"]
+                                found = cad_context.locate_soon(
+                                    root, live_dir, a["body"], a.get("xyz_mm"), lambda r: comments.set_context(live_dir, n, r)
+                                )
+                                if found["state"] != "pending":
+                                    comments.set_context(live_dir, n, found)
+                                c = comments.load(live_dir, n) or c
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200, {"ok": True, "comment": c}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/model/<model_id>/build
+                if len(parts) == 4 and parts[1] == "model" and parts[3] == "build":
+                    model = next((m for m in cad_model.find_models(root) if m["id"] == parts[2]), None)
+                    if model is None:
+                        self._send_json(404, {"error": f"Unknown model '{parts[2]}'"})
+                        return
+                    cad_model.start_build(live_dir, model)
+                    self._send_json(202, cad_model.model_status(live_dir, model), extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/specs/save

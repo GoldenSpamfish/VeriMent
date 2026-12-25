@@ -228,6 +228,11 @@ class SolverRegistry:
             tracked_files.append(design.resolve_path(rel))
         tracked_files = list(dict.fromkeys(p for p in tracked_files if p.exists() and p.is_file()))
 
+        from env_core import check_freshness
+
+        # Taken before the run, so CAD edited while checks are running counts as changed
+        cad_seen = check_freshness.fingerprint(design.project_root)
+
         for spec in self.all_specs():
             if int(spec.tier) > max_tier:
                 continue
@@ -241,10 +246,11 @@ class SolverRegistry:
                 try:
                     cached_raw = json.loads(cache_file.read_text(encoding="utf-8"))
                     loaded = [GradeCard.from_dict(c) for c in cached_raw]
-                    for c in loaded:
-                        c.cached = True
-                    cards.extend(loaded)
-                    continue
+                    if not (spec.requires_backend and any(c.status == Status.SKIPPED for c in loaded)):
+                        for c in loaded:
+                            c.cached = True
+                        cards.extend(loaded)
+                        continue
                 except Exception:
                     pass
 
@@ -260,7 +266,8 @@ class SolverRegistry:
                         c.elapsed_s = dt / max(len(produced), 1)
                     c.cache_key = ckey
                     c.cached = False
-                if use_cache:
+                # Skipped because Docker or another machine was off: that can change without the design changing
+                if use_cache and not (spec.requires_backend and any(c.status == Status.SKIPPED for c in produced)):
                     cache_file.write_text(
                         json.dumps([c.to_dict() for c in produced], indent=2, default=_json_default),
                         encoding="utf-8",
@@ -287,6 +294,8 @@ class SolverRegistry:
             json.dumps([c.to_dict() for c in cards], indent=2, default=_json_default),
             encoding="utf-8",
         )
+        if cad_seen:
+            check_freshness.record(out_dir, cad_seen, [c.check_id for c in cards if not c.cached])
         return cards
 
 

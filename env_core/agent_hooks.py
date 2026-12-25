@@ -6,14 +6,14 @@ Works identically across **Antigravity**, **Claude Code**, and **OpenAI Codex** 
   - Strict host-specific output schemas:
       * Antigravity: strict protojson camelCase (`injectSteps`, `decision: "continue"`)
       * Claude Code: `hookSpecificOutput` (`hookEventName`, `additionalContext`) / `decision: "block"`
-      * OpenAI Codex: root-level `additionalContext` / `PostToolUse` `hookSpecificOutput` / `decision: "block"`
+      * OpenAI Codex: same as Claude Code
   - Shared atomic live directory (`<git-common-dir>/veriment_live/`, fallback `<project>/.veriment/live/`)
     for multi-chat presence (`chats/*.json`), single-consume mid-turn user steering (`steer/*.json`),
     and clean session handoffs (`handoff.json`).
 
 CLI:
     env-hooks install [--global | --project [DIR]] [--hosts antigravity claude codex] [--dry-run]
-    env-hooks run <session-start|pre-invocation|post-tool|stop> --host <antigravity|claude|codex>
+    env-hooks run <session-start|pre-invocation|user-prompt|post-tool|stop> --host <antigravity|claude|codex>
     env-hooks status [--cwd DIR]
 """
 
@@ -41,6 +41,9 @@ ACTIVE_CHAT_WINDOW_S = 7200.0   # 2 hours
 STOP_LATCH_WINDOW_S = 120.0     # 2 minutes anti-loop latch without newer hw edits
 
 # Generic UI tab / panel targets treated as broadcast (picked up by any active conv_id UUID)
+_HOST_LABELS = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity"}
+MAX_INJECT_CHARS = 8000  # Codex keeps about 2,500 tokens of a hook message, Claude Code 10,000 characters
+
 _BROADCAST_TARGETS = {"", "all", "default", "3d", "2d", "build", "decisions"}
 
 _EVENT_ALIASES: Dict[str, str] = {
@@ -54,6 +57,8 @@ _EVENT_ALIASES: Dict[str, str] = {
     "posttooluse": "post-tool",
     "post_tool": "post-tool",
     "post_tool_use": "post-tool",
+    "user-prompt": "user-prompt",
+    "userpromptsubmit": "user-prompt",
     "stop": "stop",
 }
 
@@ -366,11 +371,18 @@ def register_project(
             if item_root and os.path.normcase(str(Path(item_root))) == norm_root:
                 merged = dict(item)
                 merged.update(entry)
+                # An open workbench page finds its project by id, so never rename a known project
+                merged.update({k: item[k] for k in ("id", "name") if item.get(k)})
                 projects_list.append(merged)
                 updated = True
             else:
                 projects_list.append(item)
         if not updated:
+            used = {str(p.get("id")) for p in projects_list}
+            base, n = entry["id"], 2
+            while entry["id"] in used:
+                entry["id"] = f"{base}_{n}"
+                n += 1
             projects_list.append(entry)
         out = {
             "schema_version": 1,
@@ -657,7 +669,7 @@ def _format_steer_note(data: Any) -> Optional[str]:
     return None
 
 
-def _consume_steer_notes(live_dir: Path, *, conv_id: str) -> List[str]:
+def _consume_steer_notes(live_dir: Path, *, conv_id: str, host: str = "") -> List[str]:
     """Claim and move unconsumed `<live_dir>/steer/*.json` into `steer/consumed/` exactly-once.
 
     Uses kernel-atomic `O_CREAT | O_EXCL` claim matching `env_core.live_viewer.consume_steer_notes`
@@ -734,10 +746,25 @@ def _consume_steer_notes(live_dir: Path, *, conv_id: str) -> List[str]:
         data = _read_json_safe(dst)
         if data is None:
             data = preview
-        formatted = _format_steer_note(data)
+        formatted = None
+        if isinstance(data, dict) and data.get("action") == "comment":
+            from env_core import comments
+
+            formatted = comments.describe_note(live_dir, data, agent=_HOST_LABELS.get(host, host))
+        formatted = formatted or _format_steer_note(data)
         if formatted:
             notes.append(formatted)
     return notes
+
+
+def _join_notes(notes: List[str]) -> str:
+    text = "USER LIVE STEER NOTE: " + ("\n\n" if any("\n" in n for n in notes) else " | ").join(notes)
+    if len(text) <= MAX_INJECT_CHARS:
+        return text
+    # Too long for one hook message: say how to read the rest instead of losing it silently
+    from env_core.comments import _command
+
+    return text[: MAX_INJECT_CHARS - 200] + f"\n[cut short. Read every open comment with: {_command()} list]"
 
 
 def _is_hardware_design_path(rel_path: str) -> bool:
@@ -990,6 +1017,7 @@ def _format_context_injection(host: str, event_canonical: str, msg: str) -> Dict
         event_name_map = {
             "session-start": "SessionStart",
             "pre-invocation": "PreInvocation",
+            "user-prompt": "UserPromptSubmit",
             "post-tool": "PostToolUse",
         }
         return {
@@ -998,15 +1026,9 @@ def _format_context_injection(host: str, event_canonical: str, msg: str) -> Dict
                 "additionalContext": msg,
             }
         }
-    # codex
-    if event_canonical == "post-tool":
-        return {
-            "hookSpecificOutput": {
-                "hookEventName": "PostToolUse",
-                "additionalContext": msg,
-            }
-        }
-    return {"additionalContext": msg}
+    # codex: same shape as Claude Code (https://learn.chatgpt.com/docs/hooks)
+    names = {"session-start": "SessionStart", "user-prompt": "UserPromptSubmit", "post-tool": "PostToolUse"}
+    return {"hookSpecificOutput": {"hookEventName": names.get(event_canonical, "SessionStart"), "additionalContext": msg}}
 
 
 def _format_stop_block(host: str, reason: str) -> Dict[str, Any]:
@@ -1058,6 +1080,12 @@ def run_hook_event(
         lines: List[str] = [
             f"[VeriMent Hardware Context] Project: {ws['project_name']} ({project_root.name}) | Markers: {', '.join(ws['markers'])}",
         ]
+        from env_core import comments
+
+        waiting = [c["number"] for c in comments.load_all(live_dir) if c["status"] == "open"]
+        if waiting:
+            shown = ", ".join(f"#{n}" for n in waiting[:8])
+            lines.append(f"Open user comments on the 3D model: {len(waiting)} ({shown}). Read them with: {comments._command()} list")
         git_lines = _read_git_status_lines(project_root, max_lines=8)
         if git_lines:
             lines.append(f"Git ({len(git_lines)} shown): " + " | ".join(git_lines[:4]))
@@ -1090,7 +1118,7 @@ def run_hook_event(
         return _format_context_injection(h, ev, msg)
 
     # 2. PRE-INVOCATION & POST-TOOL
-    if ev in ("pre-invocation", "post-tool"):
+    if ev in ("pre-invocation", "user-prompt", "post-tool"):
         tool_name, tool_args = _extract_tool_info(data)
         prev_chat = _read_json_safe(live_dir / "chats" / f"{_sanitize_id(conv_id)}.json") or {}
         disc = _infer_discipline(tool_name, tool_args, prev=str(prev_chat.get("discipline") or ""))
@@ -1108,17 +1136,21 @@ def run_hook_event(
         if ev == "post-tool" and h == "antigravity":
             return {}
 
-        notes = _consume_steer_notes(live_dir, conv_id=conv_id)
+        notes = _consume_steer_notes(live_dir, conv_id=conv_id, host=h)
         if not notes:
             return {}
-
-        steer_msg = "USER LIVE STEER NOTE: " + " | ".join(notes)
-        return _format_context_injection(h, ev, steer_msg)
+        return _format_context_injection(h, ev, _join_notes(notes))
 
     # 3. STOP
     if ev == "stop":
         stop_active = bool(data.get("continuationActive") or data.get("stop_hook_active"))
         term_reason = str(data.get("terminationReason") or "").strip().upper()
+        # Notes left while the agent was finishing would otherwise wait for the user's next message.
+        # Each note is delivered once, so this can't loop.
+        if term_reason not in _NON_NORMAL_STOP_REASONS:
+            notes = _consume_steer_notes(live_dir, conv_id=conv_id, host=h)
+            if notes:
+                return _format_stop_block(h, _join_notes(notes))
         prev_chat = _read_json_safe(live_dir / "chats" / f"{_sanitize_id(conv_id)}.json") or {}
         raw_started = prev_chat.get("started_ts")
         session_started_ts = float(raw_started) if raw_started is not None else None
@@ -1308,6 +1340,15 @@ def _build_claude_or_codex_groups(host: str, runner_prefix: str) -> Dict[str, Di
                 }
             ]
         },
+        "UserPromptSubmit": {
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": _hook_cmd("user-prompt", host, runner_prefix),
+                    "timeout": 10,
+                }
+            ]
+        },
         "PostToolUse": {
             "matcher": ".*",
             "hooks": [
@@ -1363,18 +1404,17 @@ def _merge_claude_file(path: Path, runner_prefix: str, dry_run: bool) -> Dict[st
 
 
 def _merge_codex_file(path: Path, runner_prefix: str, dry_run: bool) -> Dict[str, Any]:
-    """Merge strictly into root-level Codex `hooks.json` with zero unknown top-level keys."""
+    """Merge into the `hooks` key of Codex `hooks.json`. Older Veriment versions wrote events at the top level, which Codex ignores."""
     existing = _read_json_safe(path)
-    allowed_events = ("SessionStart", "PostToolUse", "Stop")
-    merged: Dict[str, Any] = {}
-    if isinstance(existing, dict):
-        # Preserve any existing valid Codex event arrays without adding unknown top-level keys
-        for k, v in existing.items():
-            if k in ("SessionStart", "PreToolUse", "PostToolUse", "Stop", "UserPromptSubmit"):
-                merged[k] = v
-    groups = _build_claude_or_codex_groups("codex", runner_prefix)
-    for ev_name in allowed_events:
-        merged[ev_name] = _merge_grouped_event_list(merged.get(ev_name), groups[ev_name])
+    merged = dict(existing) if isinstance(existing, dict) else {}
+    hooks_obj = dict(merged["hooks"]) if isinstance(merged.get("hooks"), dict) else {}
+    for ev_name in ("SessionStart", "PreToolUse", "PostToolUse", "Stop", "UserPromptSubmit"):
+        misplaced = merged.pop(ev_name, None)
+        if isinstance(misplaced, list):
+            hooks_obj[ev_name] = [*misplaced, *(hooks_obj.get(ev_name) or [])]
+    for ev_name, grp in _build_claude_or_codex_groups("codex", runner_prefix).items():
+        hooks_obj[ev_name] = _merge_grouped_event_list(hooks_obj.get(ev_name), grp)
+    merged["hooks"] = hooks_obj
     if not dry_run:
         _atomic_write_json(path, merged, indent=2)
     return {
@@ -1549,7 +1589,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_inst.set_defaults(func=_cmd_install)
 
     p_run = sub.add_parser("run", help="Execute a single lifecycle hook event reading JSON from stdin.")
-    p_run.add_argument("event", choices=["session-start", "pre-invocation", "post-tool", "stop"])
+    p_run.add_argument("event", choices=["session-start", "pre-invocation", "user-prompt", "post-tool", "stop"])
     p_run.add_argument("--host", required=True, choices=list(SUPPORTED_HOSTS))
     p_run.set_defaults(func=_cmd_run)
 

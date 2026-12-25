@@ -99,6 +99,8 @@ env-fea ../MyMachine/system.yaml --modes 6
 env-cfd ../MyMachine/system.yaml --mesh standard
 env-prop ../MyMachine/system.yaml               # Or standalone: env-prop --medium air --diameter-mm 220 --blades 3 --rpm 6500
 env-sitl ../MyMachine/system.yaml
+env-results ../MyMachine/out -o results.html   # One web page with every solved 3D result
+agcad-parametrize flex part.sc                 # Nudge each named parameter and report what breaks
 ```
 
 ---
@@ -130,6 +132,18 @@ docker build -f solvers/wsl_templates/Dockerfile.tier2 -t ag-env-tier2:latest .
 
 # Multi-vehicle ArduPilot SITL (VEHICLE = Copter | Plane | Rover | Sub | Heli)
 docker build -f solvers/wsl_templates/Dockerfile.ardupilot --build-arg VEHICLE=Copter -t ag-env-ardupilot:copter .
+```
+
+### Run them on another computer
+
+Any machine you can reach over SSH with a key, and that has Docker, can run these solvers. VeriMent isn't needed there.
+
+```bash
+env-machines add lab --ssh me@lab      # Windows with WSL: add --shell "wsl -d Ubuntu-24.04 -- bash -s"
+env-machines copy-image lab            # send this computer's solvers
+env-machines compare lab               # the same FEA on both, side by side
+env-fea system.yaml --on lab           # one run there
+env-machines use lab                   # every run there, until `env-machines use here`
 ```
 
 ## Running the Self-Contained Test Suite

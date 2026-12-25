@@ -820,6 +820,7 @@ rm -rf "$WORK"
         sf_z = mat["interlayer_yield_MPa"] / max(summary["z_peel_p99_MPa"], 1e-6)
 
         summary["part_name"] = name
+        summary["ran_on"] = getattr(proc, "ran_on", "")
         summary["material"] = mat
         summary["safety_factor_p99"] = round(min(sf_p99, 999.0), 3)
         summary["safety_factor_peak"] = round(min(sf_peak, 999.0), 3)
@@ -870,6 +871,17 @@ rm -rf "$WORK"
                         f"u_max={summary['u_max_mm']:.3f} mm"
                     ),
                     default_layer="result",
+                    stress_limit_mpa=mat["yield_MPa"] / max(min_safety_factor, 1e-6),
+                    deflection_limit_mm=max_deflection_mm,
+                    readout=[
+                        {"label": "Safety factor (p99 stress)", "value": summary["safety_factor_p99"], "unit": "x", "limit": min_safety_factor, "sense": "min"},
+                        {"label": "Safety factor (peak stress)", "value": summary["safety_factor_peak"], "unit": "x"},
+                        {"label": "Stress, 99th percentile", "value": summary["vm_p99_MPa"], "unit": "MPa"},
+                        {"label": "Stress, peak node", "value": summary["vm_max_MPa"], "unit": "MPa"},
+                        {"label": "Largest deflection", "value": summary["u_max_mm"], "unit": "mm", "limit": max_deflection_mm, "sense": "max"},
+                        *([{"label": "First mode", "value": summary["first_mode_hz"], "unit": "Hz", "limit": min_first_mode_hz, "sense": "min"}] if summary.get("first_mode_hz") else []),
+                        {"label": "Elements", "value": summary["n_elements"], "unit": summary["element_type"]},
+                    ],
                 )
             scene_path = out_dir / "calculix_fea_scene3d.json"
             scene_path.write_text(json.dumps(_res_scene, ensure_ascii=False), encoding="utf-8")
@@ -982,7 +994,7 @@ def build_calculix_grade_card(summary: Dict[str, Any]) -> GradeCard:
             f"u_max={u_max:.3f} mm, VM_p99={summary['vm_p99_MPa']:.2f} MPa (SF={sf_p99:.1f}x), Z-peel={summary['z_peel_p99_MPa']:.2f} MPa{f1_str}."
         ),
         solver="env.calculix_fea (Gmsh + CalculiX 2.21)",
-        backend="docker:ag-env-tier2",
+        backend="docker:ag-env-tier2" + (f" on {summary['ran_on']}" if summary.get("ran_on") else ""),
         margin=round(min(sf_p99 - min_sf, (max_u - u_max) / max(max_u, 1e-6)), 2),
         confidence_note=f"3D quadratic tetrahedral FEM ({summary['material']['name']}); orthotropic={summary['material']['orthotropic']}.",
         elapsed_s=float(summary.get("elapsed_s", 0.0)),

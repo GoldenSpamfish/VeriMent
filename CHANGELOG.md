@@ -1,5 +1,47 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
+## Unreleased
+- **Heavy solvers on another computer (`env_core/machines.py`, `env-machines`):** FEA and flow jobs can run on any machine you can reach over SSH that has Docker. VeriMent doesn't have to be installed there. `env-grade`, `env-fea`, `env-cfd` and `env-prop` take `--on NAME`.
+  - `env-machines compare NAME` runs the same FEA on both and compares the answers. `copy-image` sends this computer's solvers, so both run the same programs.
+  - A machine that can't be reached is reported. A job never moves to another computer by itself, and a broken transfer changes no files.
+- **Move an axis and find what it hits (`env_core/motion.py`, `env_core/assets/motion.js`):** Design has a slider for each axis. After a check in SolidCraft it stops where two parts meet, turns them red, names them and says how much travel is left.
+  - An axis is a slider or hinge joint in the assembly, or an entry under `motion.axes` in `system.yaml`.
+  - Cables, belts and tubes listed as flexible stay where drawn and are not checked. One axis moves at a time.
+- **Share a project between computers (`env_core/sync.py`, `env-sync`):** check a part out so nobody else changes it, check it in, and get other people's updates, in the workbench or on the command line. It uses the project's own Git remote, so there is no server to run.
+  - Two people can change different parts of one assembly. The newest assembly is taken and its links are refreshed, but only when the records show that nothing else in it changed. Any other overlap stops and says why.
+  - If sending fails, the files, the commit and the check-out go back to how they were.
+  - The tree shows who has a part. Someone else's check-out blocks dimension changes to it.
+- **Assemblies that hold older parts:** Changes lists part files that are newer than the copy in the assembly, with a button to refresh it.
+- **New workbench layout (`env_core/assets/modes.js`, `env_core/workbench_modes.py`):** one product tree, one 3D view and one selection stay on screen, and five modes change what sits beside them.
+  - **Design:** the selected part's file, size, volume, findings, comments and dimensions.
+  - **Wiring:** each harness lit up on its route.
+  - **Checks:** click a finding to see the part, or the exact spot inside it. Checks that never ran are listed separately.
+  - **Build:** the written guide one section at a time, with steps to tick off and the parts of each step lit up. Fits a phone.
+  - **Changes:** checks to run again, dimension changes with undo, uncommitted files and Git history. Click a file or commit to see its parts.
+  - Pages opened as a single file, or inside a chat, keep the old tabs.
+- **Harness lengths against CAD (`env_core/harnesses.py`):** cut lengths from the order sheet are compared with the routed wire, measured from its shape to within about 2 %. Two order sheets that disagree are pointed out. A harness with no given route is never judged. A build step that names a harness by its ID shows its length, both ends and its route.
+- **Change a dimension in the workbench (`env_core/part_edit.py`, `env_core/assets/dimensions.js`):** click a part, change its numbers, and preview the rebuilt shape before anything is saved. Apply changes the `.sc` part and every assembly that links it, with backups. Undo puts the files back, and is refused if they have changed since. A change that breaks the part can't be applied. The connected AI is told about each change.
+- **Out-of-date check results (`env_core/check_freshness.py`):** each grading run records which CAD it saw. Specs lists the results to run again after the CAD changes, and GO becomes CONDITIONAL GO until they are. Results from before this version are compared by file date and marked "maybe".
+- **Comments on the 3D model (`env_core/comments.py`, `env_core/assets/comments.js`, `env-comments`):** click a part, write what should change, and send it to whichever AI is connected. The AI gets a picture with the spot ringed, the part file, the feature that made the face, its dimensions, and what was on screen. Replies show beside the model. Works through hooks, MCP (`list_comments`, `reply_to_comment`) or the command line.
+- **From a click to a CAD feature (`env_core/cad_context.py`):** uses SolidCraft's own face data. Flush faces that SolidCraft merges are checked against each feature's real shape. A point that isn't on the part gets no feature.
+- **Hooks:** notes now arrive with your next message in Claude Code and Codex, and when an agent is about to stop. Codex hooks are written under the `hooks` key that Codex reads; run `env-hooks install` again to update.
+- **Fixed:** starting an agent session renamed the project's id, which cut off an open workbench page.
+- **Fixed:** two overlapping redraws could show a model with missing or doubled parts.
+- **Projects open from their own files (`env_core/cad_model.py`):** the 3D tab now draws the assembly named in `system.yaml` straight from its `.sc` file, in its SolidCraft colors, and redraws it when that file changes. Parts that can't be drawn are named. The `.sc` file is never written.
+- **Subsystem checks count:** when a project has no full grading run, the workbench uses its saved subsystem results, newest per check, and says "some subsystems only". Failed checks and warnings are listed with their reasons.
+- **Written build guides (`env_core/assets/guide_markdown.js`):** Markdown guides show in the Build tab with their pictures and tables.
+- **Fixed:** closing a SolidCraft session on Windows left the real program running with several hundred MB of memory.
+- **No more GO for unchecked work (`env_core/workbench_server.py`, `env_core/coverage.py`):** a project with no finished checks now shows "Not checked". Only finished checks can give GO; the critic can only block it.
+- **One rule for open critic findings (`solvers/adversarial_critic_gate.py`):** the workbench now uses the gate's own rule. Only `RESOLVED` and `WAIVED_BY_HUMAN` close a finding, so `DEFERRED`, `DISMISSED` and `WONTFIX` stay open.
+- `env-grade` returns exit code 1 when none of the required checks has a result.
+- **Parametric converter (`agcad-parametrize`, `cad_adapters/solidcraft/engine/parametrize.py`):** `link` gives script-built `.sc` parts named parameters without changing their shape. `flex` nudges each one and reports what fails or changes shape in a new way.
+- **`docs/ROADMAP.md`:** direction, build order, open problems and next steps, for any agent or person.
+- **Results view (`env-results`, `env_core/results_view.py`, `env_core/results_view.html`):** writes one self-contained web page from every `*_scene3d.json` in the given output folders. No server, network or install is needed to open it. Switchable fields, adjustable color range, areas over a limit in magenta, click-to-read values, exaggerated bending, sections and board-layer separation.
+- **OpenFOAM now feeds the 3D view (`solvers/openfoam_drag.py`):** `build_cfd_scene` existed but no solver called it. Runs now export surface Cp and nearby velocity, and write `openfoam_cfd_scene3d.json` with streamlines and the top drag areas.
+- **Board temperature in 3D (`solvers/pcb_physics.py`):** one solid per copper layer, with cutouts left out.
+- **CalculiX scenes carry a deflection field, limits and a readout (`solvers/calculix_fea.py`).**
+- **Viewer:** added `getResultFields()` and `setResultField()` to `viewer_3d_src.js`, and gzip decoding for result values.
+
 ## v0.12.0 — 2026-12-23
 - **Unified Full-Bleed `100vw × 100dvh` 4-Tab Workbench (`env_core/workbench.html`, `env_core/workbench_server.py`, `env-workbench`):**
   - Replaced scattered legacy review/requirements UIs (`env_core/review_app.html`, `env_core/reqs_ui.html` — 4,197 lines retired, safely archived at Git tag `v0.11.1-pre-workbench`) with ONE portable monochrome CAD shell (`3D | 2D | Specs | Build` + top-left `Projects / Shop Inventory / Workshop Profile / + New Project` switcher + top-right `Live (N)` Multi-Chat Radar & `Steer` + `⛶` Fullscreen).

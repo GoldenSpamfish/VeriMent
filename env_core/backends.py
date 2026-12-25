@@ -183,6 +183,16 @@ def probe_backends(*, include_emulation_images: Optional[bool] = None) -> Dict[s
         available=img_ok,
         detail="ag-env-tier2:latest (OpenFOAM, CalculiX, Gmsh, CoolProp)" if img_ok else "Not built yet — build via solvers/wsl_templates/Dockerfile.tier2",
     )
+    # Another machine can run the solvers instead (`env-machines`). If it can't, say so rather than quietly run here
+    from env_core import machines
+
+    try:
+        other = machines.selected()
+        if other:
+            remote_ok, remote_detail = machines.ready(other)
+            probes["tier2_container"] = BackendProbe("Tier-2 Solver Container", remote_ok, remote_detail)
+    except machines.MachineError as exc:
+        probes["tier2_container"] = BackendProbe("Tier-2 Solver Container", False, str(exc))
 
     show_emulation = include_emulation_images
     if show_emulation is None:
@@ -245,7 +255,13 @@ def run_in_docker(
     container_name: Optional[str] = None,
     env_vars: Optional[Dict[str, str]] = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute a Tier-2 Linux solver inside Docker (Windows Docker Desktop OR WSL2-native Docker CE)."""
+    """Execute a Tier-2 Linux solver inside Docker: on the machine chosen with `env-machines`, or here (Docker Desktop or WSL2)."""
+    from env_core import machines
+
+    other = machines.selected()
+    if other:
+        return machines.run(other, command, mount_dir, image=image, gpus=gpus, timeout=timeout, container_name=container_name, env_vars=env_vars)
+
     env_flags: List[str] = []
     if env_vars:
         for k, v in env_vars.items():

@@ -138,15 +138,16 @@ def test_install_hooks_merges_without_clobbering_all_three_hosts(tmp_path: Path)
     cl_cfg = json.loads((claude_dir / "settings.json").read_text(encoding="utf-8"))
     assert cl_cfg["model"] == "claude-sonnet"
     assert cl_cfg["permissions"] == {"allow": ["Bash(pytest:*)"]}
-    assert set(cl_cfg["hooks"].keys()) == {"SessionStart", "PostToolUse", "Stop"}
+    assert set(cl_cfg["hooks"].keys()) == {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"}
     post_cmds = [g["hooks"][0]["command"] for g in cl_cfg["hooks"]["PostToolUse"]]
     assert "echo existing-user-hook" in post_cmds
     assert sum("env_core.agent_hooks" in c for c in post_cmds) == 1
 
-    # 3. Codex root-level strict schema (ZERO unknown keys, preserved existing Stop hook, valid regex matcher, idempotent)
+    # 3. Codex reads events only under "hooks"; events an older version left at the top level are moved there
     cx_cfg = json.loads((codex_dir / "hooks.json").read_text(encoding="utf-8"))
-    assert set(cx_cfg.keys()) == {"SessionStart", "PostToolUse", "Stop"}
-    assert "hooks" not in cx_cfg
+    assert set(cx_cfg.keys()) == {"hooks"}
+    cx_cfg = cx_cfg["hooks"]
+    assert set(cx_cfg.keys()) == {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"}
     stop_cmds = [g["hooks"][0]["command"] for g in cx_cfg["Stop"]]
     assert "echo existing-codex-stop" in stop_cmds
     assert sum("env_core.agent_hooks" in c for c in stop_cmds) == 1
@@ -168,7 +169,7 @@ def test_install_hooks_merges_without_clobbering_all_three_hosts(tmp_path: Path)
     assert (proj_dir / ".codex" / "hooks.json").is_file()
     assert len(p_res["targets"]) == 3
     proj_codex = json.loads((proj_dir / ".codex" / "hooks.json").read_text(encoding="utf-8"))
-    cmd_str = proj_codex["SessionStart"][0]["hooks"][0]["command"]
+    cmd_str = proj_codex["hooks"]["SessionStart"][0]["hooks"][0]["command"]
     assert not cmd_str.startswith("python -m "), f"Project install must not emit bare `python`: {cmd_str}"
     assert (str(Path(sys.executable).resolve().parent) in cmd_str) or ("env-hooks" in cmd_str)
 
@@ -234,8 +235,8 @@ def test_session_start_all_three_hosts_and_registry(tmp_path: Path) -> None:
         {"cwd": str(proj), "session_id": "sess-cx-1"},
         veriment_home=vhome,
     )
-    assert list(out_cx.keys()) == ["additionalContext"]
-    assert "Demo ROV Mk2" in out_cx["additionalContext"]
+    assert out_cx["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    assert "Demo ROV Mk2" in out_cx["hookSpecificOutput"]["additionalContext"]
 
     # Project registered in <veriment_home>/projects.json
     reg = json.loads((vhome / "projects.json").read_text(encoding="utf-8"))

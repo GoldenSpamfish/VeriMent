@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import sys
 import webbrowser
@@ -19,6 +20,21 @@ def _default_out_dir(design: DesignIR, cli_out: str | None) -> Path:
     if cli_out:
         return Path(cli_out).resolve()
     return (design.project_root / "reports" / "env_dossier").resolve()
+
+
+def _add_on(ap: argparse.ArgumentParser) -> None:
+    def choose(name: str) -> str:
+        from env_core import machines
+
+        try:
+            if name != machines.HERE:
+                machines.get(name)
+        except machines.MachineError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+        os.environ["VERIMENT_RUN_ON"] = name
+        return name
+
+    ap.add_argument("--on", type=choose, metavar="MACHINE", help="Run heavy solvers on this machine (see `env-machines`), or `here`")
 
 
 def cmd_backends(argv: list[str] | None = None) -> int:
@@ -56,6 +72,7 @@ def cmd_grade(argv: list[str] | None = None) -> int:
     ap.add_argument("--force", action="store_true", help="Bypass cache and recompute all solvers")
     ap.add_argument("--live-cad", action="store_true", help="Re-run live SolidCraft B-Rep checks (sketch/retention)")
     ap.add_argument("--open", action="store_true", help="Open readiness_dossier.html in browser when done")
+    _add_on(ap)
     args = ap.parse_args(argv)
 
     load_all_solvers()
@@ -133,7 +150,7 @@ def cmd_grade(argv: list[str] | None = None) -> int:
 
     if args.open:
         webbrowser.open(html_path.as_uri())
-    return 1 if cov.verdict == "NO_GO" else 0
+    return 1 if cov.verdict in ("NO_GO", "NOT_CHECKED") else 0
 
 
 def cmd_dossier(argv: list[str] | None = None) -> int:
@@ -212,6 +229,7 @@ def cmd_cfd(argv: list[str] | None = None) -> int:
     ap.add_argument("--mesh", choices=["fast", "standard", "fine"], default="fast", help="Mesh resolution preset")
     ap.add_argument("--procs", type=int, default=None, help="MPI parallel cores inside Docker (default: auto physical cores)")
     ap.add_argument("--iters", type=int, default=None, help="Override max SIMPLE iterations")
+    _add_on(ap)
     args = ap.parse_args(argv)
 
     import trimesh
@@ -275,6 +293,7 @@ def cmd_fea(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="Output directory")
     ap.add_argument("--mesh-mm", type=float, default=None, help="Target Gmsh tetrahedral edge length (mm)")
     ap.add_argument("--modes", type=int, default=6, help="Number of modal eigenfrequencies to extract")
+    _add_on(ap)
     args = ap.parse_args(argv)
 
     from solvers.calculix_fea import run_calculix_fea_solver
@@ -440,6 +459,7 @@ def cmd_prop(argv: list[str] | None = None) -> int:
     ap.add_argument("--speed", type=float, default=None, help="Cruise advance speed (m/s)")
     ap.add_argument("--depth-m", type=float, default=None, help="Operating water depth (m) for cavitation audit")
     ap.add_argument("--fea", action="store_true", help="Also run optional Tier-2 CalculiX C3D10 FEA if geom_path is configured")
+    _add_on(ap)
     args = ap.parse_args(argv)
 
     from solvers.propeller_lab import run_propeller_study

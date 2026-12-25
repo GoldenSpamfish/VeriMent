@@ -1166,6 +1166,71 @@ def export_slice(slice_name: str):
         "wake_recirc_frac_pct": round(100.0 * float(np.mean(wake_mask)), 2) if len(u_stream) else 0.0,
     }
 
+# 6. Export surface pressure (at boundary face centres) & near-body volume velocity for the solid 3D result view
+def _brace_block(txt, start):
+    depth, i = 1, start
+    while i < len(txt) and depth > 0:
+        depth += {"{": 1, "}": -1}.get(txt[i], 0)
+        i += 1
+    return txt[start:i - 1]
+
+def parse_patch_scalars(field_path: Path, pname: str, n: int):
+    txt = field_path.read_text(errors="ignore")
+    m = re.search(rf"\b{re.escape(pname)}\s*\{{", txt[txt.find("boundaryField"):])
+    if not m:
+        return None
+    blk = _brace_block(txt, txt.find("boundaryField") + m.end())
+    ml = re.search(r"nonuniform\s+List<scalar>\s*\d+\s*\((.*?)\)\s*;", blk, re.S)
+    if ml:
+        return np.array(ml.group(1).split(), dtype=np.float64)
+    if re.search(r"type\s+zeroGradient\s*;", blk):
+        return wall_cell_scalars(txt, pname, n)  # OpenFOAM writes no values here: wall value = owner-cell value
+    mu = re.search(r"value\s+uniform\s+([-+.\deE]+)", blk)
+    return np.full(n, float(mu.group(1))) if mu else None
+
+def wall_cell_scalars(txt, pname, n):
+    """Internal-field value of the cell that owns each face of patch `pname`."""
+    mesh = case_dir / "constant" / "polyMesh"
+    mb = re.search(rf"\b{re.escape(pname)}\s*\{{", (mesh / "boundary").read_text(errors="ignore"))
+    mi = re.search(r"internalField\s+nonuniform\s+List<scalar>\s*\d+\s*\((.*?)\)\s*;", txt, re.S)
+    if not mb or not mi:
+        return None
+    blk = _brace_block((mesh / "boundary").read_text(errors="ignore"), mb.end())
+    start = int(re.search(r"startFace\s+(\d+)", blk).group(1))
+    if int(re.search(r"nFaces\s+(\d+)", blk).group(1)) != n:
+        return None
+    own_txt = (mesh / "owner").read_text(errors="ignore")
+    mo = re.search(r"\n\s*\d+\s*\((.*?)\)", own_txt[own_txt.find("}"):], re.S)
+    owner = np.array(mo.group(1).split(), dtype=np.int64)
+    return np.array(mi.group(1).split(), dtype=np.float64)[owner[start:start + n]]
+
+def parse_internal_vectors(field_path: Path):
+    txt = field_path.read_text(errors="ignore")
+    m = re.search(r"internalField\s+nonuniform\s+List<vector>\s*\d+\s*\((.*?)\n\)\s*;", txt, re.S)
+    if not m:
+        return None
+    return np.array(m.group(1).replace("(", " ").replace(")", " ").split(), dtype=np.float64).reshape(-1, 3)
+
+if latest is not None and (latest / "C").exists():
+    surf_xyz, surf_cp = [], []
+    for pn, ctr in parse_foam_patch_vectors(latest / "C", patches).items():
+        # kinematic pressure -> Cp
+        pv = parse_patch_scalars(latest / "p", pn, len(ctr))
+        if pv is not None and len(pv) == len(ctr):
+            surf_xyz.append(ctr)
+            surf_cp.append(pv / max(0.5 * U_inf * U_inf, 1e-9))
+    if surf_xyz:
+        np.savez_compressed(out_dir / "surface_cp.npz", xyz=np.vstack(surf_xyz).astype(np.float32), cp=np.concatenate(surf_cp).astype(np.float32))
+    vc, vu = parse_internal_vectors(latest / "C"), parse_internal_vectors(latest / "U")
+    if vc is not None and vu is not None and len(vc) == len(vu):
+        blo, bhi = np.array(meta["bounds_m"]["min"]), np.array(meta["bounds_m"]["max"])
+        Lm = float((bhi - blo).max())
+        clo, chi = blo - 0.9 * Lm, bhi + 0.9 * Lm
+        if flow_sign < 0: clo[0] = blo[0] - 2.0 * Lm
+        else: chi[0] = bhi[0] + 2.0 * Lm
+        keep = np.all((vc >= clo) & (vc <= chi), axis=1)
+        np.savez_compressed(out_dir / "flow_volume.npz", xyz=vc[keep].astype(np.float32), u=vu[keep].astype(np.float32))
+
 slice_y0_stats = export_slice("sliceY0")
 slice_z0_stats = export_slice("sliceZ0")
 
@@ -1507,6 +1572,66 @@ def default_openfoam_n_procs() -> int:
     return max(2, min(16, logical // 2))
 
 
+def build_result_scene(
+    summary: Dict[str, Any],
+    work_out: Path,
+    hull_mesh_m: trimesh.Trimesh,
+    *,
+    name: str,
+    speed_mps: float,
+    flow_sign_x: int,
+    domain_m: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Map solved surface Cp & streamlines onto the hull as a `veriment.scene3d.v1` scene (mm)."""
+    from env_core.live_viewer import build_cfd_scene, interpolate_to_vertices, trace_streamlines
+
+    ext = hull_mesh_m.extents
+    span = float(ext.max())
+    verts, faces = trimesh.remesh.subdivide_to_size(
+        hull_mesh_m.vertices, hull_mesh_m.faces, max_edge=max(span / 60.0, 1e-5), max_iter=10
+    )
+    with np.load(work_out / "surface_cp.npz") as d:
+        cp = interpolate_to_vertices(d["xyz"], d["cp"], verts)
+    lines: List[Dict[str, Any]] = []
+    vol = work_out / "flow_volume.npz"
+    if vol.exists():
+        with np.load(vol) as d:
+            xyz, u = d["xyz"], d["u"]
+        lo, hi = hull_mesh_m.bounds
+        x0 = lo[0] - 0.6 * span if flow_sign_x > 0 else hi[0] + 0.6 * span
+        pad = 0.1 * span
+        gy, gz = np.meshgrid(np.linspace(lo[1] - pad, hi[1] + pad, 6), np.linspace(lo[2] - pad, hi[2] + pad, 7))
+        seeds = np.c_[np.full(gy.size, x0), gy.ravel(), gz.ravel()]
+        lines = trace_streamlines(xyz, u, seeds, ref_speed=speed_mps, step=0.015 * span, out_scale=1000.0)
+    dom = np.array([domain_m["x"], domain_m["y"], domain_m["z"]], dtype=float) * 1000.0
+    readout = [
+        {"label": "Drag", "value": summary["drag_total_N"], "unit": "N"},
+        {"label": "Pressure drag", "value": summary["drag_pressure_N"], "unit": "N"},
+        {"label": "Viscous drag", "value": summary["drag_viscous_N"], "unit": "N"},
+        {"label": "Drag coefficient", "value": summary["cd_stl"], "unit": ""},
+        {"label": "Drag oscillation", "value": summary["drag_oscillation_pct"], "unit": "%", "limit": 8.0, "sense": "max"},
+        {"label": "Cells", "value": summary.get("mesh", {}).get("cells", 0), "unit": ""},
+        {"label": "Converged", "value": "yes" if summary.get("converged") else "no", "unit": "", "ok": bool(summary.get("converged"))},
+    ]
+    return build_cfd_scene(
+        trimesh.Trimesh(np.asarray(verts) * 1000.0, faces, process=False),
+        scene_id=f"cfd_{re.sub(r'[^a-zA-Z0-9]+', '_', name.lower()).strip('_')[:28] or 'part'}",
+        title=f"OpenFOAM CFD — {name}",
+        part_name=name,
+        domain_min=dom[:, 0],
+        domain_max=dom[:, 1],
+        flow_dir=(float(flow_sign_x), 0.0, 0.0),
+        speed_mps=speed_mps,
+        cp_vertices=cp,
+        streamlines=lines,
+        hotspots=[
+            {"id": f"hs_{i + 1}", "xyz": [1000.0 * v for v in h["xyz_m"]], "label": f"{h['drag_N']:.2f} N ({h['share_pct']:.0f}%)", "severity": "warn"}
+            for i, h in enumerate(summary.get("drag_hotspots", [])[:3])
+        ],
+        readout=readout,
+    )
+
+
 def run_openfoam_cfd(
     components: Dict[str, trimesh.Trimesh],
     out_dir: Path,
@@ -1613,6 +1738,7 @@ rm -rf "$WORK"
 
         work_out = host_dir / "out"
         summary = json.loads((work_out / "foam_summary.json").read_text(encoding="utf-8"))
+        summary["ran_on"] = getattr(proc, "ran_on", "")
         summary["bounds_m"] = case_info["bounds_m"]
         summary["dims_m"] = case_info["dims_m"]
         summary["speed_mps"] = speed_mps
@@ -1663,6 +1789,23 @@ rm -rf "$WORK"
             hull_mesh_m=combined_m,
         )
         summary["plot_path"] = str(plot_path)
+
+        # Solid 3D result view. The drag numbers above stand on their own, so a failure here is reported, not fatal.
+        try:
+            scene = build_result_scene(
+                summary, work_out, combined_m, name=name, speed_mps=speed_mps, flow_sign_x=flow_sign_x, domain_m=case_info["domain_m"]
+            )
+            scene_path = out_dir / "openfoam_cfd_scene3d.json"
+            scene_path.write_text(json.dumps(scene, ensure_ascii=False), encoding="utf-8")
+            summary["scene3d_path"] = str(scene_path)
+            if not os.environ.get("VERIMENT_LIVE_DISABLE"):
+                from env_core.live_viewer import LiveSessionHub
+
+                LiveSessionHub().publish_scene3d(
+                    scene["scene_id"], f"CFD · {name}", scene, badge="Converged" if converged else "Not converged", status="ready"
+                )
+        except Exception as exc:  # noqa: BLE001
+            summary["scene3d_error"] = f"{type(exc).__name__}: {exc}"
 
         report_path = out_dir / "openfoam_drag_report.json"
         summary["report_path"] = str(report_path)
@@ -1807,7 +1950,7 @@ def build_cfd_grade_card(design: DesignIR, summary: Dict[str, Any]) -> GradeCard
             f"{summary['pressure_drag_share_pct']:.0f}% form / {summary['viscous_drag_share_pct']:.0f}% viscous).{comp_note}{spd_note}"
         ),
         solver="env.openfoam_drag (OpenFOAM v2606)",
-        backend="docker:ag-env-tier2",
+        backend="docker:ag-env-tier2" + (f" on {summary['ran_on']}" if summary.get("ran_on") else ""),
         margin=round((0.55 - cd_stl) / 0.55, 2) if converged else -0.25,
         confidence_note=f"Parallel steady RANS k-ω SST ({summary['mesh_level']} mesh, {summary['n_procs']} MPI cores, Re={summary['reynolds_number']:.2e}).",
         elapsed_s=float(summary.get("elapsed_s", 0.0)),

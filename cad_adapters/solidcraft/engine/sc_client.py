@@ -1011,6 +1011,12 @@ class SolidCraftSession:
         if proc is not None:
             try:
                 if proc.poll() is None:
+                    # On Windows solidcraft-cli.exe only launches solidcraft.exe. Ending the launcher alone
+                    # leaves the real program running with several hundred MB, so end both.
+                    if os.name == "nt":
+                        subprocess.run(
+                            ["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10, check=False
+                        )
                     proc.terminate()
                     proc.wait(timeout=5)
             except Exception:
