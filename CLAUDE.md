@@ -19,6 +19,7 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 env-workbench                                      # Launch shared 3D|2D|Specs|Build daemon (127.0.0.1:8765)
 env-workbench --remote                             # Tokenized remote mode (Tailscale/LAN/phone)
 env-hooks install --global                         # Install Antigravity + Claude Code + Codex hooks
+- **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment.
 env-bench                                          # Run core speed/size regression suite
 env-hygiene                                        # Audit repo for leaks, bloat, and skill parity
 

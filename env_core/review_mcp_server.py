@@ -12,6 +12,7 @@ Serves:
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -19,6 +20,8 @@ import re
 import sys
 from typing import Any, Dict, List, Optional
 
+from env_core import comments
+from env_core.agent_hooks import detect_hardware_workspace, resolve_project_live_dir
 from env_core.live_viewer import LiveSessionHub
 from env_core.review_widget import build_review_app_html, prepare_review_payload
 
@@ -308,12 +311,71 @@ class ReviewMCPServer:
             "structuredContent": ctrl,
         }
 
+    def _comments_dir(self, args: Dict[str, Any]) -> Path:
+        ws = detect_hardware_workspace(Path(str(args.get("project") or ".")).expanduser())
+        if ws is None:
+            raise ValueError("That is not a Veriment project. Pass `project`, the project folder")
+        return resolve_project_live_dir(ws["project_root"])
+
+    def tool_list_comments(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        live = self._comments_dir(args)
+        number = args.get("number")
+        found = [comments.load(live, int(number))] if number else [c for c in comments.load_all(live) if c["status"] == "open"]
+        found = [c for c in found if c]
+        content: List[Dict[str, Any]] = [{"type": "text", "text": "\n\n".join(comments.describe(c, live) for c in found) or "No open comments."}]
+        for c in found[-4:]:
+            pic = comments.picture_path(live, c["number"])
+            if pic:
+                content.append({"type": "text", "text": f"Picture for comment #{c['number']}:"})
+                mime = "image/png" if pic.suffix == ".png" else "image/jpeg"
+                content.append({"type": "image", "data": base64.b64encode(pic.read_bytes()).decode("ascii"), "mimeType": mime})
+        return {"content": content}
+
+    def tool_reply_to_comment(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        agent = str(args.get("agent") or "AI")
+        c = comments.add_event(
+            self._comments_dir(args), int(args["number"]), author="AI" if agent.lower() == "user" else agent,
+            text=str(args["text"]), status="done" if args.get("done") else "",
+        )
+        return {"content": [{"type": "text", "text": f"Replied to #{c['number']} ({c['status']})."}]}
+
     # ------------------------------------------------------------------
     # JSON-RPC Dispatch
     # ------------------------------------------------------------------
 
     def _tools_list(self) -> List[Dict[str, Any]]:
+        project = {"type": "string", "description": "Project folder. Default: the current folder."}
         return [
+            {
+                "name": "list_comments",
+                "title": "User Comments on the 3D Model",
+                "description": (
+                    "Comments the user left on parts in the 3D view: what they want, a picture of what they saw, and the CAD file, "
+                    "feature and dimensions they clicked. Returns every open comment, or one by number."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"number": {"type": "integer"}, "project": project},
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "reply_to_comment",
+                "title": "Reply to a User Comment",
+                "description": "Answer a comment in the 3D view. Set done when the work is finished; the user then checks and resolves it.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "number": {"type": "integer"},
+                        "text": {"type": "string"},
+                        "done": {"type": "boolean"},
+                        "agent": {"type": "string", "description": "Your name, shown to the user."},
+                        "project": project,
+                    },
+                    "required": ["number", "text"],
+                    "additionalProperties": False,
+                },
+            },
             {
                 "name": "open_review_summary",
                 "title": "VeriMent Review",
@@ -514,6 +576,10 @@ class ReviewMCPServer:
             try:
                 if name in ("open_review_summary", "open_review_pane"):
                     return _ok(self.tool_open_review_summary(targs))
+                if name == "list_comments":
+                    return _ok(self.tool_list_comments(targs))
+                if name == "reply_to_comment":
+                    return _ok(self.tool_reply_to_comment(targs))
                 if name == "get_review_payload":
                     return _ok(self.tool_get_review_payload(targs))
                 if name == "save_review_draft":

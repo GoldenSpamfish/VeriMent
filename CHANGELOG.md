@@ -1,6 +1,11 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Comments on the 3D model (`env_core/comments.py`, `env_core/assets/comments.js`, `env-comments`):** click a part, write what should change, and send it to whichever AI is connected. The AI gets a picture with the spot ringed, the part file, the feature that made the face, its dimensions, and what was on screen. Replies show beside the model. Works through hooks, MCP (`list_comments`, `reply_to_comment`) or the command line.
+- **From a click to a CAD feature (`env_core/cad_context.py`):** uses SolidCraft's own face data. Flush faces that SolidCraft merges are checked against each feature's real shape. A point that isn't on the part gets no feature.
+- **Hooks:** notes now arrive with your next message in Claude Code and Codex, and when an agent is about to stop. Codex hooks are written under the `hooks` key that Codex reads; run `env-hooks install` again to update.
+- **Fixed:** starting an agent session renamed the project's id, which cut off an open workbench page.
+- **Fixed:** two overlapping redraws could show a model with missing or doubled parts.
 - **Projects open from their own files (`env_core/cad_model.py`):** the 3D tab now draws the assembly named in `system.yaml` straight from its `.sc` file, in its SolidCraft colors, and redraws it when that file changes. Parts that can't be drawn are named. The `.sc` file is never written.
 - **Subsystem checks count:** when a project has no full grading run, the workbench uses its saved subsystem results, newest per check, and says "some subsystems only". Failed checks and warnings are listed with their reasons.
 - **Written build guides (`env_core/assets/guide_markdown.js`):** Markdown guides show in the Build tab with their pictures and tables.

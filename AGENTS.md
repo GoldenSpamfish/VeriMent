@@ -11,6 +11,7 @@ All reusable multi-domain solvers, CAD platform adapters (`cad_adapters/`), gene
 
 Run CLIs from VeriMent's virtual environment (or PATH once activated via `scripts/setup.ps1` / `scripts/setup.sh`):
 - **Unified Multi-Project Workbench & Hooks (`v0.12.0`):** `env-workbench [--remote]` (one `100dvh` 4-tab `3D | 2D | Specs | Build` shell across all projects, zero API keys), `env-hooks install --global` (Antigravity + Claude Code + Codex lifecycle hooks), `env-bench`, `env-hygiene`
+- **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment.
 - **Personal Profile, Tour & Shop Inventory:** `env-setup`, `env-tour`, `env-profile --agent-brief`, `env-inventory` (standalone Git photo inventory + locator)
 - **Bootstrap New Project:** `env-init <project_dir> [--name "..."] [--domain general]`
 - **Requirements & Declared-Joints Studio:** `env-reqs <path/to/system.yaml> [--cli]`

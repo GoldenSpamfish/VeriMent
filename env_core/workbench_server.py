@@ -37,7 +37,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import cad_model
+from env_core import cad_context, cad_model, comments
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -91,6 +91,7 @@ WORKBENCH_HTML_PATH = ENV_CORE_DIR / "workbench.html"
 
 ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "guide_markdown.js": (ASSETS_DIR / "guide_markdown.js", "application/javascript; charset=utf-8"),
+    "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
     "ext_apps_with_deps.js": (ASSETS_DIR / "ext_apps_with_deps.js", "application/javascript; charset=utf-8"),
     "ui_theme.css": (ENV_CORE_DIR / "ui_theme.css", "text/css; charset=utf-8"),
@@ -1700,6 +1701,18 @@ def create_workbench_handler(
                         self._send_json(404, {"error": "This model has not been drawn yet"})
                     return
 
+                if sub == "comments" and len(parts) == 2:
+                    self._send_json(200, {"comments": comments.load_all(live_dir)}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "comments" and len(parts) == 4 and parts[2].isdigit() and parts[3] == "picture":
+                    pic = comments.picture_path(live_dir, int(parts[2]))
+                    if pic is None:
+                        self._send_json(404, {"error": "No picture"})
+                    else:
+                        self._stream_file_with_etag(pic, mimetypes.guess_type(pic.name)[0] or "image/jpeg", extra_headers=cookie_hdrs)
+                    return
+
                 if sub == "doc_image" and len(parts) >= 3:
                     # Pictures used by the project's own Markdown guides. Raster files under docs/ only.
                     docs = (root / "docs").resolve()
@@ -2131,6 +2144,45 @@ def create_workbench_handler(
                         author=str(body.get("author") or "user"),
                     )
                     self._send_json(200, {"ok": True, "note": note}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/locate: which CAD feature is under this point
+                if parts[1] == "locate" and len(parts) == 2:
+                    a = comments.clean_anchor(body)
+                    if not a.get("body"):
+                        self._send_json(400, {"error": "Needs `body`"})
+                        return
+                    self._send_json(200, cad_context.locate_soon(root, live_dir, a["body"], a.get("xyz_mm")), extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/comments and /comments/<number>/reply
+                if parts[1] == "comments" and (len(parts) == 2 or (len(parts) == 4 and parts[2].isdigit() and parts[3] == "reply")):
+                    try:
+                        if len(parts) == 4:
+                            c = comments.add_event(
+                                live_dir, int(parts[2]), author="user", text=body.get("text") or "", status=str(body.get("status") or "")
+                            )
+                        else:
+                            c = comments.create(
+                                live_dir,
+                                text=body.get("text") or "",
+                                anchor=body.get("anchor"),
+                                picture=comments.decode_picture(body.get("picture")),
+                                target_chat=str(body.get("target_chat") or ""),
+                            )
+                            a = c["anchor"]
+                            if a.get("body"):
+                                n = c["number"]
+                                found = cad_context.locate_soon(
+                                    root, live_dir, a["body"], a.get("xyz_mm"), lambda r: comments.set_context(live_dir, n, r)
+                                )
+                                if found["state"] != "pending":
+                                    comments.set_context(live_dir, n, found)
+                                c = comments.load(live_dir, n) or c
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200, {"ok": True, "comment": c}, extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/model/<model_id>/build
