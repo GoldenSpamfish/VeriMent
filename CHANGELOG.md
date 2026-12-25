@@ -1,6 +1,10 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Projects open from their own files (`env_core/cad_model.py`):** the 3D tab now draws the assembly named in `system.yaml` straight from its `.sc` file, in its SolidCraft colors, and redraws it when that file changes. Parts that can't be drawn are named. The `.sc` file is never written.
+- **Subsystem checks count:** when a project has no full grading run, the workbench uses its saved subsystem results, newest per check, and says "some subsystems only". Failed checks and warnings are listed with their reasons.
+- **Written build guides (`env_core/assets/guide_markdown.js`):** Markdown guides show in the Build tab with their pictures and tables.
+- **Fixed:** closing a SolidCraft session on Windows left the real program running with several hundred MB of memory.
 - **No more GO for unchecked work (`env_core/workbench_server.py`, `env_core/coverage.py`):** a project with no finished checks now shows "Not checked". Only finished checks can give GO; the critic can only block it.
 - **One rule for open critic findings (`solvers/adversarial_critic_gate.py`):** the workbench now uses the gate's own rule. Only `RESOLVED` and `WAIVED_BY_HUMAN` close a finding, so `DEFERRED`, `DISMISSED` and `WONTFIX` stay open.
 - `env-grade` returns exit code 1 when none of the required checks has a result.

@@ -1,0 +1,172 @@
+"""Draw a project's CAD assembly for the workbench, straight from the `.sc` file.
+
+The picture is a cache: `<live_dir>/models/<id>.scene.json` plus a small status file. It is rebuilt when the
+assembly changes and can be deleted at any time. The `.sc` file is only read, never written.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+from typing import Any, Dict, List, Optional
+import zipfile
+
+import yaml
+
+from env_core.live_viewer import _atomic_write_json, _safe_read_json, _sanitize_id, build_cad_scene
+
+MODEL_KEYS = ("full_assembly_sc", "assembly_sc", "shared_assembly_sc")
+CHORD_MM = 0.1
+RETRY_CHORD_MM = 0.04
+MAX_FACES_PER_BODY = 12000
+BATCHES = 4
+STALLED_AFTER_S = 900
+
+_running: Dict[str, threading.Thread] = {}
+_lock = threading.Lock()
+
+
+def find_models(project_root: Path) -> List[Dict[str, Any]]:
+    """Assemblies named in `system.yaml`. Never guesses from file names: a wrong model is worse than none."""
+    root = Path(project_root).resolve()
+    try:
+        doc = yaml.safe_load((root / "system.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+        return []
+    mech = doc.get("mechanical") if isinstance(doc, dict) else None
+    out: List[Dict[str, Any]] = []
+    for key in MODEL_KEYS:
+        rel = (mech or {}).get(key) if isinstance(mech, dict) else None
+        if not isinstance(rel, str) or not rel.lower().endswith(".sc"):
+            continue
+        path = (root / rel).resolve()
+        if not path.is_relative_to(root) or not path.is_file() or any(m["path"] == path for m in out):
+            continue
+        out.append({"id": _sanitize_id(f"cad_{path.stem}", "cad_model"), "path": path, "rel_path": path.relative_to(root).as_posix()})
+    return out
+
+
+def _files(live_dir: Path, model_id: str) -> tuple[Path, Path]:
+    d = Path(live_dir) / "models"
+    return d / f"{model_id}.scene.json", d / f"{model_id}.json"
+
+
+def model_status(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
+    """`state` is one of: none, building, ready, stale, error."""
+    scene_p, status_p = _files(live_dir, model["id"])
+    st = _safe_read_json(status_p) or {}
+    state = st.get("state", "none")
+    mtime = model["path"].stat().st_mtime
+    if state == "building" and time.time() - float(st.get("started_ts") or 0) > STALLED_AFTER_S:
+        state = "none"
+    elif state == "ready" and not scene_p.is_file():
+        state = "none"
+    elif state in ("ready", "error") and float(st.get("source_mtime") or 0) != mtime:
+        state = "stale" if scene_p.is_file() else "none"
+    return {
+        "id": model["id"],
+        "label": f"CAD: {model['path'].stem}",
+        "rel_path": model["rel_path"],
+        "state": state,
+        "bodies": st.get("bodies", 0),
+        "missing_parts": st.get("missing_parts", []),
+        "error": st.get("error", ""),
+        "built_utc": st.get("built_utc", ""),
+    }
+
+
+def _colors(sc: Path) -> Dict[str, List[float]]:
+    """Part colors as set in SolidCraft."""
+    try:
+        with zipfile.ZipFile(sc) as z:
+            bodies = json.loads(z.read("document.json"))["appearances"]["bodies"]
+        return {n: [c / 255 for c in a["color"][:3]] for n, a in bodies.items()}
+    except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
+        return {}
+
+
+def _export(sc: Path, cache: Path) -> tuple[Dict[str, Any], List[str]]:
+    """Mesh every body. One part SolidCraft can't mesh must not lose the rest, so failures retry finer, alone."""
+    from env_core.stl_cache import discover_sc_bodies, load_cached_sc_meshes
+
+    names = discover_sc_bodies(sc)
+    if not names:
+        raise RuntimeError("SolidCraft could not open this file, or it has no solid bodies")
+    meshes: Dict[str, Any] = {}
+
+    def batch(group: List[str]) -> Dict[str, Any]:
+        try:
+            return load_cached_sc_meshes(sc, group, cache, chord=CHORD_MM)
+        except RuntimeError:
+            return {}
+
+    def alone(name: str) -> Dict[str, Any]:
+        for opts in ({"chord": CHORD_MM}, {"chord": RETRY_CHORD_MM}, {"quality": "standard"}):
+            try:
+                return load_cached_sc_meshes(sc, [name], cache, **opts)
+            except RuntimeError:
+                continue
+        return {}
+
+    with ThreadPoolExecutor(BATCHES) as ex:
+        for got in ex.map(batch, [g for g in (names[i::BATCHES] for i in range(BATCHES)) if g]):
+            meshes.update(got)
+        for got in ex.map(alone, [n for n in names if n not in meshes]):
+            meshes.update(got)
+    return {n: meshes[n] for n in names if n in meshes}, [n for n in names if n not in meshes]
+
+
+def build_model(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
+    """Build and store the scene. Always leaves a status that says what happened."""
+    sc: Path = model["path"]
+    scene_p, status_p = _files(live_dir, model["id"])
+    scene_p.parent.mkdir(parents=True, exist_ok=True)
+    mtime = sc.stat().st_mtime
+    base = {"source_mtime": mtime, "rel_path": model["rel_path"]}
+    _atomic_write_json(status_p, {**base, "state": "building", "started_ts": time.time()})
+    try:
+        with tempfile.TemporaryDirectory(prefix="veriment_model_", ignore_cleanup_errors=True) as td:
+            meshes, missing = _export(sc, Path(td))
+            if not meshes:
+                raise RuntimeError("SolidCraft could not mesh any part in this file")
+            caption = f"{len(meshes)} parts from {model['rel_path']}"
+            if missing:
+                caption += f" · {len(missing)} could not be drawn: {', '.join(missing[:4])}"
+            scene = build_cad_scene(
+                meshes, scene_id=model["id"], title=sc.stem, caption=caption, colors=_colors(sc),
+                fast_indexed=True, viewer_max_faces=MAX_FACES_PER_BODY,
+            )
+        scene["source_file"] = model["rel_path"]
+        scene["missing_parts"] = missing
+        _atomic_write_json(scene_p, scene)
+        status = {**base, "state": "ready", "bodies": len(meshes), "missing_parts": missing,
+                  "built_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    except Exception as exc:  # noqa: BLE001 - the reason is shown to the user
+        status = {**base, "state": "error", "error": f"{exc}"[:400]}
+    _atomic_write_json(status_p, status)
+    return status
+
+
+def start_build(live_dir: Path, model: Dict[str, Any]) -> bool:
+    """Build in the background. Returns False if this model is already being built."""
+    key = str(_files(live_dir, model["id"])[1])
+    with _lock:
+        t = _running.get(key)
+        if t is not None and t.is_alive():
+            return False
+        t = threading.Thread(target=build_model, args=(Path(live_dir), model), daemon=True)
+        # Written here too, so a status read straight after this call already says "building"
+        Path(key).parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(Path(key), {"state": "building", "started_ts": time.time(), "source_mtime": model["path"].stat().st_mtime})
+        _running[key] = t
+        t.start()
+    return True
+
+
+def scene_path(live_dir: Path, model_id: str) -> Optional[Path]:
+    p = _files(live_dir, model_id)[0]
+    return p if p.is_file() else None

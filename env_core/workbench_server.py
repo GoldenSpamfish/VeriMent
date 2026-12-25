@@ -37,6 +37,7 @@ import urllib.request
 import webbrowser
 import yaml
 
+from env_core import cad_model
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -89,6 +90,7 @@ BRANDS_ASSETS_DIR = DOCS_ASSETS_DIR / "brands"
 WORKBENCH_HTML_PATH = ENV_CORE_DIR / "workbench.html"
 
 ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
+    "guide_markdown.js": (ASSETS_DIR / "guide_markdown.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
     "ext_apps_with_deps.js": (ASSETS_DIR / "ext_apps_with_deps.js", "application/javascript; charset=utf-8"),
     "ui_theme.css": (ENV_CORE_DIR / "ui_theme.css", "text/css; charset=utf-8"),
@@ -657,7 +659,10 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
     cov_path = dossier_dir / "coverage_report.json"
 
     cov = _safe_read_json(cov_path) if cov_path.is_file() else None
-    if not cards_path.is_file():
+    partial = not cards_path.is_file()
+    # No full grading run: use the per-subsystem runs, newest result for each check
+    sources = sorted(dossier_dir.glob("subsystem_*_cards.json")) if partial else [cards_path]
+    if not sources:
         return {
             "exists": False,
             "rel_path": "reports/env_dossier/grade_cards.json",
@@ -665,12 +670,18 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
             "counts": {},
             "cards": [],
         }
-    try:
-        raw_cards = json.loads(cards_path.read_text(encoding="utf-8"))
-        if not isinstance(raw_cards, list):
-            raw_cards = []
-    except Exception:
-        raw_cards = []
+    raw_cards: List[Any] = []
+    for src in sources:
+        try:
+            got = json.loads(src.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        raw_cards.extend(c for c in got if isinstance(c, dict)) if isinstance(got, list) else None
+    if partial:
+        cov = None
+        # File dates reset when a project is cloned, so go by the time stored in each result
+        raw_cards.sort(key=lambda c: str(c.get("timestamp_utc") or ""))
+        raw_cards = list({str(c.get("check_id")): c for c in raw_cards}.values())
 
     counts: Dict[str, int] = {}
     compact: List[Dict[str, Any]] = []
@@ -700,13 +711,14 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
             verdict = "CONDITIONAL_GO"
 
     try:
-        mtime = cards_path.stat().st_mtime
+        mtime = max(p.stat().st_mtime for p in sources)
     except OSError:
         mtime = 0.0
 
     return {
         "exists": True,
-        "rel_path": "reports/env_dossier/grade_cards.json",
+        "partial": partial,
+        "rel_path": sources[-1].relative_to(project_root).as_posix(),
         "mtime": mtime,
         "verdict": verdict,
         "coverage_pct": (cov or {}).get("coverage_pct"),
@@ -1638,7 +1650,9 @@ def create_workbench_handler(
                             "live": snap,
                             "discovered": disc,
                             "canvas2d": merged_canvas,
+                            "models": [cad_model.model_status(live_dir, m) for m in cad_model.find_models(root)],
                             "health_summary": {
+                                "partial": bool(gc.get("partial")),
                                 "verdict": verdict,
                                 "open_fails": open_fails,
                                 "open_critical_critic": int(cl.get("open_critical", 0)),
@@ -1670,6 +1684,32 @@ def create_workbench_handler(
                         "application/json; charset=utf-8",
                         extra_headers=cookie_hdrs,
                     )
+                    return
+
+                if sub == "model" and len(parts) in (3, 4):
+                    model = next((m for m in cad_model.find_models(root) if m["id"] == parts[2]), None)
+                    if model is None:
+                        self._send_json(404, {"error": f"Unknown model '{parts[2]}'"})
+                    elif len(parts) == 3:
+                        self._send_json(200, cad_model.model_status(live_dir, model), extra_headers=cookie_hdrs)
+                    elif parts[3] == "scene" and cad_model.scene_path(live_dir, model["id"]):
+                        self._stream_file_with_etag(
+                            cad_model.scene_path(live_dir, model["id"]), "application/json; charset=utf-8", extra_headers=cookie_hdrs
+                        )
+                    else:
+                        self._send_json(404, {"error": "This model has not been drawn yet"})
+                    return
+
+                if sub == "doc_image" and len(parts) >= 3:
+                    # Pictures used by the project's own Markdown guides. Raster files under docs/ only.
+                    docs = (root / "docs").resolve()
+                    img = docs.joinpath(*parts[2:]).resolve()
+                    if not _is_within(img, docs) or img.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+                        self._send_json(403, {"error": "Forbidden image path"})
+                    elif not img.is_file():
+                        self._send_json(404, {"error": "No such image"})
+                    else:
+                        self._stream_file_with_etag(img, mimetypes.guess_type(img.name)[0] or "image/png", extra_headers=cookie_hdrs)
                     return
 
                 if sub == "canvas2d" and len(parts) == 3:
@@ -1759,7 +1799,7 @@ def create_workbench_handler(
                         preview = ""
                         if _is_within(mp_md, root) and mp_md.is_file():
                             try:
-                                preview = mp_md.read_text(encoding="utf-8", errors="replace")[:65536]
+                                preview = mp_md.read_text(encoding="utf-8", errors="replace")[:1_000_000]
                             except OSError:
                                 pass
                         md_guides.append({**mg, "content": preview})
@@ -2091,6 +2131,16 @@ def create_workbench_handler(
                         author=str(body.get("author") or "user"),
                     )
                     self._send_json(200, {"ok": True, "note": note}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/model/<model_id>/build
+                if len(parts) == 4 and parts[1] == "model" and parts[3] == "build":
+                    model = next((m for m in cad_model.find_models(root) if m["id"] == parts[2]), None)
+                    if model is None:
+                        self._send_json(404, {"error": f"Unknown model '{parts[2]}'"})
+                        return
+                    cad_model.start_build(live_dir, model)
+                    self._send_json(202, cad_model.model_status(live_dir, model), extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/specs/save
