@@ -2,7 +2,7 @@
 
 Applies whenever working in a mechanical, electrical, robotics, CAD, PCB, UAV/ROV, 3D printer, CNC, or embedded hardware project powered by **Veriment** (any project containing `system.yaml`, or inside the `VeriMent` repo itself).
 
-> **Quickstart & Deep Playbook:** New users can run `env-setup` (or read **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**). Read **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** before starting a new hardware project or major redesign.
+> **Quickstart & Deep Playbook:** New users can run `env-setup` (or read **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**). Read **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** before starting a new hardware project or major redesign. Before changing VeriMent itself, read **[docs/ROADMAP.md](docs/ROADMAP.md)**.
 
 ---
 

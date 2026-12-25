@@ -1,6 +1,8 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Parametric converter (`agcad-parametrize`, `cad_adapters/solidcraft/engine/parametrize.py`):** `link` gives script-built `.sc` parts named parameters without changing their shape. `flex` nudges each one and reports what fails or changes shape in a new way.
+- **`docs/ROADMAP.md`:** direction, build order, open problems and next steps, for any agent or person.
 - **Results view (`env-results`, `env_core/results_view.py`, `env_core/results_view.html`):** writes one self-contained web page from every `*_scene3d.json` in the given output folders. No server, network or install is needed to open it. Switchable fields, adjustable color range, areas over a limit in magenta, click-to-read values, exaggerated bending, sections and board-layer separation.
 - **OpenFOAM now feeds the 3D view (`solvers/openfoam_drag.py`):** `build_cfd_scene` existed but no solver called it. Runs now export surface Cp and nearby velocity, and write `openfoam_cfd_scene3d.json` with streamlines and the top drag areas.
 - **Board temperature in 3D (`solvers/pcb_physics.py`):** one solid per copper layer, with cutouts left out.
