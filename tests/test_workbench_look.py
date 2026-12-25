@@ -11,7 +11,7 @@ import pytest
 from env_core.workbench_server import _html_with_pictures
 
 CORE = Path(__file__).resolve().parents[1] / "env_core"
-PANELS = ("modes.js", "views.js", "comments.js", "dimensions.js", "motion.js")
+PANELS = ("modes.js", "views.js", "comments.js", "dimensions.js", "motion.js", "inspect.js", "build3d.js")
 
 
 def _css(name: str) -> str:
@@ -22,7 +22,7 @@ def _css(name: str) -> str:
 def test_panels_use_only_colors_the_page_defines(name: str) -> None:
     tokens = set(re.findall(r"(--[a-z0-9]+):light-dark\(", (CORE / "workbench.html").read_text(encoding="utf-8")))
     assert {"--ink", "--panel", "--accent"} <= tokens
-    assert set(re.findall(r"var\((--[a-z0-9]+)\)", _css(name))) - {"--i", "--e"} <= tokens  # those two hold icons
+    assert set(re.findall(r"var\((--[a-z0-9]+)\)", _css(name))) - {"--i", "--e", "--s"} <= tokens  # icons, and a label size
     # a fixed grey would vanish in one of the two themes; white is fine on a colored pin
     assert not re.findall(r"(?<![\w-])color:#([4-9a-e])\1\1\b|(?<![\w-])color:#([4-9a-e][0-9a-f])\2\2|background:#([12][0-9a-f])\3\3", _css(name))
 

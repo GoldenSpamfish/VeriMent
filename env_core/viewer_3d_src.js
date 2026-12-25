@@ -3162,3 +3162,9 @@ export class VeriMent3DViewport {
     }
   }
 }
+
+/** What the workbench's own 3D tools draw with (cut handle, measuring, the build player). */
+export const THREE = {
+  BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, Line, LineBasicMaterial, LineSegments,
+  Mesh, MeshBasicMaterial, MeshPhongMaterial, Plane, PlaneGeometry, Quaternion, Raycaster, SphereGeometry, TorusGeometry, Matrix4, Vector2, Vector3,
+};

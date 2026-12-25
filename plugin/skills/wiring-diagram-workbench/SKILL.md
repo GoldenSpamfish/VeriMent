@@ -24,6 +24,8 @@ description: >-
 - **Use `kind: harness` for wiring.** It is a real harness drawing: board pictures, wires landing on pins, and bundles by type. The person switches between Detailed (pictures and every wire) and Simple (outlines and one line per harness), so draw it once. `kind: diagram` is only for a rough plan before the boards are chosen.
 - Get board pictures and pin positions with `wiring_cutout` (Rule 3 below). Save the pictures as `.webp` in `views/img/`, and give pins as fractions of the picture. Never guess a pin position.
 - Give every harness its bundle `type`, wire `colors`, `length` and `pins`. Leave out what no source gives.
+- Describe every device's `ports` (connector type and the signal on each pin) and give every wire both ends as `device.PORT.pin`. The format is at the top of `env_core/connectors.py`. The workbench then checks the harness and draws both plugs. Leave unknown pins out, and mark a pin that needs a look at the real board with `confirm`.
+- For two-row plugs set `latch: top` or `latch: bottom` only from a drawing or the part in hand. Families differ in which row holds pin 1.
 - Split a large machine into `sheets`: one for the whole machine, then one for each area.
 - Leave out banners, badges and notes drawn on the sheet. Facts about a harness go in its fields and show when it is clicked.
 - Use the same harness IDs as the order sheet, so lengths and pinouts come from there and are never typed twice.

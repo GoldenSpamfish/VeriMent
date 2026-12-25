@@ -15,9 +15,10 @@ model. When boxes and lines can't show it, a `page` view brings its own HTML, wh
     links:
       - {id: L1, from: tank, to: valve, label: Feed line, colors: [BLU], note: 3/8 in tube, parts: [Tube_Feed]}
     # kind: harness draws a real wiring drawing: board pictures, wires landing on pins, and bundles by type
-    images: {board: {file: img/board.webp, pins: {CAN_1: [0.05, 0.42]}}}    # pin positions as fractions of the picture
+    images: {board: {file: img/board.webp, pins: {CAN_1: [0.05, 0.42]}}}    # PORT_pin, as fractions of the picture
     harnesses:
-      - {id: H-CAN, type: twisted, colors: [YLW, GRN], length: 880 mm, pins: [{color: YLW, from: "HAT 1, CAN_H", to: "XH-4"}]}
+      - {id: H-CAN, type: twisted, colors: [YLW, GRN], length: 880 mm, pins: [{color: YLW, a: spine_hat.CAN_Q1.1, b: board.CAN.4}]}
+    devices: {board: {label: SKR 3 EZ, ports: {CAN: {type: jst-xh-6, pins: {4: CAN_H}}}}}    # ports and signals: see env_core/connectors.py
     sheets:
       - title: Whole machine
         boxes: [{id: q1, image: board, at: [400, 200, 380, 340], label: Quadrant board, note: SKR 3 EZ, text: [590, 180, middle]}]
@@ -44,6 +45,8 @@ import sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import yaml
+
+from env_core import connectors
 
 DIR = "views"
 KINDS = ("diagram", "harness", "page")
@@ -196,6 +199,23 @@ def picture(root: Path, name: str) -> Optional[Path]:
     return p if p and p.suffix.lower() in PICTURES else None
 
 
+def _same(h: Dict[str, Any], at: Mapping[str, Any], to: str, color: str, sheet: str) -> None:
+    """The drawing and the pin list have to agree."""
+    b, _, name = to.partition(".")
+    port, _, pin = name.rpartition("_")
+    pl = next((p for p in h["plugs"] if p["device"] == at[b]["device"] and port in p["ports"]), None)
+    has = next((q for q in pl["pins"] if q["n"] == pin), None) if pl else None
+    text = ""
+    if h["pins"] and pl is None:
+        text = f"The drawing takes a {color} wire to {at[b]['label']} {port}, which isn't in its pin list"
+    elif pl and has is None:
+        text = f"The drawing has a {color} wire on {pl['name']} pin {pin}, which isn't in its pin list"
+    elif has and color and color not in {q["color"] for q in pl["pins"] if q["n"] == pin}:
+        text = f"{pl['name']} pin {pin} is {has['color']} in the pin list and {color} in the drawing"
+    if text and all(c["text"] != text for c in h["checks"]):
+        h["checks"].insert(0, {"level": "fail", "text": text})
+
+
 def _harness(root: Path, d: Dict[str, Any], out: Dict[str, Any], items: Any) -> None:
     """Check a harness drawing. What can't be placed is named and left out."""
     bad = out["problems"].append
@@ -211,8 +231,13 @@ def _harness(root: Path, d: Dict[str, Any], out: Dict[str, Any], items: Any) -> 
         if t not in BUNDLES:
             bad(f"{h['id']}: there is no bundle type called {t}")
             t = "plain"
-        pins = [{k: _text(p.get(k)) for k in ("color", "from", "to")} for p in (h.get("pins") if isinstance(h.get("pins"), list) else []) if isinstance(p, dict)]
-        out["links"].append({"id": h["id"], "label": _text(h.get("label"), 80), "type": t, "note": _text(h.get("note"), 900), "warn": _text(h.get("warn")), "count": _text(h.get("count"), 12), "gauge": _text(h.get("gauge"), 80), "length": _text(h.get("length"), 80), "protection": _text(h.get("protection")), "ends": _names(h.get("ends"))[:2], "colors": [c.upper() for c in _names(h.get("colors")) if c.upper() in COLORS][:12], "pins": pins[:80], "parts": _names(h.get("parts"))})
+        pins = [{**{k: _text(p.get(k)) for k in ("color", "from", "to", "a", "b", "gauge")}, "amps": p["amps"] if type(p.get("amps")) in (int, float) else None, "pair": p.get("pair") is True} for p in (h.get("pins") if isinstance(h.get("pins"), list) else []) if isinstance(p, dict)]
+        out["links"].append({"id": h["id"], "label": _text(h.get("label"), 80), "type": t, "note": _text(h.get("note"), 900), "warn": _text(h.get("warn")), "count": _text(h.get("count"), 12), "gauge": _text(h.get("gauge"), 80), "length": _text(h.get("length"), 80), "protection": _text(h.get("protection")), "ends": _names(h.get("ends"))[:2], "colors": [c.upper() for c in _names(h.get("colors")) if c.upper() in COLORS][:12], "pins": pins[:80], "amps": h["amps"] if type(h.get("amps")) in (int, float) else None, "parts": _names(h.get("parts"))})
+    extra = d.get("connectors") if isinstance(d.get("connectors"), dict) else {}
+    out["devices"] = connectors.devices(d.get("devices"), extra, out["problems"])
+    for h in out["links"]:
+        connectors.check(h, out["devices"])
+    by = {h["id"]: h for h in out["links"]}
     known, boxes, sheets = {h["id"] for h in out["links"]}, {}, []
     for i, s in enumerate((d.get("sheets") if isinstance(d.get("sheets"), list) else [])[:20]):
         if not isinstance(s, dict):
@@ -227,7 +252,7 @@ def _harness(root: Path, d: Dict[str, Any], out: Dict[str, Any], items: Any) -> 
             if _text(b.get("image")) and b["image"] not in images:
                 bad(f"{b['id']}: there is no picture called {b['image']}")
             tx = b.get("text") if isinstance(b.get("text"), list) and len(b["text"]) == 3 and _points([b["text"][:2]]) else None
-            box = {"id": _text(b["id"], 60), "image": _text(b.get("image")), "at": r, "label": _text(b.get("label"), 80) or _text(b["id"], 60), "note": _text(b.get("note")), "text": tx, "parts": _names(b.get("parts"))}
+            box = {"id": _text(b["id"], 60), "image": _text(b.get("image")), "device": _text(b.get("device")) or _text(b.get("image")), "at": r, "label": _text(b.get("label"), 80) or _text(b["id"], 60), "note": _text(b.get("note")), "text": tx, "parts": _names(b.get("parts"))}
             at[box["id"]] = box
             sh["boxes"].append(box)
             boxes.setdefault(box["id"], {"id": box["id"], "label": box["label"], "note": box["note"], "symbol": "", "count": "", "col": None, "parts": box["parts"]})
@@ -248,6 +273,8 @@ def _harness(root: Path, d: Dict[str, Any], out: Dict[str, Any], items: Any) -> 
             for w in _list(e.get("wires")):
                 to = place(w.get("to"), who) if isinstance(w, dict) else None
                 if to is not None:
+                    if isinstance(to, str) and out["devices"]:
+                        _same(by[who], at, to, _text(w.get("color")).upper(), sh["title"]) if who in by else None
                     ws.append({"to": to, "dir": w.get("dir") if w.get("dir") in ("L", "R", "U", "D") else "", "color": _text(w.get("color")).upper(), "via": _points(w.get("via"))})
             return {"at": e["at"], "wires": ws}
 

@@ -85,11 +85,11 @@ This section wins over anything older in this guide when the two disagree about 
 - **One accent.** Blue marks the selection and the main button. Orange belongs to the logo. Red, amber and green only ever mean failed, warning and passed.
 - **The model fills the window.** Everything else floats over it as a card and stays hidden until needed. Design opens with only the model, the toolbar and one or two pills. The Details card opens when something is picked.
 - **The model sits in the free space.** Opening a panel moves the model to the middle of what is left. Panels resize by dragging an edge.
-- **Wiring is a harness drawing.** One layout, two looks: Detailed (board pictures, bundle types, wire colors) and Simple (outlines, one line per harness). Pictures are toned down so the wires stand out.
+- **Wiring is a harness drawing.** One layout, two looks: Detailed (board pictures, bundle types, wire colors) and Simple (outlines, one line per harness). Pictures are toned down so the wires stand out. Dark parts get a light backing. Connector names appear first as you zoom in, then pin names.
 - **Tabs come from the project.** Built-in tabs without content don't show. A project's own views get tabs, and the “+” menu adds more. A tab says “New” until this person has opened it.
 - **Lead with the answer.** Each mode opens with one plain sentence or number in large type ("3 checks failed"), then what to do about it. Passed and never-run checks start folded.
 - **Plain names first.** Show `nice()` names and `PLAIN` check names. The CAD name and the formal title go in the tooltip and the details.
-- **One thing at a time.** Build shows one step in full. Checks step from finding to finding. The camera goes there by itself.
+- **One thing at a time.** Build shows one step in full. The step plays in 3D with its real tool shape, and the player stays above the details card on a phone. Checks step from finding to finding. The camera goes there by itself.
 - **Text is 13 px or larger**, apart from small counts.
 
 ## 3. Unified 100dvh 4-Tab Workbench & Design-Review Briefs (`v0.12.0+`)

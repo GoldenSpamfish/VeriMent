@@ -1,6 +1,16 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Build shows the work (`assembly.yaml`, `env_core/assembly.py`, `env-build`):** each step plays in 3D. Parts slide in, screws turn, and the tool that drives them follows. Harnesses are pulled through openings, with when to crimp, plug or solder.
+  - Pick who is building: power tools, light touch, production line or robot. Pick another tool for a step, or move a step earlier or later. `tools.yaml` adds your own tools, in the project or for every project.
+  - Every screw is checked for tool room, and every part for a clear way in. Suggested orders are tried before they are shown.
+  - The model is measured once. After that a new order takes well under a second to check, and a changed part is measured alone, so an agent can try many. `env-build try`, `ideas` and `improve` do this from the command line.
+  - It does not check hands, bending parts or tilting a part in. Robot results are estimates from reach, size and flat faces.
+- **Harnesses are checked pin by pin (`env_core/connectors.py`):** every wire end names a device, a port and a pin. The workbench reports pins that don't exist, are used twice or must stay empty, supplies joined wrongly, wire that doesn't fit the contact, and too much current.
+- **Connector and pin names in the wiring drawing** appear as you zoom in, in both Simple and Detailed. A harness card shows which pin goes to which, and each plug from the wire side.
+- **Easier to see:** dark parts have a light backing in Detailed. In 3D each harness has its own color, and clicking a wire opens its details.
+- **Cut and measure:** drag the arrow to move a cut, type a position, or match it to a face. Measure takes points, edges, circles, faces and whole parts, and gives diameter, radius, length, angle, closest and farthest distance, and center to center.
+- **On a phone** the model and the build player sit above the details card.
 - **Projects add their own tabs (`env-view`, `env_core/views.py`):** a view is one file in `views/`. The workbench draws `diagram` views (wiring, fluids, signals) from data. `page` views are an agent's own HTML with the workbench's colors and controls, and can light or color parts in 3D. Solvers save numbers with `write_values`, and the page says when they are out of date.
 - **What's new comes first:** views, results and checks that changed since you last looked are marked, and listed by line of work. A menu shows only one line of work, and still says when a check failed in another.
 - **The model fills the window:** parts, details and tools float over it and stay hidden until needed.
