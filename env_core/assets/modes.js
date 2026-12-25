@@ -4,7 +4,7 @@
   const MODES = [['design', 'Design'], ['wiring', 'Wiring'], ['checks', 'Checks'], ['build', 'Build'], ['changes', 'Changes']];
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (text, fn, cls) => { const b = el('button', cls || 'bt', text); b.onclick = fn; return b; };
-  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
   const mm = (v) => `${Math.round(v).toLocaleString()} mm`;
   const file = (p) => String(p || '').split('/').pop();
   const PICKED = 0x1d4f91;
@@ -490,11 +490,26 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     function mentioned(text) {
       const out = new Set();
       for (const [k, bs] of names) {
-        for (let i = text.indexOf(k); i >= 0; i = text.indexOf(k, i + 1)) {
-          if (!/[\w-]/.test(text[i - 1] || '') && !/[\w-]/.test(text[i + k.length] || '')) { bs.forEach((b) => out.add(b)); break; }
-        }
+        if (whole(text, k)) bs.forEach((b) => out.add(b));
       }
       return [...out];
+    }
+
+    const whole = (text, k) => { for (let i = text.indexOf(k); i >= 0; i = text.indexOf(k, i + 1)) if (!/[\w-]/.test(text[i - 1] || '') && !/[\w-]/.test(text[i + k.length] || '')) return true; return false; };
+
+    /** What you need in hand for each harness a step uses: its length, both ends, and whether it reaches. */
+    function harnessCards(text) {
+      return ((S.wiring || {}).harnesses || []).filter((h) => whole(text, h.id)).map((h) => {
+        const bodies = h.routes.flatMap((r) => r.bodies);
+        const n = el(bodies.length ? 'button' : 'div', 'mdFind');
+        const [t, tone] = lengthText(h);
+        const hd = el('div', 'mdHead');
+        hd.append(el('b', '', h.id), el('span', `mdSt ${tone}`, h.cut_mm && t !== mm(h.cut_mm) ? `${mm(h.cut_mm)}, ${t}` : t));
+        n.append(hd);
+        for (const d of h.details) if (/(^|\W)(end|connector|from|to)(\W|$)/i.test(d.label)) n.append(el('div', '', `${d.label}: ${d.value}`));
+        if (bodies.length) { n.title = 'Show the route'; n.onclick = () => { shell.classList.remove('tall'); show(bodies, h.state === 'short' ? 'fail' : 'show'); }; }
+        return n;
+      });
     }
 
     async function drawBuild() {
@@ -584,9 +599,19 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
           show(bodies, 'show');
         }));
         li.prepend(head);
+        const cards = harnessCards(text);
+        if (cards.length) li.append(el('h4', '', cards.length === 1 ? 'Harness for this step' : 'Harnesses for this step'), ...cards);
       }
       if (ids.length) { top.append(bar, count); tally(); }
       top.append(extra);
+      const hs = (S.wiring || {}).harnesses || [];
+      const loose = hs.filter((h) => !whole(g.content, h.id));
+      if (loose.length) {
+        const d = el('details', 'mdNote');
+        d.append(el('summary', '', loose.length === hs.length ? 'No step names a harness by its ID' : `${plural(loose.length, 'harness', 'harnesses')} not named in this guide`),
+          el('div', '', `${loose.map((h) => h.id).join(', ')}. A step that names a harness by its ID shows its length, both ends and its route.`));
+        top.append(d);
+      }
       if (p.above) page.prepend(el('div', 'mdNote', p.above));
       if (S.page < list.length - 1) { const n = el('div', 'mdBtns'); n.append(btn(`Next: ${list[S.page + 1].title}`, () => to(S.page + 1), 'bt pri')); page.append(n); }
       body.append(page);
