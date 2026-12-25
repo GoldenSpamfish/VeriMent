@@ -50,6 +50,8 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
 .mdStepTop{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px}.mdStepTop label{display:flex;gap:8px;align-items:center;flex:1;font-weight:600;min-height:28px;cursor:pointer}.mdStepTop input{width:20px;height:20px;accent-color:#3b82f6}
 .mdGuide code{background:#2a2a2a;padding:1px 4px;border-radius:3px;font-size:12px}.mdGuide pre{overflow-x:auto;background:#141414;padding:8px}
 .mdGuide table{font-size:12px}.mdGuide .tw0{overflow-x:auto}.mdGuide th,.mdGuide td{padding:5px 8px;overflow-wrap:normal}.mdGuide blockquote{margin:10px 0;padding:6px 12px;background:#242424;border-radius:4px}.mdGuide a{color:#7ab0ff}
+.mdLock{font-size:10px;padding:1px 5px;border-radius:3px;background:#3a3222;color:#e2b04a;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}.mdLock.me{background:#1f3527;color:#5fd08a}
+.mdBox input.in{width:100%;margin-top:6px}.mdCount{color:#7ab0ff;font-size:11px;font-weight:700;margin-left:4px}
 .modes #mdTb .mb{white-space:nowrap}
 #mdTreeB{display:none}
 @media(min-width:861px) and (max-width:1180px){.modes #mdTree{width:190px}.modes #mdSide{width:310px}.modes #pane3d{left:190px;right:310px}}
@@ -106,10 +108,12 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     side.append(body);
     bridge.main.append(tree, side);
     const dock = el('div'); // the comments panel lives here
+    let nav = null;
 
     const S = {
       mode: '', parts: [], sizes: {}, picked: '', open: new Set(), filter: '',
       checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, from: 'design',
+      sync: null, notes: {}, sure: '', working: '', failed: null,
     };
     let marks = new Map(); // body name -> color
     let only = null; // when set, every other body is faded
@@ -246,6 +250,8 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
         eye.onclick = () => { for (const b of bodies) bridge.vp().setBodyVisible(b, off); };
         const s = bodies.some((b) => w.get(b) === 'fail') ? 'fail' : bodies.some((b) => w.has(b)) ? 'warn' : '';
         r.append(n, eye);
+        const held = !kid && lockOn((partOf(bodies[0]) || {}).part_file);
+        if (held) { const k = el('span', `mdLock${held.mine ? ' me' : ''}`, held.mine ? 'You' : held.who); k.title = `Checked out by ${held.mine ? 'you' : `${held.who} on ${held.computer}`}`; r.append(k); }
         if (s) { const d = el('span', `mdDot ${s}`); d.title = s === 'fail' ? 'Has a failed check' : 'Has a warning'; r.append(d); }
         rows.push(r);
       };
@@ -293,6 +299,12 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     }
 
     function card() {
+      about();
+      const f = (partOf(S.picked) || {}).part_file;
+      if (f && S.sync && S.sync.shared) cardBox.append(checkOut(f));
+    }
+
+    function about() {
       const b = S.picked;
       if (!b) {
         cardBox.replaceChildren(el('h2', '', bridge.project()), el('div', 'mdNote', 'Click a part in the 3D view or the tree. You can comment on it, or change its dimensions.'));
@@ -617,6 +629,138 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       body.append(page);
     }
 
+    // --- Sharing between computers ---------------------------------------------
+
+    const lockOn = (path) => (path && S.sync && S.sync.shared && S.sync.locks.find((k) => k.path.toLowerCase() === path.toLowerCase())) || null;
+    const redraw = () => { drawTree(); if (S.mode === 'changes') drawChanges(); else if (S.mode === 'design') card(); };
+
+    function count() {
+      const n = S.sync && S.sync.shared ? S.sync.update.files.length : 0;
+      const b = nav.querySelector('[data-mode="changes"]');
+      let c = b && b.querySelector('.mdCount');
+      if (!b) return;
+      if (!c) { c = el('span', 'mdCount'); b.append(c); }
+      c.textContent = n || '';
+      b.title = n ? `An update with ${plural(n, 'file')} is ready` : '';
+    }
+
+    /** Ask the server who has what. It asks the shared copy by itself about once a minute. */
+    async function sync() {
+      const pid = bridge.pid();
+      if (!pid) return;
+      let s;
+      try { s = await bridge.api('/sync'); } catch (_) { return; }
+      if (pid !== bridge.pid()) return;
+      const plain = (x) => JSON.stringify(x && { ...x, checked: 0 });
+      const same = plain(s) === plain(S.sync);
+      const had = S.sync && S.sync.shared ? S.sync.update.files.length : 0;
+      S.sync = s;
+      count();
+      if (s.shared && !had && s.update.files.length) bridge.toast('An update is ready. See Changes.');
+      if (!same && !side.contains(document.activeElement)) redraw();
+    }
+
+    /** One action at a time. `key` says which row shows the progress. */
+    async function share(what, paths, key, text) {
+      if (S.working) return;
+      const pid = bridge.pid();
+      Object.assign(S, { working: key, workText: text, failed: null, sure: '' });
+      redraw();
+      try {
+        const r = await waitJob((await bridge.api('/sync', { what, paths, note: S.notes[key] || '' })).job);
+        delete S.notes[key];
+        S.failed = r && r.warnings.length ? { key: 'all', text: r.warnings.join('. ') } : null;
+        bridge.toast({ check_out: 'Checked out', take_over: 'Checked out', release: 'No longer checked out', check_in: 'Checked in', update: 'Updated', refresh_links: 'Assembly refreshed' }[what]);
+      } catch (e) { if (pid === bridge.pid()) S.failed = { key, text: e.message }; }
+      const fresh = S.mode === 'changes' && pid === bridge.pid() ? await bridge.api('/changes').catch(() => null) : null; // or the old list would flash up again
+      S.working = '';
+      if (pid !== bridge.pid()) return;
+      if (fresh) S.changes = fresh;
+      await sync();
+      redraw();
+      if (S.mode === 'changes') load(true);
+      if (!S.failed || S.failed.key === 'all') if (/update|check_in|refresh_links/.test(what)) bridge.reload().then(() => load(true)); // drawing the model can take a minute, so nothing waits for it
+    }
+
+    function say(box, key) {
+      if (S.working === key) box.append(el('div', 'mdNote', S.workText));
+      else if (S.failed && S.failed.key === key) box.append(el('div', 'dmBad', S.failed.text));
+      if (S.working) box.querySelectorAll('button,input').forEach((n) => { n.disabled = true; });
+      return box;
+    }
+
+    /** Who has this file, and what you can do about it. */
+    function checkOut(path) {
+      const k = lockOn(path);
+      const box = el('div');
+      const row = el('div', 'mdBtns');
+      if (!k) {
+        box.append(el('div', 'mdNote', S.sync.loose.includes(path) ? 'Changed on this computer, but not checked out.' : 'Nobody has this part checked out.'));
+        row.append(btn('Check out', () => share('check_out', [path], path, 'Checking out…')));
+      } else if (k.mine) {
+        box.append(el('div', 'mdNote', `You have it checked out${k.changed ? '' : '. Nothing has changed yet'}.`));
+        if (k.changed) {
+          const n = el('input', 'in'); n.placeholder = 'What changed (optional)'; n.value = S.notes[path] || ''; n.oninput = () => { S.notes[path] = n.value; };
+          n.setAttribute('aria-label', 'What changed');
+          if (k.together.length) box.append(el('div', 'mdNote', `Goes together with ${k.together.map(file).join(', ')}, because they share an assembly.`));
+          box.append(n);
+          row.append(btn('Check in', () => share('check_in', [path], path, 'Sending to the shared copy…'), 'bt pri'));
+        }
+        row.append(btn('Undo check-out', () => share('release', [path], path, 'Giving it up…')));
+        if (k.changed) box.append(el('div', 'mdNote', `Check in commits and pushes to ${S.sync.branch}. Undo check-out keeps your change on this computer only.`));
+      } else {
+        box.append(el('div', 'mdNote', `${k.who} has it checked out on ${k.computer} since ${new Date(k.since).toLocaleString()}${k.note ? `: ${k.note}` : ''}.`));
+        if (S.sure === path) {
+          box.append(el('div', 'dmWarn', `${k.who} won't be able to send their changes to this file. Ask them first.`));
+          row.append(btn('Take it over', () => share('take_over', [path], path, 'Taking it over…')), btn('Cancel', () => { S.sure = ''; redraw(); }));
+        } else row.append(btn('Take over…', () => { S.sure = path; redraw(); }));
+      }
+      box.append(row);
+      return say(box, path);
+    }
+
+    function sharing(line) {
+      const s = S.sync;
+      if (!s) return [];
+      if (!s.shared) { const b = el('div', 'mdBox'); b.append(el('h2', '', 'Not shared'), el('div', 'mdNote', s.why)); return [b]; }
+      const out = [];
+      const u = s.update;
+      if (u.files.length || u.why) {
+        const b = el('div', 'mdBox');
+        const who = [...new Set(u.commits.map((c) => c.who))];
+        b.append(el('h2', '', u.files.length ? `Update from ${who.slice(0, 3).join(', ') || 'the shared copy'}` : 'Update'));
+        for (const c of u.commits.slice(0, 5)) b.append(el('div', '', c.title));
+        b.append(...u.files.slice(0, 12).map((f) => line(f, u.blocked.includes(f) ? 'Changed here too' : '')));
+        if (u.files.length > 12) b.append(el('div', 'mdNote', `and ${u.files.length - 12} more`));
+        if (u.why) b.append(el('div', 'dmBad', u.why));
+        else if (u.blocked.length) b.append(el('div', 'dmWarn', `${u.blocked.map(file).join(', ')} changed both here and there. CAD files can’t be merged, so decide which version to keep. The connected AI can help.`));
+        else { const g = el('div', 'mdBtns'); g.append(btn('Get update', () => share('update', [], 'update', 'Getting the files…'), 'bt pri')); b.append(g); }
+        out.push(say(b, 'update'));
+      }
+      const b = el('div', 'mdBox');
+      b.append(el('h2', '', 'Checked out'));
+      const all = [...s.locks].sort((x, y) => y.mine - x.mine);
+      for (const path of [...all.map((k) => k.path), ...s.loose]) { const n = el('div', 'mdFind'); n.append(el('b', '', file(path)), checkOut(path)); b.append(n); }
+      if (!all.length && !s.loose.length) b.append(el('div', 'mdNote', 'Nobody has anything checked out. Click a part in Design to check it out.'));
+      b.append(el('div', s.error ? 'dmWarn' : 'mdNote', s.error || (s.checked ? `Checked ${new Date(s.checked * 1000).toLocaleTimeString()}` : 'Asking the shared copy…')));
+      out.push(say(b, 'all'));
+      return out;
+    }
+
+    function oldLinks(list) {
+      return (list || []).filter((a) => a.parts.length || a.state === 'error').map((a) => {
+        const b = el('div', 'mdBox');
+        b.append(el('h2', '', a.state === 'error' ? `Could not check ${file(a.path)}` : `${file(a.path)} holds older parts`));
+        if (a.state === 'error') { b.append(el('div', 'mdNote', a.error)); return b; }
+        b.append(el('div', 'mdNote', `${plural(a.parts.length, 'part file')} changed after the assembly last took ${a.parts.length === 1 ? 'it' : 'them'} in, so the 3D view shows the older shape:`));
+        b.append(...a.parts.map((p) => { const bs = S.parts.filter((x) => x.part_file === p).flatMap((x) => x.bodies); const n = el(bs.length ? 'button' : 'div', 'mdFind', file(p)); if (bs.length) n.onclick = () => show(bs, 'show'); return n; }));
+        const g = el('div', 'mdBtns');
+        g.append(btn('Refresh the assembly', () => share('refresh_links', [a.path], a.path, 'Putting the current parts in. This can take a minute…')));
+        b.append(g, el('div', 'mdNote', 'A backup of the assembly is kept. Close it in SolidCraft first.'));
+        return say(b, a.path);
+      });
+    }
+
     // --- Changes ---------------------------------------------------------------
 
     async function waitJob(job) {
@@ -625,7 +769,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
         await new Promise((ok) => setTimeout(ok, 500));
         if (bridge.pid() !== pid) throw new Error('The project was switched');
         const j = await bridge.api(`/edit/${job}`);
-        if (j.state === 'done') return;
+        if (j.state === 'done') return j.result;
         if (j.state === 'error') throw new Error(j.error);
       }
     }
@@ -642,6 +786,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
         if (bs.length) n.onclick = () => show(bs, 'show');
         return n;
       };
+      body.append(...sharing(line), ...oldLinks(c.links));
       if (c.outdated.length) {
         const box = el('div', 'mdBox');
         const sure = c.outdated.filter((o) => o.sure).length;
@@ -672,7 +817,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       if (!g.found) return void body.append(el('div', 'mdBox mdNote', 'This project has no Git history, so earlier versions can’t be shown.'));
       const box = el('div', 'mdBox');
       box.append(el('h2', '', g.file_count ? `${plural(g.file_count, 'file')} not committed yet` : 'Everything is committed'));
-      box.append(el('div', 'mdNote', [`Branch ${g.branch || '(none)'}`, g.to_send ? `${plural(g.to_send, 'commit')} not pushed` : '', g.to_get ? `${plural(g.to_get, 'commit')} to pull, as of the last fetch` : ''].filter(Boolean).join(' · ')));
+      box.append(el('div', 'mdNote', [`Branch ${g.branch || '(none)'}`, g.to_send ? `${plural(g.to_send, 'commit')} not pushed` : '', g.to_get && !(S.sync && S.sync.shared) ? `${plural(g.to_get, 'commit')} to pull, as of the last fetch` : ''].filter(Boolean).join(' · ')));
       const cad = g.files.filter((f) => /\.sc$/i.test(f.path));
       const rest = g.files.filter((f) => !/\.sc$/i.test(f.path));
       const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -705,7 +850,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       wiring: drawWiring, checks: drawChecks, build: drawBuild, changes: drawChanges,
     };
 
-    const nav = bridge.nav;
+    nav = bridge.nav;
     const badge = nav.querySelector('#sfC');
     nav.replaceChildren(...MODES.map(([k, l]) => {
       const b = btn(l, () => go(k), 'mb'); b.dataset.mode = k;
@@ -744,6 +889,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     }
 
     let loading = 0;
+    let inFlight = 0;
     let treeDue = false;
     let ticks = 0;
     let first = true;
@@ -761,7 +907,8 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       const t0 = ticks;
       jobs.push(get('/progress', { progress: S.progress }).then((r) => () => { if (t0 === ticks) S.progress = r.progress; })); // a step ticked meanwhile is newer
       if (S.mode === 'changes') jobs.push(get('/changes', { edits: [], outdated: [], git: { found: false } }).then((r) => () => { S.changes = r; }));
-      const set = await Promise.all(jobs);
+      inFlight++;
+      const set = await Promise.all(jobs).finally(() => { inFlight--; });
       if (mine !== loading || pid !== bridge.pid()) return;
       const state = () => JSON.stringify([S.mode, S.parts, S.sizes, S.checks, S.wiring, S.progress, S.changes]);
       const was = state();
@@ -775,6 +922,9 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       if (S.mode === 'checks' && S.openItem) showCheck();
     }
 
+    setInterval(() => { if (!document.hidden && !S.working) sync(); }, 15000);
+    setInterval(() => { if (!document.hidden && !S.working && !inFlight && S.mode === 'changes' && S.changes && (S.changes.links || []).some((a) => a.state === 'checking')) load(); }, 3000);
+
     find.oninput = () => { S.filter = find.value.trim(); drawTree(); };
 
     return {
@@ -785,7 +935,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       drawn: () => { hook(); repaint(); load(true); },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body
-      project: () => { Object.assign(S, { parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0 }); S.open.clear(); marks = new Map(); only = null; if (S.mode) { DRAW[S.mode](); first = true; load(true); } },
+      project: () => { Object.assign(S, { parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); count(); sync(); S.open.clear(); marks = new Map(); only = null; if (S.mode) { DRAW[S.mode](); first = true; load(true); } },
     };
   }
 

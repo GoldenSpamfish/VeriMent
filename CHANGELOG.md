@@ -1,6 +1,11 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Share a project between computers (`env_core/sync.py`, `env-sync`):** check a part out so nobody else changes it, check it in, and get other people's updates, in the workbench or on the command line. It uses the project's own Git remote, so there is no server to run.
+  - Two people can change different parts of one assembly. The newest assembly is taken and its links are refreshed, but only when the records show that nothing else in it changed. Any other overlap stops and says why.
+  - If sending fails, the files, the commit and the check-out go back to how they were.
+  - The tree shows who has a part. Someone else's check-out blocks dimension changes to it.
+- **Assemblies that hold older parts:** Changes lists part files that are newer than the copy in the assembly, with a button to refresh it.
 - **New workbench layout (`env_core/assets/modes.js`, `env_core/workbench_modes.py`):** one product tree, one 3D view and one selection stay on screen, and five modes change what sits beside them.
   - **Design:** the selected part's file, size, volume, findings, comments and dimensions.
   - **Wiring:** each harness lit up on its route.

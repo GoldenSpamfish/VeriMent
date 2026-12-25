@@ -51,6 +51,7 @@ env-workbench = "env_core.workbench_server:main"
 env-results = "env_core.results_view:main"
 env-hooks = "env_core.agent_hooks:main"
 env-comments = "env_core.comments:main"
+env-sync = "env_core.sync:main"
 env-bench = "env_core.perf:main"
 env-hygiene = "env_core.hygiene:main"
 

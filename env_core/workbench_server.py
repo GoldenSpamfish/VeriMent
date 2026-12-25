@@ -37,7 +37,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import cad_context, cad_model, check_freshness, comments, harnesses, part_edit, workbench_modes
+from env_core import cad_context, cad_model, check_freshness, comments, harnesses, part_edit, sync, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -1731,6 +1731,13 @@ def create_workbench_handler(
                     self._send_json(200, workbench_modes.changes(root, live_dir), extra_headers=cookie_hdrs)
                     return
 
+                if sub == "sync" and len(parts) == 2:
+                    try:
+                        self._send_json(200, sync.state(root, live_dir), extra_headers=cookie_hdrs)
+                    except ValueError as exc:
+                        self._send_json(200, {"shared": False, "why": str(exc)}, extra_headers=cookie_hdrs)
+                    return
+
                 if sub == "progress" and len(parts) == 2:
                     self._send_json(200, {"progress": workbench_modes.progress(live_dir)}, extra_headers=cookie_hdrs)
                     return
@@ -2206,6 +2213,12 @@ def create_workbench_handler(
                         self._send_json(400, {"error": "Needs `body`"})
                         return
                     self._send_json(200, cad_context.locate_soon(root, live_dir, a["body"], a.get("xyz_mm")), extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/sync: check out, check in, release, take over or update. Poll /edit/<job> for the result
+                if parts[1] == "sync" and len(parts) == 2:
+                    jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))
+                    self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/edit (preview), /edit/<job>/apply and /edits/<edit>/undo

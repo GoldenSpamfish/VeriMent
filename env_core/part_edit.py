@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from env_core import cad_context, cad_model
+from env_core import cad_context, cad_model, sync
 from env_core.live_viewer import _atomic_write_json, _safe_read_json, build_cad_scene, write_steer_note
 
 TIMEOUT_S = 300
@@ -180,6 +180,31 @@ def preview(root: Path, part: Path, changes: Dict[str, str]) -> Dict[str, Any]:
     }
 
 
+def changed_links(asm: Path) -> List[int]:
+    """Components of an assembly that hold an older version of their part file."""
+    from cad_adapters.solidcraft.engine.sc_client import resolve_solidcraft_exe
+
+    r = subprocess.run(
+        [resolve_solidcraft_exe(), "run", "-", "--in", str(asm), "--results", "--quiet"], input='{"commands":[{"command":"component.links","params":{}}]}',
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
+    )
+    if r.returncode != 0:
+        raise EditError("SolidCraft can't read the assembly's links: " + _reason(r, "no reason given"))
+    return [x["component"] for x in json.loads(r.stdout)[-1]["links"] if x.get("changed")]
+
+
+def refresh_links(asm: Path, components: Sequence[int]) -> None:
+    """Give an assembly the current version of the parts it links."""
+    tmp = asm.with_name(f".{asm.stem}.veriment_edit.sc")  # beside the assembly: its links are paths relative to its own folder
+    try:
+        got = _run(asm, tmp, "component.update_links", {"components": list(components)})
+        if got.get("failed"):
+            raise EditError(f"{asm.name} could not take the changed part: {str(got['failed'])[:300]}")
+        os.replace(tmp, asm)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def apply(root: Path, live_dir: Path, done: Dict[str, Any]) -> Dict[str, Any]:
     """Write a previewed change. `done` is what `preview` returned."""
     from cad_adapters.solidcraft.engine.collab import snapshot_design
@@ -188,6 +213,7 @@ def apply(root: Path, live_dir: Path, done: Dict[str, Any]) -> Dict[str, Any]:
     if done["blockers"]:
         raise EditError("This change breaks the part, so it can't be applied")
     part = resolve_part(root, done["part_file"])
+    sync.refuse_if_held(root, part)
     with _write_lock:
         if _sha(part) != done["part_sha"]:
             raise EditError("The part file changed after this preview. Preview it again")
@@ -203,15 +229,7 @@ def apply(root: Path, live_dir: Path, done: Dict[str, Any]) -> Dict[str, Any]:
                     raise EditError(f"SolidCraft reported: {str(got['errors'])[:300]}")
                 os.replace(tmp, part)
             for asm in assemblies:
-                # Saved beside the assembly: its links are paths relative to its own folder
-                tmp = asm.with_name(f".{asm.stem}.veriment_edit.sc")
-                try:
-                    got = _run(asm, tmp, "component.update_links", {"components": cad_context.linked_components(root, asm, part)})
-                    if got.get("failed"):
-                        raise EditError(f"{asm.name} could not take the changed part: {str(got['failed'])[:300]}")
-                    os.replace(tmp, asm)
-                finally:
-                    tmp.unlink(missing_ok=True)
+                refresh_links(asm, cad_context.linked_components(root, asm, part))
         except BaseException:
             for p, b in backups.items():
                 shutil.copy2(b, p)
@@ -241,6 +259,7 @@ def undo(root: Path, live_dir: Path, edit_id: str) -> Dict[str, Any]:
         edit = _safe_read_json(path)
         if not edit or edit["undone"]:
             raise EditError("There is no such change to undo")
+        sync.refuse_if_held(root, root / edit["part_file"])
         pairs = [(root / f["path"], Path(f["backup"]), f["sha_after"]) for f in edit["files"]]
         for p, b, sha in pairs:
             if not p.is_file() or _sha(p) != sha:
@@ -288,7 +307,7 @@ _busy = threading.Semaphore(1)
 
 
 def start(kind: str, root: Path, live_dir: Path, **kw: Any) -> str:
-    """Run preview, apply or undo in the background and return a job id for `job`."""
+    """Run preview, apply, undo or a sync action in the background and return a job id for `job`."""
     jid = os.urandom(8).hex()
     with _jobs_lock:
         for old in list(_jobs)[:-20]:
@@ -306,6 +325,8 @@ def start(kind: str, root: Path, live_dir: Path, **kw: Any) -> str:
                     if not source or source.get("kind") != "preview" or source["state"] != "done" or source["root"] != str(root):
                         raise EditError("Preview the change first")
                     result = apply(root, live_dir, source["result"])
+                elif kind == "sync":
+                    result = sync.act(root, live_dir, kw["what"], kw["paths"], kw["note"])
                 else:
                     result = undo(root, live_dir, kw["edit_id"])
             _jobs[jid].update(state="done", result=result)

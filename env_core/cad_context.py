@@ -108,6 +108,17 @@ def _imports(root: Path, asm: Path, part: Path):
             yield doc, f, link
 
 
+def linked_files(asm: Path) -> Dict[int, Path]:
+    """The part file behind each linked component."""
+    doc = _document(asm)
+    by_id = {f.get("id"): f for f in doc.get("features") or []}
+    links = doc.get("links")
+    return {
+        by_id[x["feature"]]["component"]: (asm.parent / str(x["path"])).resolve()
+        for x in (links.values() if isinstance(links, dict) else []) if x.get("path") and "component" in (by_id.get(x.get("feature")) or {})
+    }
+
+
 def linked_components(root: Path, asm: Path, part: Path) -> List[int]:
     return [f["component"] for _, f, _ in _imports(root, asm, part)]
 
