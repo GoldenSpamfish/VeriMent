@@ -17,6 +17,7 @@ import argparse
 import base64
 from datetime import datetime, timezone
 import hmac
+import html
 import http.cookies
 import http.server
 import json
@@ -593,6 +594,43 @@ def append_promotion_queue_item(
         "open_count": parsed.get("open_count", 0),
         "open_items": parsed.get("open_items", []),
     }
+
+
+_PICTURE_SRC = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"'<>]+?\.(?:png|jpe?g|webp|gif))\2""", re.IGNORECASE)
+_PICTURES_MAX_BYTES = 24 * 1024 * 1024
+
+
+def _html_with_pictures(page: Path, root: Path) -> Optional[bytes]:
+    """The page with its own pictures put inside it, or None if it has none to add.
+
+    Reports name their pictures by relative path, but the workbench serves a page under an ID, where those paths lead nowhere.
+    Only pictures inside the project are read.
+    """
+    try:
+        text = page.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    left, added = _PICTURES_MAX_BYTES, 0
+
+    def put(m: "re.Match[str]") -> str:
+        nonlocal left, added
+        src = unquote(html.unescape(m[3]))
+        if re.match(r"[a-z][a-z0-9+.-]*:|[/\\\\]", src, re.IGNORECASE):
+            return m[0]
+        try:
+            f = (page.parent / src).resolve()
+            if not _is_within(f, root.resolve()) or not f.is_file() or f.stat().st_size > left:
+                return m[0]
+            data = f.read_bytes()
+        except (OSError, ValueError):
+            return m[0]
+        left -= len(data)
+        added += 1
+        kind = mimetypes.guess_type(f.name)[0] or "image/png"
+        return f"{m[1]}{m[2]}data:{kind};base64,{base64.b64encode(data).decode('ascii')}{m[2]}"
+
+    out = _PICTURE_SRC.sub(put, text)
+    return out.encode("utf-8") if added else None
 
 
 def _parse_critic_ledger(project_root: Path) -> Dict[str, Any]:
@@ -1846,6 +1884,10 @@ def create_workbench_handler(
                         ctype = mimetypes.guess_type(str(tp))[0] or "application/octet-stream"
                     raw_hdrs = dict(cookie_hdrs or {})
                     raw_hdrs["Content-Security-Policy"] = "sandbox allow-scripts allow-downloads"
+                    page = _html_with_pictures(tp, Path(entry["root"])) if ext in (".html", ".htm") else None
+                    if page is not None:
+                        self._send_bytes(200, page, ctype, extra_headers=raw_hdrs)
+                        return
                     self._stream_file_with_etag(tp, ctype, extra_headers=raw_hdrs)
                     return
 

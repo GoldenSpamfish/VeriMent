@@ -53,11 +53,11 @@ Inventory and the workshop profile move out of the main tabs. "Not checked" is i
 
 ## Build order
 
-**Status, 2026-12-25:** steps 0 and 1 are done, on branches waiting to be merged. The owner also added comments on parts and dimension editing ahead of step 1's layout; both are done. Step 2 is built: Build mode shows a written guide by section, with steps to tick off, their parts lit up, and the length, ends and route of each harness a step names, and it fits a phone. Step 3 is built (`env_core/sync.py`): check-out, check-in and updates go through the project's own Git remote, with no server. It was tried with two copies of Quadrinator on one computer sharing a folder, not yet with two computers or GitHub. Quadrinator's guide still has to name its harnesses by ID, and its `system.yaml` needs `harness.routes` and `motion.axes`. Step 4 is built (`env_core/motion.py`), using SolidCraft's own `joint.sweep` instead of an export: on a copy of Quadrinator, Z stops 202.3 mm above and 13.8 mm below its drawn pose. X and Y were not tried, and the check leaves out cables, belts and tubes. Step 5's job runner is built (`env_core/machines.py`): a beam FEA gave the same answer to every printed digit here and over SSH, but the SSH machine was a container on the same computer. Trying it on a second real computer, and the multi-station test, are still to do.
+**Status, 2026-12-25:** steps 0 to 5 are merged, with the gaps named below. The owner's bar for calling the workbench done: it feels better to use than Claude's 3D Builds, with one style and a pleasant interface. Steps 0 and 1 are done. The owner also added comments on parts and dimension editing ahead of step 1's layout; both are done. Step 2 is built: Build mode shows a written guide by section, with steps to tick off, their parts lit up, and the length, ends and route of each harness a step names, and it fits a phone. Step 3 is built (`env_core/sync.py`): check-out, check-in and updates go through the project's own Git remote, with no server. It was tried with two copies of Quadrinator on one computer sharing a folder, not yet with two computers or GitHub. Quadrinator's guide still has to name its harnesses by ID, and its `system.yaml` needs `harness.routes` and `motion.axes`. Step 4 is built (`env_core/motion.py`), using SolidCraft's own `joint.sweep` instead of an export: on a copy of Quadrinator, Z stops 202.3 mm above and 13.8 mm below its drawn pose. X and Y were not tried, and the check leaves out cables, belts and tubes. Step 5's job runner is built (`env_core/machines.py`): a beam FEA gave the same answer to every printed digit here and over SSH, but the SSH machine was a container on the same computer. Trying it on a second real computer, and the multi-station test, are still to do.
 
 | Step | Work | Done when |
 |---|---|---|
-| 0 | Fix the false GO described below | Both cases show "Not checked" or NO_GO, with tests |
+| 0 | Stop GO appearing when nothing was checked | Both cases show "Not checked" or NO_GO, with tests |
 | 1 | Project index and the new layout | Quadrinator opens with its 3D model, wiring, checks and build guide, with no hand-made review file |
 | 2 | Build mode, harness steps included | Someone can follow one Quadrinator subassembly, wiring included, from a phone |
 | 3 | Sync, check-out and update notices | Two computers edit different parts. Each sees the other's lock and is offered the update |
@@ -65,6 +65,13 @@ Inventory and the workshop profile move out of the main tabs. "Not checked" is i
 | 5 | Job runner on other machines, then a multi-station test | The same FEA job gives the same answer locally and remotely |
 
 SolidCraft 0.72 already has linked components with a "changed" flag, `component.update_links`, `file.locks`, `inspect.parameter_sweep`, and URDF, SDF and MJCF export. Use these rather than rebuilding them.
+
+### Still short of 3D Builds
+1. **Changing a size should feel live.** 3D Builds redraws while a slider moves. Here, a change waits for SolidCraft to rebuild. Give parts a few named sliders and show the last good shape until the new one is ready.
+2. **Opening a project should be instant.** Quadrinator sends about 9 MB before anything appears. Show the large parts first and the fasteners after.
+3. **Wiring drawings still have their own look.** Draw them in the Wiring mode from the harness list, and retire the separate pages.
+4. **Build steps should move.** Parts should travel into place along their real direction, using the replay data that exists for some assemblies.
+5. **Nobody has used it on a real phone yet.**
 
 ## What exists already
 
@@ -104,12 +111,9 @@ Tried on two Quadrinator parts with SolidCraft 0.72. Nothing in Quadrinator was 
 
 ## Problems found, not yet fixed
 
-1. **The workbench can say GO when nothing was checked** (`env_core/workbench_server.py`). With no grade cards, the verdict falls back to the critic's ledger, and `_parse_critic_ledger` returns GO for an empty ledger. It also treats a CRITICAL finding marked `DEFERRED` as closed and returns GO.
-2. **Quadrinator opens nearly empty.** The workbench shows no 3D scene and no build guide, and NO_GO with nothing passed or failed.
-3. **Harness lengths are kept in at least four files.** Quadrinator's `PROJECT_STATE.md` still flags `H-ESTOP-SSR` as short at 650 mm, while the order sheet has 820 mm. Pick one master and generate the rest.
-4. **CAD files are mostly cache.** Quadrinator's 106 `.sc` files total 252 MB, of which about 2.2 MB is design data. This matters for syncing.
-5. **Parts carry no design intent.** 71 Quadrinator part files hold about 11,500 dimensions, with no meaningful names and no formulas.
-6. **The style rules disagree.** `docs/HANDOFF.md` asks for orange accents and never blue. `AGENTS.md` asks for blue selection. Ask the owner which one wins.
+1. **Harness lengths are kept in at least four files.** Quadrinator's `PROJECT_STATE.md` still flags `H-ESTOP-SSR` as short at 650 mm, while the order sheet has 820 mm. Pick one master and generate the rest.
+2. **CAD files are mostly cache.** Quadrinator's 106 `.sc` files total 252 MB, of which about 2.2 MB is design data. This matters for syncing.
+3. **Parts carry no design intent.** 71 Quadrinator part files hold about 11,500 dimensions, with no meaningful names and no formulas.
 
 ## Not known yet
 - Whether two people's edits to the same part can be merged. Two different parameter changes merged correctly as text. Two people each adding features was not tried and will probably clash. Use check-out.
@@ -123,4 +127,4 @@ Tried on two Quadrinator parts with SolidCraft 0.72. Nothing in Quadrinator was 
 
 ## Starter prompt
 
-> Read `AGENTS.md`, `docs/ROADMAP.md` and `PROMOTION_QUEUE.md`. Run the tests and tell me what this computer is missing. Then do step 0 of the roadmap on its own branch: write tests that show the false GO, fix it, and show me the workbench before and after. Tell me in plain language what you did not check.
+> Read `AGENTS.md`, `docs/ROADMAP.md` and `PROMOTION_QUEUE.md`. Run the tests and tell me what this computer is missing. Then take the first open item under "Still short of 3D Builds" on its own branch, and show me before and after pictures. Tell me in plain language what you did not check.

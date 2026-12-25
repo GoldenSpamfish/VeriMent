@@ -8,10 +8,11 @@
   const mm = (v) => `${Math.round(v).toLocaleString()} mm`;
   const file = (p) => String(p || '').split('/').pop();
   const PICKED = 0x1d4f91;
+  const LIGHT = { fail: 0x9c1d1d, warn: 0x7a5200, show: 0x0f5fa8 };
   const COLORS = { fail: 0x7a1f1f, warn: 0x6b4a10, show: 0x14506b };
   const CSS = `
-.modes #mdTree,.modes #mdSide{position:absolute;top:0;bottom:0;background:#1b1b1b;z-index:30;display:flex;flex-direction:column;min-height:0}
-.modes #mdTree{left:0;width:240px;border-right:1px solid #2f2f2f}.modes #mdSide{right:0;width:360px;border-left:1px solid #2f2f2f}
+.modes #mdTree,.modes #mdSide{position:absolute;top:0;bottom:0;background:var(--panel);z-index:30;display:flex;flex-direction:column;min-height:0}
+.modes #mdTree{left:0;width:240px;border-right:1px solid var(--line)}.modes #mdSide{right:0;width:360px;border-left:1px solid var(--line)}
 .modes #pane3d{left:240px;right:360px;width:auto}
 .modes.page #mdTree,.modes.page #mdSide{display:none}
 .modes.noTree #mdTree{display:none}.modes.noTree #pane3d{left:0}
@@ -22,47 +23,112 @@
 #mdParts,#mdBody{overflow-y:auto;flex:1;min-height:0}
 #mdBody{overflow-wrap:anywhere;overflow-x:hidden}.modes #cmNew>.b:first-child,.modes.inDesign #cmBtn{display:none}
 .mdRow{display:flex;align-items:center;gap:4px;padding:0 6px 0 4px;min-height:26px}
-.mdRow:hover{background:#262626}.mdRow.on{background:#2a3441}.mdRow.off .mdName{color:#777;text-decoration:line-through}
+.mdRow:hover{background:var(--raise)}.mdRow.on{background:var(--pick)}.mdRow.off .mdName{color:var(--ink3);text-decoration:line-through}
 .mdRow.kid{padding-left:22px}
-.mdFold{width:18px;padding:0;border:0;background:none;color:#9a9a9a;flex-shrink:0}
-.mdName{flex:1;min-width:0;border:0;background:none;text-align:left;padding:4px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#d0d0d0}
-.mdDot{width:8px;height:8px;border-radius:50%;flex-shrink:0}.mdDot.fail{background:#e06c65}.mdDot.warn{background:#d4a14a}
-.mdEye{border:0;background:none;padding:2px 4px;font-size:11px;color:#8a8a8a;visibility:hidden}.mdRow:hover .mdEye,.mdRow.off .mdEye,.mdEye:focus{visibility:visible}
-.mdBox{padding:12px;border-bottom:1px solid #2c2c2c}
-.mdBox h2{font-size:14px;margin:0 0 6px}.mdBox h3{font-size:12px;margin:12px 0 4px;color:#bdbdbd}
-.mdNote{color:#9a9a9a;font-size:12px}
+.mdFold{width:18px;padding:0;border:0;background:none;color:var(--ink3);flex-shrink:0}
+.mdName{flex:1;min-width:0;border:0;background:none;text-align:left;padding:4px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--ink2)}
+.mdDot{width:8px;height:8px;border-radius:50%;flex-shrink:0}.mdDot.fail{background:var(--bad)}.mdDot.warn{background:var(--warn)}
+.mdEye{border:0;background:none;padding:2px 4px;font-size:12.5px;color:var(--ink3);visibility:hidden}.mdRow:hover .mdEye,.mdRow.off .mdEye,.mdEye:focus{visibility:visible}
+.mdBox{padding:12px;border-bottom:1px solid var(--line)}
+.mdBox h2{font-size:15px;margin:0 0 6px}.mdBox h3{font-size:13px;margin:12px 0 4px;color:var(--ink2)}
+.mdNote{color:var(--ink3);font-size:13px}
 .mdBtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.mdFacts{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:12px;margin:6px 0 0}.mdFacts dt{color:#9a9a9a}.mdFacts dd{margin:0}
-.mdItem{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid #2c2c2c;padding:9px 12px}
-.mdItem:hover{background:#232323}.mdItem.on{background:#262b33}
+.mdFacts{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:13px;margin:6px 0 0}.mdFacts dt{color:var(--ink3)}.mdFacts dd{margin:0}
+.mdItem{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:9px 12px}
+.mdItem:hover{background:var(--raise)}.mdItem.on{background:var(--pick)}
 .mdHead{display:flex;gap:10px;align-items:baseline}.mdHead b{flex:1;min-width:0}
-.mdSt{font-size:12px;white-space:nowrap;color:#9a9a9a}.mdSt.bad{color:#f07a7a}.mdSt.warn{color:#e2b04a}.mdSt.ok{color:#5fd08a}
-.mdMore{padding:2px 12px 12px;border-bottom:1px solid #2c2c2c;background:#1f1f1f}
-.mdFind{display:block;width:100%;text-align:left;border:1px solid #333;border-radius:4px;background:#181818;padding:7px 8px;margin-top:6px;font-size:12px}
-button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
+.mdSt{font-size:13px;white-space:nowrap;color:var(--ink3)}.mdSt.bad{color:var(--bad)}.mdSt.warn{color:var(--warn)}.mdSt.ok{color:var(--ok)}
+.mdMore{padding:2px 12px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.mdFind{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:4px;background:var(--panel);padding:7px 8px;margin-top:6px;font-size:13px}
+button.mdFind:hover{border-color:var(--ink3)}.mdFind.on{border-color:var(--accent)}
 .mdNav{display:flex;gap:6px;align-items:center}.mdNav select{flex:1;min-width:0}
-.mdBar{height:4px;background:#333;border-radius:2px;margin:8px 0 4px;overflow:hidden}.mdBar i{display:block;height:100%;background:#5fd08a}
-.mdGuide{padding:4px 14px 90px;font-size:14px;line-height:1.55}
+.mdBar{height:4px;background:var(--line);border-radius:2px;margin:8px 0 4px;overflow:hidden}.mdBar i{display:block;height:100%;background:var(--ok)}
+.mdGuide{padding:4px 14px 90px;font-size:15px;line-height:1.55}
 .mdGuide h3,.mdGuide h4{font-size:15px;margin:14px 0 6px}.mdGuide p{margin:8px 0}
 .mdGuide img{max-width:100%;height:auto;display:block;margin:10px 0;border-radius:4px;background:#fff;cursor:zoom-in}
 .mdGuide ol,.mdGuide ul{margin:6px 0;padding-left:20px}.mdGuide ol.mdSteps{list-style:none;padding:0}
-.mdGuide li{margin:4px 0}.mdStep{border:1px solid #303030;border-radius:6px;padding:10px;margin:10px 0!important}.mdStep.done{opacity:.6}.mdStep.on{border-color:#4c8dff}
-.mdStepTop{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px}.mdStepTop label{display:flex;gap:8px;align-items:center;flex:1;font-weight:600;min-height:28px;cursor:pointer}.mdStepTop input{width:20px;height:20px;accent-color:#3b82f6}
-.mdGuide code{background:#2a2a2a;padding:1px 4px;border-radius:3px;font-size:12px}.mdGuide pre{overflow-x:auto;background:#141414;padding:8px}
-.mdGuide table{font-size:12px}.mdGuide .tw0{overflow-x:auto}.mdGuide th,.mdGuide td{padding:5px 8px;overflow-wrap:normal}.mdGuide blockquote{margin:10px 0;padding:6px 12px;background:#242424;border-radius:4px}.mdGuide a{color:#7ab0ff}
-.mdLock{font-size:10px;padding:1px 5px;border-radius:3px;background:#3a3222;color:#e2b04a;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}.mdLock.me{background:#1f3527;color:#5fd08a}
-.mdBox input.in{width:100%;margin-top:6px}.mdCount{color:#7ab0ff;font-size:11px;font-weight:700;margin-left:4px}
+.mdGuide li{margin:4px 0}.mdStep{border:1px solid var(--line);border-radius:6px;padding:10px;margin:10px 0!important}.mdStep.done{opacity:.6}.mdStep.on{border-color:var(--accent)}
+.mdStepTop{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:13px}.mdStepTop label{display:flex;gap:8px;align-items:center;flex:1;font-weight:600;min-height:28px;cursor:pointer}.mdStepTop input{width:20px;height:20px;accent-color:var(--accent)}
+.mdGuide code{background:var(--raise);padding:1px 4px;border-radius:3px;font-size:13px}.mdGuide pre{overflow-x:auto;background:var(--sunk);padding:8px}
+.mdGuide table{font-size:13px}.mdGuide .tw0{overflow-x:auto}.mdGuide th,.mdGuide td{padding:5px 8px;overflow-wrap:normal}.mdGuide blockquote{margin:10px 0;padding:6px 12px;background:var(--raise);border-radius:4px}.mdGuide a{color:var(--link)}
+.mdLock{font-size:11.5px;padding:1px 5px;border-radius:3px;background:var(--warnbg);color:var(--warn);max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}.mdLock.me{background:var(--okbg);color:var(--ok)}
+.mdBox input.in{width:100%;margin-top:6px}.mdCount{color:var(--link);font-size:12.5px;font-weight:700;margin-left:4px}
 .modes #mdTb .mb{white-space:nowrap}
 #mdTreeB{display:none}
-@media(min-width:861px) and (max-width:1180px){.modes #mdTree{width:190px}.modes #mdSide{width:310px}.modes #pane3d{left:190px;right:310px}}
+.modes #topbar{height:46px;padding:0 12px}.modes .mt,.modes .mb{height:46px}.modes .mb{padding:0 15px;font-weight:500;color:var(--ink2)}.modes .mb.on{color:var(--ink);font-weight:600}
+.modes #mdTree{width:256px;background:var(--panel)}.modes #mdSide{width:384px;background:var(--panel)}.modes #pane3d{left:256px;right:384px;background:var(--view)}
+.modes .bt{height:32px;padding:0 12px;border-radius:7px;background:var(--panel);color:var(--ink);font-size:13px}.modes .bt:hover{background:var(--raise)}.modes .bt.pri{background:var(--accent);color:#fff}.modes .bt.gh{background:none;border-color:transparent}.modes .in{height:34px;border-radius:7px}
+.modes #pane3d .ftr{top:12px;right:12px;gap:2px;background:var(--glass);border:1px solid var(--line);border-radius:9px;padding:3px}.modes #pane3d .ftr .fl{border-color:transparent;background:none;border-radius:6px;height:30px;color:var(--ink)}.modes #pane3d .ftr .fl:hover{background:var(--raise)}.modes #pane3d .ftr .fl.on{background:var(--pick)}
+#mdExp{display:flex;align-items:center;gap:8px;padding:0 9px;font-size:12.5px;color:var(--ink)}#mdExp input{width:96px;accent-color:var(--accent)}
+.mdGroup{display:flex;align-items:center;gap:4px;padding:10px 10px 3px 6px;font-size:13px;font-weight:600}.mdGroup button.mdName{font-size:13px;font-weight:600;color:var(--ink)}.mdGroup .mdCnt{color:var(--ink3);font-weight:400;font-size:12.5px}
+.mdRow{min-height:30px;padding:0 10px 0 6px;margin:0 6px;border-radius:6px}.mdRow.on .mdName{color:var(--ink);font-weight:600}.mdName{color:var(--ink2)}.mdRow .mdBad{font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--warn)}.mdRow .mdBad.fail{color:var(--bad);font-weight:600}
+.mdBox{padding:16px 18px}.mdBox h2{font-size:15px;margin:0 0 8px}.mdBox h1{font-size:20px;line-height:1.2;margin:0 0 3px;letter-spacing:-.01em}.mdBig{font-size:20px;line-height:1.25;font-weight:600;letter-spacing:-.01em;margin:0 0 4px}.mdBig.bad{color:var(--bad)}.mdBig.warn{color:var(--warn)}.mdBig.ok{color:var(--ok)}
+.mdItem{padding:12px 18px}.mdMore{padding:4px 18px 16px;background:none}.mdSec{padding:16px 18px 6px;font-size:13px;color:var(--ink3);border:0}.mdItem.on{border-bottom-color:transparent}
+.mdFind{border:0;border-radius:8px;background:var(--raise);padding:10px 12px}button.mdFind:hover{background:var(--pick)}.mdFind.on{box-shadow:inset 0 0 0 2px var(--accent)}
+.mdLinks{display:flex;flex-direction:column;margin:0 -8px}.mdLinks button{border:0;background:none;text-align:left;padding:7px 8px;border-radius:6px;color:var(--ink);display:flex;justify-content:space-between;gap:10px}.mdLinks button:hover{background:var(--raise)}
+.mdClamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);border-bottom:1px solid var(--line)}details.mdFold2>summary:hover{color:var(--ink)}
+.mdLen{height:4px;border-radius:2px;background:var(--line);margin-top:8px;overflow:hidden}.mdLen i{display:block;height:100%;background:var(--ink3)}.mdItem.on .mdLen i{background:var(--accent)}
+.mdEnd{background:var(--raise);border-radius:8px;padding:9px 12px;font-size:13px}.mdEnd b{display:block;margin-bottom:2px}
+.mdPins{display:grid;grid-template-columns:auto 58px 1fr;gap:0 10px;align-items:center;padding:4px 12px;font-size:13px;margin:0}.mdPins span{padding:4px 0}.mdPins .pn2{font-variant-numeric:tabular-nums;color:var(--ink2)}.mdPins i{display:block;height:4px;border-radius:2px;background:var(--line);box-shadow:0 0 0 1px rgba(128,128,128,.35)}
+.modes.inDesign:not(.picked):not(.writing) #cmNew{display:none}.modes #cmPanel{color:inherit}.modes #cmNew{padding:16px 18px}
+.mdStep{cursor:pointer;border-radius:9px;padding:12px 14px}.mdStep:not(.cur){max-height:5.4em;overflow:hidden;color:var(--ink3)}.mdStep:not(.cur) img,.mdStep:not(.cur) .mdFind,.mdStep:not(.cur) h4{display:none}.mdStep.cur{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);opacity:1!important;cursor:auto}
+.mdRes label{display:block;margin-top:12px;font-size:13px;color:var(--ink2)}.mdRes label output{float:right;color:var(--ink);font-variant-numeric:tabular-nums}.mdRes input[type=range]{width:100%;accent-color:var(--accent);margin:6px 0 0}
+#mdLoad{position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:var(--view);color:var(--ink2)}#mdLoad i{width:180px;height:3px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent) 0/45% 100% no-repeat var(--line);animation:mdL 1.3s linear infinite}@keyframes mdL{from{background-position:-90% 0}to{background-position:190% 0}}#mdLoad[hidden]{display:none}
+.modes .bt.sq,.modes #mdTheme{width:32px;padding:0;justify-content:center;flex-shrink:0}.modes #cmPanel>#cmList>.cmNote:only-child{display:none}.modes .cmItem{padding:12px 18px}.modes #cb3{display:none!important}.mdRamp{height:10px;border-radius:3px;margin:12px 0 4px}.mdEnds{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.modes #mdSide .bt{height:auto;min-height:32px;padding:6px 12px;white-space:normal;text-align:left;line-height:1.35}
+.mdStep:not(.cur){-webkit-mask-image:linear-gradient(#000 62%,transparent);mask-image:linear-gradient(#000 62%,transparent)}
+#mdBack{display:none}.modes.page #mdBack{display:inline-flex}
+@media(prefers-reduced-motion:reduce){#mdLoad i{animation:none}}
+@media(min-width:861px) and (max-width:1180px){.modes #mdTree{width:200px}.modes #mdSide{width:330px}.modes #pane3d{left:200px;right:330px}#mdExp span{display:none}}
 @media(max-width:860px){
 #shell.modes #topbar{height:auto;flex-wrap:wrap;padding-bottom:0}#shell.modes #mTb{order:3;width:100%;overflow-x:auto;scrollbar-width:none}#shell.modes #mTb .mb{flex:1;justify-content:center;height:40px}
-.modes #pane3d{left:0;right:0;height:42%;bottom:auto}.modes #mdSide{left:0;right:0;width:auto;top:42%;border-left:0;border-top:1px solid #2f2f2f}
+.modes #pane3d{left:0;right:0;height:46%;bottom:auto}.modes #mdSide{left:0;right:0;width:auto;top:46%;border-left:0;border-top:1px solid var(--line)}
 .modes.tall #pane3d{height:0;visibility:hidden}.modes.tall #mdSide{top:0}
 .modes #mdTree{display:none;width:min(300px,85%);z-index:45}.modes.treeOpen #mdTree{display:flex}
 .modes #mdTreeB{display:inline-flex}.modes #peekWrap{display:none}.modes #hoverChip{display:none}
-.mdName{padding:9px 0;font-size:13px}.mdEye{visibility:visible;padding:8px}.modes .bt{min-height:32px}
+.mdName{padding:9px 0;font-size:14px}.mdEye{visibility:visible;padding:8px}.modes .bt{min-height:40px}#mdExp span,.modes #msB{display:none!important}.modes #pane3d .ftr{top:8px;right:8px}#mdExp input{width:74px}.modes #topbar{padding:0 8px}
 }`;
+
+  /** What each check answers, in plain words. The formal title is still shown with the details. */
+  const PLAIN = {
+    'sys.requirements_integrity': 'Requirements locked', 'sys.independent_adversarial_critic': 'Independent review', 'sys.artifact_provenance_and_consistency': 'Reports match the design',
+    'sys.adversarial_stress_suite': 'Worst-case combinations', 'mech.retention_graph': 'Parts held in place', 'mech.thin_wall_sharp_edges': 'Thin walls and sharp edges',
+    'mech.sketch_hygiene': 'Sketches fully defined', 'mech.dfm_lint': 'Printable as drawn', 'mech.mate_continuity': 'Fasteners line up', 'mech.assembly_sequence': 'Can be put together',
+    'mech.tolerance_stackup': 'Fits with real tolerances', 'mech.fea_static_contact': 'Strength under load', 'mech.fea_heavy_modal': 'Vibration', 'mech.parametric_adapt': 'Survives size changes',
+    'mech.seam_protrusion_and_macro_audit': 'Seams and protrusions', 'elec.kicad_erc_drc': 'Schematic and board rules', 'elec.conducted_emi_spice': 'Power noise and surges',
+    'elec.harness_power_flow': 'Harness current and fuses', 'elec.pcb_3d_em_si': 'Board signal quality', 'elec.pcb_power_thermal': 'Board heat and voltage drop', 'elec.pcb_mechanical_envelope': 'Boards fit the CAD',
+    'elec.thermal_enclosure': 'Heat inside the enclosure', 'elec.bench_hitl': 'Bench test', 'sw.firmware_sitl': 'Firmware in simulation', 'sw.stack_compatibility_and_observability': 'Software versions work together',
+  };
+  const plainCheck = (k) => PLAIN[k.check_id] || k.title;
+
+  /** A name people can read, from a CAD name such as Q1_Ref_MGN9C_LowerY. The CAD name stays in the tooltip and the details. */
+  function nice(raw, prefix) {
+    let t = String(raw || '');
+    if (prefix && t.startsWith(prefix)) t = t.slice(prefix.length);
+    t = t.replace(/^(Ref|SCS|Wire)_(?=.)/, '');
+    const words = t.replace(/_+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b([A-Z])([A-Z][a-z])/g, '$1 $2').split(' ').filter(Boolean);
+    const out = words.map((w) => ({ Brkt: 'bracket', Elec: 'electronics' }[w] || (/^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w))).join(' ');
+    return out ? out[0].toUpperCase() + out.slice(1) : String(raw || '');
+  }
+
+  const GROUPS = ['Made parts', 'Sheet metal', 'Bought parts', 'Fasteners', 'Wiring'];
+  function groupOf(p) {
+    const t = `${p.name} ${file(p.part_file)}`;
+    if (/(^|[_ ])(wir(e|es|ing)|harness)/i.test(t)) return 'Wiring';
+    if (/(^|[_ ])ref_/i.test(t)) return 'Bought parts';
+    if (/(hardware|bolts?|screws?|fasteners?|washers?)([_ .]|$)/i.test(t)) return 'Fasteners';
+    if (/(^|[_ ])(scs|sheet_?metal)_/i.test(t)) return 'Sheet metal';
+    return 'Made parts';
+  }
+
+  const INK = { RED: '#d62f2f', ORG: '#ee7d18', ORN: '#ee7d18', YLW: '#e8c400', YEL: '#e8c400', GRN: '#2f9e4f', BLU: '#2c6fd6', VIO: '#8447c9', PUR: '#8447c9', BRN: '#855230', BLK: '#1b1b1b', WHT: '#fafafa', GRY: '#8f9499', PNK: '#ee8fb4' };
+  /** Pin rows from an order sheet's pinout text, or null when it isn't written pin by pin. */
+  function pinRows(text) {
+    const rows = String(text || '').split(/[;,]\s*(?=P\d)/).map((t) => t.trim().match(/^(P\d+(?:\s*\+\s*P?\d+)*)\s*(?:=|->|:)\s*(.+)$/));
+    if (rows.length < 2 || rows.some((r) => !r)) return null;
+    return rows.map((r) => { const c = r[2].match(/(?:^|[^A-Za-z]|\dx)(RED|ORG|ORN|YLW|YEL|GRN|BLU|VIO|PUR|BRN|BLK|WHT|GRY|PNK)(?![A-Za-z])/); return { pin: r[1], text: r[2], color: c ? INK[c[1]] : '' }; });
+  }
 
   function hash(s) {
     let h = 5381;
@@ -111,14 +177,15 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     let nav = null;
 
     const S = {
-      mode: '', parts: [], sizes: {}, picked: '', open: new Set(), filter: '',
+      mode: '', parts: [], sizes: {}, picked: '', open: new Set(['group:Made parts']), filter: '',
       checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, from: 'design',
-      sync: null, notes: {}, sure: '', working: '', failed: null,
+      sync: null, notes: {}, sure: '', working: '', failed: null, field: '', unfolded: new Set(),
     };
     let marks = new Map(); // body name -> color
     let only = null; // when set, every other body is faded
     let spot = false; // pointing at a place that may be inside the part
     let home = null; // the view before we moved the camera
+    const isLight = () => { const m = getComputedStyle(bridge.host).backgroundColor.match(/\d+/g); return !!m && +m[0] > 128; };
     let turn = 0; // stops a slow answer from overwriting a newer view
 
     // --- 3D view ---------------------------------------------------------------
@@ -158,7 +225,8 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     function show(bodies, color, look) {
       const known = new Set(((bridge.vp() || {})._bodyRecords || []).map((r) => r.name));
       const list = (bodies || []).filter((b) => known.has(b));
-      marks = new Map(list.map((b) => [b, COLORS[color] || COLORS.show]));
+      const tone = isLight() ? LIGHT : COLORS;
+      marks = new Map(list.map((b) => [b, tone[color] || tone.show]));
       const was = only;
       only = list.length ? new Set(list) : null;
       spot = false;
@@ -213,14 +281,26 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     // --- Tree ------------------------------------------------------------------
 
     const partOf = (b) => S.parts.find((p) => p.bodies.includes(b));
+    let prefix = '';
+    /** Most projects start every CAD name the same way (Q1_). That start says nothing, so it isn't shown. */
+    function learnPrefix() {
+      const n = {};
+      for (const p of S.parts) { const m = p.name.match(/^[A-Za-z0-9]{1,6}_/); if (m) n[m[0]] = (n[m[0]] || 0) + 1; }
+      const [k, c] = Object.entries(n).sort((a, b) => b[1] - a[1])[0] || ['', 0];
+      prefix = S.parts.length > 3 && c >= S.parts.length * 0.8 ? k : '';
+    }
+    const called = (b) => { const p = partOf(b); return nice(p && p.bodies.length === 1 ? p.name : b, prefix); };
 
     /** Worst finding on each body, for the dots in the tree. */
     function worst() {
       const w = new Map();
+      const n = new Map();
       for (const c of (S.checks || {}).checks || []) for (const f of c.findings) for (const b of f.bodies) {
         const bad = /FAIL|CRIT|ERROR/i.test(f.severity);
         if (bad || !w.has(b)) w.set(b, bad ? 'fail' : 'warn');
+        n.set(b, (n.get(b) || 0) + 1);
       }
+      w.count = n;
       return w;
     }
 
@@ -233,36 +313,59 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       const q = S.filter.toLowerCase();
       const w = worst();
       const rows = [];
-      const row = (label, bodies, kid, fold) => {
+      const eyeFor = (label, bodies) => {
         const off = bodies.every((b) => hidden.has(b));
-        const r = el('div', `mdRow${kid ? ' kid' : ''}${off ? ' off' : ''}${S.picked && (kid || bodies.length === 1 ? bodies[0] === S.picked : bodies.includes(S.picked)) ? ' on' : ''}`);
-        if (!kid) {
-          const f = el('button', 'mdFold', fold == null ? '' : fold ? '▾' : '▸');
-          if (fold == null) f.tabIndex = -1; else { f.setAttribute('aria-label', `${fold ? 'Close' : 'Open'} ${label}`); f.onclick = () => { S.open[fold ? 'delete' : 'add'](label); drawTree(); }; }
-          r.append(f);
-        }
-        const n = el('button', 'mdName', label + (!kid && bodies.length > 1 ? ` (${bodies.length})` : ''));
-        n.title = label;
-        n.onclick = () => { pick({ body: bodies[0] }, true); };
-        n.ondblclick = () => frame(bodies);
         const eye = el('button', 'mdEye', off ? 'Show' : 'Hide');
         eye.setAttribute('aria-label', `${off ? 'Show' : 'Hide'} ${label}`);
         eye.onclick = () => { for (const b of bodies) bridge.vp().setBodyVisible(b, off); };
-        const s = bodies.some((b) => w.get(b) === 'fail') ? 'fail' : bodies.some((b) => w.has(b)) ? 'warn' : '';
+        return [eye, off];
+      };
+      const folder = (label, key, opened) => {
+        const f = el('button', 'mdFold', opened == null ? '' : opened ? '▾' : '▸');
+        if (opened == null) f.tabIndex = -1; else { f.setAttribute('aria-label', `${opened ? 'Close' : 'Open'} ${label}`); f.onclick = () => { S.open[opened ? 'delete' : 'add'](key); drawTree(); }; }
+        return f;
+      };
+      const row = (raw, bodies, kid, opened) => {
+        const label = nice(raw, prefix);
+        const [eye, off] = eyeFor(label, bodies);
+        const r = el('div', `mdRow${kid ? ' kid' : ''}${off ? ' off' : ''}${S.picked && (kid || bodies.length === 1 ? bodies[0] === S.picked : bodies.includes(S.picked)) ? ' on' : ''}`);
+        if (!kid) r.append(folder(label, raw, opened));
+        const n = el('button', 'mdName', label);
+        n.title = raw;
+        n.onclick = () => { pick({ body: bodies[0] }, true); };
+        n.ondblclick = () => frame(bodies);
         r.append(n, eye);
         const held = !kid && lockOn((partOf(bodies[0]) || {}).part_file);
         if (held) { const k = el('span', `mdLock${held.mine ? ' me' : ''}`, held.mine ? 'You' : held.who); k.title = `Checked out by ${held.mine ? 'you' : `${held.who} on ${held.computer}`}`; r.append(k); }
-        if (s) { const d = el('span', `mdDot ${s}`); d.title = s === 'fail' ? 'Has a failed check' : 'Has a warning'; r.append(d); }
+        const found = bodies.reduce((t, b) => t + (w.count.get(b) || 0), 0);
+        if (found) { const bad = bodies.some((b) => w.get(b) === 'fail'); const d = el('span', `mdBad${bad ? ' fail' : ''}`, found); d.title = `${plural(found, 'finding')} from the checks`; r.append(d); }
         rows.push(r);
       };
-      for (const p of parts) {
+      const draw = (p) => {
         const kids = p.bodies.filter((b) => drawn.has(b));
-        const own = !q || p.name.toLowerCase().includes(q);
-        const hit = own ? kids : kids.filter((b) => b.toLowerCase().includes(q));
-        if (!hit.length) continue;
+        const own = !q || p.name.toLowerCase().includes(q) || nice(p.name, prefix).toLowerCase().includes(q);
+        const hit = own ? kids : kids.filter((b) => b.toLowerCase().includes(q) || nice(b, prefix).toLowerCase().includes(q));
+        if (!hit.length) return;
         const opened = S.open.has(p.name) || (!own && !!q);
         row(p.name, kids, false, kids.length > 1 ? opened : null);
         if (kids.length > 1 && opened) for (const b of hit) row(b, [b], true);
+      };
+      const sets = GROUPS.map((g) => [g, parts.filter((p) => groupOf(p) === g)]).filter(([, l]) => l.length);
+      if (parts.length < 13 || sets.length < 2) parts.forEach(draw);
+      else for (const [g, l] of sets) {
+        const key = `group:${g}`;
+        const opened = !!q || S.open.has(key) || l.some((p) => S.picked && p.bodies.includes(S.picked));
+        const at = rows.length;
+        if (opened) l.forEach(draw);
+        if (q && rows.length === at) continue;
+        const bodies = l.flatMap((p) => p.bodies).filter((b) => drawn.has(b));
+        const h = el('div', 'mdGroup mdRow');
+        const [eye, off] = eyeFor(g, bodies);
+        h.classList.toggle('off', off);
+        const n = el('button', 'mdName', g);
+        n.onclick = () => { S.open[opened ? 'delete' : 'add'](key); drawTree(); };
+        h.append(folder(g, key, opened), n, eye, el('span', 'mdCnt', l.length));
+        rows.splice(at, 0, h);
       }
       if (hidden.size) { const r = el('div', 'mdRow'); r.append(btn(`Show ${hidden.size} hidden`, () => bridge.vp().showAllBodies())); partsBox.replaceChildren(r, ...rows); } else partsBox.replaceChildren(...rows);
       if (!rows.length) partsBox.append(el('div', 'mdNote mdBox', S.parts.length || drawn.size ? 'No part has that name.' : 'No parts to show.'));
@@ -275,6 +378,8 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     function pick(p, fromTree) {
       S.picked = (p && p.body) || '';
       S.at = p && p.xyz_mm;
+      shell.classList.toggle('picked', !!S.picked);
+      shell.classList.remove('writing');
       const owner = partOf(S.picked);
       if (owner && owner.bodies.length > 1 && !fromTree) S.open.add(owner.name);
       if (fromTree) { shell.classList.remove('treeOpen'); const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
@@ -307,26 +412,51 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       if (f && S.sync && S.sync.shared) cardBox.append(checkOut(f));
     }
 
+    /** Nothing selected: where the project stands and what to look at first. */
+    function overview() {
+      const [head, ...rest] = bridge.project().split(/\s+[—–-]\s+/);
+      cardBox.replaceChildren(el('h1', '', head));
+      if (rest.length) cardBox.append(el('div', 'mdNote', rest.join(', ')));
+      const c = S.checks;
+      if (c && (c.checks.length || c.never.length)) {
+        const bad = c.checks.filter((k) => TONE[k.status] === 'bad');
+        const warn = c.checks.filter((k) => TONE[k.status] === 'warn');
+        const v = el('div', `mdBig ${bad.length ? 'bad' : warn.length || c.never.length ? 'warn' : 'ok'}`, bad.length ? `${plural(bad.length, 'check')} failed` : c.never.length ? `${plural(c.never.length, 'check')} never run` : warn.length ? plural(warn.length, 'warning') : 'Every check passed');
+        v.style.marginTop = '16px';
+        const more = [warn.length && bad.length ? plural(warn.length, 'warning') : '', c.never.length && bad.length ? `${c.never.length} never run` : ''].filter(Boolean).join(', ');
+        const links = el('div', 'mdLinks');
+        for (const k of [...bad, ...warn].slice(0, 5)) {
+          const b = btn('', () => { S.openItem = k.check_id; go('checks'); }, '');
+          b.append(el('span', '', plainCheck(k)), el('span', `mdSt ${TONE[k.status]}`, k.findings.length ? plural(k.findings.length, 'finding') : WORD[k.status]));
+          links.append(b);
+        }
+        cardBox.append(v, ...(more ? [el('div', 'mdNote', more)] : []), links);
+      }
+      const acts = el('div', 'mdBtns');
+      acts.append(btn('Comment on this view', () => { shell.classList.toggle('writing'); const t = side.querySelector('#cmNew textarea'); if (t && shell.classList.contains('writing')) t.focus(); }));
+      cardBox.append(acts);
+    }
+
     function about() {
       const b = S.picked;
       if (!b) {
-        cardBox.replaceChildren(el('h2', '', bridge.project()), el('div', 'mdNote', 'Click a part in the 3D view or the tree. You can comment on it, or change its dimensions.'));
+        overview();
         return;
       }
       const p = partOf(b);
       const m = S.sizes[b];
       const own = [];
       for (const c of (S.checks || {}).checks || []) { const n = c.findings.filter((f) => f.bodies.includes(b)).length; if (n) own.push([c, n]); }
-      cardBox.replaceChildren(el('h2', '', b), facts([
-        ['Part', p && p.name !== b ? p.name : ''], ['File', p ? file(p.part_file) : ''],
+      cardBox.replaceChildren(el('h1', '', called(b)), facts([
+        ['CAD name', p && p.name !== b ? `${p.name}, ${b}` : b], ['File', p ? file(p.part_file) : ''],
         ['Size', m ? `${m.size_mm.map((v) => +v.toFixed(1)).join(' × ')} mm` : ''], ['Volume', m ? `${(m.volume_mm3 / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 })} cm³` : ''],
         ['Point', S.at ? S.at.join(', ') : ''],
       ]));
       const acts = el('div', 'mdBtns');
-      acts.append(btn('Zoom to it', () => frame([b])), btn(only ? 'Show everything' : 'Show only this', () => { if (only) show(null); else show([b], 'show'); card(); }));
+      acts.append(btn('Zoom to it', () => frame([b])), btn('Clear', () => { show(null); bridge.select(null); pick(null); }), btn(only ? 'Show everything' : 'Show only this', () => { if (only) show(null); else show([b], 'show'); card(); }));
       cardBox.append(acts);
       if (own.length) cardBox.append(el('h3', '', 'Checks'), ...own.map(([c, n]) => {
-        const f = btn(`${c.title}: ${plural(n, 'finding')}`, () => { S.openItem = c.check_id; go('checks'); }, 'mdFind');
+        const f = btn(`${plainCheck(c)}: ${plural(n, 'finding')}`, () => { S.openItem = c.check_id; go('checks'); }, 'mdFind');
         return f;
       }));
     }
@@ -336,7 +466,8 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       drawings.replaceChildren();
       if (!list.length) return;
       const box = el('div', 'mdBox');
-      box.append(el('h2', '', 'Drawings and reports'), ...list.map(([c, i]) => btn(c.label, () => bridge.openCanvas(i), 'mdFind')));
+      const links = el('div', 'mdLinks'); links.append(...list.map(([c, i]) => btn(c.label, () => bridge.openCanvas(i), '')));
+      box.append(el('h2', '', 'Drawings and reports'), links);
       drawings.append(box);
     }
 
@@ -350,6 +481,28 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       if (h.state === 'short') return [`Short by ${mm(-spare)}`, 'bad'];
       if (h.state === 'close') return ['Too close to call', 'warn'];
       return [`${mm(spare)} spare`, h.state === 'ok' ? 'ok' : ''];
+    }
+
+    /** Both ends of a harness with every wire between them, in the wires' own colors. */
+    function cable(h) {
+      const get = (re) => (h.details.find((d) => re.test(d.label)) || {});
+      const a = get(/^(end )?a\b|^from\b|end a/i);
+      const b = get(/^(end )?b\b|^to\b|end b/i);
+      const pins = get(/pin ?out/i);
+      const rows = pinRows(pins.value);
+      const box = el('div');
+      box.style.margin = '12px 0';
+      const end = (name, d) => { const n = el('div', 'mdEnd'); n.append(el('b', '', name), el('span', '', d.value)); return n; };
+      if (a.value) box.append(end('End A', a));
+      if (rows) {
+        const g = el('div', 'mdPins');
+        for (const r of rows) { const line = el('i'); if (r.color) line.style.background = r.color; g.append(el('span', 'pn2', r.pin.replace(/\s/g, '')), line, el('span', '', r.text)); }
+        box.append(g);
+      }
+      if (b.value) box.append(end('End B', b));
+      const used = [a, b, ...(rows ? [pins] : [])];
+      box.append(facts([...h.details.filter((d) => !used.includes(d)).map((d) => [d.label, d.value]), ['From', h.source]]));
+      return box;
     }
 
     function drawWiring() {
@@ -374,17 +527,19 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
         top.append(el('div', 'mdNote', w.missing_table ? `The harness list ${w.missing_table} is missing.` : 'This project has no harness list. Add a CSV with a harness ID column and a length column in mm.'));
       }
       body.append(top);
+      const longest = Math.max(1, ...w.harnesses.map((h) => h.cut_mm || 0));
       for (const h of w.harnesses) {
         const [t, tone] = lengthText(h);
         const it = el('button', `mdItem${S.openItem === h.id ? ' on' : ''}`);
         const hd = el('div', 'mdHead');
         hd.append(el('b', '', h.id), el('span', `mdSt ${tone}`, t));
         it.append(hd);
+        if (h.cut_mm) { const l = el('div', 'mdLen'); const f = el('i'); f.style.width = `${(100 * h.cut_mm) / longest}%`; l.append(f); it.append(l); }
         it.onclick = () => { S.openItem = S.openItem === h.id ? '' : h.id; drawWiring(); show(S.openItem ? h.routes.flatMap((r) => r.bodies) : null, h.state === 'short' ? 'fail' : 'show'); };
         body.append(it);
         if (S.openItem === h.id) {
           const more = el('div', 'mdMore');
-          more.append(facts([['Cut length', h.cut_mm ? mm(h.cut_mm) : ''], ['Quantity', h.qty], ['From', h.source]]));
+          more.append(facts([['Cut length', h.cut_mm ? mm(h.cut_mm) : ''], ['Quantity', h.qty]]));
           for (const c of h.conflicts) more.append(el('div', 'dmBad', `${c.source} says ${c.cut_mm ? mm(c.cut_mm) : 'no length'}. Pick one and correct the other.`));
           for (const r of h.routes) {
             const f = btn('', () => { show(r.bodies, r.state === 'short' ? 'fail' : 'show'); }, 'mdFind');
@@ -394,24 +549,25 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
             more.append(f);
           }
           if (!h.routes.length) more.append(el('div', 'mdNote', 'Not linked to any wire in this assembly.'));
-          more.append(facts(h.details.map((d) => [d.label, d.value])));
+          more.append(cable(h));
           body.append(more);
         }
       }
       const loose = w.wires.filter((x) => !x.used);
       if (loose.length) {
         const box = el('div', 'mdBox');
-        box.append(el('h2', '', 'Wires in CAD with no harness'), ...loose.map((x) => {
+        box.append(...loose.map((x) => {
           const f = btn('', () => show([x.body], 'show'), 'mdFind');
-          f.append(el('span', '', x.body), el('span', 'mdNote', x.length_mm ? `  about ${mm(x.length_mm)}` : ''));
+          f.title = x.body; f.append(el('span', '', nice(x.body, prefix)), el('span', 'mdNote', x.length_mm ? `  about ${mm(x.length_mm)}` : ''));
           return f;
         }));
-        body.append(box);
+        body.append(folded(`${plural(loose.length, 'wire')} in CAD with no harness`, box));
       }
       const sheets = bridge.canvases().map((c, i) => [c, i]).filter(([c]) => c.kind === 'wiring');
       if (sheets.length) {
         const box = el('div', 'mdBox');
-        box.append(el('h2', '', 'Wiring drawings'), ...sheets.map(([c, i]) => btn(c.label, () => bridge.openCanvas(i), 'mdFind')));
+        const links = el('div', 'mdLinks'); links.append(...sheets.map(([c, i]) => btn(c.label, () => bridge.openCanvas(i), '')));
+        box.append(el('h2', '', 'Wiring drawings'), links);
         body.append(box);
       }
     }
@@ -425,33 +581,115 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       const c = S.checks;
       body.replaceChildren();
       if (!c) return void body.append(el('div', 'mdBox mdNote', 'Reading results…'));
-      const n = (t) => c.checks.filter((x) => TONE[x.status] === t).length;
+      const of = (...t) => c.checks.filter((x) => t.includes(TONE[x.status]));
+      const bad = of('bad');
       const old = c.checks.filter((x) => x.outdated).length;
+      const found = bad.reduce((t, k) => t + k.findings.length, 0);
       const top = el('div', 'mdBox');
-      top.append(el('h2', '', 'Checks'), el('div', '', `${n('bad')} failed, ${plural(n('warn'), 'warning')}, ${n('ok')} passed, ${c.never.length} never run`));
-      if (old) top.append(el('div', 'dmWarn', `${plural(old, 'result')} may be from older CAD.`));
+      top.append(el('div', `mdBig ${bad.length ? 'bad' : c.never.length || of('warn').length ? 'warn' : c.checks.length ? 'ok' : ''}`,
+        bad.length ? `${plural(bad.length, 'check')} failed` : !c.checks.length ? 'Not checked yet' : c.never.length ? `Nothing failed, but ${c.never.length} never ran` : of('warn').length ? 'Passed, with warnings' : 'Every check passed'));
+      const line = [found ? `${plural(found, 'finding')} to look at` : '', old ? `${plural(old, 'result')} may be from older CAD` : ''].filter(Boolean).join('. ');
+      if (line) top.append(el('div', 'mdNote', `${line}.`));
       const acts = el('div', 'mdBtns');
-      acts.append(btn('Full report', () => bridge.page('specs', 'overview')), btn('Requirements', () => bridge.page('specs', 'reqs')), btn('Critic', () => bridge.page('specs', 'critic')));
+      acts.append(btn('Full report', () => bridge.page('specs', 'overview')), btn('Requirements', () => bridge.page('specs', 'reqs')), btn('Review', () => bridge.page('specs', 'critic')));
       top.append(acts);
-      body.append(top);
-      const order = { bad: 0, warn: 1, undefined: 2, ok: 3 };
-      for (const k of [...c.checks].sort((a, b) => order[TONE[a.status]] - order[TONE[b.status]])) {
+      body.append(top, ...results());
+      const item = (k) => {
         const it = el('button', `mdItem${S.openItem === k.check_id ? ' on' : ''}`);
         const hd = el('div', 'mdHead');
-        hd.append(el('b', '', k.title), el('span', `mdSt ${TONE[k.status] || ''}`, WORD[k.status] || k.status));
+        hd.append(el('b', '', plainCheck(k)), el('span', `mdSt ${TONE[k.status] || ''}`, k.findings.length ? plural(k.findings.length, 'finding') : WORD[k.status] || k.status));
+        it.title = k.title;
         it.append(hd);
-        if (k.outdated) it.append(el('div', 'mdNote', k.outdated.sure ? 'The CAD has changed since. Run it again.' : 'CAD files are newer than this result.'));
-        it.onclick = () => { S.openItem = S.openItem === k.check_id ? '' : k.check_id; drawChecks(); showCheck(); };
-        body.append(it);
-        if (S.openItem === k.check_id) body.append(checkDetail(k));
-      }
+        if (k.outdated) it.append(el('div', 'mdNote', k.outdated.sure ? 'The CAD has changed since. Run it again.' : 'May be from older CAD'));
+        it.onclick = () => { S.openItem = S.openItem === k.check_id ? '' : k.check_id; const at = body.scrollTop; drawChecks(); body.scrollTop = at; showCheck(); };
+        return S.openItem === k.check_id ? [it, checkDetail(k)] : [it];
+      };
+      const section = (title, list) => { if (list.length) body.append(el('div', 'mdSec', title), ...list.flatMap(item)); };
+      section('Failed', bad);
+      section('Warnings', of('warn'));
+      section('Other', c.checks.filter((x) => !TONE[x.status]));
       if (c.never.length) {
         const box = el('div', 'mdBox');
-        box.append(el('h2', '', 'Never run'), el('div', 'mdNote', 'Nobody has checked these, so they count neither for nor against the design.'), ...c.never.map((k) => {
-          const f = el('div', 'mdFind'); f.append(el('b', '', k.title), el('div', 'mdNote', k.why)); return f;
+        box.append(el('div', 'mdNote', 'Nobody has checked these, so they count neither for nor against the design.'), ...c.never.map((k) => {
+          const f = el('div', 'mdFind'); f.title = k.title || ''; f.append(el('b', '', plainCheck(k)), el('div', 'mdNote', k.why)); return f;
         }));
-        body.append(box);
+        body.append(folded(`${c.never.length} never run`, box));
       }
+      const good = of('ok');
+      if (good.length) { const box = el('div'); box.append(...good.flatMap(item)); body.append(folded(`${good.length} passed`, box, good.some((k) => k.check_id === S.openItem))); }
+    }
+
+    function folded(title, inside, open) {
+      const d = el('details', 'mdFold2');
+      d.open = !!open || S.unfolded.has(title);
+      d.ontoggle = () => { S.unfolded[d.open ? 'add' : 'delete'](title); };
+      d.append(el('summary', '', title), inside);
+      return d;
+    }
+
+    /** Solved results (stress, flow, heat) with their controls, in the same 3D view as the model. */
+    function results() {
+      const all = bridge.scenes().map((x, i) => [x, i]);
+      const solved = all.filter(([x]) => !isModel(x) && !/replay|assembleab/i.test(x.kind || ''));
+      if (!solved.length) return [];
+      const cur = (bridge.scene() || {}).scene_id;
+      const box = el('div', 'mdBox mdRes');
+      const links = el('div', 'mdLinks');
+      box.append(el('h2', '', 'Solved results'), links);
+      const model = all.find(([x]) => isModel(x));
+      const name = (x) => x.label || x.scene_id;
+      for (const [x, i] of [...solved, ...(model && !isModel(bridge.scene() || {}) ? [model] : [])]) {
+        const b = btn(isModel(x) ? 'Back to the model' : name(x), () => { loadNote.hidden = false; bridge.openScene(i); }, '');
+        if (x.scene_id === cur) { b.style.background = 'var(--pick)'; b.setAttribute('aria-current', 'true'); }
+        links.append(b);
+      }
+      const vp = bridge.vp();
+      if (!solved.some(([x]) => x.scene_id === cur) || !vp || !vp.getResultFields) return [box];
+      const data = bridge.data() || {};
+      const f = (v) => (typeof v !== 'number' ? String(v) : v === 0 ? '0' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(+v.toPrecision(3)));
+      const unit = (v, u) => f(v) + (u ? `${u === '%' || u === 'x' ? '' : ' '}${u}` : '');
+      const over = (r) => r.ok === false || (r.limit != null && typeof r.value === 'number' && (r.sense === 'min' ? r.value < r.limit : r.value > r.limit));
+      const [first, ...rest] = data.readout || [];
+      if (first) {
+        const big = el('div', `mdBig${over(first) ? ' bad' : ''}`, unit(first.value, first.unit)); big.style.marginTop = '14px';
+        const dl = el('dl', 'mdFacts');
+        for (const r of rest) dl.append(el('dt', '', r.label), el('dd', over(r) ? 'mdSt bad' : '', unit(r.value, r.unit) + (r.limit != null ? ` (${r.sense === 'min' ? 'needs' : 'limit'} ${unit(r.limit, r.unit)})` : '')));
+        box.append(big, el('div', 'mdNote', first.label + (first.limit != null ? `, ${first.sense === 'min' ? 'needs at least' : 'limit'} ${unit(first.limit, first.unit)}` : '')), dl);
+      }
+      const fields = vp.getResultFields();
+      const slider = (label, min, max, value, step, text, run) => {
+        const l = el('label', '', label); const o = el('output', '', text(value)); const r = el('input'); Object.assign(r, { type: 'range', min, max, step, value });
+        r.oninput = () => { o.textContent = text(+r.value); run(+r.value); };
+        l.append(o, r); box.append(l); return r;
+      };
+      if (fields.length) {
+        let F = fields.find((x) => x.name === S.field) || fields[0];
+        const hi = Math.max(F.max, F.vmax);
+        let top = F.vmax;
+        let flag = F.limit != null;
+        const ramp = el('div', 'mdRamp'); ramp.style.background = window.__VERIMENT_3D__.cssGradientForColormap(F.cmap);
+        const ends = el('div', 'mdEnds'); const topText = el('span'); ends.append(el('span', '', unit(F.vmin, F.unit)), el('span', '', fields.length > 1 ? '' : F.name), topText);
+        const paint = () => {
+          vp.setResultField(F.name, F.vmin, top, flag ? F.limit : null);
+          topText.textContent = unit(top, F.unit);
+        };
+        if (fields.length > 1) {
+          const l = el('label', '', 'Show'); const pickF = el('select', 'in');
+          for (const x of fields) pickF.append(new Option(x.name, x.name, false, x === F));
+          pickF.onchange = () => { S.field = pickF.value; const at = body.scrollTop; drawChecks(); body.scrollTop = at; };
+          l.append(pickF); box.append(l);
+        }
+        box.append(ramp, ends);
+        if (hi > F.vmin) slider('Top of the color scale', F.vmin + (hi - F.vmin) * 0.02, hi, top, (hi - F.vmin) / 200, (v) => unit(v, F.unit), (v) => { top = v; paint(); });
+        if (F.limit != null) {
+          const l = el('label'); const c = el('input'); c.type = 'checkbox'; c.checked = true; c.onchange = () => { flag = c.checked; paint(); };
+          l.append(c, ` Mark everything above ${unit(F.limit, F.unit)} in magenta`); box.append(l);
+        }
+        paint();
+      }
+      const bend = Math.max(0, ...(data.bodies || []).map((b) => b.default_disp_scale || 0));
+      if (bend) slider('Exaggerated bending', 0, bend * 2, vp.dispScale != null ? vp.dispScale : bend, bend / 50, (v) => `${f(v)}×`, (v) => vp.setDispScale(v));
+      return [box];
     }
 
     function showCheck() {
@@ -460,13 +698,22 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       const all = [];
       for (const f of k ? k.findings : []) for (const b of f.bodies) { all.push(b); if (/FAIL|CRIT|ERROR/i.test(f.severity)) bad.add(b); }
       show(all, 'warn');
-      for (const b of bad) if (marks.has(b)) marks.set(b, COLORS.fail);
+      for (const b of bad) if (marks.has(b)) marks.set(b, (isLight() ? LIGHT : COLORS).fail);
       repaint();
     }
 
+    const isModel = (x) => /^cad_/i.test(x.scene_id || '') || x._src === 'mdl';
+
     function checkDetail(k) {
       const more = el('div', 'mdMore');
-      more.append(el('div', '', k.summary));
+      const sum = el('div', 'mdNote mdClamp', k.summary); sum.onclick = () => sum.classList.toggle('mdClamp');
+      more.append(el('div', '', k.title), sum);
+      const spots = [];
+      if (k.findings.filter((f) => f.bodies.length).length > 1) {
+        const step = el('div', 'mdBtns'); let at = -1;
+        const go2 = (d) => { at = (at + d + spots.length) % spots.length; spots[at].click(); spots[at].scrollIntoView({ block: 'nearest' }); };
+        step.append(btn('Previous', () => go2(at < 0 ? 0 : -1)), btn('Next finding', () => go2(1), 'bt pri')); more.append(step);
+      }
       if (k.metrics.length) {
         const d = el('dl', 'mdFacts');
         for (const m of k.metrics) d.append(el('dt', '', m.name), el('dd', m.status === 'FAIL' ? 'mdSt bad' : m.status === 'WARN' ? 'mdSt warn' : '', `${m.value} ${m.unit || ''}${m.limit != null && m.limit !== '' ? ` (limit ${m.limit})` : ''}`));
@@ -474,11 +721,15 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       }
       for (const f of k.findings) {
         const n = el(f.bodies.length ? 'button' : 'div', 'mdFind');
-        n.append(el('b', '', f.entity), el('div', '', f.message));
+        const msg = el('div', 'mdClamp', f.message);
+        n.append(el('b', '', f.bodies.length === 1 && whole(f.entity, f.bodies[0]) ? called(f.bodies[0]) : f.entity), msg);
+        n.title = f.entity;
+        if (f.bodies.length) spots.push(n); else { n.style.cursor = 'pointer'; n.onclick = () => msg.classList.toggle('mdClamp'); }
         if (f.fix) n.append(el('div', 'mdNote', `Fix: ${f.fix}`));
         if (f.bodies.length) n.onclick = () => {
           for (const o of more.querySelectorAll('.mdFind.on')) o.classList.remove('on');
           n.classList.add('on');
+          msg.classList.remove('mdClamp');
           show(f.bodies, /FAIL|CRIT|ERROR/i.test(f.severity) ? 'fail' : 'warn', !f.xyz_mm);
           if (f.xyz_mm) point(f.xyz_mm);
         };
@@ -586,9 +837,19 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       const bar = el('div', 'mdBar'); const fill = el('i'); bar.append(fill);
       const count = el('div', 'mdNote');
       const ids = [];
+      const marks2 = [];
+      /** One step at a time: the rest shrink, and this step's parts light up. */
+      const focus = (i, quiet) => {
+        items.forEach(([n], k) => n.classList.toggle('cur', k === i));
+        if (quiet || !items[i]) return;
+        const bs = mentioned(marks2[i].text);
+        show(bs.length ? bs : null, 'show');
+        items[i][0].scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+      };
       const tally = () => { const k = ids.filter((x) => (S.progress[g.rel_path] || {})[x]).length; count.textContent = `${k} of ${plural(ids.length, 'step')} done in this section`; fill.style.width = `${ids.length ? (100 * k) / ids.length : 0}%`; };
-      for (const [li, num] of items) {
+      for (const [n0, [li, num]] of items.entries()) {
         const text = li.textContent;
+        marks2.push({ text });
         let id = `s${hash(`${p.title}|${text}`)}`; // edited steps need doing again, moved ones don't
         seen[id] = (seen[id] || 0) + 1;
         if (seen[id] > 1) id += `-${seen[id]}`;
@@ -606,18 +867,17 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
           li.classList.toggle('done', box.checked); tally();
         };
         head.append(lab);
-        if (bodies.length) head.append(btn(`Show ${plural(bodies.length, 'part')}`, () => {
-          const was = li.classList.contains('on');
-          for (const o of page.querySelectorAll('.mdStep.on')) o.classList.remove('on');
-          if (was) return void show(null);
-          li.classList.add('on'); shell.classList.remove('tall'); label();
-          show(bodies, 'show');
-        }));
+        if (bodies.length) head.append(el('span', 'mdNote', plural(bodies.length, 'part')));
+        li.onclick = (e) => { if (!li.classList.contains('cur') && !e.target.closest('input,a')) focus(n0); };
         li.prepend(head);
         const cards = harnessCards(text);
         if (cards.length) li.append(el('h4', '', cards.length === 1 ? 'Harness for this step' : 'Harnesses for this step'), ...cards);
+        const end = el('div', 'mdBtns mdFind'); end.style.cssText = 'background:none;padding:0;margin-top:12px';
+        const last = n0 === items.length - 1;
+        end.append(btn(last ? 'Done' : 'Done, next step', async () => { if (!box.checked) { box.checked = true; await box.onchange(); } if (!last) focus(n0 + 1); }, 'bt pri'), ...(bodies.length ? [btn('Show the parts', () => { shell.classList.remove('tall'); label(); show(bodies, 'show'); })] : []));
+        li.append(end);
       }
-      if (ids.length) { top.append(bar, count); tally(); }
+      if (ids.length) { top.append(bar, count); tally(); const next1 = ids.findIndex((x) => !done[x]); focus(next1 < 0 ? 0 : next1, true); }
       top.append(extra);
       const hs = (S.wiring || {}).harnesses || [];
       const loose = hs.filter((h) => !whole(g.content, h.id));
@@ -794,7 +1054,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
         const box = el('div', 'mdBox');
         const sure = c.outdated.filter((o) => o.sure).length;
         box.append(el('h2', '', 'Checks to run again'), el('div', 'mdNote', sure === c.outdated.length ? 'The CAD changed after these ran.' : 'The CAD files are newer than these results, so they may not match.'));
-        box.append(...c.outdated.map((o) => btn(o.title, () => { S.openItem = o.check_id; go('checks'); }, 'mdFind')));
+        box.append(...c.outdated.map((o) => btn(plainCheck(o), () => { S.openItem = o.check_id; go('checks'); }, 'mdFind')));
         body.append(box);
       }
       const ed = c.edits.filter((e) => !e.undone);
@@ -862,7 +1122,37 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
     }));
     nav.id = 'mTb';
     const treeB = btn('Parts', () => shell.classList.toggle('treeOpen'), 'fl'); treeB.id = 'mdTreeB';
-    bridge.bar.prepend(treeB);
+    const fit = btn('Fit', () => { const vp = bridge.vp(); if (!vp) return; home = null; if (only) show(null); roomy(vp, true); }, 'fl');
+    /** The usual view, a little further back when the 3D area is narrow, so nothing is cut off. */
+    const roomy = (vp, reset) => { if (reset) vp.setViewPreset('iso'); if (!vp.camera) return; const k = Math.max(1, 1.1 / (vp.camera.aspect || 1)); if (k > 1.02) { const t = vp.controls.target; vp.camera.position.sub(t).multiplyScalar(k).add(t); vp.controls.update(); } };
+    let seen = '';
+    fit.title = 'See the whole model';
+    const exp = el('label'); exp.id = 'mdExp';
+    const expR = el('input'); Object.assign(expR, { type: 'range', min: 0, max: 100, value: 0 }); expR.setAttribute('aria-label', 'Explode');
+    expR.oninput = () => { const vp = bridge.vp(); if (vp) vp.setExplode(+expR.value / 100); };
+    exp.append(el('span', '', 'Explode'), expR);
+    bridge.bar.prepend(treeB, fit, exp);
+    const loadNote = el('div'); loadNote.id = 'mdLoad'; loadNote.setAttribute('role', 'status');
+    loadNote.append(el('span', '', 'Loading the 3D model'), el('i'));
+    bridge.host.append(loadNote);
+    setInterval(() => { const e = document.getElementById('e3d'); if (!loadNote.hidden && e && !e.classList.contains('hi')) loadNote.hidden = true; }, 500); // it says why there is no model
+    const back = btn('‹ Back to 3D', () => bridge.show3d()); back.id = 'mdBack';
+    const themeB = btn('', () => { const r = document.documentElement; const dark = (r.dataset.theme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light')) === 'dark'; r.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('veriment_theme', r.dataset.theme); } catch (_) { /* private window */ } }, 'bt gh');
+    themeB.title = 'Light or dark'; themeB.setAttribute('aria-label', 'Switch between light and dark'); themeB.id = 'mdTheme'; themeB.innerHTML = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg>';
+    nav.nextElementSibling.prepend(back, themeB);
+    try { const t = localStorage.getItem('veriment_theme'); if (/^(light|dark)$/.test(t)) document.documentElement.dataset.theme = t; } catch (_) { /* private window */ }
+    /** The 3D background and highlights follow the page's colors. */
+    function tint() {
+      const vp = bridge.vp();
+      if (!vp || !vp.scene) return;
+      const c = getComputedStyle(bridge.host).backgroundColor;
+      if (vp._mdTint === c) return;
+      vp._mdTint = c;
+      if (vp.scene.background && vp.scene.background.set) vp.scene.background.set(c);
+      vp.renderer.setClearColor(c, 1);
+      repaint();
+    }
+    setInterval(tint, 400);
     shell.classList.add('modes');
 
     function top() {
@@ -878,12 +1168,14 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       S.mode = mode;
       if (!same) {
         turn++;
+        expR.value = 0; { const vp = bridge.vp(); if (vp && vp.explodeFrac) vp.setExplode(0); }
         if (motion) motion.home(); // checks, wires and steps are about the drawn pose
         show(null);
         shell.classList.remove('tall');
         body.scrollTop = 0;
       }
       if (page && !stay) bridge.show3d();
+      if (!same && mode !== 'checks') { const all = bridge.scenes(); const m = all.findIndex(isModel); if (m >= 0 && all.some((x) => x.scene_id === (bridge.scene() || {}).scene_id && !isModel(x) && !/replay|assembleab/i.test(x.kind || ''))) bridge.openScene(m); } // solved results belong to Checks
       top();
       if (!same || page) { DRAW[mode](); if (mode === 'checks' && S.openItem) showCheck(); }
       bridge.docked(mode === 'design');
@@ -905,7 +1197,7 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       const model = encodeURIComponent((bridge.scene() || {}).scene_id || '');
       const get = async (p, fallback) => { try { return await bridge.api(p); } catch (_) { return fallback; } };
       const jobs = [];
-      if (fresh || !S.parts.length) jobs.push(get(`/tree?model=${model}`, { parts: [], measures: {} }).then((r) => () => { S.parts = r.parts; S.sizes = r.measures; }));
+      if (fresh || !S.parts.length) jobs.push(get(`/tree?model=${model}`, { parts: [], measures: {} }).then((r) => () => { S.parts = r.parts; S.sizes = r.measures; learnPrefix(); }));
       if (fresh || !S.checks) jobs.push(get(`/checks?model=${model}`, { checks: [], never: [] }).then((r) => () => { S.checks = r; }));
       if (fresh || !S.wiring) jobs.push(get(`/wiring?model=${model}`, { harnesses: [], wires: [], tables: [] }).then((r) => () => { S.wiring = r; }));
       const t0 = ticks;
@@ -936,12 +1228,12 @@ button.mdFind:hover{border-color:#666}.mdFind.on{border-color:#4c8dff}
       mode: () => S.mode,
       picked: (p) => pick(p),
       /** The 3D view finished drawing a scene. */
-      drawn: () => { hook(); repaint(); load(true); if (motion) motion.drawn(); },
+      drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); load(true); if (S.mode === 'checks') drawChecks(); if (motion) motion.drawn(); },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body
-      project: () => { Object.assign(S, { parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); S.open.clear(); marks = new Map(); only = null; if (S.mode) { DRAW[S.mode](); first = true; load(true); } },
+      project: () => { Object.assign(S, { parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); S.open.clear(); S.open.add('group:Made parts'); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAW[S.mode](); first = true; load(true); } },
     };
   }
 
-  window.__VERIMENT_MODES__ = { init, pages };
+  window.__VERIMENT_MODES__ = { init, pages, nice, pinRows };
 })();

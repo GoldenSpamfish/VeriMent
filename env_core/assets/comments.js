@@ -5,28 +5,28 @@
   const CSS = `
 #cmBtn b{font-weight:600}
 #cmPins{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4}
-.cmPin{position:absolute;left:0;top:0;min-width:22px;height:22px;padding:0 6px;border-radius:11px;border:1px solid #fff;background:#3b6fb6;color:#fff;font:600 12px/20px inherit;text-align:center;pointer-events:auto;cursor:pointer}
-.cmPin.done{background:#2e7d4f}.cmPin.resolved{background:#555;opacity:.75}.cmPin.on{outline:2px solid #fff;outline-offset:1px}
-#cmPanel{position:absolute;top:44px;right:8px;bottom:8px;width:min(340px,calc(100% - 16px));background:#1f1f1f;border:1px solid #3a3a3a;border-radius:6px;z-index:20;display:flex;flex-direction:column}
+.cmPin{position:absolute;left:0;top:0;min-width:22px;height:22px;padding:0 6px;border-radius:11px;border:1px solid #fff;background:var(--accent);color:var(--ink);font:600 12px/20px inherit;text-align:center;pointer-events:auto;cursor:pointer}
+.cmPin.done{background:#2e7d4f}.cmPin.resolved{background:var(--line);opacity:.75}.cmPin.on{outline:2px solid #fff;outline-offset:1px}
+#cmPanel{position:absolute;top:44px;right:8px;bottom:8px;width:min(340px,calc(100% - 16px));background:var(--panel);border:1px solid var(--line);border-radius:6px;z-index:20;display:flex;flex-direction:column}
 #cmPanel[hidden]{display:none}
-#cmHead{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #333}
-#cmNew{padding:10px;border-bottom:1px solid #333;display:flex;flex-direction:column;gap:6px}
-#cmPanel textarea{width:100%;min-height:64px;resize:vertical;background:#141414;border:1px solid #3a3a3a;border-radius:4px;padding:7px 8px;font:inherit;color:inherit}
-#cmPanel textarea:focus,#cmPanel input:focus{outline:1px solid #4c8dff}
+#cmHead{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--line)}
+#cmNew{padding:10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+#cmPanel textarea{width:100%;min-height:64px;resize:vertical;background:var(--sunk);border:1px solid var(--line);border-radius:4px;padding:7px 8px;font:inherit;color:inherit}
+#cmPanel textarea:focus,#cmPanel input:focus{outline:1px solid var(--accent)}
 #cmNew{max-height:65%;overflow:auto}
 #cmList{overflow:auto;flex:1;min-height:0}
-.cmItem{padding:10px;border-bottom:1px solid #2c2c2c}
-.cmItem.on{background:#262b33}
+.cmItem{padding:10px;border-bottom:1px solid var(--line)}
+.cmItem.on{background:var(--pick)}
 .cmTop{display:flex;gap:6px;align-items:baseline;cursor:pointer}
 .cmTop b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cmText{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
-.cmNote{color:#9a9a9a;font-size:12px;overflow-wrap:anywhere}
-.cmReply{margin:6px 0;padding-left:8px;border-left:2px solid #444;white-space:pre-wrap;overflow-wrap:anywhere}
-.cmReply.user{border-left-color:#3b6fb6}
+.cmNote{color:var(--ink3);font-size:13px;overflow-wrap:anywhere}
+.cmReply{margin:6px 0;padding-left:8px;border-left:2px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.cmReply.user{border-left-color:var(--accent)}
 .cmRow{display:flex;gap:6px;align-items:center;margin-top:6px}
 .cmRow input{flex:1;min-width:0}
 .cmItem img{width:100%;border-radius:4px;margin-top:6px;display:block}
-.cmSt{font-size:12px;color:#9a9a9a;white-space:nowrap}.cmSt.done{color:#5fd08a}
+.cmSt{font-size:13px;color:var(--ink3);white-space:nowrap}.cmSt.done{color:var(--ok)}
 @media(max-width:640px){#cmPanel{top:auto;height:62%;left:8px;width:auto}}`;
 
   /**
