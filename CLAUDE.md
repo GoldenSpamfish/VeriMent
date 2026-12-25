@@ -20,6 +20,7 @@ env-workbench                                      # Launch shared 3D|2D|Specs|B
 env-workbench --remote                             # Tokenized remote mode (Tailscale/LAN/phone)
 env-hooks install --global                         # Install Antigravity + Claude Code + Codex hooks
 - **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment.
+- **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.
 env-bench                                          # Run core speed/size regression suite
 env-hygiene                                        # Audit repo for leaks, bloat, and skill parity
 

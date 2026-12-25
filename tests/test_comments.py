@@ -93,7 +93,7 @@ def test_click_finds_the_part_file_feature_and_dimensions(project: Path) -> None
     assert (r["state"], r["part_file"], r["part_body"], r["xyz_in_part_mm"]) == ("located", "cad/parts/base.sc", "Base", [0, 15, 1])
     assert [f["name"] for f in r["features"]] == ["Floor"]
     assert r["features"][0]["dimensions"] == [
-        {"label": "Distance", "value": "2 mm", "param": ""},  # d2 is not in the parameter table, so it can't be edited by name
+        {"label": "Distance", "value": "2 mm", "param": "d2"},
         {"label": "FloorSk distance x", "value": "20 mm", "param": "d1"},
     ]
 

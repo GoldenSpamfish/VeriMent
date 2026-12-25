@@ -228,6 +228,11 @@ class SolverRegistry:
             tracked_files.append(design.resolve_path(rel))
         tracked_files = list(dict.fromkeys(p for p in tracked_files if p.exists() and p.is_file()))
 
+        from env_core import check_freshness
+
+        # Taken before the run, so CAD edited while checks are running counts as changed
+        cad_seen = check_freshness.fingerprint(design.project_root)
+
         for spec in self.all_specs():
             if int(spec.tier) > max_tier:
                 continue
@@ -287,6 +292,8 @@ class SolverRegistry:
             json.dumps([c.to_dict() for c in cards], indent=2, default=_json_default),
             encoding="utf-8",
         )
+        if cad_seen:
+            check_freshness.record(out_dir, cad_seen, [c.check_id for c in cards if not c.cached])
         return cards
 
 

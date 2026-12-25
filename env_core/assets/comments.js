@@ -13,6 +13,7 @@
 #cmNew{padding:10px;border-bottom:1px solid #333;display:flex;flex-direction:column;gap:6px}
 #cmPanel textarea{width:100%;min-height:64px;resize:vertical;background:#141414;border:1px solid #3a3a3a;border-radius:4px;padding:7px 8px;font:inherit;color:inherit}
 #cmPanel textarea:focus,#cmPanel input:focus{outline:1px solid #4c8dff}
+#cmNew{max-height:65%;overflow:auto}
 #cmList{overflow:auto;flex:1;min-height:0}
 .cmItem{padding:10px;border-bottom:1px solid #2c2c2c}
 .cmItem.on{background:#262b33}
@@ -29,7 +30,7 @@
 @media(max-width:640px){#cmPanel{top:auto;height:62%;left:8px;width:auto}}`;
 
   /**
-   * bridge: { pid(), vp(), pick(), scene(), measured(), step(), chats(), sceneIndex(id), openScene(i), synced(), drawn(), api(path, body), toast(text), host, bar }
+   * bridge: { pid(), vp(), pick(), scene(), measured(), step(), chats(), sceneIndex(id), openScene(i), synced(), drawn(), dims(host, located), api(path, body), toast(text), host, bar }
    */
   function init(bridge) {
     let list = [];
@@ -58,7 +59,8 @@
     const send = el('button', 'bt pri', 'Send');
     row.append(to, send);
     const hint = el('div', 'cmNote');
-    compose.append(about, cad, text, row, hint);
+    const dims = el('div');
+    compose.append(about, cad, text, row, hint, dims);
     const items = el('div'); items.id = 'cmList';
     panel.append(head, compose, items);
     bridge.host.append(pins, panel);
@@ -142,15 +144,18 @@
       about.textContent = pick ? pick.body : 'Whole view';
       text.placeholder = pick ? 'What should change here?' : 'Click a part first to comment on it, or comment on the whole view';
       cad.textContent = '';
+      bridge.dims(dims, null);
       if (!pick || !pick.body) return;
       const pid = bridge.pid();
       const a = anchorNow(pick);
+      // The first lookup on a part runs SolidCraft, so don't start one for every part clicked in passing
+      await new Promise((ok) => setTimeout(ok, 400));
       for (let i = 0; i < 150 && open && target === pick && bridge.pid() === pid; i++) {
         let r;
         try { r = await bridge.api('/locate', { body: a.body, xyz_mm: a.xyz_mm }); } catch (_) { return; }
         if (target !== pick) return;
         cad.textContent = cadText(r);
-        if (r.state !== 'pending') return;
+        if (r.state !== 'pending') return bridge.dims(dims, r);
         await new Promise((ok) => setTimeout(ok, 2000));
       }
     }

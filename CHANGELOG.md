@@ -1,6 +1,8 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Change a dimension in the workbench (`env_core/part_edit.py`, `env_core/assets/dimensions.js`):** click a part, change its numbers, and preview the rebuilt shape before anything is saved. Apply changes the `.sc` part and every assembly that links it, with backups. Undo puts the files back, and is refused if they have changed since. A change that breaks the part can't be applied. The connected AI is told about each change.
+- **Out-of-date check results (`env_core/check_freshness.py`):** each grading run records which CAD it saw. Specs lists the results to run again after the CAD changes, and GO becomes CONDITIONAL GO until they are. Results from before this version are compared by file date and marked "maybe".
 - **Comments on the 3D model (`env_core/comments.py`, `env_core/assets/comments.js`, `env-comments`):** click a part, write what should change, and send it to whichever AI is connected. The AI gets a picture with the spot ringed, the part file, the feature that made the face, its dimensions, and what was on screen. Replies show beside the model. Works through hooks, MCP (`list_comments`, `reply_to_comment`) or the command line.
 - **From a click to a CAD feature (`env_core/cad_context.py`):** uses SolidCraft's own face data. Flush faces that SolidCraft merges are checked against each feature's real shape. A point that isn't on the part gets no feature.
 - **Hooks:** notes now arrive with your next message in Claude Code and Codex, and when an agent is about to stop. Codex hooks are written under the `hooks` key that Codex reads; run `env-hooks install` again to update.

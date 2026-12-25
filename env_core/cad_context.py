@@ -26,7 +26,7 @@ from env_core.live_viewer import _atomic_write_json, _safe_read_json
 EXPORT_TOLERANCE_MM = 0.05
 MAX_OFF_MM = 0.6  # both the picture and the export are approximations of the true surface
 EXPORT_TIMEOUT_S = 300
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 
 _export_locks: Dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
@@ -99,6 +99,45 @@ def find_part(project_root: Path, sc: Path, body: str) -> Optional[Dict[str, Any
 # ---------------------------------------------------------------------------
 
 
+def _imports(root: Path, asm: Path, part: Path):
+    doc = _document(asm)
+    by_id = {f.get("id"): f for f in doc.get("features") or []}
+    for link in (doc.get("links") or {}).values() if isinstance(doc.get("links"), dict) else []:
+        f = by_id.get(link.get("feature")) or {}
+        if f.get("type") == "import" and link.get("path") and (asm.parent / str(link["path"])).resolve() == part:
+            yield doc, f, link
+
+
+def linked_components(root: Path, asm: Path, part: Path) -> List[int]:
+    return [f["component"] for _, f, _ in _imports(root, asm, part)]
+
+
+def instances(root: Path, asm: Path, part: Path) -> List[Tuple[str, str, np.ndarray]]:
+    """Every body of `part` in the assembly: its name there, its name in the part file, and where it sits."""
+    if asm == part:
+        return [(n, n, np.eye(4)) for n in dict.fromkeys(b for f in _document(part).get("features") or [] for b in f.get("body_names") or [])]
+    out = []
+    for doc, f, link in _imports(root, asm, part):
+        places = _occurrence_matrices(doc, f.get("component"))
+        if len(places) != 1:
+            continue  # one name drawn in several places can't be previewed as one body
+        src = link.get("source_names") or []
+        for i, name in enumerate(f.get("body_names") or []):
+            inner = next((_matrix(c.get("transform")) for c in f.get("components") or [] if i in (c.get("bodies") or [])), np.eye(4))
+            out.append((name, src[i] if i < len(src) else name, places[0] @ inner))
+    return out
+
+
+def parameter_values(part: Path) -> Dict[str, str]:
+    """Current value of every dimension, by name. Feature dimensions are not in the file's parameter table."""
+    doc = _document(part)
+    out = {p["name"]: str(p.get("expr") or "") for p in doc.get("params") or [] if p.get("name")}
+    for f in doc.get("features") or []:
+        for n in f.get("param_names") or []:
+            out.setdefault(n, str((f.get("extent") or {}).get("distance") or f.get("distance") or f.get("radius") or "its old value"))
+    return out
+
+
 def _index_paths(cache: Path, part: Path) -> Tuple[Path, Path]:
     st = part.stat()
     key = hashlib.sha256(f"{INDEX_VERSION}|{part}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:20]
@@ -120,20 +159,19 @@ def _amount(value: Any) -> str:
 
 
 def _dimensions(doc: Dict[str, Any], feature: Dict[str, Any], inputs: Sequence[Dict[str, Any]]) -> List[Dict[str, str]]:
-    """The feature's own dimensions, then those drawn in its sketch. `param` is set when it can be edited by name."""
-    known = {p.get("name") for p in doc.get("params") or [] if isinstance(p, dict)}
+    """The feature's own dimensions, then those drawn in its sketch. `param` is the name to edit it by."""
     own = feature.get("param_names") or []
     out = []
     for i, d in enumerate(inputs):
         name = own[i] if len(own) == len(inputs) else ""
-        out.append({"label": str(d.get("label") or ""), "value": _amount(d.get("value")), "param": name if name in known else ""})
+        out.append({"label": str(d.get("label") or ""), "value": _amount(d.get("value")), "param": name})
     sketch = next((f for f in doc.get("features") or [] if f.get("id") == feature.get("sketch") and f.get("type") == "sketch"), {})
     for c in (sketch.get("sketch") or {}).get("constraints") or []:
         if isinstance(c.get("value"), (int, float)):
             unit = " deg" if "angle" in str(c.get("type")) else " mm"
             name = str(c.get("param") or "")
             label = f"{sketch.get('name')} {str(c.get('type')).replace('_', ' ')}"
-            out.append({"label": label, "value": f"{c['value']:.4f}".rstrip("0").rstrip(".") + unit, "param": name if name in known else ""})
+            out.append({"label": label, "value": f"{c['value']:.4f}".rstrip("0").rstrip(".") + unit, "param": name})
     return out[:16]
 
 

@@ -167,6 +167,21 @@ def start_build(live_dir: Path, model: Dict[str, Any]) -> bool:
     return True
 
 
+def replace_bodies(live_dir: Path, model: Dict[str, Any], bodies: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Swap edited bodies into a drawn model instead of drawing all of it again. Returns the old ones."""
+    scene_p, status_p = _files(live_dir, model["id"])
+    scene, status = _safe_read_json(scene_p), _safe_read_json(status_p)
+    new = {b["name"]: b for b in bodies}
+    if not scene or not status or not set(new) <= {b.get("name") for b in scene.get("bodies") or []}:
+        return []
+    old = [b for b in scene["bodies"] if b["name"] in new]
+    scene["bodies"] = [{**new[b["name"]], **({"explode_dir": b["explode_dir"]} if "explode_dir" in b else {})} if b["name"] in new else b for b in scene["bodies"]]
+    _atomic_write_json(scene_p, scene)
+    now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() % 10**9:09d}Z"  # the page redraws when this changes
+    _atomic_write_json(status_p, {**status, "source_mtime": model["path"].stat().st_mtime, "built_utc": now})
+    return old
+
+
 def scene_path(live_dir: Path, model_id: str) -> Optional[Path]:
     p = _files(live_dir, model_id)[0]
     return p if p.is_file() else None

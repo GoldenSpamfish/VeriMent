@@ -37,7 +37,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import cad_context, cad_model, comments
+from env_core import cad_context, cad_model, check_freshness, comments, part_edit
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -92,6 +92,7 @@ WORKBENCH_HTML_PATH = ENV_CORE_DIR / "workbench.html"
 ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "guide_markdown.js": (ASSETS_DIR / "guide_markdown.js", "application/javascript; charset=utf-8"),
     "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
+    "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
     "ext_apps_with_deps.js": (ASSETS_DIR / "ext_apps_with_deps.js", "application/javascript; charset=utf-8"),
     "ui_theme.css": (ENV_CORE_DIR / "ui_theme.css", "text/css; charset=utf-8"),
@@ -700,6 +701,7 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
                 "status": st,
                 "summary": c.get("summary", ""),
                 "margin": c.get("margin"),
+                "timestamp_utc": c.get("timestamp_utc", ""),
             }
         )
 
@@ -1643,6 +1645,9 @@ def create_workbench_handler(
                         int(gc_counts.get("FAIL", 0)) + int(gc_counts.get("ERROR", 0)),
                     )
                     verdict = project_verdict(gc, cl)
+                    outdated = check_freshness.outdated(root, gc.get("cards") or [])
+                    if outdated and verdict == "GO":
+                        verdict = "CONDITIONAL_GO"  # passed, but on CAD that has changed since
 
                     self._send_json(
                         200,
@@ -1655,6 +1660,7 @@ def create_workbench_handler(
                             "health_summary": {
                                 "partial": bool(gc.get("partial")),
                                 "verdict": verdict,
+                                "outdated": outdated,
                                 "open_fails": open_fails,
                                 "open_critical_critic": int(cl.get("open_critical", 0)),
                                 "grade_pass": int(gc_counts.get("PASS", 0)),
@@ -1699,6 +1705,15 @@ def create_workbench_handler(
                         )
                     else:
                         self._send_json(404, {"error": "This model has not been drawn yet"})
+                    return
+
+                if sub == "edits" and len(parts) == 2:
+                    self._send_json(200, {"edits": part_edit.history(live_dir)}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "edit" and len(parts) == 3:
+                    j = part_edit.job(root, parts[2])
+                    self._send_json(200 if j else 404, j or {"error": "No such job"}, extra_headers=cookie_hdrs)
                     return
 
                 if sub == "comments" and len(parts) == 2:
@@ -2153,6 +2168,20 @@ def create_workbench_handler(
                         self._send_json(400, {"error": "Needs `body`"})
                         return
                     self._send_json(200, cad_context.locate_soon(root, live_dir, a["body"], a.get("xyz_mm")), extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/edit (preview), /edit/<job>/apply and /edits/<edit>/undo
+                if parts[1] in ("edit", "edits"):
+                    if parts[1:] == ["edit"]:
+                        jid = part_edit.start("preview", root, live_dir, part_file=body.get("part_file"), changes=body.get("changes"))
+                    elif len(parts) == 4 and parts[1] == "edit" and parts[3] == "apply":
+                        jid = part_edit.start("apply", root, live_dir, preview=parts[2])
+                    elif len(parts) == 4 and parts[1] == "edits" and parts[3] == "undo":
+                        jid = part_edit.start("undo", root, live_dir, edit_id=parts[2])
+                    else:
+                        self._send_json(404, {"error": "Unknown edit route"})
+                        return
+                    self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/comments and /comments/<number>/reply

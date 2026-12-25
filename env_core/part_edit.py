@@ -1,0 +1,322 @@
+"""Change dimensions of a `.sc` part from the workbench: preview, apply, undo.
+
+Preview rebuilds a copy in SolidCraft and writes nothing in the project. Apply backs up the part and every assembly that
+links it (in SolidCraft's usual `.sc_backups` folder), changes them, and records the edit in `<live_dir>/edits/`. If any
+step fails, the files are put back. Undo is refused once a file has changed again, so it can't erase later work.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from env_core import cad_context, cad_model
+from env_core.live_viewer import _atomic_write_json, _safe_read_json, build_cad_scene, write_steer_note
+
+TIMEOUT_S = 300
+_NAME = re.compile(r"[A-Za-z_]\w{0,60}")
+_VALUE = re.compile(r"[\w\s.+\-*/()]{1,80}")
+_write_lock = threading.Lock()  # one apply or undo at a time
+
+
+class EditError(ValueError):
+    """Shown to the user as is."""
+
+
+def _sha(p: Path) -> str:
+    with open(p, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(f.read()).hexdigest()
+
+
+def resolve_part(root: Path, rel: str) -> Path:
+    root = Path(root).resolve()
+    p = (root / str(rel or "")).resolve()
+    if not p.is_relative_to(root) or p.suffix.lower() != ".sc" or not p.is_file():
+        raise EditError("That part file is not in this project")
+    return p
+
+
+def clean_changes(raw: Any) -> Dict[str, str]:
+    if not isinstance(raw, dict) or not raw or len(raw) > 40:
+        raise EditError("Change at least one dimension")
+    out = {}
+    for k, v in raw.items():
+        v = str(v).strip()
+        if not _NAME.fullmatch(str(k)) or not _VALUE.fullmatch(v):
+            raise EditError(f"Can't use the value {v[:40]!r} for {str(k)[:40]}")
+        out[str(k)] = v
+    return out
+
+
+def _reason(r: subprocess.CompletedProcess, fallback: str) -> str:
+    text = " ".join((r.stderr or r.stdout or fallback).split())
+    return re.sub(r"^error: (\S.*?\.sc: )?", "", text)[:400]
+
+
+def _snapshot(part: Path, out: Path, changes: Dict[str, str]) -> Dict[str, Any]:
+    from cad_adapters.solidcraft.engine.sc_client import resolve_solidcraft_exe
+
+    flags = [x for k, v in changes.items() for x in ("--param", f"{k}={v}")]
+    r = subprocess.run(
+        [resolve_solidcraft_exe(), "export-snapshot", str(part), "--out", str(out), "--tolerance", str(cad_model.CHORD_MM), *flags],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
+    )
+    if r.returncode != 0 or not out.is_file():
+        raise EditError("SolidCraft can't rebuild the part: " + _reason(r, "no reason given"))
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+def _run(sc_in: Path, sc_out: Path, command: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    from cad_adapters.solidcraft.engine.sc_client import resolve_solidcraft_exe
+
+    r = subprocess.run(
+        [resolve_solidcraft_exe(), "run", "-", "--in", str(sc_in), "--save", str(sc_out), "--results", "--quiet"],
+        input=json.dumps({"commands": [{"command": command, "params": params}]}),
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
+    )
+    if r.returncode != 0 or not sc_out.is_file():
+        raise EditError("SolidCraft can't make the change: " + _reason(r, "no reason given"))
+    got = json.loads(r.stdout)
+    return got[-1] if isinstance(got, list) and got else {}
+
+
+def _measure(snap: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Size and volume per body, and the meshes they came from."""
+    import trimesh
+
+    info, meshes = {}, {}
+    for b in snap.get("bodies") or []:
+        tris = [t for f in b.get("faces") or [] for t in f.get("triangles") or []]
+        m = trimesh.Trimesh(np.asarray(b["positions"], dtype=float), np.asarray(tris, dtype=np.int64), process=False)
+        meshes[b["name"]] = m
+        info[b["name"]] = {
+            "size_mm": [round(float(x), 3) for x in m.extents],
+            "volume_mm3": round(abs(float(m.volume)), 1),
+            "faces": len(b.get("faces") or []),
+            "closed": bool(b.get("closed")),
+        }
+    return info, meshes
+
+
+def compare(before: Dict[str, Any], after: Dict[str, Any], failures: Sequence[Any]) -> Tuple[List[str], List[str]]:
+    """(`blockers`, `warnings`) in words. A blocker means the part is broken and must not be applied."""
+    blockers = [f"A feature fails with this value: {str((f.get('feature_name') or f.get('name') or f.get('feature') or f) if isinstance(f, dict) else f)[:120]}" for f in list(failures)[:4]]
+    warnings = []
+    for n, b in before.items():
+        a = after.get(n)
+        if a is None:
+            blockers.append(f"{n} disappears")
+        elif b["closed"] and not a["closed"]:
+            blockers.append(f"{n} is no longer a closed solid")
+        elif a["faces"] != b["faces"]:
+            warnings.append(f"{n} goes from {b['faces']} to {a['faces']} faces, so its shape changed, not only its size. Look at it closely.")
+    blockers += [f"A new separate body appears: {n}" for n in after if n not in before]
+    if not blockers and before == after:
+        warnings.append("Size and volume stay the same. The change may have moved something, or had no effect.")
+    return blockers, warnings
+
+
+def _assemblies(root: Path, part: Path) -> List[Path]:
+    return [m["path"] for m in cad_model.find_models(root) if m["path"] != part and cad_context.instances(root, m["path"], part)]
+
+
+def build_script(root: Path, part: Path) -> str:
+    """Newest script that names this part file. Running it again would rebuild the part without the user's change."""
+    found = []
+    for p in list(part.parent.glob("*.py")) + list(part.parent.parent.glob("*.py")):
+        try:
+            if p.is_relative_to(root) and part.stem in p.read_text(encoding="utf-8", errors="ignore"):
+                found.append(p)
+        except OSError:
+            continue
+    return max(found, key=lambda p: p.stat().st_mtime).relative_to(root).as_posix() if found else ""
+
+
+def preview(root: Path, part: Path, changes: Dict[str, str]) -> Dict[str, Any]:
+    root = Path(root).resolve()
+    known = cad_context.parameter_values(part)
+    missing = [k for k in changes if k not in known]
+    if missing:
+        raise EditError(f"This part has no dimension called {', '.join(missing[:4])}")
+    sha = _sha(part)
+    with tempfile.TemporaryDirectory(prefix="veriment_edit_", ignore_cleanup_errors=True) as td, ThreadPoolExecutor(2) as ex:
+        old = ex.submit(_snapshot, part, Path(td) / "a.json", {})
+        new = ex.submit(_snapshot, part, Path(td) / "b.json", changes)
+        old, new = old.result(), new.result()
+    before, _ = _measure(old)
+    after, meshes = _measure(new)
+    blockers, warnings = compare(before, after, new.get("failures") or [])
+    bodies: List[Dict[str, Any]] = []
+    for m in cad_model.find_models(root):
+        placed, colors = {}, cad_model._colors(m["path"])
+        for name, src, at in cad_context.instances(root, m["path"], part):
+            if src in meshes and src in before and before[src] != after[src] or src in meshes and src not in before:
+                placed[name] = meshes[src].copy().apply_transform(at)
+        if placed:
+            scene = build_cad_scene(placed, scene_id="preview", colors=colors, fast_indexed=True, viewer_max_faces=cad_model.MAX_FACES_PER_BODY)
+            bodies.append({"model": m["id"], "bodies": scene["bodies"]})
+    script = build_script(root, part)
+    if script:
+        warnings.append(f"{script} also builds this part. The connected AI will be told to put the new value there too.")
+    return {
+        "part_file": part.relative_to(root).as_posix(), "part_sha": sha,
+        "changes": [{"param": k, "old": known[k], "new": v} for k, v in changes.items()],
+        "before": before, "after": after, "blockers": blockers, "warnings": warnings,
+        "assemblies": [a.relative_to(root).as_posix() for a in _assemblies(root, part)],
+        "script": script, "scenes": bodies,
+    }
+
+
+def apply(root: Path, live_dir: Path, done: Dict[str, Any]) -> Dict[str, Any]:
+    """Write a previewed change. `done` is what `preview` returned."""
+    from cad_adapters.solidcraft.engine.collab import snapshot_design
+
+    root = Path(root).resolve()
+    if done["blockers"]:
+        raise EditError("This change breaks the part, so it can't be applied")
+    part = resolve_part(root, done["part_file"])
+    with _write_lock:
+        if _sha(part) != done["part_sha"]:
+            raise EditError("The part file changed after this preview. Preview it again")
+        assemblies = _assemblies(root, part)
+        files = [part, *assemblies]
+        drawn = [m for m in cad_model.find_models(root) if cad_model.model_status(live_dir, m)["state"] == "ready"]
+        backups = {p: snapshot_design(p, tag="pre_dimension_edit") for p in files}
+        try:
+            with tempfile.TemporaryDirectory(prefix=".veriment_edit_", dir=part.parent, ignore_cleanup_errors=True) as td:
+                tmp = Path(td) / part.name
+                got = _run(part, tmp, "parameters.change", {"changes": {c["param"]: c["new"] for c in done["changes"]}})
+                if got.get("errors"):
+                    raise EditError(f"SolidCraft reported: {str(got['errors'])[:300]}")
+                os.replace(tmp, part)
+            for asm in assemblies:
+                # Saved beside the assembly: its links are paths relative to its own folder
+                tmp = asm.with_name(f".{asm.stem}.veriment_edit.sc")
+                try:
+                    got = _run(asm, tmp, "component.update_links", {"components": cad_context.linked_components(root, asm, part)})
+                    if got.get("failed"):
+                        raise EditError(f"{asm.name} could not take the changed part: {str(got['failed'])[:300]}")
+                    os.replace(tmp, asm)
+                finally:
+                    tmp.unlink(missing_ok=True)
+        except BaseException:
+            for p, b in backups.items():
+                shutil.copy2(b, p)
+            raise
+        edit = {
+            "id": f"{int(time.time() * 1000)}", "part_file": done["part_file"], "changes": done["changes"], "script": done["script"],
+            "warnings": done["warnings"], "at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "undone": False,
+            "files": [{"path": p.relative_to(root).as_posix(), "backup": str(b), "sha_after": _sha(p)} for p, b in backups.items()],
+        }
+        _atomic_write_json(Path(live_dir) / "edits" / f"{edit['id']}.json", edit)
+        old = {s["model"]: cad_model.replace_bodies(live_dir, m, s["bodies"]) for s in done["scenes"] for m in drawn if m["id"] == s["model"]}
+        _atomic_write_json(Path(live_dir) / "edits" / "bodies" / f"{edit['id']}.json", old)
+    words = "; ".join(f"{c['param']} from {c['old']} to {c['new']}" for c in edit["changes"])
+    tell = f"The user changed {edit['part_file']} in the workbench: {words}. This is the user's decision; don't revert it."
+    if edit["script"]:
+        tell += f" {edit['script']} also builds this part, so put the same values there."
+    write_steer_note(live_dir, message=tell + " Check results that depend on this part are out of date.", action="dimension_edit")
+    return edit
+
+
+def undo(root: Path, live_dir: Path, edit_id: str) -> Dict[str, Any]:
+    root = Path(root).resolve()
+    if not str(edit_id).isdigit():
+        raise EditError("There is no such change")
+    path = Path(live_dir) / "edits" / f"{edit_id}.json"
+    with _write_lock:
+        edit = _safe_read_json(path)
+        if not edit or edit["undone"]:
+            raise EditError("There is no such change to undo")
+        pairs = [(root / f["path"], Path(f["backup"]), f["sha_after"]) for f in edit["files"]]
+        for p, b, sha in pairs:
+            if not p.is_file() or _sha(p) != sha:
+                raise EditError(f"{p.name} has changed since then, so undoing would lose that work")
+            if not b.is_file():
+                raise EditError(f"The backup of {p.name} is gone")
+        drawn = [m for m in cad_model.find_models(root) if cad_model.model_status(live_dir, m)["state"] == "ready"]
+        now = {p: p.read_bytes() for p, _, _ in pairs}
+        try:
+            for p, b, _ in pairs:
+                tmp = p.with_name(f".{p.stem}.veriment_undo.sc")
+                try:
+                    shutil.copyfile(b, tmp)  # a fresh file date, so everything that watches the file notices
+                    os.replace(tmp, p)
+                finally:
+                    tmp.unlink(missing_ok=True)
+        except BaseException:
+            for p, data in now.items():
+                if p.read_bytes() != data:
+                    p.write_bytes(data)
+            raise
+        old = _safe_read_json(Path(live_dir) / "edits" / "bodies" / f"{edit_id}.json") or {}
+        for m in drawn:
+            if old.get(m["id"]):
+                cad_model.replace_bodies(live_dir, m, old[m["id"]])
+        edit["undone"] = True
+        _atomic_write_json(path, edit)
+    words = "; ".join(f"{c['param']} back to {c['old']}" for c in edit["changes"])
+    write_steer_note(live_dir, message=f"The user undid a change to {edit['part_file']}: {words}.", action="dimension_edit")
+    return edit
+
+
+def history(live_dir: Path) -> List[Dict[str, Any]]:
+    d = Path(live_dir) / "edits"
+    return [e for e in (_safe_read_json(p) for p in sorted(d.glob("*.json"), reverse=True)[:50]) if e] if d.is_dir() else []
+
+
+# ---------------------------------------------------------------------------
+# Background jobs for the workbench
+# ---------------------------------------------------------------------------
+
+_jobs: Dict[str, Dict[str, Any]] = {}
+_jobs_lock = threading.Lock()
+_busy = threading.Semaphore(1)
+
+
+def start(kind: str, root: Path, live_dir: Path, **kw: Any) -> str:
+    """Run preview, apply or undo in the background and return a job id for `job`."""
+    jid = os.urandom(8).hex()
+    with _jobs_lock:
+        for old in list(_jobs)[:-20]:
+            if _jobs[old]["state"] != "working":
+                del _jobs[old]
+        _jobs[jid] = {"state": "working", "kind": kind, "root": str(root)}
+        source: Optional[Dict[str, Any]] = _jobs.get(str(kw.get("preview") or ""))
+
+    def work() -> None:
+        try:
+            with _busy:
+                if kind == "preview":
+                    result = preview(root, resolve_part(root, kw["part_file"]), clean_changes(kw["changes"]))
+                elif kind == "apply":
+                    if not source or source.get("kind") != "preview" or source["state"] != "done" or source["root"] != str(root):
+                        raise EditError("Preview the change first")
+                    result = apply(root, live_dir, source["result"])
+                else:
+                    result = undo(root, live_dir, kw["edit_id"])
+            _jobs[jid].update(state="done", result=result)
+        except subprocess.TimeoutExpired:
+            _jobs[jid].update(state="error", error="SolidCraft took too long, so nothing was changed")
+        except Exception as exc:  # noqa: BLE001 - the reason is shown to the user
+            _jobs[jid].update(state="error", error=str(exc)[:500] or type(exc).__name__)
+
+    threading.Thread(target=work, daemon=True).start()
+    return jid
+
+
+def job(root: Path, jid: str) -> Optional[Dict[str, Any]]:
+    j = _jobs.get(jid)
+    return {k: v for k, v in j.items() if k != "root"} if j and j["root"] == str(root) else None
