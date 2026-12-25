@@ -17,6 +17,18 @@ description: >-
 
 # VeriMent Industrial Wire Harness Workbench Standard
 
+## Start here: the workbench draws the diagram
+
+**For the Wiring tab, write data, not a page.** Create `views/wiring.yaml` with `tab: wiring` (the format is at the top of `env_core/views.py`), then run `env-view check`. The workbench draws it in its own style, and clicking a harness lights its wires in 3D.
+
+- Boxes are boards, supplies, motors and sensors. Links are harnesses.
+- Use the same harness IDs as the order sheet, so lengths and pinouts come from there and are never typed twice.
+- Put the wire bodies' CAD names in `parts`.
+- Draw repeated hardware once, with `count: "×4"`.
+- Say which connections you read from a source and which you worked out yourself.
+
+**The rest of this skill is only for a standalone bench document**, when someone asks for one to print or send. Don't make one for the Wiring tab.
+
 Use this skill whenever designing, documenting, or updating system or subsystem electrical wiring diagrams in any VeriMent hardware project.
 
 > **Reference Aesthetic:** **HyDraw CAD 2026 / EPLAN / Altium Harness** — calm docked dark CAD chrome framing an airy, surgical pure-white schematic canvas. **Do what's needed with the least.** Zero bright-orange cartoon headers, zero noisy black/white zebra-striped bundles, zero colored banner boxes stamped on top of PCBs, zero status dots (`●`), and zero AI prose essays.

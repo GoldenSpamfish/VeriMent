@@ -70,22 +70,42 @@ button.mdFind:hover{border-color:var(--ink3)}.mdFind.on{border-color:var(--accen
 details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);border-bottom:1px solid var(--line)}details.mdFold2>summary:hover{color:var(--ink)}
 .mdLen{height:4px;border-radius:2px;background:var(--line);margin-top:8px;overflow:hidden}.mdLen i{display:block;height:100%;background:var(--ink3)}.mdItem.on .mdLen i{background:var(--accent)}
 .mdEnd{background:var(--raise);border-radius:8px;padding:9px 12px;font-size:13px}.mdEnd b{display:block;margin-bottom:2px}
-.mdPins{display:grid;grid-template-columns:auto 58px 1fr;gap:0 10px;align-items:center;padding:4px 12px;font-size:13px;margin:0}.mdPins span{padding:4px 0}.mdPins .pn2{font-variant-numeric:tabular-nums;color:var(--ink2)}.mdPins i{display:block;height:4px;border-radius:2px;background:var(--line);box-shadow:0 0 0 1px rgba(128,128,128,.35)}
-.modes.inDesign:not(.picked):not(.writing) #cmNew{display:none}.modes #cmPanel{color:inherit}.modes #cmNew{padding:16px 18px}
+.mdPins{display:grid;grid-template-columns:auto 58px 1fr;gap:0 10px;align-items:center;padding:4px 12px;font-size:13px;margin:0}.mdPins span{padding:4px 0}.mdPins .pn2{font-variant-numeric:tabular-nums;color:var(--ink2)}.mdPins i{display:block;height:4px;border-radius:2px;background:var(--line);box-shadow:0 0 0 1px light-dark(rgba(0,0,0,.28),rgba(255,255,255,.62))}
+.modes.inDesign:not(.writing) #cmNew{display:none}.modes.inDesign #pane3d .ftr #cmBtn.fl{display:none}.modes #cmPanel{color:inherit}.modes #cmNew{padding:16px 18px}
 .mdStep{cursor:pointer;border-radius:9px;padding:12px 14px}.mdStep:not(.cur){max-height:5.4em;overflow:hidden;color:var(--ink3)}.mdStep:not(.cur) img,.mdStep:not(.cur) .mdFind,.mdStep:not(.cur) h4{display:none}.mdStep.cur{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);opacity:1!important;cursor:auto}
 .mdRes label{display:block;margin-top:12px;font-size:13px;color:var(--ink2)}.mdRes label output{float:right;color:var(--ink);font-variant-numeric:tabular-nums}.mdRes input[type=range]{width:100%;accent-color:var(--accent);margin:6px 0 0}
 #mdLoad{position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:var(--view);color:var(--ink2)}#mdLoad i{width:180px;height:3px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent) 0/45% 100% no-repeat var(--line);animation:mdL 1.3s linear infinite}@keyframes mdL{from{background-position:-90% 0}to{background-position:190% 0}}#mdLoad[hidden]{display:none}
 .modes .bt.sq,.modes #mdTheme{width:32px;padding:0;justify-content:center;flex-shrink:0}.modes #cmPanel>#cmList>.cmNote:only-child{display:none}.modes .cmItem{padding:12px 18px}.modes #cb3{display:none!important}.mdRamp{height:10px;border-radius:3px;margin:12px 0 4px}.mdEnds{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .modes #mdSide .bt{height:auto;min-height:32px;padding:6px 12px;white-space:normal;text-align:left;line-height:1.35}
 .mdStep:not(.cur){-webkit-mask-image:linear-gradient(#000 62%,transparent);mask-image:linear-gradient(#000 62%,transparent)}
+.mdTag{font-size:12px;font-weight:600;color:var(--link);margin-left:7px}.mdLinks .mdTag{margin-left:0;flex-shrink:0}.modes #mTb{overflow-x:auto;scrollbar-width:none}.modes .mb{flex-shrink:0;white-space:nowrap}.modes #mTb select{height:32px;max-width:150px;margin:auto 6px;border:1px solid transparent;border-radius:7px;background:none;color:var(--ink2);font-weight:500}.modes #mTb select.on{color:var(--ink);background:var(--pick)}
+#mdArea{height:32px;max-width:170px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:0 8px;font-size:13px}#mdArea.on{border-color:var(--accent);background:var(--pick)}#mdArea[hidden]{display:none}
+.mdArea{margin:12px 0 2px;font-size:13px;color:var(--ink3)}
+/* The model fills the window. Everything else floats over it, and stays away until it is needed. */
+.modes #pane3d{left:0;right:0}.modes #mdTree,.modes #mdSide{top:12px;bottom:auto;border:1px solid var(--line);border-radius:12px;background:var(--glass);box-shadow:0 8px 28px rgba(0,0,0,.18);overflow:hidden;display:none}
+.modes #mdTree{left:12px;width:318px;max-height:calc(100% - 24px)}.modes #mdSide{right:12px;top:62px;width:344px;max-height:calc(100% - 74px)}
+.modes.treeOpen #mdTree,.modes.info #mdSide{display:flex}.modes.page #mdTree,.modes.page #mdSide{display:none}.modes #mdBody{overflow:auto}
+.modes #topbar{background:var(--panel)}.modes #mdPill{position:absolute;left:12px;top:12px;z-index:20;display:flex;gap:6px}.modes.treeOpen #mdPill,.modes.info #mdPill,.modes.page #mdPill{display:none}.modes.hasView #mdPill{left:132px;top:12px}#mdPill button{height:34px;padding:0 13px;border:1px solid var(--line);border-radius:17px;background:var(--glass);font-size:13px;font-weight:600}#mdPill button:hover{background:var(--raise)}#mdPill .bad{color:var(--bad)}#mdPill .warn{color:var(--warn)}
+.modes #pane3d .ftr{border-radius:11px;padding:4px}.modes #pane3d .ftr .fl{height:32px;display:inline-flex;align-items:center;justify-content:center}.modes #pane3d .ftr .fl[hidden],.modes #pane3d .ftr .fl.hi{display:none}
+.mdIc::before,#ctB:not(.on)::before,#msB::before{content:'';width:18px;height:18px;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}.modes .mdIc,.modes #ctB:not(.on),.modes #msB{font-size:0!important;width:34px;padding:0!important}
+#ctB{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 20L20 4'/%3E%3C/svg%3E")}#msB{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l3 3M13 6l2 2'/%3E%3C/svg%3E")}
+#mdFit{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9'/%3E%3C/svg%3E")}#mdExB{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 2l7 4-7 4-7-4zM5 12l7 4 7-4M5 18l7 4 7-4'/%3E%3C/svg%3E")}
+#mdInfoV{display:none}.modes.hasView:not(.swap):not(.page) #mdInfoV{display:inline-flex;align-items:center;position:absolute;top:14px;right:12px;z-index:21}#mdInfoV.on{background:var(--pick)}#mdExp{display:none}.modes.exp #mdExp{display:flex}#mdExp span{display:none}.mdSplit{width:1px;height:20px;background:var(--line);margin:0 4px;align-self:center}.modes #cmPanel{border:0}
+.modes .mdRow{min-height:34px;margin:0 6px;padding:0 8px 0 4px;gap:8px}.mdSw{width:14px;height:14px;border-radius:4px;flex-shrink:0;box-shadow:inset 0 0 0 1px rgba(128,128,128,.4)}.mdMat{color:var(--ink3);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:92px;flex-shrink:0}
+.modes .mdEye{font-size:0;width:26px;height:26px;padding:0;opacity:.55;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;visibility:visible}.modes .mdEye:hover{opacity:1}.modes .mdEye::before{content:'';width:17px;height:17px;background:currentColor;-webkit-mask:var(--e) center/contain no-repeat;mask:var(--e) center/contain no-repeat}
+.mdEye{--e:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8'%3E%3Cpath d='M2 12c5-9 15-9 20 0-5 9-15 9-20 0z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E")}.mdRow.off .mdEye{--e:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M3 10c5 6 13 6 18 0M6 14l-2 3M12 15v3M18 14l2 3'/%3E%3C/svg%3E")}
+.modes .mdBox{border-bottom:0;padding:14px 16px}.modes .mdItem{border-bottom:0;padding:9px 16px}.modes .mdMore{padding:4px 16px 14px;border-bottom:0}.modes .mdSec{padding:12px 16px 4px}details.mdFold2>summary{border-bottom:0;border-top:1px solid var(--line);padding:12px 16px}.modes .mdItem .mdNote{font-size:13px}.modes .mdLen{height:3px;margin-top:6px}
+.mdBand{padding:14px 16px;background:var(--raise)}.mdBand.ok{background:var(--okbg)}.mdBand.bad{background:var(--badbg)}.mdBand>div{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.mdBand>div:nth-child(odd):not(:first-child){margin-top:10px}.mdBand b{font-size:19px;letter-spacing:-.01em}.mdBand .mdNote{color:var(--ink2)}
+#mdSide iframe{width:100%;border:0;display:block;height:200px}#mdPlus{width:34px;height:32px;margin:auto 4px;border:0;border-radius:8px;background:none;font-size:20px;line-height:1;color:var(--ink2);flex-shrink:0}#mdPlus:hover,#mdPlus.on{background:var(--raise);color:var(--ink)}
+#mdMenu{position:fixed;z-index:80;width:310px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 64px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:6px}#mdMenu button.opt{display:block;width:100%;text-align:left;border:0;background:none;border-radius:8px;padding:8px 12px}#mdMenu button.opt:hover{background:var(--raise)}#mdMenu b{display:block;font-weight:600}#mdMenu form{padding:10px}#mdMenu textarea{width:100%;min-height:92px;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sunk);resize:vertical}
+.mdX{margin-left:7px;color:var(--ink3);font-size:15px;line-height:1;border-radius:4px;padding:1px 4px}.mdX:hover{background:var(--raise);color:var(--ink)}.modes .mb:not(.on) .mdX{display:none}
 #mdBack{display:none}.modes.page #mdBack{display:inline-flex}
 @media(prefers-reduced-motion:reduce){#mdLoad i{animation:none}}
-@media(min-width:861px) and (max-width:1180px){.modes #mdTree{width:200px}.modes #mdSide{width:330px}.modes #pane3d{left:200px;right:330px}#mdExp span{display:none}}
 @media(max-width:860px){
 #shell.modes #topbar{height:auto;flex-wrap:wrap;padding-bottom:0}#shell.modes #mTb{order:3;width:100%;overflow-x:auto;scrollbar-width:none}#shell.modes #mTb .mb{flex:1;justify-content:center;height:40px}
-.modes #pane3d{left:0;right:0;height:46%;bottom:auto}.modes #mdSide{left:0;right:0;width:auto;top:46%;border-left:0;border-top:1px solid var(--line)}
-.modes.tall #pane3d{height:0;visibility:hidden}.modes.tall #mdSide{top:0}
-.modes #mdTree{display:none;width:min(300px,85%);z-index:45}.modes.treeOpen #mdTree{display:flex}
+.modes #mdSide{left:8px;right:8px;width:auto;top:auto;bottom:8px;max-height:52%}.modes #mdPill,.modes.hasView #mdPill{left:8px;top:58px}
+.modes.tall #mdSide{top:8px;max-height:none}
+.modes #mdTree{left:8px;top:8px;width:min(318px,calc(100% - 16px));max-height:calc(100% - 16px);z-index:45}
 .modes #mdTreeB{display:inline-flex}.modes #peekWrap{display:none}.modes #hoverChip{display:none}
 .mdName{padding:9px 0;font-size:14px}.mdEye{visibility:visible;padding:8px}.modes .bt{min-height:40px}#mdExp span,.modes #msB{display:none!important}.modes #pane3d .ftr{top:8px;right:8px}#mdExp input{width:74px}.modes #topbar{padding:0 8px}
 }`;
@@ -177,9 +197,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     let nav = null;
 
     const S = {
-      mode: '', parts: [], sizes: {}, picked: '', open: new Set(['group:Made parts']), filter: '',
+      mode: '', parts: [], sizes: {}, picked: '', open: new Set(), filter: '',
       checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, from: 'design',
-      sync: null, notes: {}, sure: '', working: '', failed: null, field: '', unfolded: new Set(),
+      sync: null, notes: {}, sure: '', working: '', failed: null, field: '', groups: [], lit: '', views: null, view: '', area: '', unfolded: new Set(),
     };
     let marks = new Map(); // body name -> color
     let only = null; // when set, every other body is faded
@@ -219,6 +239,18 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     function repaint() {
       const vp = hook();
       if (vp) for (const r of vp._bodyRecords || []) if (!r.isPrevGhost) vp._applyBodyVisualState(r);
+    }
+
+    /** Show or hide the details card. Each tab decides whether it needs it, and the person can always change that. */
+    function info(on) { shell.classList.toggle('info', !!on); infoB.classList.toggle('on', !!on); infoV.classList.toggle('on', !!on); aside(); }
+    /** Slide the picture sideways so the floating card doesn't cover the middle of it. */
+    function aside() {
+      const vp = bridge.vp(); const c = vp && vp.camera; if (!c || !c.setViewOffset) return;
+      const w = bridge.host.clientWidth; const h = bridge.host.clientHeight; const inset = shell.classList.contains('hasView') && !shell.classList.contains('swap');
+      const dx = shell.classList.contains('info') && !inset && w > 860 ? Math.round((side.offsetWidth + 12) / 2) : 0;
+      const key = `${w}x${h}+${dx}`; if (c._mdAside === key) return; c._mdAside = key;
+      if (dx) c.setViewOffset(w, h, dx, 0, w, h); else c.clearViewOffset();
+      if (vp.resize) vp.resize();
     }
 
     /** Color some bodies and fade the rest. `show(null)` puts the whole model back. */
@@ -313,10 +345,11 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const q = S.filter.toLowerCase();
       const w = worst();
       const rows = [];
+      const paintOf = new Map(((bridge.data() || {}).bodies || []).filter((b) => b.color_rgb).map((b) => [b.name, `rgb(${b.color_rgb.map((c) => Math.round(c * 255)).join(' ')})`]));
       const eyeFor = (label, bodies) => {
         const off = bodies.every((b) => hidden.has(b));
         const eye = el('button', 'mdEye', off ? 'Show' : 'Hide');
-        eye.setAttribute('aria-label', `${off ? 'Show' : 'Hide'} ${label}`);
+        eye.setAttribute('aria-label', `${off ? 'Show' : 'Hide'} ${label}`); eye.title = off ? 'Show' : 'Hide';
         eye.onclick = () => { for (const b of bodies) bridge.vp().setBodyVisible(b, off); };
         return [eye, off];
       };
@@ -334,11 +367,16 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         n.title = raw;
         n.onclick = () => { pick({ body: bodies[0] }, true); };
         n.ondblclick = () => frame(bodies);
-        r.append(n, eye);
+        const tint1 = paintOf.get(bodies[0]);
+        if (tint1) { const sw = el('span', 'mdSw'); sw.style.background = tint1; r.append(sw); }
+        r.append(n);
+        const about1 = !kid && partOf(bodies[0]);
         const held = !kid && lockOn((partOf(bodies[0]) || {}).part_file);
         if (held) { const k = el('span', `mdLock${held.mine ? ' me' : ''}`, held.mine ? 'You' : held.who); k.title = `Checked out by ${held.mine ? 'you' : `${held.who} on ${held.computer}`}`; r.append(k); }
         const found = bodies.reduce((t, b) => t + (w.count.get(b) || 0), 0);
         if (found) { const bad = bodies.some((b) => w.get(b) === 'fail'); const d = el('span', `mdBad${bad ? ' fail' : ''}`, found); d.title = `${plural(found, 'finding')} from the checks`; r.append(d); }
+        if (about1 && about1.material) { const mt = el('span', 'mdMat', about1.material); mt.title = [about1.material, about1.process].filter(Boolean).join(', '); r.append(mt); }
+        r.append(eye);
         rows.push(r);
       };
       const draw = (p) => {
@@ -350,7 +388,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         row(p.name, kids, false, kids.length > 1 ? opened : null);
         if (kids.length > 1 && opened) for (const b of hit) row(b, [b], true);
       };
-      const sets = GROUPS.map((g) => [g, parts.filter((p) => groupOf(p) === g)]).filter(([, l]) => l.length);
+      const kindOf = (p) => p.group || groupOf(p);
+      const sets = [...(S.groups || []), ...GROUPS].map((g) => [g, parts.filter((p) => kindOf(p) === g)]).filter(([, l]) => l.length);
       if (parts.length < 13 || sets.length < 2) parts.forEach(draw);
       else for (const [g, l] of sets) {
         const key = `group:${g}`;
@@ -364,7 +403,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         h.classList.toggle('off', off);
         const n = el('button', 'mdName', g);
         n.onclick = () => { S.open[opened ? 'delete' : 'add'](key); drawTree(); };
-        h.append(folder(g, key, opened), n, eye, el('span', 'mdCnt', l.length));
+        h.append(folder(g, key, opened), n, el('span', 'mdCnt', l.length), eye);
         rows.splice(at, 0, h);
       }
       if (hidden.size) { const r = el('div', 'mdRow'); r.append(btn(`Show ${hidden.size} hidden`, () => bridge.vp().showAllBodies())); partsBox.replaceChildren(r, ...rows); } else partsBox.replaceChildren(...rows);
@@ -382,7 +421,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       shell.classList.remove('writing');
       const owner = partOf(S.picked);
       if (owner && owner.bodies.length > 1 && !fromTree) S.open.add(owner.name);
-      if (fromTree) { shell.classList.remove('treeOpen'); const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
+      if (S.mode === 'design') info(!!S.picked);
+      drawings.hidden = !!S.picked;
+      if (fromTree) { if (innerWidth <= 860) shell.classList.remove('treeOpen'); const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
       S.scroll = !fromTree;
       if (S.mode === 'wiring' && S.wiring && !fromTree) {
         const h = S.wiring.harnesses.find((x) => x.routes.some((r) => r.bodies.includes(S.picked)));
@@ -390,6 +431,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       }
       repaint(); drawTree();
       if (S.mode === 'design') card();
+      if (frameEl && frameEl.contentWindow && S.mode.startsWith('view:')) frameEl.contentWindow.postMessage({ veriment: 'select', part: S.picked }, '*');
     }
 
     // --- Design ----------------------------------------------------------------
@@ -412,12 +454,15 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (f && S.sync && S.sync.shared) cardBox.append(checkOut(f));
     }
 
+    function write() { shell.classList.toggle('writing'); const t = side.querySelector('#cmNew textarea'); if (t && shell.classList.contains('writing')) t.focus(); }
+
     /** Nothing selected: where the project stands and what to look at first. */
     function overview() {
       const [head, ...rest] = bridge.project().split(/\s+[—–-]\s+/);
       cardBox.replaceChildren(el('h1', '', head));
       if (rest.length) cardBox.append(el('div', 'mdNote', rest.join(', ')));
-      const c = S.checks;
+      const nb = newsBox(); if (nb) { nb.className = ''; nb.style.marginTop = '18px'; cardBox.append(nb); }
+      const c = S.checks && { checks: inArea(S.checks.checks, checkArea), never: inArea(S.checks.never, checkArea) };
       if (c && (c.checks.length || c.never.length)) {
         const bad = c.checks.filter((k) => TONE[k.status] === 'bad');
         const warn = c.checks.filter((k) => TONE[k.status] === 'warn');
@@ -433,7 +478,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         cardBox.append(v, ...(more ? [el('div', 'mdNote', more)] : []), links);
       }
       const acts = el('div', 'mdBtns');
-      acts.append(btn('Comment on this view', () => { shell.classList.toggle('writing'); const t = side.querySelector('#cmNew textarea'); if (t && shell.classList.contains('writing')) t.focus(); }));
+      acts.append(btn('Comment on this view', () => write()));
       cardBox.append(acts);
     }
 
@@ -448,20 +493,23 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const own = [];
       for (const c of (S.checks || {}).checks || []) { const n = c.findings.filter((f) => f.bodies.includes(b)).length; if (n) own.push([c, n]); }
       cardBox.replaceChildren(el('h1', '', called(b)), facts([
-        ['CAD name', p && p.name !== b ? `${p.name}, ${b}` : b], ['File', p ? file(p.part_file) : ''],
+        ['Made of', p ? [p.material, p.process].filter(Boolean).join(', ') : ''], ['Part of', p ? p.group : ''], ['CAD name', p && p.name !== b ? `${p.name}, ${b}` : b], ['File', p ? file(p.part_file) : ''],
         ['Size', m ? `${m.size_mm.map((v) => +v.toFixed(1)).join(' × ')} mm` : ''], ['Volume', m ? `${(m.volume_mm3 / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 })} cm³` : ''],
         ['Point', S.at ? S.at.join(', ') : ''],
       ]));
       const acts = el('div', 'mdBtns');
-      acts.append(btn('Zoom to it', () => frame([b])), btn('Clear', () => { show(null); bridge.select(null); pick(null); }), btn(only ? 'Show everything' : 'Show only this', () => { if (only) show(null); else show([b], 'show'); card(); }));
+      acts.append(btn('Zoom to it', () => frame([b])), btn('Clear', () => { show(null); bridge.select(null); pick(null); }), btn(only ? 'Show everything' : 'Show only this', () => { if (only) show(null); else show([b], 'show'); card(); }), btn('Comment', () => write()));
       cardBox.append(acts);
       if (own.length) cardBox.append(el('h3', '', 'Checks'), ...own.map(([c, n]) => {
         const f = btn(`${plainCheck(c)}: ${plural(n, 'finding')}`, () => { S.openItem = c.check_id; go('checks'); }, 'mdFind');
         return f;
       }));
+      const on = (S.views || []).flatMap((v) => [...v.links.map((x) => ['link', x]), ...v.nodes.map((x) => ['node', x])].filter(([, x]) => x.parts.includes(b)).map(([k, x]) => [v, k, x]));
+      if (on.length) cardBox.append(el('h3', '', 'Shown in'), ...on.slice(0, 6).map(([v, k, x]) => btn(`${v.title}: ${x.label || x.id}`, () => { S.area = ''; S.view = v.id; go(v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`); if (D) D.pick(k, x.id); pickIn(k, x.id); }, 'mdFind')));
     }
 
     function drawDrawings() {
+      drawings.hidden = !!S.picked;
       const list = bridge.canvases().map((c, i) => [c, i]).filter(([c]) => c.kind !== 'wiring' && c.kind !== 'build');
       drawings.replaceChildren();
       if (!list.length) return;
@@ -507,8 +555,10 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     function drawWiring() {
       const w = S.wiring;
-      body.replaceChildren();
+      const v = current();
+      body.replaceChildren(...(v ? viewHead(v) : []));
       if (!w) return void body.append(el('div', 'mdBox mdNote', 'Reading the harness list…'));
+      if (!v && w.harnesses.length) { const b = el('div', 'mdBox'); const a = el('div', 'mdBtns'); a.append(btn('Ask the AI to draw it', async () => { await bridge.api('/comments', { text: 'Add views/wiring.yaml with tab: wiring, so the Wiring tab shows a diagram. Use the harness IDs as link ids, and read the endpoints from the harness list and existing drawings. The format is at the top of env_core/views.py. Then run env-view check.', anchor: {}, picture: '' }); bridge.toast('Sent as a comment'); }, 'bt pri')); b.append(el('div', 'mdNote', 'There is no wiring diagram for this project yet.'), a); body.append(b); }
       const top = el('div', 'mdBox');
       top.append(el('h2', '', 'Harnesses'));
       if (w.harnesses.length) {
@@ -526,8 +576,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       } else {
         top.append(el('div', 'mdNote', w.missing_table ? `The harness list ${w.missing_table} is missing.` : 'This project has no harness list. Add a CSV with a harness ID column and a length column in mm.'));
       }
-      body.append(top);
+      if (!(v && S.openItem)) body.append(top); // what was picked comes first
       const longest = Math.max(1, ...w.harnesses.map((h) => h.cut_mm || 0));
+      const rest1 = el('div');
       for (const h of w.harnesses) {
         const [t, tone] = lengthText(h);
         const it = el('button', `mdItem${S.openItem === h.id ? ' on' : ''}`);
@@ -535,8 +586,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         hd.append(el('b', '', h.id), el('span', `mdSt ${tone}`, t));
         it.append(hd);
         if (h.cut_mm) { const l = el('div', 'mdLen'); const f = el('i'); f.style.width = `${(100 * h.cut_mm) / longest}%`; l.append(f); it.append(l); }
-        it.onclick = () => { S.openItem = S.openItem === h.id ? '' : h.id; drawWiring(); show(S.openItem ? h.routes.flatMap((r) => r.bodies) : null, h.state === 'short' ? 'fail' : 'show'); };
-        body.append(it);
+        it.onclick = () => { S.openItem = S.openItem === h.id ? '' : h.id; if (D) D.pick(S.openItem ? 'link' : null, h.id); if (D && S.openItem) requestAnimationFrame(() => D && D.reveal()); const at = body.scrollTop; drawWiring(); body.scrollTop = at; const l = S.openItem ? wiresOf(h.id) : []; if (!l.length || !show(l, h.state === 'short' ? 'fail' : 'show')) rest(); };
+        (v && S.openItem !== h.id ? rest1 : body).append(it);
         if (S.openItem === h.id) {
           const more = el('div', 'mdMore');
           more.append(facts([['Cut length', h.cut_mm ? mm(h.cut_mm) : ''], ['Quantity', h.qty]]));
@@ -548,12 +599,27 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
             if (!r.given) f.append(el('div', 'mdNote', 'Matched by name only.'));
             more.append(f);
           }
-          if (!h.routes.length) more.append(el('div', 'mdNote', 'Not linked to any wire in this assembly.'));
+          const drawn1 = v && v.links.find((l) => l.id === h.id);
+          if (!h.routes.length) more.append(el('div', 'mdNote', wiresOf(h.id).length ? 'Lit in 3D from the diagram. Its length is not checked yet.' : 'Not linked to any wire in this assembly.'));
+          if (drawn1 && drawn1.note) more.append(el('div', '', drawn1.note));
+          if (drawn1 && drawn1.warn) more.append(el('div', 'mdSt warn', drawn1.warn));
           more.append(cable(h));
           body.append(more);
         }
       }
-      const loose = w.wires.filter((x) => !x.used);
+      if (v && rest1.childNodes.length) body.append(folded(`${S.openItem && harness(S.openItem) ? 'Other harnesses' : plural(w.harnesses.length, 'harness').replace('harnesss', 'harnesses')}`, rest1));
+      // Harnesses that are drawn but missing from the order sheet
+      const extra = v ? v.links.filter((l) => !w.harnesses.some((h) => h.id === l.id)) : [];
+      if (extra.length) {
+        const rest2 = el('div');
+        for (const l of extra) {
+          const it = el('button', `mdItem${S.openItem === l.id ? ' on' : ''}`); it.append(el('b', '', l.label || l.id)); if (S.openItem === l.id) it.append(...[l.note && el('div', 'mdNote', l.note), l.warn && el('div', 'mdSt warn', l.warn)].filter(Boolean));
+          it.onclick = () => { const off = S.openItem === l.id; if (D) D.pick(off ? null : 'link', l.id); pickIn(off ? null : 'link', l.id); }; (S.openItem === l.id ? body : rest2).append(it);
+        }
+        if (rest2.childNodes.length) body.append(folded(w.harnesses.length ? `${extra.length} drawn, not on the harness list` : 'Lines', rest2));
+      }
+      const linked = new Set(v ? partsIn(v) : []);
+      const loose = w.wires.filter((x) => !x.used && !linked.has(x.body));
       if (loose.length) {
         const box = el('div', 'mdBox');
         box.append(...loose.map((x) => {
@@ -578,9 +644,10 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const WORD = { FAIL: 'Failed', ERROR: 'Did not run', WARN: 'Warning', MARGINAL: 'Marginal', PASS: 'Passed' };
 
     function drawChecks() {
-      const c = S.checks;
       body.replaceChildren();
-      if (!c) return void body.append(el('div', 'mdBox mdNote', 'Reading results…'));
+      if (!S.checks) return void body.append(el('div', 'mdBox mdNote', 'Reading results…'));
+      const c = { checks: inArea(S.checks.checks, checkArea), never: inArea(S.checks.never, checkArea) };
+      const away = S.checks.checks.filter((k) => TONE[k.status] === 'bad' && !c.checks.includes(k)).length;
       const of = (...t) => c.checks.filter((x) => t.includes(TONE[x.status]));
       const bad = of('bad');
       const old = c.checks.filter((x) => x.outdated).length;
@@ -590,10 +657,14 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         bad.length ? `${plural(bad.length, 'check')} failed` : !c.checks.length ? 'Not checked yet' : c.never.length ? `Nothing failed, but ${c.never.length} never ran` : of('warn').length ? 'Passed, with warnings' : 'Every check passed'));
       const line = [found ? `${plural(found, 'finding')} to look at` : '', old ? `${plural(old, 'result')} may be from older CAD` : ''].filter(Boolean).join('. ');
       if (line) top.append(el('div', 'mdNote', `${line}.`));
+      if (away) top.append(el('div', 'mdSt bad', `${plural(away, 'check')} failed in other lines of work.`)); // a filter must never hide a failure
       const acts = el('div', 'mdBtns');
       acts.append(btn('Full report', () => bridge.page('specs', 'overview')), btn('Requirements', () => bridge.page('specs', 'reqs')), btn('Review', () => bridge.page('specs', 'critic')));
       top.append(acts);
-      body.append(top, ...results());
+      const res = results(); const showing = res.length && !isModel(bridge.scene() || {});
+      const host = showing ? el('div') : body; // a result on screen comes first, and the checks fold away
+      if (showing) body.append(...res);
+      host.append(top, ...(showing ? [] : res));
       const item = (k) => {
         const it = el('button', `mdItem${S.openItem === k.check_id ? ' on' : ''}`);
         const hd = el('div', 'mdHead');
@@ -604,7 +675,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         it.onclick = () => { S.openItem = S.openItem === k.check_id ? '' : k.check_id; const at = body.scrollTop; drawChecks(); body.scrollTop = at; showCheck(); };
         return S.openItem === k.check_id ? [it, checkDetail(k)] : [it];
       };
-      const section = (title, list) => { if (list.length) body.append(el('div', 'mdSec', title), ...list.flatMap(item)); };
+      const section = (title, list) => { if (list.length) host.append(el('div', 'mdSec', title), ...list.flatMap(item)); };
       section('Failed', bad);
       section('Warnings', of('warn'));
       section('Other', c.checks.filter((x) => !TONE[x.status]));
@@ -613,10 +684,11 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         box.append(el('div', 'mdNote', 'Nobody has checked these, so they count neither for nor against the design.'), ...c.never.map((k) => {
           const f = el('div', 'mdFind'); f.title = k.title || ''; f.append(el('b', '', plainCheck(k)), el('div', 'mdNote', k.why)); return f;
         }));
-        body.append(folded(`${c.never.length} never run`, box));
+        host.append(folded(`${c.never.length} never run`, box));
       }
       const good = of('ok');
-      if (good.length) { const box = el('div'); box.append(...good.flatMap(item)); body.append(folded(`${good.length} passed`, box, good.some((k) => k.check_id === S.openItem))); }
+      if (good.length) { const box = el('div'); box.append(...good.flatMap(item)); host.append(folded(`${good.length} passed`, box, good.some((k) => k.check_id === S.openItem))); }
+      if (showing && c.checks.length + c.never.length) body.append(folded('Checks', host));
     }
 
     function folded(title, inside, open) {
@@ -645,17 +717,25 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       }
       const vp = bridge.vp();
       if (!solved.some(([x]) => x.scene_id === cur) || !vp || !vp.getResultFields) return [box];
+      let details1 = null;
       const data = bridge.data() || {};
       const f = (v) => (typeof v !== 'number' ? String(v) : v === 0 ? '0' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(+v.toPrecision(3)));
       const unit = (v, u) => f(v) + (u ? `${u === '%' || u === 'x' ? '' : ' '}${u}` : '');
       const over = (r) => r.ok === false || (r.limit != null && typeof r.value === 'number' && (r.sense === 'min' ? r.value < r.limit : r.value > r.limit));
-      const [first, ...rest] = data.readout || [];
-      if (first) {
+      const lim = (data.readout || []).filter((r) => r.limit != null);
+      if (lim.length) {
+        const band = el('div', `mdBand ${lim.some(over) ? 'bad' : 'ok'}`);
+        for (const r of lim.slice(0, 2)) { const a = el('div'); a.append(el('b', '', unit(r.value, r.unit)), el('span', `mdSt ${over(r) ? 'bad' : 'ok'}`, over(r) ? 'Over the limit' : 'Estimated pass')); const b = el('div', 'mdNote'); b.append(el('span', '', r.label), el('span', '', `${r.sense === 'min' ? 'Needs' : 'Limit'} ${unit(r.limit, r.unit)}`)); band.append(a, b); }
+        box.prepend(band); band.style.margin = '-14px -16px 14px';
+      }
+      const top2 = lim.slice(0, 2);
+      const [first, ...rest] = (data.readout || []).filter((r) => !top2.includes(r));
+      if (first && !top2.length) {
         const big = el('div', `mdBig${over(first) ? ' bad' : ''}`, unit(first.value, first.unit)); big.style.marginTop = '14px';
         const dl = el('dl', 'mdFacts');
         for (const r of rest) dl.append(el('dt', '', r.label), el('dd', over(r) ? 'mdSt bad' : '', unit(r.value, r.unit) + (r.limit != null ? ` (${r.sense === 'min' ? 'needs' : 'limit'} ${unit(r.limit, r.unit)})` : '')));
         box.append(big, el('div', 'mdNote', first.label + (first.limit != null ? `, ${first.sense === 'min' ? 'needs at least' : 'limit'} ${unit(first.limit, first.unit)}` : '')), dl);
-      }
+      } else if (first) details1 = facts([first, ...rest].map((r) => [r.label, unit(r.value, r.unit) + (r.limit != null ? ` (${r.sense === 'min' ? 'needs' : 'limit'} ${unit(r.limit, r.unit)})` : '')]));
       const fields = vp.getResultFields();
       const slider = (label, min, max, value, step, text, run) => {
         const l = el('label', '', label); const o = el('output', '', text(value)); const r = el('input'); Object.assign(r, { type: 'range', min, max, step, value });
@@ -689,7 +769,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       }
       const bend = Math.max(0, ...(data.bodies || []).map((b) => b.default_disp_scale || 0));
       if (bend) slider('Exaggerated bending', 0, bend * 2, vp.dispScale != null ? vp.dispScale : bend, bend / 50, (v) => `${f(v)}×`, (v) => vp.setDispScale(v));
-      return [box];
+      const out = [box]; if (details1) { const d = el('div', 'mdBox'); d.append(details1); out.push(folded('Numbers', d)); }
+      return out;
     }
 
     function showCheck() {
@@ -1106,32 +1187,254 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       }
     }
 
+    // --- Views the project adds ------------------------------------------------
+
+    const V = () => window.__VERIMENT_VIEWS__;
+    const viewBox = el('div'); viewBox.id = 'mdView'; viewBox.hidden = true;
+    bridge.host.parentElement.append(viewBox);
+    if (V()) { const st = el('style'); st.textContent = V().CSS; document.head.append(st); }
+    let D = null; // the diagram on screen
+    let frameEl = null; // or the page
+    const inTab = (mode) => inArea(S.views || []).filter((v) => (mode === 'wiring' ? v.tab === 'wiring' : `view:${v.tab}` === mode));
+    const current = () => { const l = inTab(S.mode); return l.find((v) => v.id === S.view) || l[0] || null; };
+    const partsIn = (v) => [...new Set([...v.nodes, ...v.links].flatMap((x) => x.parts))];
+    const harness = (id) => S.wiring && S.wiring.harnesses.find((h) => h.id === id);
+    const wiresOf = (id) => { const v = current(); const l = v && v.links.find((x) => x.id === id); const h = harness(id); return [...new Set([...((l && l.parts) || []), ...((h && h.routes.flatMap((r) => r.bodies)) || [])])]; };
+
+    /** Nothing picked: light what this tab is about, and fade the rest of the machine. */
+    function rest() {
+      const v = current();
+      if (v && v.kind === 'page') { if (painted && frameEl) { show([...painted.keys()], 'show', false); marks = new Map(painted); repaint(); } else show(null); return; }
+      const list = v ? partsIn(v) : [];
+      show(S.mode === 'wiring' ? [...new Set([...list, ...((S.wiring && S.wiring.wires) || []).map((w) => w.body)])] : list, 'show', false);
+    }
+
+    function pickIn(kind, id) {
+      const v = current(); if (!v) return;
+      S.openItem = kind ? id : '';
+      if (kind) info(true);
+      if (S.mode === 'wiring' && kind !== 'node') { const at = body.scrollTop; drawWiring(); const on = body.querySelector('.mdItem.on'); if (on) on.scrollIntoView({ block: 'nearest' }); else body.scrollTop = at; } else drawView(kind);
+      if (kind && D) requestAnimationFrame(() => D && D.reveal());
+      const parts = kind === 'link' ? wiresOf(id) : kind === 'node' ? v.nodes.find((n) => n.id === id).parts : [];
+      if (!parts.length || !show(parts, 'show')) rest();
+    }
+
+    /** Put this tab's diagram or page in the main area, or clear it. The 3D view moves to the corner. */
+    function stage() {
+      const cur = V() ? current() : null;
+      const v = cur && cur.kind === 'page' && cur.layout === 'card' ? null : cur;
+      const was = shell.className;
+      const has3d = v && (S.mode === 'wiring' ? S.wiring && S.wiring.wires.length : 0 || partsIn(v).length || S.lit === v.id);
+      shell.classList.toggle('hasView', !!v);
+      shell.classList.toggle('no3d', !!v && !has3d);
+      if (!v) shell.classList.remove('swap');
+      viewBox.hidden = !v;
+      const key = cur ? `${bridge.pid()}/${cur.id}/${cur.stamp}` : '';
+      if (key !== viewBox.dataset.key) {
+        viewBox.dataset.key = key; D = null; frameEl = null; painted = null; viewBox.replaceChildren();
+        if (cur && cur.kind === 'page' && cur.page_url) {
+          frameEl = el('iframe'); frameEl.title = cur.title; frameEl.setAttribute('sandbox', 'allow-scripts'); frameEl.src = cur.page_url; frameEl.onload = () => { themePage(); sendModel(); }; if (v) viewBox.append(frameEl);
+        } else if (v && v.nodes.length) { D = V().diagram(viewBox, v, pickIn); }
+      }
+      if (cur) saw(`view:${cur.id}`, cur.stamp);
+      if (was !== shell.className) requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) { vp.resize(); if (!only) roomy(vp, true); } });
+    }
+    const themePage = () => { if (frameEl && frameEl.contentWindow) frameEl.contentWindow.postMessage({ veriment: 'theme', theme: isLight() ? 'light' : 'dark' }, '*'); };
+    /** What a page may know about the model: names, material and volume. */
+    function sendModel() {
+      if (!frameEl || !frameEl.contentWindow) return;
+      frameEl.contentWindow.postMessage({ veriment: 'model', parts: S.parts.map((p) => ({ name: p.name, label: nice(p.name, prefix), bodies: p.bodies, material: p.material || '', process: p.process || '', group: p.group || '', volume_cm3: p.bodies.reduce((t, b) => t + ((S.sizes[b] || {}).volume_mm3 || 0), 0) / 1000 })) }, '*');
+    }
+    addEventListener('message', (e) => { // from the page on screen, and only what it is allowed to ask for
+      const d = e.data;
+      if (!frameEl || e.source !== frameEl.contentWindow || !d || !(S.mode === 'wiring' || S.mode.startsWith('view:'))) return;
+      if (d.veriment === 'height' && frameEl.parentNode === body && d.height > 0) frameEl.style.height = `${Math.min(4000, Math.ceil(d.height))}px`;
+      const v = current();
+      const reveal = () => { if (v && S.lit !== v.id) { S.lit = v.id; stage(); } };
+      if (d.veriment === 'show' && Array.isArray(d.parts)) { if (show(d.parts.slice(0, 400).map(String), 'show')) reveal(); else rest(); }
+      if (d.veriment === 'paint' && d.colors && typeof d.colors === 'object') {
+        const l = Object.entries(d.colors).filter(([, c]) => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 2000);
+        show(l.map(([b]) => b), 'show', false);
+        for (const [b, c] of l) if (marks.has(b)) marks.set(b, parseInt(c.slice(1), 16));
+        painted = new Map(marks); repaint(); if (l.length) reveal();
+      }
+    });
+    let painted = null;
+    addEventListener('resize', () => { if (D && !viewBox.hidden) D.fit(); });
+
+    /** Several views in one tab, what is wrong with this one, and its headline number. */
+    function viewHead(v) {
+      const out = [];
+      const box = el('div', 'mdBox');
+      box.append(el('h1', '', v.title));
+      if (v.summary) box.append(el('div', 'mdNote', v.summary));
+      const h = v.values && v.values.headline;
+      if (h && h.text) { const b = el('div', `mdBig ${/^(ok|warn|bad)$/.test(h.state) ? h.state : ''}`, h.text); b.style.marginTop = '14px'; box.append(b); if (h.label) box.append(el('div', 'mdNote', h.label)); }
+      if (v.values && v.values.old && v.values.old.length) box.append(el('div', 'mdSt warn', `The numbers are out of date: ${v.values.old.join(', ')} changed since. Run ${v.values.made_by || 'the solver'} again.`));
+      for (const p of v.problems) box.append(el('div', 'dmBad', p));
+      const others = inTab(S.mode).filter((o) => o !== v);
+      if (others.length) { const l = el('div', 'mdLinks'); l.style.marginTop = '10px'; l.append(...others.map((o) => btn(o.title, () => { S.view = o.id; S.openItem = ''; DRAWN(); rest(); }, ''))); box.append(l); }
+      out.push(box);
+      return out;
+    }
+
+    function drawView(kind) {
+      stage();
+      const v = current();
+      if (v && frameEl && v.layout === 'card') { if (frameEl.parentNode !== body) body.replaceChildren(...v.problems.map((x) => el('div', 'dmBad', x)), frameEl); return; }
+      if (!v) { body.replaceChildren(el('div', 'mdBox mdNote', 'This view is gone, or belongs to another line of work.')); return; }
+      body.replaceChildren(...viewHead(v));
+      const vals = (v.values && v.values.items) || {};
+      const name = (id) => (v.nodes.find((n) => n.id === id) || {}).label || id;
+      const list = (title, rows, k) => {
+        if (!rows.length) return;
+        const more1 = el('div');
+        for (const x of rows) {
+          const open = S.openItem === x.id;
+          const it = el('button', `mdItem${open ? ' on' : ''}`); const hd = el('div', 'mdHead'); const val = vals[x.id];
+          hd.append(el('b', '', x.label || x.id), el('span', `mdSt ${val && /^(ok|warn|bad)$/.test(val.state) ? (val.state === 'ok' ? '' : val.state) : ''}`, val ? val.text : x.count || ''));
+          it.append(hd); if (k === 'link') it.append(el('div', 'mdNote', `${name(x.from)} to ${name(x.to)}`));
+          it.onclick = () => { const off = S.openItem === x.id; if (D) D.pick(off ? null : k, x.id); pickIn(off ? null : k, x.id); };
+          (open ? body : more1).append(it);
+          if (open) { const m = el('div', 'mdMore'); if (x.note) m.append(el('div', '', x.note)); if (x.warn) m.append(el('div', 'mdSt warn', x.warn)); if (x.parts.length) m.append(el('div', 'mdNote', `In CAD: ${x.parts.map((b) => nice(b, prefix)).join(', ')}`)); if (m.childNodes.length) body.append(m); }
+        }
+        if (more1.childNodes.length) later.push(folded(title, more1));
+      };
+      const later = [];
+      list('Lines', v.links, 'link'); list('Equipment', v.nodes, 'node');
+      body.append(...later);
+      const on = body.querySelector('.mdItem.on'); if (kind && on) on.scrollIntoView({ block: 'nearest' });
+      if (v.values && v.values.made_by) body.append(el('div', 'mdBox mdNote', `Numbers from ${v.values.made_by}`));
+    }
+
+    // --- What is new, and whose work it is -------------------------------------
+
+    const WHOLE = 'Whole project';
+    const checkArea = (k) => ({ mech: 'Mechanical', elec: 'Electrical', sw: 'Software', sys: WHOLE }[k.check_id.split('.')[0]] || WHOLE);
+    const inArea = (list, of = (x) => x.area) => (S.area ? list.filter((x) => of(x) === S.area || of(x) === WHOLE) : list);
+    const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* private window */ } return null; };
+    let seen0 = { pid: '', base: {}, at: {} };
+    const seenKey = () => `veriment_seen_${bridge.pid()}`;
+    function memory() { if (seen0.pid !== bridge.pid()) seen0 = { base: {}, at: {}, ...(store(seenKey()) || {}), pid: bridge.pid() }; return seen0; }
+    /** Everything that can be new: views, solved results and check outcomes. */
+    function things() {
+      const out = [];
+      for (const v of S.views || []) out.push({ sort: 'view', key: `view:${v.id}`, stamp: v.stamp, title: v.title, area: v.area, what: v.kind === 'page' ? 'Page' : 'Diagram', tab: v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`, open: () => { S.view = v.id; go(v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`); } });
+      for (const k of (S.checks && S.checks.checks) || []) out.push({ sort: 'check', key: `check:${k.check_id}`, stamp: `${k.status}/${k.findings.length}/${hash(k.summary || '')}`, title: plainCheck(k), area: checkArea(k), what: `Check ${(WORD[k.status] || k.status).toLowerCase()}`, tone: TONE[k.status], open: () => { S.openItem = k.check_id; if (S.mode === 'checks') { drawChecks(); showCheck(); } else go('checks'); } });
+      bridge.scenes().forEach((x, i) => { if (!isModel(x) && !/replay|assembleab/i.test(x.kind || '')) out.push({ sort: 'result', key: `result:${x.scene_id}`, stamp: String(x.updated_ts || x.updated_at_utc || ''), title: x.label || x.scene_id, area: x.area || (/pcb/i.test(x.kind || x.scene_id) ? 'Electrical' : /fea/i.test(x.kind || x.scene_id) ? 'Mechanical' : WHOLE), what: 'Solved result', open: () => { go('checks'); loadNote.hidden = false; bridge.openScene(i); } }); });
+      return out;
+    }
+    /** What changed since this person last looked, in this browser. The first visit counts everything as seen. */
+    function fresh() {
+      const m = memory(); const all = things(); let grew = false;
+      for (const [sort, ready] of [['view', S.views], ['check', S.checks], ['result', S.views]]) if (ready && !m.base[sort]) { m.base[sort] = 1; for (const t of all) if (t.sort === sort) m.at[t.key] = t.stamp; grew = true; }
+      if (grew) store(seenKey(), m);
+      return inArea(all.filter((t) => m.base[t.sort] && m.at[t.key] !== t.stamp).map((t) => ({ ...t, first: !(t.key in m.at) })));
+    }
+    function saw(key, stamp) { const m = memory(); if (m.base[key.split(':')[0]] && m.at[key] !== stamp) { m.at[key] = stamp; store(seenKey(), m); tabs(); } }
+    function newsBox() {
+      const list = fresh(); if (!list.length) return null;
+      const box = el('div', 'mdBox');
+      box.append(el('h2', '', 'New since you last looked'));
+      const by = new Map(); for (const n of list) by.set(n.area, [...(by.get(n.area) || []), n]);
+      for (const [area, l] of by) {
+        if (by.size > 1 || !S.area) box.append(el('div', 'mdArea', area));
+        const links = el('div', 'mdLinks');
+        const rank = (n) => (n.tone === 'bad' ? 0 : n.sort === 'view' ? 1 : 2);
+        l.sort((a, b) => rank(a) - rank(b));
+        for (const n of l.slice(0, 4)) { const b = btn('', () => { saw(n.key, n.stamp); n.open(); }, ''); b.append(el('span', '', n.title), el('span', `mdSt ${n.tone === 'bad' ? 'bad' : ''}`, `${n.what}${n.first ? '' : ', updated'}`)); links.append(b); }
+        box.append(links);
+        if (l.length > 4) box.append(el('div', 'mdNote', `and ${l.length - 4} more`));
+      }
+      const acts = el('div', 'mdBtns'); acts.append(btn('Mark all as seen', () => { for (const n of list) { memory().at[n.key] = n.stamp; } store(seenKey(), memory()); tabs(); overview(); })); box.append(acts);
+      return box;
+    }
+
     // --- Switching -------------------------------------------------------------
 
     const DRAW = {
       design: () => { body.replaceChildren(cardBox, ...(motion ? [motion.box] : []), dock, drawings); card(); drawDrawings(); },
-      wiring: drawWiring, checks: drawChecks, build: drawBuild, changes: drawChanges,
+      wiring: () => { stage(); drawWiring(); }, checks: drawChecks, build: drawBuild, changes: drawChanges,
     };
+    /** Draw the current tab. Project tabs aren't in the table above, because the project names them. */
+    const DRAWN = () => { if (!inTab(S.mode).length) stage(); return (DRAW[S.mode] || drawView)(); };
 
     nav = bridge.nav;
     const badge = nav.querySelector('#sfC');
-    nav.replaceChildren(...MODES.map(([k, l]) => {
-      const b = btn(l, () => go(k), 'mb'); b.dataset.mode = k;
-      if (k === 'checks' && badge) b.append(badge);
-      return b;
-    }));
+    const plus = btn('+', () => (menu ? shut() : openMenu()), ''); plus.id = 'mdPlus'; plus.title = 'New view'; plus.setAttribute('aria-label', 'New view');
+    let menu = null;
+    const away = (e) => { if (menu && !menu.contains(e.target) && e.target !== plus) shut(); };
+    function shut() { if (menu) menu.remove(); menu = null; plus.classList.remove('on'); removeEventListener('pointerdown', away, true); }
+    /** Closing hides a tab in this browser only. The view stays in the project, and + brings it back. */
+    function closeTab(k) { const key = `veriment_closed_${bridge.pid()}`; store(key, [...new Set([...(store(key) || []), ...(S.views || []).filter((v) => `view:${v.tab}` === k).map((v) => v.id)])]); go('design'); }
+    function openMenu() {
+      menu = el('div'); menu.id = 'mdMenu'; menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-label', 'New view'); document.body.append(menu); plus.classList.add('on');
+      const r = plus.getBoundingClientRect(); menu.style.top = `${r.bottom + 8}px`; menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 318))}px`;
+      const opt = (t, note, run) => { const b = btn('', run, 'opt'); b.append(el('b', '', t), el('span', 'mdNote', note)); menu.append(b); return b; };
+      const kind = S.area && S.area !== WHOLE ? S.area : '';
+      const ask = (t, hint, how) => () => {
+        const f = el('form'); const x = el('textarea'); x.placeholder = hint; x.setAttribute('aria-label', 'What should it show?');
+        const send = btn('Ask for it', null, 'bt pri'); send.type = 'submit';
+        f.append(el('b', '', t), x, send);
+        f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) { x.focus(); return; } send.disabled = true; try { await bridge.api('/comments', { text: `Add a view to this project's workbench. ${how} What it should show: ${x.value.trim()}${kind ? ` Line of work: ${kind}.` : ''} The format is at the top of env_core/views.py. Start with env-view new, and finish with env-view check.`, anchor: {}, picture: '' }); bridge.toast('Sent. The tab appears when it is ready.'); shut(); } catch (_) { send.disabled = false; } };
+        menu.replaceChildren(f); x.focus();
+      };
+      const gone = store(`veriment_closed_${bridge.pid()}`) || [];
+      for (const v of (S.views || []).filter((q) => gone.includes(q.id))) opt(v.title, 'Open this closed tab again', () => { store(`veriment_closed_${bridge.pid()}`, gone.filter((g) => g !== v.id)); shut(); go(`view:${v.tab}`); });
+      // First what this project is missing, then the general kinds
+      if (S.wiring && S.wiring.harnesses.length && !(S.views || []).some((v) => v.tab === 'wiring')) opt('Wiring diagram', `Draw the ${S.wiring.harnesses.length} harnesses`, ask('Wiring diagram', 'Anything it should leave out or stress?', 'Make it a diagram with tab: wiring.'));
+      for (const k of inArea((S.checks && S.checks.never) || [], checkArea).slice(0, 2)) opt(plainCheck(k), 'Never checked in this project', async () => { try { await bridge.api('/comments', { text: `Run the check ${k.check_id} for this project and show me the result.`, anchor: {}, picture: '' }); bridge.toast('Sent to the AI'); shut(); } catch (_) { /* the page says why */ } });
+      opt('Diagram', 'Fluids, signals, air, anything with lines', ask('New diagram', 'For example: the cooling loop, from the pump to the cold plates', 'Make it kind: diagram, with real part names so it lights up in 3D.'));
+      opt('Calculator or chart', 'Sliders and results, tied to the 3D model', ask('New calculator or chart', 'For example: belt tension against tooth load', 'Make it kind: page with layout: card, and use window.veriment to light parts in 3D. If it needs real solving, write a solver that calls write_values.'));
+      opt('Something else', 'Describe it to your AI', ask('New view', 'What do you need to see?', 'Pick the kind that fits.'));
+      addEventListener('pointerdown', away, true); const b0 = menu.querySelector('button'); if (b0) b0.focus();
+    }
+    addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu) { shut(); plus.focus(); } });
+    /** Tabs come from what the project holds: the built-in ones that have something to show, then the project's own. */
+    function tabs() {
+      const gone = store(`veriment_closed_${bridge.pid()}`) || [];
+      const mine = inArea(S.views || []).filter((v) => !gone.includes(v.id) || v.tab === 'wiring' || S.mode === `view:${v.tab}`);
+      const own = [];
+      for (const v of mine) if (v.tab !== 'wiring' && !own.some((o) => o[0] === `view:${v.tab}`)) own.push([`view:${v.tab}`, v.title]);
+      const w = S.wiring;
+      const wired = !w || w.harnesses.length || w.missing_table || mine.some((v) => v.tab === 'wiring') || bridge.canvases().some((c) => c.kind === 'wiring');
+      const news = new Set(fresh().filter((n) => n.tab).map((n) => n.tab));
+      const [front, more] = [own.slice(0, 3), own.slice(3)];
+      const list = [MODES[0], ...(wired ? [MODES[1]] : []), ...front, ...MODES.slice(2)];
+      const key = JSON.stringify([list, more, [...news]]);
+      if (key !== nav.dataset.key) {
+        nav.dataset.key = key;
+        const make = ([k, l]) => { const b = btn(l, () => go(k), 'mb'); b.dataset.mode = k; if (news.has(k)) b.append(el('span', 'mdTag', 'New')); if (k === 'checks' && badge) b.append(badge); if (k.startsWith('view:')) { const x = el('span', 'mdX', '×'); x.title = 'Close this tab'; x.onclick = (e) => { e.stopPropagation(); closeTab(k); }; b.append(x); } return b; };
+        const kids = list.map(make);
+        if (more.length) {
+          const m = el('select'); m.setAttribute('aria-label', 'More views');
+          m.append(new Option(`${more.length} more`, ''), ...more.map(([k, l]) => new Option(news.has(k) ? `${l} (new)` : l, k)));
+          m.onchange = () => { if (m.value) go(m.value); };
+          kids.splice(list.length - 3, 0, m);
+        }
+        nav.replaceChildren(...kids, plus); mark();
+      }
+      const areas = [...new Set([...(S.views || []).map((v) => v.area), ...((S.checks && [...S.checks.checks, ...S.checks.never]) || []).map(checkArea)])].filter((a) => a !== WHOLE).sort();
+      areaB.hidden = areas.length < 2 && !S.area;
+      const want = JSON.stringify([areas, S.area]);
+      if (areaB.dataset.key !== want) { areaB.dataset.key = want; areaB.replaceChildren(new Option('All work', ''), ...[...new Set([...areas, ...(S.area ? [S.area] : [])])].map((a) => new Option(a, a, false, a === S.area))); areaB.value = S.area; }
+      areaB.classList.toggle('on', !!S.area);
+    }
     nav.id = 'mTb';
-    const treeB = btn('Parts', () => shell.classList.toggle('treeOpen'), 'fl'); treeB.id = 'mdTreeB';
+    const treeB = btn('Parts', () => { treeB.classList.toggle('on', shell.classList.toggle('treeOpen')); drawTree(); }, 'fl'); treeB.id = 'mdTreeB';
+    const infoB = btn('Details', () => { info(!shell.classList.contains('info')); if (S.mode === 'design' && shell.classList.contains('info')) card(); }, 'fl'); infoB.id = 'mdInfoB';
+    const exB = btn('Explode', () => { const on = shell.classList.toggle('exp'); exB.classList.toggle('on', on); if (!on) { expR.value = 0; const vp = bridge.vp(); if (vp) vp.setExplode(0); } }, 'fl mdIc'); exB.id = 'mdExB'; exB.title = 'Explode'; exB.setAttribute('aria-label', 'Explode');
     const fit = btn('Fit', () => { const vp = bridge.vp(); if (!vp) return; home = null; if (only) show(null); roomy(vp, true); }, 'fl');
     /** The usual view, a little further back when the 3D area is narrow, so nothing is cut off. */
     const roomy = (vp, reset) => { if (reset) vp.setViewPreset('iso'); if (!vp.camera) return; const k = Math.max(1, 1.1 / (vp.camera.aspect || 1)); if (k > 1.02) { const t = vp.controls.target; vp.camera.position.sub(t).multiplyScalar(k).add(t); vp.controls.update(); } };
     let seen = '';
-    fit.title = 'See the whole model';
+    fit.id = 'mdFit'; fit.classList.add('mdIc'); fit.setAttribute('aria-label', 'See the whole model'); fit.title = 'See the whole model';
     const exp = el('label'); exp.id = 'mdExp';
     const expR = el('input'); Object.assign(expR, { type: 'range', min: 0, max: 100, value: 0 }); expR.setAttribute('aria-label', 'Explode');
     expR.oninput = () => { const vp = bridge.vp(); if (vp) vp.setExplode(+expR.value / 100); };
     exp.append(el('span', '', 'Explode'), expR);
-    bridge.bar.prepend(treeB, fit, exp);
+    bridge.bar.prepend(fit, exB, exp); bridge.bar.append(el('span', 'mdSplit'), treeB, infoB);
+    for (const [id, t] of [['ctB', 'Cut through the model'], ['msB', 'Measure']]) { const b = document.getElementById(id); if (b) { b.title = t; b.setAttribute('aria-label', t); } }
     const loadNote = el('div'); loadNote.id = 'mdLoad'; loadNote.setAttribute('role', 'status');
     loadNote.append(el('span', '', 'Loading the 3D model'), el('i'));
     bridge.host.append(loadNote);
@@ -1152,14 +1455,40 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       vp.renderer.setClearColor(c, 1);
       repaint();
     }
-    setInterval(tint, 400);
+    setInterval(() => { tint(); aside(); }, 400);
+    const pill = el('div'); pill.id = 'mdPill'; bridge.host.parentElement.append(pill);
+    /** The one or two things worth knowing before anything is opened. */
+    function drawPill() {
+      const out = []; const c = S.checks && inArea(S.checks.checks, checkArea); const n = fresh().length;
+      const say = (t, tone, run) => { const b = btn('', run, ''); b.append(el('span', tone, t)); out.push(b); };
+      const open = () => { if (S.mode !== 'design') go('design'); info(true); card(); };
+      const v = S.mode === 'wiring' || S.mode.startsWith('view:') ? current() : null; const hl = v && v.values && v.values.headline;
+      if (hl && hl.text) say(hl.text, hl.state === 'ok' ? '' : hl.state || '', () => info(true));
+      if (n && !v) say(`${n} new`, '', open);
+      if (c && S.mode === 'design') { const b = c.filter((k) => TONE[k.status] === 'bad').length; if (b) say(`${plural(b, 'check')} failed`, 'bad', () => go('checks')); }
+      pill.replaceChildren(...out);
+    }
     shell.classList.add('modes');
 
+    const infoV = btn('Details', () => { info(!shell.classList.contains('info')); }, 'bt'); infoV.id = 'mdInfoV'; bridge.host.parentElement.append(infoV);
+    const areaB = el('select'); areaB.id = 'mdArea'; areaB.hidden = true; areaB.setAttribute('aria-label', 'Show work from');
+    areaB.onchange = () => { S.area = areaB.value; store(`veriment_area_${bridge.pid()}`, S.area); tabs(); if (S.mode.startsWith('view:') && !inTab(S.mode).length) go('design'); else { DRAWN(); if (S.mode === 'wiring' || S.mode.startsWith('view:')) rest(); } };
+    nav.nextElementSibling.prepend(areaB);
+    const swap = btn('Larger 3D', () => { const on = shell.classList.toggle('swap'); swap.textContent = on ? 'Back to diagram' : 'Larger 3D'; requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) { vp.resize(); if (only) frame([...only]); else roomy(vp, true); } if (D && !on) D.fit(); }); }, 'fl'); swap.id = 'vwSwap';
+    bridge.bar.prepend(swap);
+    tabs();
+
+    function mark() {
+      for (const b of nav.children) if (b.tagName === 'SELECT') { const o = [...b.options].some((x) => x.value === S.mode); b.value = o ? S.mode : ''; b.classList.toggle('on', o); } else b.classList.toggle('on', b.dataset.mode === S.mode && !/^(inventory|profile)$/.test(bridge.tab()));
+    }
+
     function top() {
+      if (!shell.classList.contains('swap')) swap.textContent = 'Larger 3D';
       const page = bridge.tab() !== '3d';
       shell.classList.toggle('page', page);
       shell.classList.toggle('inDesign', S.mode === 'design');
-      for (const b of nav.children) b.classList.toggle('on', b.dataset.mode === S.mode && !/^(inventory|profile)$/.test(bridge.tab()));
+      tabs(); drawPill();
+      mark();
     }
 
     function go(mode, stay) {
@@ -1177,7 +1506,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (page && !stay) bridge.show3d();
       if (!same && mode !== 'checks') { const all = bridge.scenes(); const m = all.findIndex(isModel); if (m >= 0 && all.some((x) => x.scene_id === (bridge.scene() || {}).scene_id && !isModel(x) && !/replay|assembleab/i.test(x.kind || ''))) bridge.openScene(m); } // solved results belong to Checks
       top();
-      if (!same || page) { DRAW[mode](); if (mode === 'checks' && S.openItem) showCheck(); }
+      const lit = mode === 'wiring' || mode.startsWith('view:');
+      if (!same) { S.openItem = lit ? '' : S.openItem; const v = lit && current(); info(mode === 'design' ? !!S.picked : !v || v.layout === 'card' || v.problems.length > 0); }
+      if (!same || page) { DRAWN(); if (lit) { if (D) D.pick(null); rest(); } if (mode === 'checks' && S.openItem) showCheck(); }
       bridge.docked(mode === 'design');
       if (!same && mode === 'changes') { S.changes = null; drawChanges(); }
       if (!same) load(mode === 'changes' || mode === 'checks');
@@ -1190,35 +1521,42 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     let ticks = 0;
     let first = true;
     /** Fetch what the current mode shows. The tree, checks and wiring are shared by all of them. */
-    async function load(fresh) {
+    async function load(fresh_) {
       const pid = bridge.pid();
       if (!pid) return;
       const mine = ++loading;
       const model = encodeURIComponent((bridge.scene() || {}).scene_id || '');
       const get = async (p, fallback) => { try { return await bridge.api(p); } catch (_) { return fallback; } };
       const jobs = [];
-      if (fresh || !S.parts.length) jobs.push(get(`/tree?model=${model}`, { parts: [], measures: {} }).then((r) => () => { S.parts = r.parts; S.sizes = r.measures; learnPrefix(); }));
-      if (fresh || !S.checks) jobs.push(get(`/checks?model=${model}`, { checks: [], never: [] }).then((r) => () => { S.checks = r; }));
-      if (fresh || !S.wiring) jobs.push(get(`/wiring?model=${model}`, { harnesses: [], wires: [], tables: [] }).then((r) => () => { S.wiring = r; }));
+      if (fresh_ || !S.parts.length) jobs.push(get(`/tree?model=${model}`, { parts: [], measures: {} }).then((r) => () => { S.parts = r.parts; S.sizes = r.measures; S.groups = r.groups || []; learnPrefix(); }));
+      if (fresh_ || !S.checks) jobs.push(get(`/checks?model=${model}`, { checks: [], never: [] }).then((r) => () => { S.checks = r; }));
+      if (fresh_ || !S.wiring) jobs.push(get(`/wiring?model=${model}`, { harnesses: [], wires: [], tables: [] }).then((r) => () => { S.wiring = r; }));
+      if (fresh_ || !S.views) jobs.push(get('/views', { views: [] }).then((r) => () => { S.views = r.views; }));
       const t0 = ticks;
       jobs.push(get('/progress', { progress: S.progress }).then((r) => () => { if (t0 === ticks) S.progress = r.progress; })); // a step ticked meanwhile is newer
       if (S.mode === 'changes') jobs.push(get('/changes', { edits: [], outdated: [], git: { found: false } }).then((r) => () => { S.changes = r; }));
       inFlight++;
       const set = await Promise.all(jobs).finally(() => { inFlight--; });
       if (mine !== loading || pid !== bridge.pid()) return;
-      const state = () => JSON.stringify([S.mode, S.parts, S.sizes, S.checks, S.wiring, S.progress, S.changes]);
+      const state = () => JSON.stringify([S.mode, S.parts, S.sizes, S.checks, S.wiring, S.progress, S.changes, S.views]);
       const was = state();
       set.forEach((f) => f());
       if (state() === was && !first) return; // redrawing would undo what the user has just opened
       first = false;
-      drawTree();
+      drawTree(); top(); sendModel();
       const at = body.scrollTop;
-      await DRAW[S.mode]();
+      await DRAWN();
       body.scrollTop = at;
       if (S.mode === 'checks' && S.openItem) showCheck();
     }
 
     setInterval(() => { if (!document.hidden && !S.working) sync(); }, 15000);
+    setInterval(async () => { // another chat may have added or changed a view
+      if (document.hidden || S.working || inFlight || !bridge.pid()) return;
+      const pid = bridge.pid(); let r; try { r = await bridge.api('/views'); } catch (_) { return; }
+      if (pid !== bridge.pid() || JSON.stringify(r.views) === JSON.stringify(S.views)) return;
+      S.views = r.views; top(); if (S.mode === 'design' || inTab(S.mode).length || S.mode.startsWith('view:')) { const at = body.scrollTop; DRAWN(); body.scrollTop = at; }
+    }, 5000);
     setInterval(() => { if (!document.hidden && !S.working && !inFlight && S.mode === 'changes' && S.changes && (S.changes.links || []).some((a) => a.state === 'checking')) load(); }, 3000);
 
     find.oninput = () => { S.filter = find.value.trim(); drawTree(); };
@@ -1228,10 +1566,10 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       mode: () => S.mode,
       picked: (p) => pick(p),
       /** The 3D view finished drawing a scene. */
-      drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); load(true); if (S.mode === 'checks') drawChecks(); if (motion) motion.drawn(); },
+      drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); load(true); if (S.mode === 'checks') drawChecks(); if ((S.mode === 'wiring' || (S.mode || '').startsWith('view:')) && !S.openItem) rest(); if (motion) motion.drawn(); },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body
-      project: () => { Object.assign(S, { parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); S.open.clear(); S.open.add('group:Made parts'); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAW[S.mode](); first = true; load(true); } },
+      project: () => { Object.assign(S, { parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, views: null, view: '', area: store(`veriment_area_${bridge.pid()}`) || '', progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); S.open.clear(); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAWN(); first = true; load(true); } },
     };
   }
 

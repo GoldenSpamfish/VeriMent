@@ -38,7 +38,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import cad_context, cad_model, check_freshness, comments, harnesses, motion, part_edit, sync, workbench_modes
+from env_core import cad_context, cad_model, check_freshness, comments, harnesses, motion, part_edit, parts_info, sync, views, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -93,6 +93,7 @@ WORKBENCH_HTML_PATH = ENV_CORE_DIR / "workbench.html"
 ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "guide_markdown.js": (ASSETS_DIR / "guide_markdown.js", "application/javascript; charset=utf-8"),
     "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
+    "views.js": (ASSETS_DIR / "views.js", "application/javascript; charset=utf-8"),
     "modes.js": (ASSETS_DIR / "modes.js", "application/javascript; charset=utf-8"),
     "motion.js": (ASSETS_DIR / "motion.js", "application/javascript; charset=utf-8"),
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
@@ -1756,7 +1757,8 @@ def create_workbench_handler(
                         tree = workbench_modes.product_tree(root, mdl["path"]) if mdl else []
                         sizes = cad_model.measures(live_dir, mdl["id"]) if mdl else {}
                         if sub == "tree":
-                            out = {"model": mdl["id"] if mdl else "", "parts": tree, "measures": sizes}
+                            about = parts_info.describe(root, tree, cad_context._document(mdl["path"]).get("materials") or {}) if mdl else {"groups": [], "problems": []}
+                            out = {"model": mdl["id"] if mdl else "", "parts": tree, "measures": sizes, **about}
                         elif sub == "checks":
                             out = workbench_modes.checks(root, tree)
                         else:
@@ -1764,6 +1766,18 @@ def create_workbench_handler(
                         self._send_json(200, out, extra_headers=cookie_hdrs)
                     except Exception as exc:  # noqa: BLE001 - the page shows the reason
                         self._send_json(500, {"error": str(exc)[:300]})
+                    return
+
+                if sub == "views" and len(parts) == 2:
+                    self._send_json(200, {"views": [{**v, "page_url": f"/api/project/{pid}/view_page/{v['id']}"} if v.get("page") else v for v in views.load(root)]}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "view_page" and len(parts) == 3:
+                    page = views.page_html(root, parts[2])
+                    if page is None:
+                        self._send_json(404, {"error": "No such page"})
+                        return
+                    self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8", extra_headers={**(cookie_hdrs or {}), "Content-Security-Policy": views.PAGE_CSP})
                     return
 
                 if sub == "motion" and len(parts) == 2:

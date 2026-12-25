@@ -83,6 +83,8 @@ This section wins over anything older in this guide when the two disagree about 
 
 - **One set of colors.** Use the variables at the top of `workbench.html` (`--panel`, `--ink`, `--accent`, `--bad` and so on). Never write a color code in a panel. Each variable has a light and a dark value, and the page follows the device until the user picks one.
 - **One accent.** Blue marks the selection and the main button. Orange belongs to the logo. Red, amber and green only ever mean failed, warning and passed.
+- **The model fills the window.** Everything else floats over it as a card and stays hidden until needed. Design opens with only the model, the toolbar and one or two pills. The Details card opens when something is picked.
+- **Tabs come from the project.** Built-in tabs without content don't show. A project's own views get tabs, and the “+” menu adds more. A tab says “New” until this person has opened it.
 - **Lead with the answer.** Each mode opens with one plain sentence or number in large type ("3 checks failed"), then what to do about it. Passed and never-run checks start folded.
 - **Plain names first.** Show `nice()` names and `PLAIN` check names. The CAD name and the formal title go in the tooltip and the details.
 - **One thing at a time.** Build shows one step in full. Checks step from finding to finding. The camera goes there by itself.

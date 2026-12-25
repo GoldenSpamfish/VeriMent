@@ -69,9 +69,11 @@ SolidCraft 0.72 already has linked components with a "changed" flag, `component.
 ### Still short of 3D Builds
 1. **Changing a size should feel live.** 3D Builds redraws while a slider moves. Here, a change waits for SolidCraft to rebuild. Give parts a few named sliders and show the last good shape until the new one is ready.
 2. **Opening a project should be instant.** Quadrinator sends about 9 MB before anything appears. Show the large parts first and the fasteners after.
-3. **Wiring drawings still have their own look.** Draw them in the Wiring mode from the harness list, and retire the separate pages.
+3. **Projects need their views written.** The Wiring tab draws `views/wiring.yaml`. Quadrinator needs one in its own repo, along with `parts.yaml`.
 4. **Build steps should move.** Parts should travel into place along their real direction, using the replay data that exists for some assemblies.
 5. **Nobody has used it on a real phone yet.**
+6. **Loads and holds can't be edited in 3D.** 3D Builds lets you drag a force onto a part and solve again.
+7. **A view can't start its own solver.** An agent has to run it. Send the job through the job runner when someone moves an input.
 
 ## What exists already
 

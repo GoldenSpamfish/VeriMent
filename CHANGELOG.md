@@ -1,6 +1,12 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Projects add their own tabs (`env-view`, `env_core/views.py`):** a view is one file in `views/`. The workbench draws `diagram` views (wiring, fluids, signals) from data. `page` views are an agent's own HTML with the workbench's colors and controls, and can light or color parts in 3D. Solvers save numbers with `write_values`, and the page says when they are out of date.
+- **What's new comes first:** views, results and checks that changed since you last looked are marked, and listed by line of work. A menu shows only one line of work, and still says when a check failed in another.
+- **The model fills the window:** parts, details and tools float over it and stay hidden until needed.
+- **Parts list:** color, material and subassembly for each part, from the new `parts.yaml` or SolidCraft.
+- **"+" menu:** asks the AI for a new view, and suggests what this project is missing. Closing a tab hides it for you only.
+- **Wiring tab:** the diagram fills the tab, with the lit-up harness in a small 3D view beside it.
 - **One look for the workbench:** every panel shares one set of colors and text sizes, in light and dark. It follows the device, with a switch in the top bar.
 - **Plain names:** parts and checks show readable names, with the CAD name or formal title in the tooltip and details. The tree groups made parts, sheet metal, bought parts, fasteners and wiring.
 - **Each mode opens with the answer:** Design and Checks start with what failed. Passed and never-run checks are folded. "Next finding" moves the camera from one finding to the next.
