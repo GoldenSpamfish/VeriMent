@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>__TITLE__</title>
+<style>
+:root{--bg:#141414;--pane:#1e1e1e;--bar:#232323;--line:#2f2f2f;--tx:#e6e6e6;--tx2:#b8b8b8;--tx3:#848484;--sel:#2a3441;--acc:#3b82f6;--fail:#e06c65}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13px/1.4 "Segoe UI",-apple-system,BlinkMacSystemFont,Roboto,sans-serif;font-variant-numeric:tabular-nums}
+body{display:grid;grid-template:36px 1fr/225px 1fr 285px;height:100dvh;overflow:hidden}
+header{grid-column:1/-1;background:var(--bar);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 12px;font-weight:600}
+nav,aside{background:var(--pane);overflow:auto;min-height:0}
+nav{border-right:1px solid var(--line)}aside{border-left:1px solid var(--line)}
+button,select{font:inherit;color:inherit}
+nav button{display:block;width:100%;text-align:left;background:none;border:0;border-left:2px solid transparent;padding:9px 12px;cursor:pointer}
+nav button small{display:block;color:var(--tx3);font-size:12px}
+nav button small.fail,.fail{color:var(--fail)}
+nav button[aria-current=true]{background:var(--sel);border-left-color:var(--acc)}
+main{position:relative;min-width:0;min-height:0}
+#stage{position:absolute;inset:0}
+#legend{position:absolute;left:12px;bottom:12px;width:min(300px,calc(100% - 24px));background:#1e1e1ee6;border:1px solid var(--line);padding:9px 11px}
+#ramp{height:10px;margin:7px 0 4px}
+.ends{display:flex;justify-content:space-between;color:var(--tx2)}
+#clip{color:var(--tx3);font-size:12px;margin-top:3px}
+section{padding:11px 12px;border-bottom:1px solid var(--line)}
+h2{font-size:12px;font-weight:600;color:var(--tx2);margin:0 0 7px}
+dl{display:grid;grid-template-columns:1fr auto;gap:5px 10px;margin:0}
+dt{color:var(--tx2)}dd{margin:0;text-align:right}dd small{display:block;color:var(--tx3)}
+.head dt{grid-column:1/-1;font-size:12px}.head dd{grid-column:1/-1;text-align:left;font-size:22px;font-weight:600;line-height:1.2}.head dd small{font-size:12px;font-weight:400}
+label{display:block;color:var(--tx2);margin-top:9px}
+label output{float:right;color:var(--tx)}
+input[type=range]{width:100%;accent-color:var(--acc);margin:5px 0 0}
+select{width:100%;margin-top:4px;background:#141414;border:1px solid var(--line);padding:5px}
+.seg{display:flex;margin-top:4px}.seg button{flex:1;background:#141414;border:1px solid var(--line);border-right-width:0;padding:5px 0;cursor:pointer}.seg button:last-child{border-right-width:1px}
+.seg button[aria-pressed=true]{background:var(--sel);box-shadow:inset 0 -2px var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+[hidden]{display:none!important}
+@media(max-width:820px){body{grid-template:36px auto minmax(240px,52dvh) 1fr/1fr}nav{display:flex;border-right:0;border-bottom:1px solid var(--line)}nav button{width:auto;flex:none;border-left:0;border-bottom:2px solid transparent}nav button[aria-current=true]{border-bottom-color:var(--acc)}aside{border-left:0;border-top:1px solid var(--line)}button,select{min-height:40px}}
+</style>
+</head>
+<body>
+<header><span id="ttl"></span></header>
+<nav id="list" aria-label="Results"></nav>
+<main><div id="stage"></div>
+<div id="legend"><div class="ends"><span id="fname"></span><span id="probe"></span></div><div id="ramp"></div><div class="ends"><span id="lo"></span><span id="hi"></span></div><div id="clip"></div></div></main>
+<aside>
+<section><dl id="read"></dl></section>
+<section id="ctl">
+<label id="lf">Field<select id="field"></select></label>
+<label id="lr">Color range, top<output id="ro"></output><input id="range" type="range" min="2" max="100" step="1"></label>
+<label id="ll"><input id="flag" type="checkbox"> <span id="lt"></span></label>
+<label id="ld">Exaggerated bending<output id="dout"></output><input id="disp" type="range" min="0" max="200" step="1"></label>
+<label>Show<span class="seg" id="layer"><button data-l="setup">Setup</button><button data-l="result">Result</button><button data-l="both">Both</button></span></label>
+<label id="le">Separate layers<input id="expl" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Section<span class="seg" id="axis"><button data-a="off">Off</button><button data-a="x">X</button><button data-a="y">Y</button><button data-a="z">Z</button></span></label>
+<input id="cut" type="range" min="0.02" max="0.98" step="0.01" value="0.5" aria-label="Section position" hidden>
+</section>
+<section id="pick" hidden><h2>Selected point</h2><dl id="pd"></dl></section>
+</aside>
+<script><!--__VIEWER__--></script>
+<script>window.__RESULTS__=<!--__DATA__-->;</script>
+<script>
+const $=i=>document.getElementById(i),R=window.__RESULTS__,V=__VERIMENT_3D__;
+const f=v=>typeof v!=='number'?String(v):v===0?'0':Math.abs(v)>=1000?Math.round(v).toLocaleString('en'):Number(v.toPrecision(3)).toString();
+const u=(v,x)=>f(v)+(x?(x==='x'||x==='%'?'':' ')+x:'');
+const bad=r=>r.ok===false||(r.limit!=null&&typeof r.value==='number'&&(r.sense==='min'?r.value<r.limit:r.value>r.limit));
+let vp,cur=-1,fields=[],F=null;
+const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
+const press=(id,k,v)=>[...$(id).children].forEach(b=>b.setAttribute('aria-pressed',b.dataset[k]===v));
+function row(r){const d=el('dd',{textContent:u(r.value,r.unit)});if(bad(r))d.className='fail';if(r.limit!=null)d.append(el('small',{textContent:(r.sense==='min'?'needs at least ':'limit ')+u(r.limit,r.unit)}));return[el('dt',{textContent:r.label}),d]}
+function paint(){if(!F)return;const top=F.vmin+(F.hi-F.vmin)*$('range').value/100,flag=$('flag').checked&&F.limit!=null?F.limit:null;
+vp.setResultField(F.name,F.vmin,top,flag);
+$('fname').textContent=F.name;$('ramp').style.background=V.cssGradientForColormap(F.cmap);$('lo').textContent=u(F.vmin,F.unit);$('hi').textContent=u(top,F.unit);$('ro').textContent=u(top,F.unit);
+$('clip').textContent=F.max>top*1.001+1e-12&&F.max>F.vmin?'Highest on the surface is '+u(F.max,F.unit)+', past the top of this scale':F.min<F.vmin-1e-6?'Lowest is '+u(F.min,F.unit)+', past the bottom of this scale':''}
+function pickField(n){F=fields.find(x=>x.name===n)||null;$('probe').textContent='';if(!F)return;F.hi=Math.max(F.max,F.vmax);$('range').value=Math.max(2,Math.round(100*(F.vmax-F.vmin)/Math.max(1e-12,F.hi-F.vmin)));
+$('ll').hidden=F.limit==null;$('lt').textContent=F.limit==null?'':'Mark above '+u(F.limit,F.unit)+' in magenta';$('flag').checked=F.limit!=null;paint()}
+async function open(i){if(i===cur)return;cur=i;const s=R.scenes[i];[...$('list').children].forEach((b,k)=>b.setAttribute('aria-current',k===i));
+await vp.loadScene(s);fields=vp.getResultFields();$('pick').hidden=true;
+$('field').replaceChildren(...fields.map(x=>el('option',{textContent:x.name})));$('lf').hidden=fields.length<2;$('lr').hidden=$('legend').hidden=!fields.length;$('ll').hidden=true;
+const [h,...rest]=s.readout||[];$('read').replaceChildren();if(h){const hd=el('div',{className:'head',style:'grid-column:1/-1;margin-bottom:5px'},...row(h));$('read').append(hd,...rest.flatMap(row))}
+const dm=Math.max(0,...s.bodies.map(b=>b.default_disp_scale||0));$('ld').hidden=!dm;$('disp').max=Math.max(1,dm*2);$('disp').value=dm;$('dout').textContent=f(dm)+'x';
+$('le').hidden=s.bodies.length<2;$('expl').value=0;press('layer','l',vp.layerMode);axis('off');if(fields.length)pickField(fields[0].name)}
+function axis(a){press('axis','a',a);$('cut').hidden=a==='off';vp.setSection(a,+$('cut').value);cAx=a}let cAx='off';
+$('ttl').textContent=R.title;document.title=R.title;
+vp=new V.VeriMent3DViewport($('stage'),{onPick:p=>{$('pick').hidden=false;const rows=[['Part',p.body]];if(p.scalar!=null)rows.push([p.scalar_name,u(p.scalar,p.scalar_unit)]);rows.push(['X, Y, Z',p.xyz_mm.map(v=>v.toFixed(1)).join(', ')+' mm']);$('pd').replaceChildren(...rows.flatMap(([a,b])=>[el('dt',{textContent:a}),el('dd',{textContent:b})]));$('probe').textContent=p.scalar!=null?u(p.scalar,p.scalar_unit)+' here':''}});
+R.scenes.forEach((s,i)=>{const h=(s.readout||[])[0],nb=(s.readout||[]).filter(bad).length;const b=el('button',{onclick:()=>open(i)},s.title);if(h)b.append(el('small',{className:nb?'fail':'',textContent:nb?nb+(nb>1?' limits missed':' limit missed'):h.label+' '+u(h.value,h.unit)}));$('list').append(b)});
+$('field').onchange=e=>pickField(e.target.value);$('range').oninput=paint;$('flag').onchange=paint;
+$('disp').oninput=e=>{vp.setDispScale(+e.target.value);$('dout').textContent=f(+e.target.value)+'x'};
+$('expl').oninput=e=>vp.setExplode(+e.target.value);
+$('layer').onclick=e=>{const l=e.target.dataset.l;if(l){vp.setLayerMode(l);press('layer','l',l)}};
+$('axis').onclick=e=>{const a=e.target.dataset.a;if(a)axis(a)};$('cut').oninput=()=>vp.setSection(cAx,+$('cut').value);
+addEventListener('resize',()=>vp.resize());open(0);
+</script>
+</body>
+</html>

@@ -1471,7 +1471,7 @@ export class VeriMent3DViewport {
         );
       }
       const hasProvidedNormals = Boolean(nrmArr && nrmArr.length === posArr.length);
-      const needsSmoothNormals = Boolean(b.result_field && b.result_field.values_b64);
+      const needsSmoothNormals = Boolean(b.result_field || (Array.isArray(b.result_fields) && b.result_fields.length));
       if (hasProvidedNormals) {
         baseGeo.setAttribute('normal', new BufferAttribute(new Float32Array(nrmArr), 3));
       } else if (needsSmoothNormals) {
@@ -1549,14 +1549,31 @@ export class VeriMent3DViewport {
       let resultValues = null;
       let resultName = null;
       let resultUnit = null;
-      if (b.result_field && b.result_field.values_b64) {
+      // `result_fields` (switchable) wins over the legacy single `result_field`.
+      const resultFields = [];
+      const rawFields = Array.isArray(b.result_fields) && b.result_fields.length
+        ? b.result_fields
+        : (b.result_field ? [b.result_field] : []);
+      for (const rf of rawFields) {
+        const values = await decodeFloat32Field(rf, 'values_b64', 'values_gz_b64');
+        if (!values || !values.length) continue;
+        resultFields.push({
+          name: rf.name || 'Field',
+          unit: rf.unit || '',
+          cmap: rf.cmap || 'inferno',
+          vmin: Number(rf.vmin ?? 0),
+          vmax: Number(rf.vmax ?? 1),
+          limit: rf.limit === undefined || rf.limit === null ? null : Number(rf.limit),
+          values,
+        });
+      }
+      if (resultFields.length) {
         hasResultField = true;
-        resultValues = b64ToFloat32(b.result_field.values_b64);
-        resultName = b.result_field.name || 'Field';
-        resultUnit = b.result_field.unit || '';
-        const cmap = b.result_field.cmap || 'inferno';
-        const vmin = Number(b.result_field.vmin ?? 0);
-        const vmax = Number(b.result_field.vmax ?? 1);
+        const f0 = resultFields[0];
+        resultValues = f0.values;
+        resultName = f0.name;
+        resultUnit = f0.unit;
+        const { cmap, vmin, vmax } = f0;
         const span = Math.max(1e-9, vmax - vmin);
 
         const resGeo = baseGeo.clone();
@@ -1661,6 +1678,8 @@ export class VeriMent3DViewport {
         resultValues,
         resultName,
         resultUnit,
+        resultFields,
+        resultFieldIdx: 0,
         bodyCenter,
         replayVisible: !isPrevGhost,
         isActiveStep: false,
@@ -2877,6 +2896,60 @@ export class VeriMent3DViewport {
   setEdgesVisible(flag) {
     this.showEdges = Boolean(flag);
     this.setLayerMode(this.layerMode);
+  }
+
+  /** Unique result fields across bodies: [{ name, unit, cmap, vmin, vmax, limit, min, max }]. */
+  getResultFields() {
+    const out = new Map();
+    for (const rec of this._bodyRecords) {
+      for (const f of rec.resultFields || []) {
+        if (!Number.isFinite(f.min)) {
+          f.min = Infinity;
+          f.max = -Infinity;
+          for (const v of f.values) {
+            if (v < f.min) f.min = v;
+            if (v > f.max) f.max = v;
+          }
+        }
+        const key = `${f.name}|${f.unit}`;
+        const cur = out.get(key);
+        if (!cur) {
+          out.set(key, { name: f.name, unit: f.unit, cmap: f.cmap, vmin: f.vmin, vmax: f.vmax, limit: f.limit, min: f.min, max: f.max });
+        } else {
+          cur.min = Math.min(cur.min, f.min);
+          cur.max = Math.max(cur.max, f.max);
+          cur.vmin = Math.min(cur.vmin, f.vmin);
+          cur.vmax = Math.max(cur.vmax, f.vmax);
+        }
+      }
+    }
+    return [...out.values()];
+  }
+
+  /**
+   * Show field `name` on every body that has it, colored over [vmin, vmax].
+   * Values above `flagAbove` are painted magenta, so an exceeded limit can't hide in the colormap.
+   */
+  setResultField(name, vmin, vmax, flagAbove = null) {
+    const span = Math.max(1e-9, vmax - vmin);
+    for (const rec of this._bodyRecords) {
+      const f = (rec.resultFields || []).find((x) => x.name === name);
+      if (!f || !rec.resultMesh) continue;
+      rec.resultValues = f.values;
+      rec.resultName = f.name;
+      rec.resultUnit = f.unit;
+      const attr = rec.resultMesh.geometry.getAttribute('color');
+      const col = attr.array;
+      const n = Math.min(f.values.length, col.length / 3);
+      for (let i = 0; i < n; i++) {
+        const v = f.values[i];
+        const c = flagAbove !== null && v > flagAbove ? [1.0, 0.1, 0.85] : sampleColormap(f.cmap, (v - vmin) / span);
+        col[i * 3] = c[0];
+        col[i * 3 + 1] = c[1];
+        col[i * 3 + 2] = c[2];
+      }
+      attr.needsUpdate = true;
+    }
   }
 
   setDispScale(scale) {

@@ -752,6 +752,9 @@ def build_fea_scene(
     fdm_z_axis: bool = False,
     vmax_mpa: Optional[float] = None,
     default_layer: Optional[str] = None,
+    stress_limit_mpa: Optional[float] = None,
+    deflection_limit_mm: Optional[float] = None,
+    readout: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Build a solid shaded 3D FEA Setup + Result scene from indexed surface triangles.
 
@@ -800,6 +803,8 @@ def build_fea_scene(
             "vmax": round(hi, 3),
             "values_b64": _f32_b64(vm_surf),
         }
+        if stress_limit_mpa is not None:
+            body["result_field"]["limit"] = float(stress_limit_mpa)
 
     if disp_mm is not None and len(disp_mm) == len(coords_arr):
         disp_surf = np.asarray(disp_mm[uniq_nodes], dtype=np.float32)
@@ -807,6 +812,18 @@ def build_fea_scene(
         exag = min(200.0, max(1.0, (0.12 * span) / max(u_max, 1e-6))) if u_max > 1e-7 else 0.0
         body["disp_b64"] = _f32_b64(disp_surf)
         body["default_disp_scale"] = round(float(exag), 1)
+        if has_result:
+            defl: Dict[str, Any] = {
+                "name": "Deflection",
+                "unit": "mm",
+                "cmap": "viridis",
+                "vmin": 0.0,
+                "vmax": max(u_max, 1e-9),
+                "values_b64": _f32_b64(np.linalg.norm(disp_surf, axis=1)),
+            }
+            if deflection_limit_mm is not None:
+                defl["limit"] = float(deflection_limit_mm)
+            body["result_fields"] = [body["result_field"], defl]
 
     # Setup markers (fixed BC nodes) & load arrows
     setup: Dict[str, Any] = {"arrows": [], "markers": []}
@@ -875,6 +892,7 @@ def build_fea_scene(
         "bodies": [body],
         "setup": setup,
         "result_overlays": {"hotspots": hs_out},
+        "readout": list(readout or []),
     }
 
 
@@ -1132,6 +1150,8 @@ def build_cfd_scene(
     cp_vertices: Optional[np.ndarray] = None,
     streamlines: Optional[Sequence[Dict[str, Any]]] = None,
     caption: str = "",
+    hotspots: Optional[Sequence[Dict[str, Any]]] = None,
+    readout: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Build a 3D CFD Setup (domain + inlet arrows) & Result (surface Cp + streamlines) scene."""
     verts = np.asarray(hull_mesh.vertices, dtype=np.float32)
@@ -1154,7 +1174,7 @@ def build_cfd_scene(
             "cmap": "coolwarm",
             "vmin": -1.0,
             "vmax": 1.0,
-            "values_b64": _f32_b64(np.asarray(cp_vertices, dtype=np.float32)),
+            "values_b64": _f32_b64(np.nan_to_num(np.asarray(cp_vertices, dtype=np.float32))),
         }
 
     dmin = np.asarray(domain_min, dtype=np.float64)
@@ -1203,7 +1223,196 @@ def build_cfd_scene(
             ],
             "arrows": arrows,
         },
-        "result_overlays": {"streamlines": list(streamlines or [])},
+        "result_overlays": {"streamlines": list(streamlines or []), "hotspots": list(hotspots or [])},
+        "readout": list(readout or []),
+    }
+
+
+def interpolate_to_vertices(
+    src_xyz: np.ndarray, src_values: np.ndarray, vertices: np.ndarray, *, k: int = 4
+) -> np.ndarray:
+    """Inverse-distance interpolate solver samples (e.g. CFD face centres) onto viewer mesh vertices."""
+    from scipy.spatial import cKDTree
+
+    src = np.asarray(src_xyz, dtype=np.float64)
+    val = np.asarray(src_values, dtype=np.float64)
+    if len(src) == 0 or len(src) != len(val):
+        raise ValueError("interpolate_to_vertices needs matching, non-empty samples and values")
+    kk = min(int(k), len(src))
+    dist, idx = cKDTree(src).query(np.asarray(vertices, dtype=np.float64), k=kk)
+    if kk == 1:
+        return val[idx].astype(np.float32)
+    w = 1.0 / np.maximum(dist, 1e-9) ** 2
+    return (np.sum(w * val[idx], axis=1) / np.sum(w, axis=1)).astype(np.float32)
+
+
+def trace_streamlines(
+    points: np.ndarray,
+    velocity: np.ndarray,
+    seeds: np.ndarray,
+    *,
+    ref_speed: float,
+    step: float,
+    max_steps: int = 320,
+    out_scale: float = 1.0,
+) -> List[Dict[str, Any]]:
+    """Trace steady streamlines (midpoint rule) through a scattered solver velocity field.
+
+    `points`/`seeds`/`step` share one length unit; returned lines are multiplied by `out_scale`.
+    A line ends where it leaves the sampled region or the flow stalls. Colored by |U|/U_ref.
+    """
+    from scipy.spatial import cKDTree
+
+    pts = np.asarray(points, dtype=np.float64)
+    vel = np.asarray(velocity, dtype=np.float64)
+    tree = cKDTree(pts)
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+
+    def sample(x: np.ndarray) -> np.ndarray:
+        d, i = tree.query(x, k=min(6, len(pts)))
+        w = 1.0 / np.maximum(d, 1e-9) ** 2
+        return np.einsum("ij,ijk->ik", w, vel[i]) / np.sum(w, axis=1)[:, None]
+
+    x = np.array(seeds, dtype=np.float64).reshape(-1, 3)
+    alive = np.ones(len(x), dtype=bool)
+    paths: List[List[np.ndarray]] = [[] for _ in x]
+    speeds: List[List[float]] = [[] for _ in x]
+    for _ in range(int(max_steps)):
+        ids = np.flatnonzero(alive)
+        if len(ids) == 0:
+            break
+        u1 = sample(x[ids])
+        s1 = np.linalg.norm(u1, axis=1)
+        for n, i in enumerate(ids):
+            paths[i].append(x[i].copy())
+            speeds[i].append(float(s1[n]) / max(ref_speed, 1e-9))
+        u2 = sample(x[ids] + 0.5 * step * u1 / np.maximum(s1, 1e-12)[:, None])
+        s2 = np.linalg.norm(u2, axis=1)
+        x[ids] += step * u2 / np.maximum(s2, 1e-12)[:, None]
+        inside = np.all((x[ids] >= lo) & (x[ids] <= hi), axis=1)
+        alive[ids] = inside & (s2 > 0.01 * ref_speed)
+
+    out: List[Dict[str, Any]] = []
+    for path, spd in zip(paths, speeds):
+        if len(path) < 8:
+            continue
+        out.append(
+            {
+                "points_b64": _f32_b64(np.asarray(path) * out_scale),
+                "scalars_b64": _f32_b64(np.asarray(spd)),
+                "vmin": 0.0,
+                "vmax": 1.4,
+                "cmap": "turbo",
+                "name": "Speed / free stream",
+            }
+        )
+    return out
+
+
+def build_pcb_thermal_scene(
+    *,
+    scene_id: str,
+    title: str,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    temp_maps_c: Dict[str, np.ndarray],
+    thickness_mm: float = 1.6,
+    t_amb_c: float = 25.0,
+    temp_limit_c: Optional[float] = None,
+    hotspot_xy: Optional[Sequence[float]] = None,
+    readout: Optional[Sequence[Dict[str, Any]]] = None,
+    caption: str = "",
+) -> Dict[str, Any]:
+    """Build a solid board colored by solved temperature, one body per copper layer (Explode separates them).
+
+    Cells outside the board outline or in cutouts are NaN in the solver maps, and are left out of the solid.
+    KiCad's Y axis points down, so it is flipped to view the top side right way round.
+    """
+    x = np.asarray(xs, dtype=np.float64)
+    y = -np.asarray(ys, dtype=np.float64)
+    names = list(temp_maps_c)
+    if not names:
+        raise ValueError("build_pcb_thermal_scene requires at least one layer map")
+    slab = float(thickness_mm) / len(names)
+    all_t = np.concatenate([np.asarray(temp_maps_c[n], dtype=np.float64).ravel() for n in names])
+    t_max = float(np.nanmax(all_t))
+    ny, nx = np.asarray(temp_maps_c[names[0]]).shape
+    gx, gy = np.meshgrid(x, y)
+    nid = np.arange(nx * ny).reshape(ny, nx)
+
+    bodies: List[Dict[str, Any]] = []
+    for li, name in enumerate(names):
+        t = np.asarray(temp_maps_c[name], dtype=np.float64)
+        ok = np.isfinite(t)
+        cell = ok[:-1, :-1] & ok[:-1, 1:] & ok[1:, :-1] & ok[1:, 1:]
+        cy, cx = np.nonzero(cell)
+        if len(cy) == 0:
+            continue
+        a, b, c, d = nid[cy, cx], nid[cy, cx + 1], nid[cy + 1, cx + 1], nid[cy + 1, cx]
+        n = nx * ny
+        # +Y is flipped, so a->d->c->b is counter-clockwise seen from +Z
+        top = np.vstack([np.c_[a, d, c], np.c_[a, c, b]])
+        bot = top[:, ::-1] + n
+        # Close the sides wherever an edge belongs to only one top triangle
+        e = np.vstack([top[:, [0, 1]], top[:, [1, 2]], top[:, [2, 0]]])
+        key = np.sort(e, axis=1)
+        _, inv, cnt = np.unique(key[:, 0] * n + key[:, 1], return_inverse=True, return_counts=True)
+        rim = e[cnt[inv] == 1]
+        side = np.vstack([np.c_[rim[:, 0], rim[:, 0] + n, rim[:, 1] + n], np.c_[rim[:, 0], rim[:, 1] + n, rim[:, 1]]])
+        z1 = float(thickness_mm) - li * slab
+        verts = np.vstack([np.c_[gx.ravel(), gy.ravel(), np.full(n, z1)], np.c_[gx.ravel(), gy.ravel(), np.full(n, z1 - slab)]])
+        vals = np.tile(np.nan_to_num(t, nan=float(t_amb_c)).ravel(), 2)
+        faces = np.vstack([top, bot, side])
+        used, inv_f = np.unique(faces.ravel(), return_inverse=True)
+        faces, verts, vals = inv_f.reshape(-1, 3), verts[used], vals[used]
+        normals = np.asarray(trimesh.Trimesh(verts, faces, process=False).vertex_normals, dtype=np.float32)
+        fld: Dict[str, Any] = {
+            "name": "Temperature",
+            "unit": "°C",
+            "cmap": "inferno",
+            "vmin": float(t_amb_c),
+            "vmax": max(t_max, float(t_amb_c) + 1.0),
+            "values_b64": _f32_b64(vals),
+        }
+        if temp_limit_c is not None:
+            fld["limit"] = float(temp_limit_c)
+        bodies.append(
+            {
+                "name": str(name),
+                "color_rgb": [0.10, 0.42, 0.24],
+                "alpha": 1.0,
+                "show_edges": True,
+                "edge_angle_deg": 60,
+                "positions_b64": _f32_b64(verts),
+                "normals_b64": _f32_b64(normals),
+                "indices_b64": _u32_b64(faces.ravel()),
+                "explode_dir": [0.0, 0.0, 1.0 - 2.0 * li / max(len(names) - 1, 1)],
+                "result_field": fld,
+            }
+        )
+    hot = []
+    if hotspot_xy is not None:
+        hot.append(
+            {
+                "id": "hs_1",
+                "xyz": [float(hotspot_xy[0]), -float(hotspot_xy[1]), float(thickness_mm)],
+                "label": f"{t_max:.1f} °C",
+                "severity": "critical" if temp_limit_c is not None and t_max > temp_limit_c else "warn",
+            }
+        )
+    return {
+        "schema": SCENE_SCHEMA,
+        "scene_id": _sanitize_id(scene_id, "pcb_thermal"),
+        "title": title,
+        "kind": "pcb_thermal",
+        "units": "mm",
+        "up_axis": "Z",
+        "default_layer": "result",
+        "caption": caption,
+        "bodies": bodies,
+        "setup": {},
+        "result_overlays": {"hotspots": hot},
+        "readout": list(readout or []),
     }
 
 

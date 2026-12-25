@@ -99,6 +99,8 @@ env-fea ../MyMachine/system.yaml --modes 6
 env-cfd ../MyMachine/system.yaml --mesh standard
 env-prop ../MyMachine/system.yaml               # Or standalone: env-prop --medium air --diameter-mm 220 --blades 3 --rpm 6500
 env-sitl ../MyMachine/system.yaml
+env-results ../MyMachine/out -o results.html   # One web page with every solved 3D result
+agcad-parametrize flex part.sc                 # Nudge each named parameter and report what breaks
 ```
 
 ---

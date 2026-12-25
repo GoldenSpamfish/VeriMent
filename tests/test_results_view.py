@@ -1,0 +1,108 @@
+"""Results view: switchable fields, limits, flow & board scenes, and the one-file web page."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+
+from env_core.live_viewer import (
+    build_cfd_scene,
+    build_fea_scene,
+    build_pcb_thermal_scene,
+    interpolate_to_vertices,
+    trace_streamlines,
+)
+from env_core.results_view import build_results_html, find_scenes, main
+
+
+def _f32(b64: str) -> np.ndarray:
+    return np.frombuffer(base64.b64decode(b64), dtype="<f4")
+
+
+def _fea():
+    m = trimesh.creation.box([40, 10, 5])
+    vm = np.linspace(0, 30, len(m.vertices))
+    disp = np.zeros_like(m.vertices)
+    disp[:, 2] = -0.2
+    return build_fea_scene(
+        scene_id="arm", title="Arm", coords=m.vertices, surf_tris=m.faces, vm_mpa=vm, disp_mm=disp,
+        stress_limit_mpa=20.0, deflection_limit_mm=1.0,
+        readout=[{"label": "Safety factor", "value": 1.4, "unit": "x", "limit": 2.0, "sense": "min"}],
+    )
+
+
+def test_fea_scene_offers_stress_and_deflection_with_limits():
+    fields = _fea()["bodies"][0]["result_fields"]
+    assert [f["name"] for f in fields] == ["Von Mises Stress", "Deflection"]
+    assert [f["limit"] for f in fields] == [20.0, 1.0]
+    assert np.allclose(_f32(fields[1]["values_b64"]), 0.2)
+
+
+def test_interpolation_is_exact_at_samples_and_bounded_between():
+    src = np.random.default_rng(1).random((200, 3))
+    val = src[:, 0] * 3 - 1
+    assert np.allclose(interpolate_to_vertices(src, val, src), val, atol=1e-5)
+    mid = interpolate_to_vertices(src, val, np.random.default_rng(2).random((50, 3)))
+    assert mid.min() >= val.min() - 1e-6 and mid.max() <= val.max() + 1e-6
+    with pytest.raises(ValueError):
+        interpolate_to_vertices(src, val[:-1], src)
+
+
+def test_streamlines_follow_solid_body_rotation():
+    g = np.linspace(-1, 1, 21)
+    p = np.stack(np.meshgrid(g, g, np.linspace(-0.2, 0.2, 5), indexing="ij"), -1).reshape(-1, 3)
+    u = np.c_[-p[:, 1], p[:, 0], np.zeros(len(p))]
+    lines = trace_streamlines(p, u, np.array([[0.5, 0, 0]]), ref_speed=0.5, step=0.02, max_steps=150)
+    line = _f32(lines[0]["points_b64"]).reshape(-1, 3)
+    assert abs(np.linalg.norm(line[:, :2], axis=1) - 0.5).max() < 0.03
+    assert line[:, 0].min() < -0.45  # it really went round
+
+
+def test_board_scene_is_closed_skips_cutouts_and_keeps_layers():
+    xs, ys = np.linspace(0, 30, 16), np.linspace(0, 20, 11)
+    t = np.full((11, 16), 40.0)
+    t[3, 4] = 80.0
+    t[6:8, 9:11] = np.nan
+    sc = build_pcb_thermal_scene(scene_id="b", title="B", xs=xs, ys=ys, temp_maps_c={"F.Cu": t, "B.Cu": t - 5}, temp_limit_c=70)
+    assert [b["name"] for b in sc["bodies"]] == ["F.Cu", "B.Cu"]
+    b = sc["bodies"][0]
+    faces = np.frombuffer(base64.b64decode(b["indices_b64"]), dtype="<u4").reshape(-1, 3)
+    m = trimesh.Trimesh(_f32(b["positions_b64"]).reshape(-1, 3), faces, process=False)
+    assert m.is_watertight and m.volume > 0
+    assert m.volume < 30 * 20 * 0.8 * 0.99  # the cutout is missing from the solid
+    assert _f32(b["result_field"]["values_b64"]).max() == pytest.approx(80.0)
+
+
+def test_page_is_self_contained_and_escapes_hostile_names(tmp_path: Path, capsys):
+    evil = _fea()
+    evil["title"] = "</script><script>alert(1)</script>"
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "x_scene3d.json").write_text(json.dumps(evil), encoding="utf-8")
+    out = tmp_path / "r.html"
+    assert main([str(tmp_path / "a"), "-o", str(out), "--title", "<b>Rig</b>"]) == 0
+    page = out.read_text(encoding="utf-8")
+    assert "<script>alert(1)" not in page and "<b>Rig</b>" not in page.split("<style>")[0]
+    assert "<!--__" not in page and 'src="http' not in page
+    (tmp_path / "empty").mkdir()
+    assert main([str(tmp_path / "empty")]) == 1
+    assert "Run a solver first" in capsys.readouterr().out
+
+
+def test_scene_search_and_empty_page(tmp_path: Path):
+    assert find_scenes([tmp_path]) == []
+    with pytest.raises(ValueError):
+        build_results_html([])
+
+
+def test_flow_scene_carries_readout_and_drag_pins():
+    sc = build_cfd_scene(
+        trimesh.creation.box([10, 10, 10]), scene_id="c", domain_min=[-50] * 3, domain_max=[50] * 3,
+        cp_vertices=np.zeros(8), hotspots=[{"xyz": [1, 2, 3], "label": "1 N"}],
+        readout=[{"label": "Drag", "value": 1.0, "unit": "N"}],
+    )
+    assert sc["readout"][0]["label"] == "Drag" and sc["result_overlays"]["hotspots"][0]["label"] == "1 N"

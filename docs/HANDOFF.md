@@ -1,5 +1,7 @@
 # Machine Migration & New-Agent Handoff Guide
 
+> **For current direction, open problems and next steps, read [ROADMAP.md](ROADMAP.md).** Use this page for setting up a computer. Its status notes date from `v0.9.0`.
+
 Use this guide when moving **VeriMent** to a new computer or handing maintenance off to a fresh AI agent session.
 
 ---

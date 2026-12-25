@@ -4,6 +4,13 @@
 - **No more GO for unchecked work (`env_core/workbench_server.py`, `env_core/coverage.py`):** a project with no finished checks now shows "Not checked". Only finished checks can give GO; the critic can only block it.
 - **One rule for open critic findings (`solvers/adversarial_critic_gate.py`):** the workbench now uses the gate's own rule. Only `RESOLVED` and `WAIVED_BY_HUMAN` close a finding, so `DEFERRED`, `DISMISSED` and `WONTFIX` stay open.
 - `env-grade` returns exit code 1 when none of the required checks has a result.
+- **Parametric converter (`agcad-parametrize`, `cad_adapters/solidcraft/engine/parametrize.py`):** `link` gives script-built `.sc` parts named parameters without changing their shape. `flex` nudges each one and reports what fails or changes shape in a new way.
+- **`docs/ROADMAP.md`:** direction, build order, open problems and next steps, for any agent or person.
+- **Results view (`env-results`, `env_core/results_view.py`, `env_core/results_view.html`):** writes one self-contained web page from every `*_scene3d.json` in the given output folders. No server, network or install is needed to open it. Switchable fields, adjustable color range, areas over a limit in magenta, click-to-read values, exaggerated bending, sections and board-layer separation.
+- **OpenFOAM now feeds the 3D view (`solvers/openfoam_drag.py`):** `build_cfd_scene` existed but no solver called it. Runs now export surface Cp and nearby velocity, and write `openfoam_cfd_scene3d.json` with streamlines and the top drag areas.
+- **Board temperature in 3D (`solvers/pcb_physics.py`):** one solid per copper layer, with cutouts left out.
+- **CalculiX scenes carry a deflection field, limits and a readout (`solvers/calculix_fea.py`).**
+- **Viewer:** added `getResultFields()` and `setResultField()` to `viewer_3d_src.js`, and gzip decoding for result values.
 
 ## v0.12.0 — 2026-12-23
 - **Unified Full-Bleed `100vw × 100dvh` 4-Tab Workbench (`env_core/workbench.html`, `env_core/workbench_server.py`, `env-workbench`):**

@@ -17,7 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import heapq
 import logging
+import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -2709,7 +2711,37 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             )
             arts.append(ArtifactRef(f"{bname} Power/Thermal Map", str(dash), "image"))
 
+        scene_err = None
+        try:
+            from env_core.live_viewer import LiveSessionHub, build_pcb_thermal_scene
+
+            slug3 = bname.lower().replace(" ", "_")
+            scene = build_pcb_thermal_scene(
+                scene_id=f"pcb_thermal_{slug3}",
+                title=f"Board temperature — {bname}",
+                xs=th_res.xs,
+                ys=th_res.ys,
+                temp_maps_c=th_res.t_maps_by_layer or {"F.Cu": th_res.t_map_c},
+                thickness_mm=geom.thickness_mm,
+                t_amb_c=t_amb,
+                temp_limit_c=t_limit_c,
+                hotspot_xy=th_res.t_hotspot_xy,
+                readout=[
+                    {"label": "Hottest point", "value": round(th_res.t_max_c, 1), "unit": "°C", "limit": t_limit_c, "sense": "max"},
+                    {"label": "Average", "value": round(th_res.t_mean_c, 1), "unit": "°C"},
+                    {"label": "Heat", "value": round(th_res.total_power_w, 2), "unit": "W"},
+                    *([{"label": "Worst voltage drop", "value": round(max(r.v_drop_mv for r in ir_list), 1), "unit": "mV"}] if ir_list else []),
+                ],
+            )
+            scene_p = Path(out_dir) / f"pcb_thermal_{slug3}_scene3d.json"
+            scene_p.write_text(json.dumps(scene, ensure_ascii=False), encoding="utf-8")
+            if not os.environ.get("VERIMENT_LIVE_DISABLE"):
+                LiveSessionHub().publish_scene3d(scene["scene_id"], f"Thermal · {bname}", scene, badge=f"{th_res.t_max_c:.0f} °C", status="ready")
+        except Exception as exc:  # noqa: BLE001
+            scene_err = f"{type(exc).__name__}: {exc}"
+
         raw_boards_out[bname] = {
+            **({"scene3d_error": scene_err} if scene_err else {}),
             "rails": [{"net": r.net_name, "v_drop_mv": round(r.v_drop_mv, 2), "r_mohm": round(r.r_path_mohm, 3), "j_max_a_mm2": round(r.j_max_a_mm2, 2), "i_via_max_a": round(r.i_via_max_a, 2)} for r in ir_list],
             "t_max_c": round(th_res.t_max_c, 2),
             "hv_violations": len(hv_audit.violations),

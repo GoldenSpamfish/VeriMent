@@ -870,6 +870,17 @@ rm -rf "$WORK"
                         f"u_max={summary['u_max_mm']:.3f} mm"
                     ),
                     default_layer="result",
+                    stress_limit_mpa=mat["yield_MPa"] / max(min_safety_factor, 1e-6),
+                    deflection_limit_mm=max_deflection_mm,
+                    readout=[
+                        {"label": "Safety factor (p99 stress)", "value": summary["safety_factor_p99"], "unit": "x", "limit": min_safety_factor, "sense": "min"},
+                        {"label": "Safety factor (peak stress)", "value": summary["safety_factor_peak"], "unit": "x"},
+                        {"label": "Stress, 99th percentile", "value": summary["vm_p99_MPa"], "unit": "MPa"},
+                        {"label": "Stress, peak node", "value": summary["vm_max_MPa"], "unit": "MPa"},
+                        {"label": "Largest deflection", "value": summary["u_max_mm"], "unit": "mm", "limit": max_deflection_mm, "sense": "max"},
+                        *([{"label": "First mode", "value": summary["first_mode_hz"], "unit": "Hz", "limit": min_first_mode_hz, "sense": "min"}] if summary.get("first_mode_hz") else []),
+                        {"label": "Elements", "value": summary["n_elements"], "unit": summary["element_type"]},
+                    ],
                 )
             scene_path = out_dir / "calculix_fea_scene3d.json"
             scene_path.write_text(json.dumps(_res_scene, ensure_ascii=False), encoding="utf-8")
