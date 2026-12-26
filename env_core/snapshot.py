@@ -28,8 +28,7 @@ SHIM = """<script>
 /* A copy without a server: answers the workbench's questions from saved files. */
 {
 window.__VERIMENT_SNAPSHOT__=true;
-const FILES=__FILES__;const HOME=__HOME__;const MODEL=__MODEL__;const QUIET=__QUIET__;
-try{if(QUIET&&!localStorage.getItem('veriment_seen_'+HOME))localStorage.setItem('veriment_seen_'+HOME,JSON.stringify({base:{view:1},at:{}}));}catch(_){}
+const FILES=__FILES__;const MODEL=__MODEL__;
 const real=window.fetch.bind(window);
 const reply=(o,s=200)=>new Response(JSON.stringify(o),{status:s,headers:{'Content-Type':'application/json'}});
 let t=0;
@@ -178,7 +177,7 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
     if old not in page:
         raise RuntimeError("workbench.html changed how it finds guide pictures. Update snapshot.py")
     shim = SHIM
-    for k, v in (("__FILES__", files), ("__HOME__", pid), ("__MODEL__", mid), ("__QUIET__", lite)):
+    for k, v in (("__FILES__", files), ("__MODEL__", mid)):
         shim = shim.replace(k, json.dumps(v))
     page = page.replace(old, "`img/${q.slice(-1).map(").replace("<head>", "<head>" + shim, 1)
     at = page.rindex("</body>")

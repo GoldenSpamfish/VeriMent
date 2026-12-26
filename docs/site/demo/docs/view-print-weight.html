@@ -1,0 +1,22 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><style>:root{color-scheme:light dark;--sunk:light-dark(#fff,#141414);--panel:light-dark(#fbfbfc,#1b1c1e);--raise:light-dark(#eff1f4,#27292c);--line:light-dark(#dcdfe4,#34373b);--ink:light-dark(#16181b,#ececec);--ink2:light-dark(#474c54,#bcbfc4);--ink3:light-dark(#666c76,#92969d);--accent:light-dark(#1f66d6,#3b82f6);--link:light-dark(#1a5bc4,#7ab0ff);--pick:light-dark(#dfeafc,#25334a);--bad:light-dark(#bd2b24,#f28079);--warn:light-dark(#8c5a00,#e2b04a);--ok:light-dark(#1d7540,#5fd08a);--badbg:light-dark(#fbe4e2,#3c1a19);--warnbg:light-dark(#fbefd3,#3a3222);--okbg:light-dark(#ddf3e4,#1f3527);--view:light-dark(#e9ecf0,#1c2026);--glass:light-dark(rgba(255,255,255,.94),rgba(27,28,30,.94))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}html{height:100%}body{margin:0;padding:20px;min-height:100%;background:var(--view);color:var(--ink);font:14px/1.45 Inter,Segoe UI,system-ui,sans-serif}
+h1{font-size:20px;line-height:1.25;margin:0 0 4px}h2{font-size:15px;margin:20px 0 8px}p{margin:0 0 10px;color:var(--ink2);max-width:70ch}
+button,select,input,textarea{font:inherit;color:inherit}button,select,input:not([type=range]):not([type=checkbox]){min-height:34px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel)}button:hover{background:var(--raise)}button.main{background:var(--accent);border-color:transparent;color:#fff}
+input[type=range],input[type=checkbox]{accent-color:var(--accent)}label{color:var(--ink2)}label output{float:right;color:var(--ink);font-variant-numeric:tabular-nums}label input[type=range]{display:block;width:100%;margin:6px 0 14px}
+table{border-collapse:collapse}th,td{text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid var(--line)}th{color:var(--ink3);font-weight:400}.panel{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:16px 18px}
+.big{font-size:20px;font-weight:600}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}:focus-visible{outline:2px solid var(--accent);outline-offset:1px}body{padding:16px 18px;min-height:0;background:transparent}html{background:transparent}h1{padding-right:0}</style><script>const _post=(d)=>parent.postMessage(d,'*');window.veriment={onSelect:null,onModel:null,show:(parts)=>_post({veriment:'show',parts:[].concat(parts||[]).map(String)}),paint:(colors)=>_post({veriment:'paint',colors:colors||{}})};
+if(self.ResizeObserver)addEventListener('DOMContentLoaded',()=>new ResizeObserver(()=>_post({veriment:'height',height:Math.ceil(document.body.getBoundingClientRect().height)})).observe(document.body));
+addEventListener('message',(e)=>{if(e.source!==parent||!e.data)return;if(e.data.veriment==='theme')document.documentElement.dataset.theme=e.data.theme;if(e.data.veriment==='select'&&veriment.onSelect)veriment.onSelect(e.data.part);if(e.data.veriment==='model'&&veriment.onModel)veriment.onModel(e.data.parts)});window.veriment.values={"method": {}, "hand": []};</script></head><body><h1 id="t">Reading the CAD…</h1><p>Rough: CAD volume × density × fill. Real prints depend on walls and infill.</p>
+<label>How solid the prints are <output id="o"></output><input id="f" type="range" min="25" max="100" step="5" value="55"></label>
+<div id="b"></div>
+<script>
+const D={'ASA':1.07,'PAHT-CF':1.06,'PPA-CF':1.17},C=['#d6452f','#ee7d18','#e8c400','#2f9e4f','#2c6fd6'],$=i=>document.getElementById(i);let P=[];
+veriment.onModel=m=>{P=m.filter(p=>D[p.material]&&p.volume_cm3).map(p=>({...p,g:p.volume_cm3*D[p.material]})).sort((a,b)=>b.g-a.g);run()};
+function run(){const f=$('f').value/100,all=P.reduce((s,p)=>s+p.g*f,0);$('o').textContent=$('f').value+'%';if(!P.length)return;
+$('t').textContent=(all/1000).toFixed(2)+' kg per quadrant';
+$('b').replaceChildren(...P.slice(0,8).map((p,i)=>{const r=document.createElement('div');r.style.cssText='margin:0 0 9px;cursor:pointer';r.innerHTML='<label><span></span><output></output></label><div style="height:6px;border-radius:3px;background:var(--line);margin-top:4px"><div style="height:100%;border-radius:3px"></div></div>';
+r.querySelector('span').textContent=p.label;r.querySelector('output').textContent=Math.round(p.g*f)+' g';const b=r.lastChild.firstChild;b.style.width=100*p.g/P[0].g+'%';b.style.background=C[Math.min(i,4)];r.onclick=()=>veriment.show(p.bodies);return r}));
+const c={};P.forEach((p,i)=>p.bodies.forEach(b=>c[b]=C[Math.min(i,4)]));veriment.paint(c)}
+$('f').oninput=run;
+</script></body>

@@ -58,6 +58,7 @@ def test_a_short_bridge_is_fine_but_a_ledge_is_not() -> None:
 
 def test_solvers_run_here_only_when_asked(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("VERIMENT_LOCAL_SOLVERS", raising=False)
+    monkeypatch.setattr(backends, "MACHINE", tmp_path / "machine")  # not what setup_cloud.sh wrote on this computer
     assert backends.local_solvers() is False
 
 

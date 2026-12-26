@@ -23,7 +23,7 @@ def test_a_small_project_becomes_a_page(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", str(p)], check=True)
     r = snapshot.export(p, tmp_path / "page", lite=True, say=lambda *_: None)
     page = (tmp_path / "page" / "index.html").read_text(encoding="utf-8")
-    files = json.loads(page.split("const FILES=")[1].split(";const HOME")[0])
+    files = json.loads(page.split("const FILES=")[1].split(";const MODEL")[0])
     assert r["files"] > 15 and all((tmp_path / "page" / f).is_file() for f in files.values())
     views = json.loads((tmp_path / "page" / files["/api/project/tiny/views"]).read_text(encoding="utf-8"))
     assert views["views"][0]["title"] == "Loop"

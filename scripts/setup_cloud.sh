@@ -5,7 +5,7 @@
 # Safe to run again: it skips what is already there.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."; REPO="$PWD"
-CFD=0; [[ "${1:-}" == "--cfd" ]] && CFD=1
+CFD=0; case "${1:-}" in --cfd) CFD=1;; "") ;; *) sed -n '2,5s/^# //p' "scripts/setup_cloud.sh"; exit 0;; esac
 OPT=/opt/veriment; LOG="$(mktemp -d)"; bad=0
 [[ "$(uname -sm)" == "Linux x86_64" ]] || { echo "This script is for Linux on x86-64. On Windows or a Mac use scripts/setup.ps1 or scripts/setup.sh."; exit 1; }
 SUDO=""; [[ $EUID -eq 0 ]] || SUDO=sudo

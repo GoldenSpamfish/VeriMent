@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VeriMent: a workbench for machines you build with AI</title>
+<meta name="description" content="CAD, wiring, simulation and the build in one window, kept in step by an AI that shows how it got each answer. Try the real workbench here.">
+<link rel="icon" href="docs_assets/veriment_logo.svg">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9ecf0,#16191e);--panel:light-dark(#fbfbfc,#1f2226);--raise:light-dark(#dfe3e9,#2a2e34);--line:light-dark(#cfd4dc,#363b42);--ink:light-dark(#16181b,#eceef0);--ink2:light-dark(#474c54,#b9bec6);--accent:light-dark(#1f66d6,#5a9bff);--pick:light-dark(#d6e4fb,#25334a);--gone:light-dark(#c93a2f,#f0776c);--new:light-dark(#1b7f4d,#4fca8a)}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:20px}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Inter,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.w{max-width:1560px;margin:0 auto;padding:0 32px}a{color:var(--accent);text-underline-offset:3px}
+header.w{display:flex;align-items:center;gap:26px;padding-top:20px;padding-bottom:20px}header b{display:flex;align-items:center;gap:10px;font-size:19px;margin-right:auto}header img{width:28px;height:28px}header a{color:var(--ink2);text-decoration:none;font-size:15.5px}header a:hover{color:var(--ink)}
+h1{font-size:clamp(34px,3.7vw,54px);line-height:1.04;letter-spacing:-.034em;font-weight:680;margin:0;text-wrap:balance}h2{font-size:clamp(28px,2.8vw,40px);line-height:1.12;letter-spacing:-.026em;font-weight:660;margin:0 0 14px;text-wrap:balance}h3{font-size:18px;margin:0 0 4px}p{margin:0 0 14px;color:var(--ink2);max-width:64ch}
+.top.w{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px 56px;align-items:end;padding-top:14px;padding-bottom:26px}.top p{margin:0 0 16px}
+.go{display:flex;gap:10px;flex-wrap:wrap}.btn{display:inline-flex;align-items:center;min-height:46px;padding:0 20px;border-radius:10px;font-weight:600;font-size:16px;text-decoration:none;border:1px solid var(--line);color:var(--ink);background:var(--panel);cursor:pointer;font-family:inherit}.btn.main{background:var(--ink);color:var(--bg);border-color:transparent}.btn:hover{filter:brightness(1.06)}:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.acts{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:2px 0}.acts button{flex:none;border:0;background:none;color:var(--ink2);font:inherit;font-size:16.5px;font-weight:600;padding:9px 15px;border-radius:10px;cursor:pointer}.acts button:hover{background:var(--raise);color:var(--ink)}.acts [aria-pressed=true]{background:var(--ink);color:var(--bg)}#cap{margin:8px 0 14px 15px;min-height:1.55em;max-width:none}
+.frame{position:relative;height:clamp(560px,calc(100vh - 130px),960px);border-radius:14px;overflow:hidden;border:1px solid var(--line);background:var(--panel);box-shadow:0 24px 60px -28px rgba(15,23,42,.42)}iframe{width:100%;height:100%;border:0;display:block}
+section{padding:96px 0 0}.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:28px 72px;align-items:start}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:620px;font-size:16.5px}th,td{text-align:left;vertical-align:top;padding:14px 22px 14px 0;border-bottom:1px solid var(--line)}thead th{font-size:17px;font-weight:650;padding-top:0}tbody th{font-weight:400;color:var(--ink2);width:19%}td{width:40%}
+.steps{display:grid;gap:26px;counter-reset:s;list-style:none;margin:0;padding:0}.steps li{counter-increment:s;display:grid;grid-template-columns:40px minmax(0,1fr);gap:4px 16px}.steps li::before{content:counter(s);grid-row:1/9;width:36px;height:36px;border-radius:50%;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;font-weight:650;font-size:16px}.steps p{margin:0}
+.say{display:flex;gap:12px;align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 14px 14px 18px;margin-top:10px;font-size:16.5px}.say span{flex:1}.say button{min-height:36px;padding:0 14px;font-size:15px;flex:none}
+.where{display:grid;grid-template-columns:1fr 1fr;gap:0 48px;margin-top:44px}.where ul{margin:8px 0 0;padding:0;list-style:none}.where li{padding:11px 0;border-top:1px solid var(--line);color:var(--ink2);font-size:16.5px}
+footer.w{margin-top:110px;padding-top:30px;padding-bottom:60px;color:var(--ink2);font-size:15.5px}footer p{max-width:80ch}
+@media(max-width:1020px){.w{padding:0 20px}.top.w,.two,.where{grid-template-columns:minmax(0,1fr)}.top.w{gap:14px;align-items:start}.where{row-gap:32px}.acts{margin:0 -20px;padding:2px 20px}.frame{height:clamp(520px,82vh,760px)}section{padding-top:72px}header.w{gap:18px}header.w .opt{display:none}#cap{margin-left:0;min-height:3.1em}}
+@media(max-width:560px){body{font-size:16.5px}.frame{margin:0 -12px}.say{flex-direction:column}table{font-size:15.5px;min-width:560px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="w"><b><img src="docs_assets/veriment_logo.svg" alt="">VeriMent</b><a class="opt" href="#compare">With 3D Builds</a><a href="#start">Set up</a><a class="opt" href="tour.html">All features</a><a href="https://github.com/GoldenSpamfish/VeriMent">GitHub</a></header>
+<main>
+<div class="w top"><h1>Build a whole machine with AI, and see how it knows.</h1><div><p>CAD, wiring, simulation and the build in one window. Below is the real workbench with a real project in it: one corner of a four-head 3D printer. Click anything.</p><div class="go"><a class="btn main" href="#start">Set it up</a><a class="btn" href="demo/index.html">Open it full size</a></div></div></div>
+<div class="w demo"><div class="acts" id="acts" role="group" aria-label="Things to try"></div><p id="cap" aria-live="polite"></p><div class="frame"><iframe id="f" src="demo/index.html" title="The VeriMent workbench showing the Quadrinator 3D printer"></iframe></div></div>
+
+<section id="compare"><div class="w two"><div><h2>3D Builds for the part. VeriMent for the machine.</h2><p>Claude 3D Builds is the quickest way from an idea to a part you can print, and there is nothing to install. VeriMent is for the point where parts, wires, boards and a build order all have to agree.</p><p>They work together: export STEP from 3D Builds and bring it in here.</p></div>
+<div><div class="scroll"><table><thead><tr><th></th><th>Claude 3D Builds</th><th>VeriMent</th></tr></thead><tbody>
+<tr><th scope="row">Start with</th><td>A sentence, a photo or a sketch</td><td>A project folder and a two-minute setup</td></tr>
+<tr><th scope="row">Stress</th><td>One part at a time, built in</td><td>CalculiX on parts and assemblies, with the mesh, the assumptions and a hand calculation shown</td></tr>
+<tr><th scope="row">Flow and circuits</th><td>Playable simulations in its Try it tab</td><td>OpenFOAM and ngspice, the solvers engineers already use</td></tr>
+<tr><th scope="row">Wiring</th><td>Can be drawn on the build steps</td><td>Every wire from pin to pin, with cut lengths, on a drawing and in the 3D model</td></tr>
+<tr><th scope="row">Building it</th><td>Steps, cut lists and print files</td><td>Steps, and a check that a real tool reaches each screw all the way in</td></tr>
+<tr><th scope="row">Versions</th><td>Go back to any version</td><td>Git branches, with every CAD change lit up in 3D</td></tr>
+<tr><th scope="row">CAD you keep</th><td>STEP, without feature history</td><td>SolidCraft files, history included</td></tr>
+<tr><th scope="row">Runs on</th><td>Claude Pro, Max and Ultra</td><td>Claude Code, or any coding agent</td></tr>
+</tbody></table></div><p style="font-size:15px;margin-top:14px">3D Builds is in beta. This is from <a href="https://support.claude.com/en/articles/19151300">Anthropic’s help page</a> and the tool’s own guide, December 2026.</p></div></div></section>
+
+<section id="start"><div class="w two"><div><h2>Set it up with Claude, in your browser.</h2><p>You don’t need CAD software, or even your own computer. You need a GitHub account and a Claude plan with cloud sessions: Pro, Max, Ultra or Team, or an Enterprise seat that includes Claude Code.</p><p>Most of it is open tools: SolidCraft, CalculiX, OpenFOAM and ngspice.</p></div>
+<ol class="steps"><li><h3>Open VeriMent in Claude</h3><p>Connect GitHub when it asks. <a href="https://claude.ai/code?repositories=GoldenSpamfish/VeriMent&prompt=Run%20bash%20scripts%2Fsetup_cloud.sh%20and%20tell%20me%20what%20works.%20Then%20ask%20me%20what%20I%20want%20to%20build.">Start a session with VeriMent loaded</a>, or pick the repository yourself at claude.ai/code.</p></li>
+<li><h3>Let it install</h3><p>About two minutes. It ends by bending a real part and comparing the answer with a hand calculation.</p><div class="say"><span>Run bash scripts/setup_cloud.sh and tell me what works. Then ask me what I want to build.</span><button class="btn" data-copy>Copy</button></div></li>
+<li><h3>Say what you’re building</h3><p>Describe it, or give it your own STEP files. Ask for a page whenever you want to look.</p><div class="say"><span>Start a project for a belt-driven camera slider, 600 mm of travel, for a 2 kg camera. Show me the workbench as a page.</span><button class="btn" data-copy>Copy</button></div></li></ol></div>
+<div class="w where"><div><h3>Works in the browser</h3><ul><li>Making and changing CAD</li><li>Stress on a part, and small airflow runs</li><li>Circuit simulation, wiring and build plans</li><li>Comparing versions, and pull requests to share the work</li></ul></div><div><h3>Better on your own computer</h3><ul><li>Checking circuit boards, which needs KiCad 10</li><li>Big airflow runs, and anything that wants a graphics card</li><li>Drawing by hand in SolidCraft beside the AI</li><li>Sending prints to your printer</li></ul></div></div></section>
+</main>
+<footer class="w"><p>VeriMent is an early alpha by one person, with one machine taken all the way to hardware so far. Results are estimates until something is measured. Have someone qualified check anything that could hurt a person.</p><p><a href="tour.html">All features</a> · <a href="https://github.com/GoldenSpamfish/VeriMent/blob/main/docs/WITH_FRIENDS.md">Setup guide</a> · <a href="https://github.com/GoldenSpamfish/VeriMent">GitHub</a></p></footer>
+<script>
+const f=document.getElementById('f'),acts=document.getElementById('acts'),cap=document.getElementById('cap');
+/* The demo is on this site, so these buttons press the workbench's own buttons. */
+const doc=()=>f.contentDocument,wait=async(find,ms=20000)=>{const end=Date.now()+ms;for(;;){let n=null;try{n=find(doc())}catch(_){}if(n)return n;if(Date.now()>end)return null;await new Promise(r=>setTimeout(r,120))}};
+const tab=async m=>{const b=await wait(d=>d.querySelector(`[data-mode="${m}"]`));if(b)b.click();return b},press=(d,t)=>[...d.querySelectorAll('button')].find(b=>b.textContent.trim()===t);
+let turn=0;const LIST=[
+['Turn the machine around','382 bodies, straight from the CAD. Click one to see its size, weight and file.',async()=>{await tab('design')}],
+['See what a version changed','Red came off, green went on. Drag the slider from before to after.',async me=>{await tab('changes');const v=await wait(d=>[...d.querySelectorAll('.mdV')].find(b=>/Smoother toolhead/.test(b.textContent)));if(v&&me===turn&&!v.classList.contains('on'))v.click()}],
+['Follow a wire','Every wire goes from pin to pin. Click a harness for its length and route.',async me=>{await tab('wiring');const s=await wait(d=>press(d,'Simple'));if(s&&me===turn)s.click()}],
+['Shake it','How the whole printer vibrates, and what its own tuning software would pick.',async()=>{await tab('view:shaper')}],
+['Ask how it knows','The solver, the mesh and the assumptions, next to a hand calculation.',async me=>{await tab('view:shaper');const m=await wait(d=>{const w=[...d.querySelectorAll('iframe')].map(q=>{try{return q.contentDocument}catch(_){return null}}).find(q=>q&&q.querySelector('.vmM summary'));return w&&w.querySelector('.vmM')});if(m&&me===turn){m.querySelector('details').open=true;m.scrollIntoView({block:'start'})}}],
+['Play the build','Each step is checked: does a real tool reach that screw, all the way in?',async me=>{await tab('build');const s=await wait(d=>{const l=[...d.querySelectorAll('.mdStepRow')];return l.length>18&&l.find(b=>/X and Y motors/.test(b.textContent))});if(s&&me===turn){s.click();const p=await wait(d=>d.querySelector('#b3 .go'),4000);if(p&&me===turn&&p.textContent==='▶')p.click()}}],
+['Read the findings','What passed, what didn’t, and what nobody has checked yet.',async()=>{await tab('checks')}]];
+LIST.forEach(([t,s,run],i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-pressed',i===0);b.textContent=t;if(!i)cap.textContent=s;b.onclick=()=>{turn++;cap.textContent=s;[...acts.children].forEach(x=>x.setAttribute('aria-pressed',x===b));run(turn);acts.scrollTo({left:b.offsetLeft-acts.clientWidth/2+b.offsetWidth/2,behavior:'smooth'})};acts.append(b)});
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{const t=b.previousElementSibling.textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copied'}catch(_){const r=document.createRange();r.selectNodeContents(b.previousElementSibling);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected'}setTimeout(()=>{b.textContent='Copy'},1800)});
+</script>
+</body>
+</html>
