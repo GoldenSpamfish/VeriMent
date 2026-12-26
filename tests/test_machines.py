@@ -198,3 +198,45 @@ def test_real_fea_gives_the_same_answer(other, home: Path) -> None:
     r = machines.compare(other)
     assert r["same"], r
     assert r["other"]["ran_on"] == "other" and r["here"]["ran_on"] == ""
+
+
+# --- A machine with the solvers installed and no Docker (`env-machines setup`) -----------------------------------------
+
+
+@pytest.fixture
+def native(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch):
+    """This computer, reached as if it were another one, with a made-up solver installation."""
+    if not shutil.which("bash") or not shutil.which("flock"):
+        pytest.skip("needs bash and flock")
+    opt = tmp_path / "opt"
+    (opt / "venv/bin").mkdir(parents=True)
+    (opt / "venv/bin/mysolver").write_text("#!/bin/sh\necho solved $1 $EXTRA\n")
+    (opt / "venv/bin/mysolver").chmod(0o755)
+    (opt / "machine").write_text("solvers=here\nfoam=\n")
+    (tmp_path / "docker").write_text("#!/bin/sh\necho no docker here >&2\nexit 1\n")
+    (tmp_path / "docker").chmod(0o755)
+    for name in ("_NATIVE",):
+        monkeypatch.setattr(machines, name, getattr(machines, name).replace("/opt/veriment", str(opt)).replace("at=/workspace;", f"at={tmp_path}/ws;"))
+    quick = machines._quick
+    monkeypatch.setattr(machines, "_quick", lambda m, s, t: quick(m, s.replace("/opt/veriment", str(opt)), t))
+    _config(home, f"use: box\nmachines:\n  box: {{shell: 'env PATH={tmp_path}:/usr/bin:/bin bash -s', folder: {tmp_path}}}\n")
+    return tmp_path
+
+
+def test_solvers_without_docker_run_the_job_and_send_it_back(native: Path) -> None:
+    ok, why = machines.ready(machines.get("box"))
+    assert ok and "without airflow" in why
+    job = native / "job"
+    job.mkdir()
+    (job / "in.txt").write_text("part 7")
+    (job / "old.txt").write_text("x")
+    r = machines.run(machines.get("box"), f"cat {native}/ws/in.txt > /dev/null; mysolver $(cut -c6- in.txt) > out.txt; rm old.txt; echo fine; exit 3", job, env_vars={"EXTRA": "a b"})
+    assert (r.returncode, r.stdout.strip(), r.ran_on) == (3, "fine", "box")
+    assert (job / "out.txt").read_text() == "solved 7 a b\n" and not (job / "old.txt").exists() and (job / "in.txt").read_text() == "part 7"
+    assert not list(native.glob("veriment-*")), "nothing is left there"
+
+
+def test_a_job_without_docker_stops_in_time(native: Path) -> None:
+    (native / "j").mkdir()
+    with pytest.raises(subprocess.TimeoutExpired):
+        machines.run(machines.get("box"), "sleep 30", native / "j", timeout=1)

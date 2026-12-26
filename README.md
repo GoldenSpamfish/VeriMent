@@ -139,6 +139,8 @@ docker build -f solvers/wsl_templates/Dockerfile.ardupilot --build-arg VEHICLE=C
 
 Any machine you can reach over SSH with a key, and that has Docker, can run these solvers. VeriMent isn't needed there.
 
+See **[Running bigger simulations](docs/COMPUTE.md)** for when you need this and the steps.
+
 ```bash
 env-machines add lab --ssh me@lab      # Windows with WSL: add --shell "wsl -d Ubuntu-24.04 -- bash -s"
 env-machines copy-image lab            # send this computer's solvers

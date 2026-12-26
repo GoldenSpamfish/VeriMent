@@ -194,7 +194,7 @@ def saving(root: Path) -> Dict[str, Any]:
                 cut += sum(i.compress_size for i in z.infolist() if i.filename.startswith(sc_git_filter.DROP))
         except (OSError, zipfile.BadZipFile):
             continue
-    return {"on": filtered(t), "total": total, "drawn": cut}
+    return {"on": filtered(t), "here": bool(_text(t, "config", f"filter.{FILTER}.process")), "total": total, "drawn": cut}
 
 
 def undrawn(root: Path) -> List[Path]:

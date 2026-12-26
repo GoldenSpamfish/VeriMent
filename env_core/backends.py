@@ -281,6 +281,8 @@ def _run_here(command: str, folder: Path, env: Dict[str, str], timeout: int) -> 
         env.setdefault("WM_PROJECT_DIR", extra)
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"  # the scripts call python3, which needs this environment's packages
     link = Path("/workspace")
+    if link.is_symlink() and os.readlink(link) == "/opt/veriment/job":
+        link = Path("/opt/veriment/job")  # made by scripts/setup_cloud.sh, for users who can't write in /
     with open(Path(tempfile.gettempdir()) / "veriment_workspace.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # one run at a time shares the name
         if link.is_symlink():

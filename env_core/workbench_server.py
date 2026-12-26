@@ -38,7 +38,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import assembly, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, harnesses, motion, part_edit, parts_info, sync, views, waits, workbench_modes
+from env_core import assembly, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, harnesses, machines, motion, part_edit, parts_info, sync, views, waits, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -1820,6 +1820,11 @@ def create_workbench_handler(
                         self._send_json(500, {"error": str(exc)[:300]})
                     return
 
+                if sub == "compute" and len(parts) == 2:
+                    # Where heavy simulations run, and what fits there. Asking another computer can take a few seconds
+                    self._send_json(200, compute.state(), extra_headers=cookie_hdrs)
+                    return
+
                 if sub == "waits" and len(parts) == 2:
                     self._send_json(200, {"now": waits.active(live_dir)}, extra_headers=cookie_hdrs)
                     return
@@ -2338,6 +2343,18 @@ def create_workbench_handler(
                     self._send_json(200, cad_context.locate_soon(root, live_dir, a["body"], a.get("xyz_mm")), extra_headers=cookie_hdrs)
                     return
 
+                # POST /api/project/<id>/compute: which computer heavy simulations run on, from the ones already set up
+                if parts[1] == "compute" and len(parts) == 2:
+                    name = str(body.get("use") or "")
+                    try:
+                        cfg = machines.load()
+                        if name != machines.HERE:
+                            machines.get(name)
+                        machines.save({**cfg, "use": name})
+                        self._send_json(200, compute.state(), extra_headers=cookie_hdrs)
+                    except machines.MachineError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                    return
                 # POST /api/project/<id>/sync: check out, check in, release, take over or update. Poll /edit/<job> for the result
                 if parts[1] == "sync" and len(parts) == 2:
                     jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))

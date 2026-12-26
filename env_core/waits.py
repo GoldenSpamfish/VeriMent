@@ -27,7 +27,7 @@ KEEP = 16
 FIRST = {
     "draw": (4, 2.4e-6), "draw_cold": (10, 6e-6), "compare": (10, 5e-6), "plan": (3, 0.02), "plan_first": (6, 0.15), "links": (3, 1.2e-6), "volumes": (2, 9),
     "preview": (4, 4e-6), "apply": (8, 5e-6), "motion": (10, 0.2), "sync": (4, 0), "combine": (12, 4e-6), "relink": (15, 3e-6), "slim": (2, 7e-8),
-    "fea": (10, 6e-5), "cfd": (30, 7e-4),
+    "fea": (2.6, 0.028), "cfd": (30, 730),
 }
 _lock = threading.Lock()
 _now: Dict[str, Dict[str, "Wait"]] = {}

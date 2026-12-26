@@ -837,6 +837,10 @@ rm -rf "$WORK"
         except Exception:
             pass
 
+        from env_core import compute
+
+        asked = compute.before("fea", compute.fea_nodes(abs(float(m.volume)), mesh_size_mm, element_order))
+        t_run = time.perf_counter()
         proc = run_in_docker(
             "bash /workspace/run_ccx.sh",
             host_dir,
@@ -854,6 +858,7 @@ rm -rf "$WORK"
 
         work_out = host_dir / "out"
         summary = json.loads((work_out / "ccx_summary.json").read_text(encoding="utf-8"))
+        compute.after(asked, float(summary.get("n_nodes") or 0), time.perf_counter() - t_run)
         sf_p99 = mat["yield_MPa"] / max(summary["vm_p99_MPa"], 1e-6)
         sf_peak = mat["yield_MPa"] / max(summary["vm_max_MPa"], 1e-6)
         sf_z = mat["interlayer_yield_MPa"] / max(summary["z_peel_p99_MPa"], 1e-6)
