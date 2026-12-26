@@ -1,6 +1,15 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **The 3D view looks like CAD (`env_core/cad_surface.py`):** round faces are smooth and the drawn lines are the model's real edges, both taken from SolidCraft's surfaces. Light follows the camera, so no side is dark. The mesh is finer and the file is less than half the size. Models are drawn again once after this update.
+- **Pick from the tools you own:** each step lists every tool that fits, best first. Star a tool to use it wherever it fits, cross out what you don't have, or add your own drill, extender and bit lengths. Saved for all your projects.
+- **Each step shows its fasteners:** size, head, driver, torque, what it goes through and what it threads into.
+- **Tools look like tools (`assets/tools3d.js`):** drills, drivers, keys and ratchets in place of plain cylinders, never bigger than the shape that is checked for room.
+- **Wire steps show what the wire goes around:** parts that join later are drawn see-through.
+- **Clear a selection** with Esc, by clicking empty space, or with the label at the top of the 3D view.
+- **Connector pictures (`assets/art.js`):** a harness card draws both plugs from the wire side with every wire. A project can draw its own plug with `art`. Wire that is too thick for its plug now fails the check.
+- **Tell the AI about a finding:** a button under each check, build and wiring finding, with quick replies. The finding goes along, and the answer appears under it.
+- **Changes tells the story (`env_core/whatchanged.py`):** results before and after, changed CAD with its volume, harnesses with old and new values, and build steps, compared with the branch this one started from.
 - **Build shows the work (`assembly.yaml`, `env_core/assembly.py`, `env-build`):** each step plays in 3D. Parts slide in, screws turn, and the tool that drives them follows. Harnesses are pulled through openings, with when to crimp, plug or solder.
   - Pick who is building: power tools, light touch, production line or robot. Pick another tool for a step, or move a step earlier or later. `tools.yaml` adds your own tools, in the project or for every project.
   - Every screw is checked for tool room, and every part for a clear way in. Suggested orders are tried before they are shown.

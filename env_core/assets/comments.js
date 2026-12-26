@@ -189,6 +189,7 @@
 
     function show(c) {
       active = c.number;
+      if (c.anchor && c.anchor.about && bridge.about) { bridge.about(c.anchor.about); return draw(true); }
       const vp = bridge.vp();
       const a = c.anchor || {};
       const go = () => {
@@ -225,7 +226,7 @@
       items.replaceChildren(...[...list].sort((x, y) => order[x.status] - order[y.status] || y.number - x.number).map((c) => {
         const it = el('div', `cmItem${c.number === active ? ' on' : ''}`);
         const top = el('div', 'cmTop');
-        top.append(el('b', '', `#${c.number} ${(c.anchor && c.anchor.body) || 'Whole view'}`), el('span', `cmSt ${c.status}`, statusText(c)));
+        top.append(el('b', '', `#${c.number} ${(c.anchor && ((c.anchor.about || {}).title || c.anchor.body)) || 'Whole view'}`), el('span', `cmSt ${c.status}`, statusText(c)));
         top.title = 'Show this spot';
         top.onclick = () => show(c);
         it.append(top, el('div', 'cmText', c.text));
@@ -280,7 +281,7 @@
       }
       loadedFor = pid;
       list = next;
-      if (changed || force) draw(force);
+      if (changed || force) { draw(force); if (bridge.talked) bridge.talked(); }
       drawChats();
     }
 
@@ -317,6 +318,10 @@
     refresh();
 
     return {
+      list: () => list,
+      act,
+      /** Send a comment about a finding somewhere else on the page. */
+      say: async (words, about, body) => { const a = anchorNow(body ? { body } : null); a.about = about; const r = await bridge.api('/comments', { text: words, anchor: a, picture: picture(a), target_chat: to.value }); active = r.comment.number; await refresh(true); bridge.toast(`Sent to the AI as comment #${active}`); },
       open: openComposer,
       /** The page showed or hid the panel itself. */
       dock: (on) => { open = on; panel.hidden = !on; button.classList.toggle('on', on); if (on) { setTarget(bridge.pick()); drawChats(); } },

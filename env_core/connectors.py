@@ -16,10 +16,23 @@ In a harness view (`views/wiring.yaml`):
     harnesses:
       - id: H-Q-STEP-XY
         amps: 2                      # the most one wire carries. A wire can have its own
+        wire: UL1332 FEP             # the wire style, so its thickness can be checked. Or give it: od: 1.3
         pins:
           - {color: BLK, a: skr3_ez.XM|YM.1, b: nema17.MOTOR.1}     # | means it fits either port
     connectors:                      # types this project adds or corrects
       my-plug-2: {label: My plug, rows: 1, count: 2, gauge: [18, 24], amps: 6, size: [12, 8]}
+
+The workbench draws each plug from the wire side. A project can draw its own, in mm, from the top left:
+
+      my-plug-2:
+        art:
+          size: [12, 8]
+          pin: 2.2                   # how wide a cavity is
+          pins: {1: [3.5, 4], 2: [8.5, 4]}
+          shapes:                    # drawn in order. fill: white, black, yellow, green, gray, metal, dark
+            - {at: [0, 0], size: [12, 8], round: 1, fill: black}
+            - {at: [4, -1.2], size: [4, 1.6], fill: black}
+            - {d: "M1 1h2v2h-2z", fill: metal}
 
 Sizes and ratings come from the makers' data sheets where `source` says so. The others are typical values, and the
 workbench says so. A two-row plug is drawn without its latch until a project sets `latch: top` or `latch: bottom`, because
@@ -37,10 +50,10 @@ MINI = "Molex 5557 data sheet"
 MICRO = "Molex 43025 and 43030 data sheets"
 
 FAMILIES: Dict[str, Dict[str, Any]] = {
-    "jst-xh": {"label": "JST XH", "part": "XHP-{n}", "rows": 1, "gauge": [22, 30], "amps": 3.0, "size": lambda n: (2.5 * (n - 1) + 4.9, 5.7), "how": "crimp", "mark": "The housing has a mark at pin 1", "source": XH},
-    "jst-ph": {"label": "JST PH", "part": "PHR-{n}", "rows": 1, "gauge": [24, 32], "amps": 2.0, "size": lambda n: (2.0 * (n - 1) + 3.8, 4.5), "how": "crimp", "mark": "The data sheet marks circuit 1 at one end", "source": PH},
-    "micro-fit": {"label": "Molex Micro-Fit 3.0", "part": "43025-{n:02d}00", "rows": 2, "gauge": [18, 30], "amps": 5.0, "amps_at": {18: 8.5}, "size": lambda n: (3.0 * (max(2, n) / 2 - 1) + 3.85, 11.6), "how": "crimp", "source": MICRO},
-    "micro-fit-row": {"label": "Molex Micro-Fit 3.0, one row", "part": "43645-{n:02d}00", "rows": 1, "gauge": [18, 30], "amps": 5.0, "amps_at": {18: 8.5}, "size": lambda n: (3.0 * (n - 1) + 3.85, 8.0), "how": "crimp", "source": MICRO},
+    "jst-xh": {"label": "JST XH", "part": "XHP-{n}", "rows": 1, "gauge": [22, 30], "wire": 1.9, "amps": 3.0, "size": lambda n: (2.5 * (n - 1) + 4.9, 5.7), "how": "crimp", "mark": "The housing has a mark at pin 1", "source": XH},
+    "jst-ph": {"label": "JST PH", "part": "PHR-{n}", "rows": 1, "gauge": [24, 32], "wire": 1.5, "amps": 2.0, "size": lambda n: (2.0 * (n - 1) + 3.8, 4.5), "how": "crimp", "mark": "The data sheet marks circuit 1 at one end", "source": PH},
+    "micro-fit": {"label": "Molex Micro-Fit 3.0", "part": "43025-{n:02d}00", "rows": 2, "gauge": [18, 30], "wire": 1.85, "amps": 5.0, "amps_at": {18: 8.5}, "size": lambda n: (3.0 * (max(2, n) / 2 - 1) + 3.85, 11.6), "how": "crimp", "source": MICRO},
+    "micro-fit-row": {"label": "Molex Micro-Fit 3.0, one row", "part": "43645-{n:02d}00", "rows": 1, "gauge": [18, 30], "wire": 1.85, "amps": 5.0, "amps_at": {18: 8.5}, "size": lambda n: (3.0 * (n - 1) + 3.85, 8.0), "how": "crimp", "source": MICRO},
     "mini-fit": {"label": "Molex Mini-Fit Jr", "part": "39-01-2{n:02d}0", "rows": 2, "gauge": [16, 24], "amps": 9.0, "size": lambda n: (4.2 * (max(2, n) / 2 - 1) + 5.4, 15.1), "how": "crimp", "source": MINI},
     "xt60": {"label": "XT60", "part": "XT60", "rows": 1, "gauge": [10, 16], "amps": 30.0, "size": lambda n: (16.0, 8.1), "how": "solder"},
     "screw": {"label": "Screw terminal", "part": "", "rows": 1, "gauge": [8, 30], "amps": 30.0, "size": None, "how": "ferrule", "bare": True},
@@ -52,6 +65,12 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
     "usb-a": {"label": "USB-A", "part": "", "rows": 1, "gauge": [20, 30], "amps": 3.0, "size": lambda n: (16.0, 8.0), "how": "fixed"},
     "usb-b": {"label": "USB-B", "part": "", "rows": 1, "gauge": [20, 30], "amps": 3.0, "size": lambda n: (12.0, 11.0), "how": "fixed"},
     "plug": {"label": "Plug", "part": "", "rows": 1, "gauge": [8, 34], "amps": 30.0, "size": None, "how": "crimp"},
+}
+# How thick common wire is over its insulation, in mm, from makers' tables. A crimp has to close around this.
+WIRES: Dict[str, Dict[int, float]] = {
+    "ul3135": {16: 3.1, 18: 2.8, 20: 2.5, 22: 2.3, 24: 2.2},
+    "ul1332": {20: 1.6, 22: 1.45, 24: 1.3, 26: 1.15, 28: 1.05},
+    "ul1007": {16: 2.4, 18: 2.0, 20: 1.8, 22: 1.6, 24: 1.4, 26: 1.3},
 }
 RAILS = ((r"^(gnd|0\s*v|ground|dc-|exc-|v-)", "0 V"), (r"^\+?\s*(\d+(?:\.\d+)?)\s*v", "+{} V"), (r"^(pe|earth|fg)\b", "earth"), (r"^(ac[_ ]?)?(l|line|hot)\b", "line"), (r"^(ac[_ ]?)?(n|neutral)\b", "neutral"))
 
@@ -78,11 +97,39 @@ def kind(name: str, extra: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     f = f or {"label": name, "part": "", "rows": 1, "gauge": [8, 34], "amps": None, "size": None, "how": "crimp"}
     size = f["size"](n) if callable(f["size"]) else f["size"]
-    out = {"type": name, "label": f["label"], "part": f["part"].format(n=n) if f["part"] else "", "rows": f["rows"], "count": n, "gauge": f["gauge"], "amps": f["amps"], "amps_at": f.get("amps_at", {}), "size": [round(x, 1) for x in size] if size else None, "how": f["how"], "mark": f.get("mark", ""), "bare": f.get("bare", False), "share": f.get("share", False), "source": f.get("source", ""), "latch": ""}
-    for k in ("label", "part", "rows", "gauge", "amps", "size", "how", "mark", "latch", "source"):
+    out = {"type": name, "label": f["label"], "part": f["part"].format(n=n) if f["part"] else "", "rows": f["rows"], "count": n, "gauge": f["gauge"], "wire": f.get("wire"), "amps": f["amps"], "amps_at": f.get("amps_at", {}), "size": [round(x, 1) for x in size] if size else None, "how": f["how"], "mark": f.get("mark", ""), "bare": f.get("bare", False), "share": f.get("share", False), "source": f.get("source", ""), "latch": ""}
+    for k in ("label", "part", "rows", "gauge", "wire", "amps", "size", "how", "mark", "latch", "source"):
         if k in own:
             out[k] = own[k]
+    out["art"] = art(own.get("art"))
     return out
+
+
+FILLS = ("white", "black", "yellow", "green", "gray", "metal", "dark", "body")
+
+
+def art(v: Any) -> Optional[Dict[str, Any]]:
+    """A plug drawing from a project: plain shapes only, or nothing if it can't be drawn."""
+    num = lambda q: type(q) in (int, float) and abs(q) < 500  # noqa: E731
+    two = lambda q: isinstance(q, list) and len(q) == 2 and all(num(x) for x in q)  # noqa: E731
+    if not isinstance(v, dict) or not two(v.get("size")) or min(v["size"]) <= 0 or not isinstance(v.get("pins"), dict) or not isinstance(v.get("shapes"), list):
+        return None
+    pins = {str(k)[:8]: q for k, q in v["pins"].items() if two(q)}
+    shapes = []
+    for q in v["shapes"][:80]:
+        if not isinstance(q, dict) or q.get("fill", "body") not in FILLS:
+            return None
+        row: Dict[str, Any] = {"fill": q.get("fill", "body")}
+        if isinstance(q.get("d"), str) and re.fullmatch(r"[MmLlHhVvCcSsQqTtAaZz0-9 .,+\-eE]{3,2000}", q["d"]):
+            row["d"] = q["d"]
+        elif two(q.get("at")) and num(q.get("r")) and q["r"] > 0:
+            row.update(at=q["at"], r=q["r"])
+        elif two(q.get("at")) and two(q.get("size")) and min(q["size"]) > 0:
+            row.update(at=q["at"], size=q["size"], round=q["round"] if num(q.get("round")) else 0)
+        else:
+            return None
+        shapes.append(row)
+    return {"size": v["size"], "pin": v["pin"] if num(v.get("pin")) and v["pin"] > 0 else 2.0, "pins": pins, "shapes": shapes} if pins and shapes else None
 
 
 def parse(s: Any) -> Optional[Tuple[str, List[str], str]]:
@@ -94,6 +141,15 @@ def parse(s: Any) -> Optional[Tuple[str, List[str], str]]:
 def awg(v: Any) -> Optional[int]:
     m = re.search(r"(\d{1,2})\s*(?:awg|g\b)", str(v or ""), re.I)
     return int(m.group(1)) if m else None
+
+
+def thick(h: Mapping[str, Any], w: Mapping[str, Any], g: Optional[int]) -> Optional[float]:
+    """Wire thickness over the insulation: what the project says, or a typical value for that wire style."""
+    for q in (w.get("od"), h.get("od")):
+        if type(q) in (int, float):
+            return float(q)
+    m = re.search(r"ul\s*-?(\d{4,5})", str(w.get("wire") or h.get("wire") or ""), re.I)
+    return WIRES.get(f"ul{m.group(1)}", {}).get(g) if m and g else None
 
 
 def devices(raw: Any, extra: Mapping[str, Any], bad: List[str]) -> Dict[str, Any]:
@@ -155,7 +211,7 @@ def check(h: Dict[str, Any], devs: Mapping[str, Any]) -> None:
                 note("fail", f"{w[e]}: {t['label']} has only {t['count']} pins")
                 continue
             key = (e, p[0], "|".join(p[1]))
-            pl = plugs.setdefault(key, {"end": e, "device": p[0], "on": dev["label"], "ports": p[1], "name": " or ".join(x[1]["name"] for x in ports), **{k: t[k] for k in ("type", "label", "part", "rows", "count", "size", "how", "mark", "bare", "latch", "source", "confirm")}, "pins": {}, "leave": t["leave"], "signals": t["pins"]})
+            pl = plugs.setdefault(key, {"end": e, "device": p[0], "on": dev["label"], "ports": p[1], "name": " or ".join(x[1]["name"] for x in ports), **{k: t[k] for k in ("type", "label", "part", "rows", "count", "size", "how", "mark", "bare", "latch", "source", "confirm", "art")}, "pins": {}, "leave": t["leave"], "signals": t["pins"]})
             if pin in t["leave"]:
                 note("fail", f"{t['name']} pin {pin} ({t['pins'].get(pin, 'no signal given')}) must stay empty, but has a {w.get('color') or ''} wire")
             twice = seen.get((*key, pin))
@@ -168,6 +224,9 @@ def check(h: Dict[str, Any], devs: Mapping[str, Any]) -> None:
             rails.append((rail(t["pins"].get(pin, "")), t["pins"].get(pin, ""), f"{t['name']} pin {pin}"))
             if g and not t["gauge"][0] <= g <= t["gauge"][1]:
                 note("fail", f"{g} AWG wire doesn't suit {t['label']}{' (' + t['part'] + ')' if t['part'] else ''} at {dev['label']}. It takes {t['gauge'][1]} to {t['gauge'][0]} AWG")
+            od = thick(h, w, g)
+            if od and t.get("wire") and od > t["wire"] + 0.02:
+                note("fail", f"The wire is about {od:g} mm thick with its insulation, and {t['label']} at {dev['label']} holds {t['wire']:g} mm at most. Use a thin-wall wire, such as UL1332")
             top = t["amps_at"].get(g, t["amps"]) if g else t["amps"]
             if amps and top and amps > top:
                 note("fail", f"{amps:g} A is over the {top:g} A limit of {t['label']} at {dev['label']}")

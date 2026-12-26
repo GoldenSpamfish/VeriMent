@@ -363,7 +363,14 @@ def screw(tri: np.ndarray) -> Optional[Dict[str, Any]]:
     heads = {1.6: 3.0, 2: 3.8, 2.5: 4.5, 3: 5.5, 4: 7.0, 5: 8.5, 6: 10.0, 8: 13.0, 10: 16.0, 12: 18.0}
     ok = [n for n in heads if 0.77 * n <= 2 * shank <= 1.03 * n] or [min(heads, key=lambda n: abs(2 * shank - n))]  # threads are often drawn at their core size
     size = max(ok) if headless else min(ok, key=lambda n: abs(heads[n] - 2 * big))
-    return {"at": [round(float(x), 3) for x in at], "axis": [round(float(x), 5) for x in z], "length": round(long, 2), "head": round(2 * big, 2), "shank": round(2 * shank, 2), "size": f"M{size:g}", "headless": bool(headless)}
+    d = (h - a if s < 0 else b - h)  # how far below the top of the head
+    wide = r > 1.15 * shank
+    tall = float(d[wide].max()) if wide.any() and not headless else 0.0
+    rim, foot = (float(r[wide & (np.abs(d - q) < 0.12 * max(tall, 0.5))].max(initial=0.0)) for q in (0.0, tall))
+    # a cone narrows to the shank, a dome narrows at the top, and a socket cap is about as tall as the thread is wide.
+    # A short plain disc could be a drawn-simply button head or a low head, so it is called neither
+    style = "" if headless or not tall else "flat" if foot < 0.72 * big and rim > 0.9 * big else "button" if rim < 0.86 * big else "short" if tall < 0.6 * size else "low" if tall < 0.78 * size else "cap"
+    return {"tall": round(tall, 2), "style": style, "at": [round(float(x), 3) for x in at], "axis": [round(float(x), 5) for x in z], "length": round(long, 2), "head": round(2 * big, 2), "shank": round(2 * shank, 2), "size": f"M{size:g}", "headless": bool(headless)}
 
 
 # --- Wires ----------------------------------------------------------------------------------------------------------

@@ -11,6 +11,7 @@
   const LIGHT = { fail: 0x9c1d1d, warn: 0x7a5200, show: 0x0f5fa8 };
   const COLORS = { fail: 0x7a1f1f, warn: 0x6b4a10, show: 0x14506b };
   const CSS = `
+#mdSel{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:21;display:flex;align-items:center;gap:8px;max-width:min(320px,calc(100% - 24px));border:1px solid var(--line);background:var(--glass);color:var(--ink);font:inherit;font-size:13px;border-radius:9px;padding:6px 8px 6px 11px;cursor:pointer}#mdSel[hidden]{display:none}#mdSel:hover{background:var(--raise)}#mdSel i{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}#mdSel b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mdSel kbd{font:inherit;font-size:12px;color:var(--ink3);border:1px solid var(--line);border-radius:5px;padding:0 5px;flex:none}@media(max-width:860px){#mdSel{top:62px}#mdSel kbd{font-size:0;border:0;padding:0}#mdSel kbd:after{content:"×";font-size:17px;line-height:1}}
 .modes #mdTree,.modes #mdSide{position:absolute;top:0;bottom:0;background:var(--panel);z-index:30;display:flex;flex-direction:column;min-height:0}
 .modes #mdTree{left:0;width:240px;border-right:1px solid var(--line)}.modes #mdSide{right:0;width:360px;border-left:1px solid var(--line)}
 .modes #pane3d{left:240px;right:360px;width:auto}
@@ -116,6 +117,11 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .modes.tooling #hoverChip{display:none!important}.modes.tooling.building #b3{bottom:66px}.modes.tooling.building #b3say{bottom:126px}.modes.building #mdFind{display:none}.modes.building #b3say{bottom:78px}.mdStage{font-size:12px;color:var(--ink3);font-weight:600;padding:10px 8px 3px}.mdStepRow{display:grid;grid-template-columns:24px 1fr auto;gap:6px;width:100%;text-align:left;align-items:start;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;cursor:pointer;line-height:1.35}.mdStepRow:hover{background:var(--raise)}.mdStepRow.on{background:var(--pick)}.mdStepRow i{font-style:normal;color:var(--ink3);font-variant-numeric:tabular-nums}.mdStepRow.done i{color:var(--ok)}.mdStepRow em{font-style:normal;width:8px;height:8px;border-radius:50%;margin-top:5px}.mdStepRow em.fail{background:var(--bad)}.mdStepRow em.warn{background:var(--warn)}
 .mdWho{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:12px 0 6px}.mdWho button{border:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:13px;border-radius:8px;padding:7px 8px;cursor:pointer}.mdWho button.on{background:var(--pick);border-color:transparent;font-weight:600}
 .mdTool{display:grid;grid-template-columns:1fr auto;gap:2px 10px;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;cursor:pointer}.mdTool:hover{background:var(--raise)}.mdTool.on{background:var(--pick);font-weight:600}.mdTool span:last-child{color:var(--ink3);font-weight:400;font-variant-numeric:tabular-nums}.mdTool.no{color:var(--ink3)}
+.mdKit{display:grid;grid-template-columns:70px 1fr auto auto;gap:2px 8px;align-items:center;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:7px 6px;border-radius:9px;margin-top:2px}button.mdKit{cursor:pointer}button.mdKit:hover{background:var(--raise)}button.mdKit.on{background:var(--pick)}.mdKit b{font-weight:600;line-height:1.3;display:block}.mdKit .mdNote{margin:1px 0 0}.mdKit.no{opacity:.62;cursor:default}.mdPic{display:flex;align-items:center;min-height:30px}.mdPic.big{margin:12px 0;justify-content:center}.mdStar{border:0;background:none;color:var(--ink3);font:inherit;font-size:18px;width:28px;height:32px;padding:0;border-radius:8px;cursor:pointer;line-height:1}.mdStar:hover{background:var(--raise)}.mdStar.on{color:var(--accent)}span.mdStar{cursor:inherit;width:auto;background:none!important;height:auto}
+.mdSetup label{display:grid;grid-template-columns:1fr 130px;gap:10px;align-items:center;margin-top:8px;font-size:13px}.mdSetup label span{display:flex;gap:6px;align-items:center}.mdSetup input{width:100%;min-width:0}.mdSetup em{font-style:normal;color:var(--ink3)}
+.mdFast{border-radius:10px;background:var(--raise);margin-top:8px;overflow:hidden}.mdFastTop{display:flex;justify-content:space-between;gap:12px;align-items:center;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:10px 12px;cursor:pointer}.mdFastTop:hover{background:var(--pick)}.mdFastTop svg{flex-shrink:0}.mdThru{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;padding:0 12px 10px;font-size:13px}.mdThru em{font-style:normal;color:var(--ink3)}.mdThru button{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;font-size:13px;padding:3px 8px;border-radius:7px;cursor:pointer}.mdThru button:hover{background:var(--pick)}
+.mdTell{margin:2px 0 8px;font-size:13px}.mdTellB{border:0;background:none;color:var(--link);font:inherit;font-size:13px;padding:5px 12px;border-radius:7px;cursor:pointer}.mdTellB:hover{background:var(--raise)}@media(hover:hover){.mdF1 .mdTell:not(.has) .mdTellB{opacity:0}.mdF1:hover .mdTellB,.mdF1:focus-within .mdTellB,.mdF1 .mdFind.on+.mdTell .mdTellB{opacity:1}}.mdTell textarea{width:100%;box-sizing:border-box;resize:vertical;margin-top:8px;font:inherit;font-size:13px;padding:8px 10px}.mdQuick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.mdQuick button{border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;font-size:13px;padding:6px 10px;border-radius:15px;cursor:pointer}.mdQuick button:hover{background:var(--pick)}.mdTalk{border-left:2px solid var(--accent);padding:2px 0 2px 10px;margin:8px 0 6px 4px}.mdTalk .me{font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}.mdTalk .ai{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}
+.mdThen{display:grid;gap:6px;margin-top:14px}.mdThen div{display:grid;grid-template-columns:1fr auto 14px auto;gap:8px;align-items:baseline;font-size:13px}.mdThen b{font-size:16px;font-variant-numeric:tabular-nums}.mdThen i{font-style:normal;color:var(--ink3)}.mdThen .ok{color:var(--ok)}.mdThen .bad{color:var(--bad)}.mdSaid{margin:10px 0 0;padding-left:18px;font-size:13px}.mdWas{margin-top:3px}.mdWas s{color:var(--ink3)}
 .mdNums{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:14px 0}.mdNums b{display:block;font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}.mdNums span{font-size:12.5px;color:var(--ink3)}.mdNums .bad b{color:var(--bad)}
 @keyframes mdWait{50%{opacity:.45}}.mdWait{animation:mdWait 1.6s infinite}
 `;
@@ -193,7 +199,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
    * canvases(), openCanvas(i), build(), replay(), step(i), markdown(), select(pick), reload(), swap(bodies), main, shell, nav, mount3d
    */
   function init(bridge) {
-    document.head.appendChild(el('style', '', CSS));
+    document.head.appendChild(el('style', '', CSS)); if (window.__VERIMENT_ART__) document.head.appendChild(el('style', '', window.__VERIMENT_ART__.CSS));
     const shell = bridge.shell;
     const tree = el('aside'); tree.id = 'mdTree'; tree.setAttribute('aria-label', 'Product tree');
     const find = el('input', 'in'); find.id = 'mdFind'; find.placeholder = 'Find a part'; find.setAttribute('aria-label', 'Find a part');
@@ -232,6 +238,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
           turn.call(this);
         };
       }
+      vp.onPickNone = () => clearAll();
       const plain = vp._applyBodyVisualState;
       vp._applyBodyVisualState = function (rec) {
         plain.call(this, rec);
@@ -243,6 +250,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         }
         if (B3 && B3.gone.has(rec.name)) { rec.wrapper.visible = false; return; }
         if (rec.userHidden) return;
+        const later = !!B3 && B3.ghosts.has(rec.name); // not built yet, shown faintly because a wire goes around it
+        if (rec.edgeMat) { if (rec._mdInk == null) rec._mdInk = rec.edgeMat.opacity; rec.edgeMat.opacity = later ? rec._mdInk * 0.5 : rec._mdInk; }
+        if (later) { if (marks.has(rec.name) && rec.cadMat.emissive) rec.cadMat.emissive.setHex(marks.get(rec.name)); Object.assign(rec.cadMat, { opacity: marks.has(rec.name) ? 0.45 : 0.16, transparent: true, depthWrite: false }); return; }
         const c = marks.has(rec.name) ? marks.get(rec.name) : rec.name === S.picked ? PICKED : null;
         if (c != null && !rec.isHovered && rec.cadMat.emissive) rec.cadMat.emissive.setHex(c);
         if (faded) {
@@ -255,7 +265,30 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       return vp;
     }
 
+    // --- Clearing a selection --------------------------------------------------
+
+    const chip = btn('', () => clearAll(), ''); chip.id = 'mdSel'; chip.hidden = true; chip.title = 'Clear the selection (Esc)'; bridge.host.append(chip);
+    const chosen = () => (S.group ? S.group.name : S.mode === 'build' ? (S.screw || S.picked ? called(S.screw || S.picked) : '') : S.picked ? called(S.picked) : (S.mode === 'wiring' || S.mode === 'checks' || S.mode.startsWith('view:')) && S.openItem ? (S.mode === 'checks' ? (only ? 'This check' : '') : S.openItem) : '');
+    function chipNow() { const t = chosen(); chip.hidden = !t; if (t && chip.dataset.t !== t) { chip.dataset.t = t; chip.replaceChildren(el('i', ''), el('b', '', t), el('kbd', '', 'Esc')); } }
+    /** Nothing selected, nothing colored, whatever tab this is. */
+    function clearAll() {
+      const had = !!chosen(); const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false;
+      Object.assign(S, { group: null, picked: '', screw: '', at: null }); shell.classList.remove('picked', 'writing'); bridge.select(null);
+      if (S.mode === 'build') { if (B3 && S.asm && S.asm.steps && S.step >= 0) lightStep(); else { marks = new Map(); repaint(); } drawTree(); drawBuild(); return had; }
+      if (S.mode === 'design') { show(null); pick(null); return had; }
+      if (S.mode === 'changes') { show(null); drawTree(); return had; }
+      if (D) D.pick(null);
+      if (S.mode === 'checks') { S.openItem = ''; show(null); drawChecks(); } else if (S.openItem) pickIn(null, S.openItem); else show(null);
+      S.openItem = ''; drawTree(); chipNow(); return had;
+    }
+    addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '') && document.activeElement.type !== 'range') return;
+      if (document.getElementById('mdMenu') || (INS && (INS.measuring() || INS.cutting()))) return;
+      clearAll();
+    });
+
     function repaint() {
+      chipNow();
       const vp = hook();
       if (vp) for (const r of vp._bodyRecords || []) if (!r.isPrevGhost) vp._applyBodyVisualState(r);
     }
@@ -507,7 +540,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (fromTree) { if (innerWidth <= 860) shell.classList.remove('treeOpen'); const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
       S.scroll = !fromTree;
       if (S.mode === 'wiring' && S.picked && !fromTree) { const id = harnessOf(S.picked); if (id) { S.picked = ''; if (S.openItem !== id) { toSheet(id); if (D) D.pick('link', id); pickIn('link', id); } else info(true); return; } }
-      if (S.mode === 'build' && S.asm && S.asm.steps && !fromTree) { const k = S.asm.steps.findIndex((q) => q.screws.some((x) => x.body === S.picked)); S.screw = k >= 0 ? S.picked : ''; if (k >= 0 && k !== S.step) toStep(k); else drawBuild(); return; }
+      if (S.mode === 'build' && S.asm && S.asm.steps && !fromTree) { const k = S.asm.steps.findIndex((q) => q.screws.some((x) => x.body === S.picked)); S.screw = k >= 0 ? S.picked : ''; if (k >= 0 && k !== S.step) toStep(k); else { if (S.step >= 0) lightStep(); else repaint(); drawTree(); drawBuild(); } return; }
       repaint(); drawTree();
       if (S.mode === 'design') card();
       if (frameEl && frameEl.contentWindow && S.mode.startsWith('view:')) frameEl.contentWindow.postMessage({ veriment: 'select', part: S.picked }, '*');
@@ -611,15 +644,15 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       return [`${mm(spare)} spare`, h.state === 'ok' ? 'ok' : ''];
     }
 
+    const inkOf = (c) => (c === 'PE' ? '#2f9e4f' : INK[c] || INK.GRY);
     /** What the drawing knows about a harness, with every wire from pin to pin. */
     function wired(l) {
       const box = el('div'); const kind = V() && V().JACKET[l.type];
-      box.append(facts([['Bundle', kind && l.type !== 'plain' ? kind[0] : ''], ['Wire', l.gauge], ['Protection', l.protection]]));
-      for (const c of l.checks || []) box.append(el('div', c.level === 'fail' ? 'dmBad' : 'dmWarn', c.text));
+      box.append(facts([['Bundle', kind && l.type !== 'plain' ? kind[0] : ''], ['Wire', [l.gauge, l.wire].filter(Boolean).join(', ')], ['Protection', l.protection]]));
+      for (const c of l.checks || []) box.append(el('div', c.level === 'fail' ? 'dmBad' : 'dmWarn', c.text), tell('wiring', l.id, l.label || l.id, c.text, l.parts));
       if ((l.plugs || []).length) {
-        box.append(V().wiremap(l));
-        const f = el('div', 'mdFaces'); for (const q of l.plugs) { const d = V().face(q); if (!d) continue; const c = el('figure'); c.append(d, el('figcaption', '', `${q.on}, ${q.name}`)); f.append(c); }
-        if (f.childNodes.length) { const two = l.plugs.some((q) => q.rows === 2 && !q.latch); const n = el('div', 'mdBox'); n.append(f, el('div', 'mdNote', `Seen from the side the wires go in. The arrow marks pin 1.${two ? ' On a two-row plug, check the 1 molded on the housing: which row is on the latch side is not confirmed here.' : ''}`)); box.append(folded('Plugs from the wire side', n)); }
+        box.append(Art() ? Art().harness(l, inkOf) : V().wiremap(l));
+        { const two = l.plugs.some((q) => q.rows === 2 && !q.latch && !q.bare); box.append(el('div', 'mdNote', `Both ends from the side the wires go in. The blue arrow marks pin 1.${two ? ' Two-row plug: which side the latch is on isn’t confirmed, so check the 1 molded on the housing.' : ''}`)); }
         const src = [...new Set(l.plugs.map((q) => q.source).filter(Boolean))]; const typ = [...new Set(l.plugs.filter((q) => !q.source && q.size).map((q) => q.label))];
         box.append(el('div', 'mdNote', [src.length ? `Limits from ${src.join(', ')}.` : '', typ.length ? `Typical values for ${typ.join(', ')}.` : ''].filter(Boolean).join(' ')));
       } else if (l.pins && l.pins.length) {
@@ -890,6 +923,33 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     const isModel = (x) => /^cad_/i.test(x.scene_id || '') || x._src === 'mdl';
 
+    /** Talk to the AI about one finding, right under it. The finding goes along, so nobody has to describe it again. */
+    const talks = new Set(); const drafts = new Map();
+    const flat = (t) => String(t || '').split(/\s+/).join(' ').trim();
+    function tell(kind, id, title, text, bodies) {
+      const box = el('div', 'mdTell'); const key = `${kind}/${id}/${flat(text).slice(0, 900)}`; const cm = () => bridge.cm; const snap = !!window.__VERIMENT_SNAPSHOT__;
+      const mine = () => ((cm() && cm().list && cm().list()) || []).filter((c) => { const q = (c.anchor || {}).about; return q && `${q.kind}/${q.id}/${q.text}` === key; });
+      const draw = () => {
+        const l = mine(); const typing = drafts.get(key); box.replaceChildren(); box.classList.toggle('has', !!l.length || typing != null);
+        for (const c of l) { const t = el('div', 'mdTalk'); t.append(el('div', 'me', c.text), ...c.replies.map((q) => el('div', q.author === 'user' ? 'me' : 'ai', q.text)), el('div', 'mdNote', c.status === 'resolved' ? 'Closed' : c.status === 'done' ? 'Done, please check' : c.replies.some((q) => q.author !== 'user') ? 'Answered' : c.seen_by.length ? 'The AI has seen this' : 'Waiting for the AI')); if (c.status !== 'resolved') t.append(btn(c.status === 'done' ? 'Looks good' : 'Close', () => cm().act(c.number, { status: 'resolved' }), 'bt gh')); box.append(t); }
+        if (typing == null) { box.append(btn(l.length ? 'Add to this' : 'Tell the AI', () => { drafts.set(key, ''); draw(); const i = box.querySelector('textarea'); if (i) i.focus(); }, 'mdTellB')); return; }
+        const quick = el('div', 'mdQuick'); const area = el('textarea', 'in'); area.rows = 2; area.value = typing; area.placeholder = 'What should happen with this?'; area.setAttribute('aria-label', 'Message to the AI about this finding'); area.oninput = () => drafts.set(key, area.value); for (const ev of ['keyup', 'keypress']) area.addEventListener(ev, (e) => e.stopPropagation());
+        const send = async (t) => {
+          if (!t.trim()) return area.focus();
+          if (snap) { try { await navigator.clipboard.writeText(`About “${title}”: ${flat(text)}\n${t}`); drafts.delete(key); draw(); bridge.toast('Copied. Paste it in the chat, since this page is only a snapshot.'); } catch (_) { bridge.toast('This page is a snapshot. The real workbench sends this to the AI.'); } return; }
+          go1.disabled = true; try { await cm().say(t, { kind, id, title, text: flat(text).slice(0, 900) }, (bodies || [])[0]); drafts.delete(key); draw(); } catch (e) { go1.disabled = false; bridge.toast(e.message || 'That was not sent.'); }
+        };
+        for (const [w, full] of [['Fix this', 'Fix this.'], ['Give me options', 'Give me two or three ways to fix this, with what each one costs.'], ['Explain it', 'Explain what this means and how sure you are.']]) quick.append(btn(w, () => send(full), ''));
+        quick.append(btn('It’s fine because…', () => { area.value = 'This is fine because '; drafts.set(key, area.value); area.focus(); area.setSelectionRange(area.value.length, area.value.length); }, ''));
+        const go1 = btn(snap ? 'Copy for the chat' : 'Send', () => send(area.value), 'bt pri'); area.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(area.value); } if (e.key === 'Escape') { drafts.delete(key); draw(); } };
+        const r = el('div', 'mdBtns'); r.append(go1, btn('Cancel', () => { drafts.delete(key); draw(); }, 'bt gh')); box.append(quick, area, r);
+      };
+      box._draw = draw; talks.add(box); draw(); return box;
+    }
+    bridge.talked = () => { for (const b of [...talks]) if (b.isConnected) { if (!b.contains(document.activeElement)) b._draw(); } else talks.delete(b); };
+    /** Go to what a comment is about. */
+    bridge.about = (q) => { if (q.kind === 'check') { S.openItem = q.id; go('checks'); } else if (q.kind === 'build') { go('build'); if (S.asm && S.asm.steps) toStep(S.asm.steps.findIndex((x) => x.id === q.id), false); } else { S.openItem = q.id; go('wiring'); if (D) D.pick('link', q.id); pickIn('link', q.id); } };
+
     function checkDetail(k) {
       const more = el('div', 'mdMore');
       const sum = el('div', 'mdNote mdClamp', k.summary); sum.onclick = () => sum.classList.toggle('mdClamp');
@@ -919,8 +979,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
           show(f.bodies, /FAIL|CRIT|ERROR/i.test(f.severity) ? 'fail' : 'warn', !f.xyz_mm);
           if (f.xyz_mm) point(f.xyz_mm);
         };
-        more.append(n);
+        const w = el('div', 'mdF1'); w.append(n, tell('check', k.check_id, plainCheck(k), `${f.entity}: ${f.message}`, f.bodies)); more.append(w);
       }
+      if (!k.findings.length || k.findings.length > 1) more.append(tell('check', k.check_id, plainCheck(k), k.summary || k.title, []));
       if (k.when) more.append(el('div', 'mdNote', `Checked ${new Date(k.when).toLocaleString()}${k.ran_on ? ` on ${k.ran_on}` : ''}`));
       return more;
     }
@@ -976,14 +1037,14 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (pid !== bridge.pid()) return;
       if (a && a.working) { S.asmWait = a.since; asmTimer = setTimeout(() => loadPlan(quiet1), 500); if (!S.asm && S.mode === 'build') drawBuild(); return; }
       S.asmWait = 0; const was = S.asm && S.asm.steps && S.asm.steps[S.step] && S.asm.steps[S.step].id; S.asm = a || { error: 'No answer' };
-      if (S.asm.steps) { if (B3) B3.load(S.asm); if (was) S.step = S.asm.steps.findIndex((q) => q.id === was); }
+      if (S.asm.steps) { if (B3) B3.load(S.asm); if (was) S.step = S.asm.steps.findIndex((q) => q.id === was); if (S.wantStep) { S.step = S.asm.steps.findIndex((q) => q.id === S.wantStep); S.wantStep = ''; } }
       if (a && a.thinking) asmTimer = setTimeout(async () => { try { const q = await bridge.api(`/assembly?model=${encodeURIComponent(model)}&style=${encodeURIComponent(S.asmStyle)}`); if (S.asm !== a || !q || q.working) return; if (q.thinking) return void (asmTimer = setTimeout(() => loadPlan(quiet1), 1500)); a.ideas = q.ideas; a.thinking = false; if (S.mode === 'build' && S.step < 0) drawBuild(); } catch (_) { /* the plan is shown, only suggestions are missing */ } }, 1200);
       if (S.mode === 'build') { drawTree(); await drawBuild(); if (S.step >= 0) play(S.step, false); }
     }
     const partName = (n) => nice(n, prefix);
     const donePlan = () => S.progress['assembly.yaml'] || {};
     function play(i, go1) { if (!B3 || !S.asm || !S.asm.steps) return; marks = new Map(); only = null; if (i < 0) { B3.all(); repaint(); return; } if (B3.at !== i || go1) B3.step(i, go1); lightStep(); }
-    function lightStep() { const q = S.asm.steps[S.step]; if (!q) return; marks = new Map(q.bodies.map((b) => [b, isLight() ? 0x0b2a52 : 0x10294a])); for (const x of q.issues1 || []) if (x.kind === 'reach' && x.level === 'fail') for (const b of x.bodies) marks.set(b, isLight() ? LIGHT.fail || 0x8a1f1a : 0x8a1f1a); if (S.screw) marks.set(S.screw, isLight() ? LIGHT.show : PICKED); repaint(); }
+    function lightStep() { const q = S.asm.steps[S.step]; if (!q) return; marks = new Map(S.moving ? q.bodies.map((b) => [b, isLight() ? 0x0b2a52 : 0x10294a]) : []); for (const x of q.issues1 || []) if (x.kind === 'reach' && x.level === 'fail') for (const b of x.bodies) marks.set(b, isLight() ? LIGHT.fail || 0x8a1f1a : 0x8a1f1a); if (S.screw) marks.set(S.screw, isLight() ? LIGHT.show : PICKED); repaint(); }
     function toStep(i, go1 = true) { S.step = i; S.guideOn = false; drawTree(); drawBuild(); play(i, go1); body.scrollTop = 0; }
     async function savePlan(b, ok) { try { await bridge.api('/assembly', b); if (ok) bridge.toast(ok); await loadPlan(); } catch (e) { bridge.toast(e.message); } }
 
@@ -1012,38 +1073,104 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       num(`${c.reached} of ${c.screws}`, a.style === 'robot' ? 'screws a robot can reach' : 'screws a tool can reach', c.reached < c.screws && a.style !== 'robot'); num(c.fail, c.fail === 1 ? 'problem' : 'problems', c.fail > 0); num(c.swaps, 'tool changes'); num(`${c.robot} of ${c.steps}`, 'steps a robot could do'); box.append(n);
       const acts = el('div', 'mdBtns'); acts.append(btn('Start building', () => { const k = a.steps.findIndex((q) => !donePlan()[q.id]); toStep(k < 0 ? 0 : k); }, 'bt pri')); if (a.draft) acts.append(btn('Save this plan', () => savePlan({ what: 'draft', model: a.model }, 'Saved as assembly.yaml'))); if (bridge.markdown().length) acts.append(btn('Written guide', () => { S.guideOn = true; B3.close(); drawBuild(); })); box.append(acts); body.append(box);
       for (const x of a.problems) box.append(el('div', 'dmBad', x));
-      { const n2 = new Map(); for (const q of a.steps) for (const x of q.screws) if (x.tool) n2.set(x.tool, (n2.get(x.tool) || 0) + 1); if (n2.size) { const b = el('div', 'mdBox'); for (const [id, k] of [...n2].sort((x, y) => y[1] - x[1])) { const d = el('div', 'mdTool'); d.style.cursor = 'default'; d.append(el('span', '', a.gear[id].label), el('span', '', plural(k, 'screw'))); b.append(d); if (a.gear[id].cost) b.append(el('div', 'mdNote', a.gear[id].cost)); } body.append(folded(a.style === 'robot' ? 'Toolheads the robot needs' : 'Tools you need', b)); } }
+      body.append(toolBox());
       if (a.thinking) { const b = el('div', 'mdBox'); b.append(el('div', 'mdNote', 'Trying other orders…')); body.append(b); }
       if ((a.ideas || []).length) { const b = el('div', 'mdBox'); b.append(el('h2', '', 'Easier orders'), el('div', 'mdNote', 'Each one was tried before it is shown here.')); for (const q of a.ideas.slice(0, 5)) { const g = q.gain; const it = el('div', 'mdFind'); it.append(el('b', '', q.text), el('div', 'mdNote', [g.fail < 0 ? `${plural(-g.fail, 'problem')} fewer` : '', g.reached > 0 ? `${plural(g.reached, 'more screw', 'more screws')} reached` : '', g.first > 0 ? `${plural(g.first, 'screw')} get a better tool` : '', g.swaps > 0 ? `${plural(g.swaps, 'more tool change')}` : g.swaps < 0 ? `${plural(-g.swaps, 'tool change')} fewer` : ''].filter(Boolean).join(', '))); if (!a.draft) it.append(btn('Use this order', () => savePlan({ what: 'order', order: q.order }, 'Order changed'), 'bt')); b.append(it); } body.append(b); }
       const bad = a.issues.filter((x) => x.level === 'fail'); const soft = a.issues.filter((x) => x.level !== 'fail');
       const row = (x) => { const k = a.steps.findIndex((q) => q.id === x.step); const b = btn('', () => { if (k >= 0) toStep(k, false); }, 'mdFind'); b.append(el('b', '', k >= 0 ? `${k + 1}. ${a.steps[k].title}` : 'Whole plan'), el('div', 'mdNote', x.text)); return b; };
       if (bad.length) { const b = el('div', 'mdBox'); b.append(el('h2', '', 'Problems'), ...bad.map(row)); body.append(b); }
       if (soft.length) { const b = el('div', 'mdBox'); b.append(...soft.map(row)); body.append(folded(`${plural(soft.length, 'thing')} to know`, b)); }
-      body.append(el('div', 'mdBox mdNote', 'Checked: every part slides in past what is there, and each tool\'s real shape fits at its screw. Not checked: hands, parts that bend, and tilting a part in. Tool sizes are typical ones until you set yours in tools.yaml.'));
+      body.append(el('div', 'mdBox mdNote', 'Checked: every part slides in past what is there, and each tool\'s real shape fits at its screw. Not checked: hands, parts that bend, and tilting a part in. Tool sizes are typical ones. Add your own drill and bits above to check with the real lengths.'));
     }
-    /** The tools for this step, or for the one screw that was picked. */
+    // Tools you own. They are yours, not the project's, so they are kept in your VeriMent home and used everywhere.
+    const Art = () => window.__VERIMENT_ART__;
+    const have = (id) => { const k = S.asm.kit; const robot = S.asm.gear[id].kind === 'robot'; return robot ? S.asm.style === 'robot' : S.asm.style !== 'robot' && (k.own ? k.own.includes(id) : S.asm.style === 'shop' || k.usual.includes(id) || k.favor.includes(id)); };
+    const likes = (id) => S.asm.kit.favor.includes(id);
+    const turned = (q) => q.screws.filter((x) => x.kind === 'screw' || x.kind === 'nut');
+    /** Pick a tool for every screw again, from what you own, the way the server does. The server then checks it and answers. */
+    function repick() {
+      const a = S.asm; const ok = a.order.filter(have); const best = [...a.kit.favor.filter((i) => ok.includes(i)), ...ok.filter((i) => !likes(i))]; const want = new Map(((a.plan || {}).steps || []).map((q) => [q.id, q.tool])); const used = [];
+      for (const q of a.steps) { const mine = want.get(q.id); const l = mine && have(mine) ? [mine, ...best] : best; for (const x of turned(q)) { if (!Object.keys(x.ways).length) { if (x.tool) used.push(x.tool); continue; } const t = l.find((i) => i in x.ways) || null; x.tool = t; x.turn = t ? x.ways[t] : null; x.late = false; if (t) used.push(t); } }
+      const need = a.steps.flatMap(turned); Object.assign(a.count, { reached: need.filter((x) => x.tool || x.held).length, swaps: used.filter((t, i) => i && t !== used[i - 1]).length, tools: new Set(used).size });
+    }
+    async function saveKit(more) {
+      const k = S.asm.kit; repick(); drawBuild(); if (S.step >= 0) { B3.again(); }
+      if (window.__VERIMENT_SNAPSHOT__) return void bridge.toast('Changed on this page only. The real workbench remembers your tools.');
+      try { await bridge.api('/assembly', { what: 'kit', own: k.own, favor: k.favor, ...(more || {}) }); if (more) bridge.toast('Measuring where it fits…'); await loadPlan(true); } catch (e) { bridge.toast(e.message); }
+    }
+    const own = (id, yes) => { const k = S.asm.kit; const l = k.own || Object.keys(S.asm.gear).filter((i) => k.usual.includes(i) || k.favor.includes(i)); k.own = yes ? [...new Set([...l, id])] : l.filter((i) => i !== id); if (!yes) k.favor = k.favor.filter((i) => i !== id); saveKit(); };
+    const prefer = (id, yes) => { const k = S.asm.kit; k.favor = yes ? [id, ...k.favor.filter((i) => i !== id)] : k.favor.filter((i) => i !== id); if (yes && k.own && !k.own.includes(id)) k.own.push(id); saveKit(); };
+    const icon = (t) => { const i = el('span', 'mdPic'); if (Art()) i.append(Art().tool(t, 70, 28)); return i; };
+
+    /** What you own, and how much of this machine each tool reaches. */
+    function toolBox() {
+      const a = S.asm; const need = a.steps.flatMap(turned); const nuts = need.filter((x) => x.kind === 'nut').length; const rows = a.order.filter((i) => !['heat'].includes(a.gear[i].kind)).map((id) => ({ id, t: a.gear[id], n: need.filter((x) => id in x.ways).length, used: new Set(a.steps.filter((q) => turned(q).some((x) => x.tool === id)).map((q) => q.id)).size })).filter((r) => r.n || a.gear[r.id].yours);
+      const card = el('div', 'mdBox'); const robot = a.style === 'robot'; card.append(el('h2', '', robot ? 'Toolheads' : 'Your tools'), el('div', 'mdNote', robot ? 'How many screws each toolhead reaches.' : 'How many screws each one reaches. Tap the star on a tool you like, and it is used wherever it fits.'));
+      const line = (r) => {
+        const d = el('div', `mdKit${r.used ? ' on' : ''}`); const w = el('div'); w.append(el('b', '', r.t.label), el('div', 'mdNote', `${r.n} of ${r.t.kind === 'nut' ? nuts : need.length - nuts}${r.used ? `, in ${plural(r.used, 'step')}` : ''}`)); d.append(icon(r.t), w); d.title = [r.t.note, r.t.cost].filter(Boolean).join(' ');
+        if (robot) return d; const star = btn(likes(r.id) ? '★' : '☆', () => prefer(r.id, !likes(r.id)), `mdStar${likes(r.id) ? ' on' : ''}`); star.title = likes(r.id) ? 'Used first. Tap to stop' : 'Use this first'; star.setAttribute('aria-label', `${star.title}: ${r.t.label}`); star.setAttribute('aria-pressed', String(likes(r.id)));
+        const x = btn('×', () => own(r.id, false), 'mdStar'); x.title = 'I don’t have this'; x.setAttribute('aria-label', `I don’t have this: ${r.t.label}`); d.append(star, x); return d;
+      };
+      const mine = rows.filter((r) => have(r.id)).sort((x, y) => likes(y.id) - likes(x.id) || y.used - x.used || y.n - x.n); const rest = rows.filter((r) => !have(r.id) && (robot ? r.t.kind === 'robot' : r.t.kind !== 'robot')).sort((x, y) => y.n - x.n); const top = mine.filter((r, i) => r.used || likes(r.id) || i < 4); const more = mine.filter((r) => !top.includes(r));
+      card.append(...top.map(line)); if (more.length) { const b = el('div'); b.append(...more.map(line)); card.append(folded(`${more.length} more you have`, b)); }
+      if (!robot) card.append(folded('Add your drill and bits', setup())); if (rest.length) { const b = el('div'); b.append(...rest.map((r) => { const d = line(r); while (d.lastChild.tagName === 'BUTTON') d.lastChild.remove(); d.append(el('span'), btn('I have it', () => own(r.id, true), 'bt gh')); return d; })); card.append(folded('Tools you don’t have', b)); }
+      return card;
+    }
+    /** A drill with your own bit and extender lengths, drawn as you type. */
+    function setup() {
+      const v = { label: 'My drill', bit: 50, bit_dia: 4.5, ext: 150, ext_dia: 10.5 }; const f = el('div', 'mdSetup'); const pic = el('div', 'mdPic big');
+      const show1 = () => { const back = v.bit + v.ext; pic.replaceChildren(); if (Art()) pic.append(Art().tool({ shape: [{ from: [0, 0, 0], to: [0, 0, v.bit], dia: v.bit_dia }, ...(v.ext ? [{ from: [0, 0, v.bit], to: [0, 0, back], dia: v.ext_dia }] : []), { from: [0, 0, back], to: [0, 0, back + 168], dia: 54 }, { from: [0, 0, back + 114], to: [118, 0, back + 114], dia: 36 }, { from: [138, 0, back + 73], to: [138, 0, back + 155], dia: 40 }] }, 300, 96)); };
+      const field = (k, name, unit) => { const l = el('label', '', name); const i = el('input', 'in'); if (unit) Object.assign(i, { type: 'number', min: 0, step: 'any', inputMode: 'decimal' }); i.value = v[k]; i.oninput = () => { v[k] = unit ? Math.max(0, +i.value || 0) : i.value; show1(); }; const w = el('span'); w.append(i, unit ? el('em', '', unit) : ''); l.append(w); f.append(l); };
+      field('label', 'Name'); field('bit', 'Bit sticks out', 'mm'); field('bit_dia', 'Bit thickness', 'mm'); field('ext', 'Extender length (0 for none)', 'mm'); field('ext_dia', 'Extender thickness', 'mm'); show1();
+      f.append(pic, btn('Save and use it first', () => { if (window.__VERIMENT_SNAPSHOT__) return void bridge.toast('This page can’t measure a new tool. The real workbench can.'); saveKit({ tool: { ...v } }); }, 'bt pri')); return f;
+    }
+
+    /** The tools for this step, or for the one screw that was picked. The ones that work come first. */
     function toolPicker(q) {
-      const a = S.asm; const list = q.screws.filter((x) => (x.kind === 'screw' || x.kind === 'nut') && (!S.screw || x.body === S.screw)); if (!list.length) return null; const box = el('div', 'mdBox');
-      const use = new Map(); for (const x of list) use.set(x.tool || '', (use.get(x.tool || '') || 0) + 1);
-      box.append(el('h2', '', S.screw ? partName(S.screw) : 'Tool'));
-      if (S.screw) { const x = list[0]; box.append(facts([['Size', `${x.size} × ${x.length.toFixed(0)}`], ['Bit', x.bit], ['Torque', x.torque ? `${x.torque} N·m` : ''], ['Holds', x.holds.map(partName).join(', ')]]), btn('All screws in this step', () => { S.screw = ''; drawBuild(); lightStep(); }, 'bt gh')); }
-      const kinds = new Map(); for (const [id, t] of Object.entries(a.gear)) { if (!list.some((x) => id in x.ways || id in x.no)) continue; if (t.level === 'industrial' && a.style !== 'shop' && !use.has(id)) { /* kept under its kind */ } const n = list.filter((x) => id in x.ways).length; if (!kinds.has(t.kind)) kinds.set(t.kind, []); kinds.get(t.kind).push([id, t, n]); }
-      const row = ([id, t, n]) => { const b = btn('', () => { if (!n) return; for (const x of list) if (id in x.ways) { x.tool = id; x.turn = x.ways[id]; x.late = false; } drawBuild(); B3.again(); B3.step(S.step, true); if (!a.draft && !S.screw && !window.__VERIMENT_SNAPSHOT__) bridge.api('/assembly', { what: 'step', id: q.id, tool: id }).catch((e) => bridge.toast(e.message)); }, `mdTool${use.has(id) ? ' on' : ''}${n ? '' : ' no'}`); const why = [...new Set(list.flatMap((x) => x.no[id] || []))]; b.append(el('span', '', t.label), el('span', '', n === list.length ? (list.length > 1 ? `all ${n}` : 'fits') : n ? `${n} of ${list.length}` : why[0] === 'torque' ? 'too weak' : `blocked${why[0] ? ` by ${partName(why[0])}` : ''}`)); b.title = [t.note, t.cost].filter(Boolean).join(' '); return b; };
-      const now1 = [...use.keys()].filter(Boolean).map((id) => row([id, a.gear[id], list.filter((x) => id in x.ways).length])); box.append(...now1); if (use.has('')) { const n = use.get(''); const held = list.filter((x) => !x.tool && x.held).length; if (held) box.append(el('div', 'mdNote', `${plural(held, 'nut')} held by a pocket, so no tool is needed.`)); if (n - held > 0) box.append(el('div', 'dmBad', `No tool reaches ${plural(n - held, 'screw')}.`)); }
+      const a = S.asm; const list = turned(q).filter((x) => !S.screw || x.body === S.screw); if (!list.length) return null; const box = el('div', 'mdBox'); const use = new Map(); for (const x of list) if (x.tool) use.set(x.tool, (use.get(x.tool) || 0) + 1);
+      const kinds = new Set(list.map((x) => (x.kind === 'nut' ? 'nut' : 'screw'))); const rows = a.order.filter((id) => list.some((x) => id in x.ways || id in x.no)).map((id) => ({ id, t: a.gear[id], n: list.filter((x) => id in x.ways).length, of: kinds.size > 1 ? list.filter((x) => (x.kind === 'nut') === (a.gear[id].kind === 'nut')).length : list.length }));
+      const pick = (id) => { for (const x of list) if (id in x.ways) { x.tool = id; x.turn = x.ways[id]; x.late = false; } drawBuild(); B3.again(); B3.step(S.step, true); if (!a.draft && !S.screw && !window.__VERIMENT_SNAPSHOT__) bridge.api('/assembly', { what: 'step', id: q.id, tool: id }).catch((e) => bridge.toast(e.message)); };
+      const row = ({ id, t, n, of }) => { const b = btn('', () => n && pick(id), `mdKit${use.has(id) ? ' on' : ''}${n ? '' : ' no'}`); const why = [...new Set(list.flatMap((x) => x.no[id] || []))].sort((x, y) => (x === 'torque') - (y === 'torque')); const w = el('div'); w.append(el('b', '', t.label), el('div', 'mdNote', n === of ? (of > 1 ? `Fits all ${n}` : 'Fits') : n ? `Fits ${n} of ${of}` : why[0] === 'torque' ? 'Too weak' : `Blocked${why[0] ? ` by ${partName(why[0])}` : ''}`)); b.append(icon(t), w, el('span', 'mdStar on', likes(id) ? '★' : '')); b.title = [t.note, t.cost].filter(Boolean).join(' '); return b; };
+      const fit = rows.filter((r) => r.n && have(r.id)).sort((x, y) => use.has(y.id) - use.has(x.id) || likes(y.id) - likes(x.id) || y.n - x.n); const buy = rows.filter((r) => r.n && !have(r.id)).sort((x, y) => y.n - x.n); const no = rows.filter((r) => !r.n && have(r.id));
+      box.append(el('h2', '', 'Tools that work here')); const stuck = list.filter((x) => !x.tool && !x.held); const held = list.filter((x) => !x.tool && x.held).length;
+      if (held) box.append(el('div', 'mdNote', `${plural(held, 'nut')} held by a pocket, so no tool is needed.`)); if (stuck.length) box.append(el('div', 'dmBad', stuck.some((x) => Object.keys(x.ways).length) ? `None of your tools reaches ${plural(stuck.length, 'screw')}.` : `No tool reaches ${plural(stuck.length, 'screw')}.`));
+      box.append(...fit.slice(0, 5).map(row)); const cur = fit[0]; if (cur && use.has(cur.id) && !likes(cur.id) && a.style !== 'robot') box.append(btn('Use this wherever it fits', () => prefer(cur.id, true), 'bt gh'));
       if (list.some((x) => x.late)) box.append(el('div', 'dmWarn', 'There is room to finish these screws, but not to start them with this tool. Start them by hand.'));
-      const inner = el('div', 'mdBox'); for (const k of Object.keys(a.kinds)) { const l = kinds.get(k); if (!l) continue; l.sort((x, y) => y[2] - x[2]); inner.append(el('div', 'mdStage', a.kinds[k]), ...l.map(row)); } box.append(folded('Other tools', inner)); return box;
+      const fold = (t, l) => { if (!l.length) return; const b = el('div'); b.append(...l.map(row)); box.append(folded(t, b)); }; fold(`${fit.length - 5} more of yours`, fit.slice(5)); fold('Would work, but you don’t have it', buy); fold('Doesn’t fit here', no); return box;
+    }
+
+    /** Every fastener in the step, drawn to size, with what it goes through and into. */
+    function fasteners(q) {
+      if (!q.screws.length || !Art()) return null; const A = Art(); const groups = new Map(); const unitOf = (b) => { const p = S.parts.find((x) => x.bodies.includes(b)); return p ? p.name : b; };
+      for (const x of q.screws) { const h = (x.holds || []).map(unitOf); const k = [A.named(x), ...h].join('|'); if (!groups.has(k)) groups.set(k, { x, h: [...new Set(h)], all: [], raw: x.holds || [] }); const g = groups.get(k); g.all.push(x.body); for (const b of x.holds || []) if (!g.raw.includes(b)) g.raw.push(b); }
+      const paint = new Map(((bridge.data() || {}).bodies || []).filter((b) => b.color_rgb).map((b) => [b.name, `rgb(${b.color_rgb.map((c) => Math.round(c * 255)).join(' ')})`]));
+      const box = el('div', 'mdBox'); box.append(el('h2', '', 'Fasteners')); const spot1 = (l) => { lightStep(); const on1 = isLight() ? LIGHT.show : PICKED; for (const b of l) marks.set(b, on1); repaint(); };
+      for (const g of groups.values()) {
+        const f = el('div', 'mdFast'); const top = btn('', () => { S.screw = S.screw === g.x.body ? '' : g.x.body; spot1([...g.all, ...g.raw]); }, 'mdFastTop'); const w = el('div'); w.append(el('b', '', `${g.all.length} × ${A.named(g.x)}`)); const say = [g.x.bit, g.x.torque ? `${g.x.torque} N·m` : '', { metal: 'into tapped metal', insert: 'into a brass insert', plastic: 'cuts its own thread' }[g.x.kind === 'screw' ? q.thread : ''] || ''].filter(Boolean).join(', '); if (say) w.append(el('div', 'mdNote', say)); top.append(w, A.fastener(g.x)); f.append(top);
+        if (g.h.length) { const p = el('div', 'mdThru'); g.h.forEach((n, i) => { const last = i === g.h.length - 1; const bs = (S.parts.find((z) => z.name === n) || { bodies: [n] }).bodies; const c = btn('', () => spot1(bs), ''); const sw = el('i', 'mdSw'); sw.style.background = bs.map((z) => paint.get(z)).find(Boolean) || 'var(--ink3)'; c.append(sw, el('span', '', partName(n))); p.append(el('em', '', g.h.length === 1 ? 'in' : last ? 'into' : i ? 'and' : 'through'), c); }); f.append(p); }
+        box.append(f);
+      }
+      return box;
     }
     function planStep() {
       const a = S.asm; const q = a.steps[S.step]; const box = el('div', 'mdBox'); const done = !!donePlan()[q.id];
       box.append(el('div', 'mdNote', `Step ${S.step + 1} of ${a.steps.length}${q.stage ? `, ${q.stage}` : ''}${q.bench ? '. Built on the bench, on its own' : ''}`), el('h1', '', q.title));
-      for (const x of (q.issues1 || a.issues.filter((y) => y.step === q.id)).filter((y) => y.level !== 'note')) box.append(el('div', x.level === 'fail' ? 'dmBad' : 'dmWarn', x.text));
+      for (const x of (q.issues1 || a.issues.filter((y) => y.step === q.id)).filter((y) => y.level !== 'note')) box.append(el('div', x.level === 'fail' ? 'dmBad' : 'dmWarn', x.text), tell('build', q.id, q.title, x.text, x.bodies));
       if (q.note) { const n = el('div', '', q.note); n.style.marginTop = '10px'; box.append(n); } if (q.why) box.append(el('div', 'mdNote', `Why now: ${q.why}`));
       const side1 = (v) => { const k = v.map(Math.abs); const m = k.indexOf(Math.max(...k)); return k[m] < 0.98 ? 'at an angle' : [['from the left', 'from the right'], ['from the front', 'from the back'], ['from below', 'from above']][m][v[m] > 0 ? 1 : 0]; };
       const list = (q.each || []).length ? q.each.map((e) => [partName(e.unit), e.path.length ? `${side1(e.path[e.path.length - 1])}, then round a corner` : side1(e.from)]) : q.units.map((u) => [partName(u), q.bodies.length && S.step ? (q.by.length ? (q.wide > 6 ? 'no straight way in' : 'a tight fit') : q.path ? `${side1(q.path[q.path.length - 1])}, then round a corner` : side1(q.from_)) : '']);
       if (list.length) { const l = el('div', 'mdLinks'); for (const [n, w] of list) { const b = el('div', 'mdTool'); b.style.cursor = 'default'; b.append(el('span', '', n), el('span', '', w)); l.append(b); } l.style.marginTop = '12px'; box.append(l); }
       for (const d of q.do) { const f = el('div', 'mdFind'); f.append(el('b', '', `${{ crimp: 'Crimp', solder: 'Solder', plug: 'Plug in', glue: 'Glue', insert: 'Press in inserts', tap: 'Tap holes', test: 'Test', note: 'Note' }[d.what]}${d.harness ? ` ${d.harness}` : ''}`)); if (d.note) f.append(el('div', 'mdNote', d.note)); box.append(f); }
-      body.append(box); const t = toolPicker(q); if (t) body.append(t);
-      if (q.wires.length) { const w = el('div', 'mdBox'); w.append(el('h2', '', 'Wires')); for (const h of q.wires) { const f = el('div', 'mdFind'); f.append(el('b', '', h.id)); const ol = el('ol'); ol.style.cssText = 'margin:6px 0 0;padding-left:20px'; for (const o of h.order) ol.append(el('li', '', o)); if (h.order.length) f.append(ol); for (const x of h.issues) f.append(el('div', 'mdNote', x.text)); f.append(btn('Pins and plugs', () => { S.openItem = h.id; go('wiring'); toSheet(h.id); if (D) D.pick('link', h.id); pickIn('link', h.id); }, 'bt gh')); w.append(f); } body.append(w); }
+      body.append(box); const fa = fasteners(q); if (fa) body.append(fa); const t = toolPicker(q); if (t) body.append(t);
+      if (q.wires.length) {
+        const w = el('div', 'mdBox'); w.append(el('h2', '', 'Wires')); const here = new Set(q.bodies); { const at = new Map(); for (const x of a.steps.slice(0, S.step)) { for (const b of x.bodies) at.set(b, x.bench); for (const j of x.joins) for (const [b, h] of at) if (h === j) at.set(b, x.bench); } for (const [b, h] of at) if (h === q.bench) here.add(b); }
+        const later = [...new Set(q.wires.flatMap((h) => h.round || []))].filter((b) => !here.has(b));
+        if (later.length) {
+          const names = new Map(); for (const b of later) { const n = called(b); names.set(n, [...(names.get(n) || []), b]); }
+          w.append(el('div', 'mdNote', B3 && !B3.around ? 'These wires go around parts that join later.' : 'The see-through parts join later. The wires go around them.'));
+          const c = el('div', 'mdThru'); for (const [n, bs] of [...names].slice(0, 3)) c.append(btn(n, () => { lightStep(); for (const b of bs) marks.set(b, isLight() ? LIGHT.show : PICKED); repaint(); }, '')); if (names.size > 3) c.append(el('span', 'mdNote', `and ${names.size - 3} more`)); w.append(c);
+          if (B3) w.append(btn(B3.around ? 'Hide them' : 'Show them', () => { B3.around = !B3.around; B3.step(S.step, false); lightStep(); drawBuild(); }, 'bt gh'));
+        } for (const h of q.wires) { const f = el('div', 'mdFind'); f.append(el('b', '', h.id)); const ol = el('ol'); ol.style.cssText = 'margin:6px 0 0;padding-left:20px'; for (const o of h.order) ol.append(el('li', '', o)); if (h.order.length) f.append(ol); for (const x of h.issues) f.append(el('div', 'mdNote', x.text)); f.append(btn('Pins and plugs', () => { S.openItem = h.id; go('wiring'); toSheet(h.id); if (D) D.pick('link', h.id); pickIn('link', h.id); }, 'bt gh')); w.append(f); } body.append(w); }
       const foot = el('div', 'mdBox'); if (q.robot || q.robot_ok) foot.append(el('div', 'mdNote', q.robot_ok ? 'A robot could do this step. That is an estimate from reach, size and flat faces.' : `Not for a robot: ${q.robot || (q.wires.length ? 'wires bend' : q.do.length ? 'it includes handwork' : 'its tools don\'t reach every screw')}.`));
       const acts = el('div', 'mdBtns'); acts.append(btn(done ? 'Not done yet' : S.step < a.steps.length - 1 ? 'Done, next step' : 'Done', async () => { try { S.progress = (await bridge.api('/progress', { guide: 'assembly.yaml', step: q.id, done: !done })).progress; } catch (_) { bridge.toast('That was not saved. Is the workbench still running?'); } if (!done && S.step < a.steps.length - 1) { S.screw = ''; toStep(S.step + 1); } else { drawTree(); drawBuild(); } }, 'bt pri'));
       if (!a.draft) { const move = (d) => { const o = a.steps.map((x) => x.id); const k = S.step + d; [o[S.step], o[k]] = [o[k], o[S.step]]; savePlan({ what: 'order', order: o }); }; if (S.step) acts.append(btn('Do it earlier', () => move(-1))); if (S.step < a.steps.length - 1) acts.append(btn('Do it later', () => move(1))); }
@@ -1317,6 +1444,20 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       }
     }
 
+    let volT = 0;
+    /** What this branch did to the machine: results first, then parts, harnesses and build steps. */
+    function story(q, line) {
+      const out = []; const box = el('div', 'mdBox'); box.append(el('h1', '', q.said.length === 1 ? q.said[0] : 'What changed'), el('div', 'mdNote', `Compared with ${q.from}`)); if (q.said.length > 1) { const u = el('ul', 'mdSaid'); for (const t of q.said) u.append(el('li', '', t)); box.append(u); }
+      const n = el('div', 'mdThen'); const row = (name, a, z, good) => { const d = el('div'); d.append(el('span', '', name), el('b', '', a), el('i', '', '→'), el('b', good == null ? '' : good ? 'ok' : 'bad', z)); n.append(d); };
+      const [ra, rz] = (q.build || { results: [] }).results; if (ra && rz) { row('Screws a tool reaches', `${ra.reached} of ${ra.screws}`, `${rz.reached} of ${rz.screws}`, rz.screws - rz.reached <= ra.screws - ra.reached); row('Build problems', ra.fail, rz.fail, rz.fail <= ra.fail); }
+      const hb = q.wiring.filter((h) => h.bad); if (hb.length) { const s1 = hb.reduce((t, h) => t + h.bad[0], 0); const s2 = hb.reduce((t, h) => t + h.bad[1], 0); if (s1 || s2) row('Wiring problems', s1, s2, s2 <= s1); } if (n.childNodes.length) box.append(n); out.push(box);
+      if (q.parts.length) { const b = el('div', 'mdBox'); b.append(el('h2', '', plural(q.parts.length, 'CAD file')), ...q.parts.map((p) => { const v = p.volume; const d = v ? v[1] - v[0] : 0; return line(p.path, [{ new: 'New', gone: 'Removed', changed: 'Changed' }[p.state], v ? (Math.abs(d) < 1 ? 'same volume' : `${Math.abs(d / 1000).toFixed(1)} cm³ ${d < 0 ? 'less' : 'more'} material`) : ''].filter(Boolean).join(', ')); })); out.push(b); }
+      if (q.wiring.length) { const filled = (h) => h.state === 'changed' && h.what.length && h.what.every((w) => w[1] === 'not given'); /* only written down now, not a different wire */ const card1 = (h) => { const f = btn('', () => { S.openItem = h.id; go('wiring'); toSheet(h.id); if (D) D.pick('link', h.id); pickIn('link', h.id); }, 'mdFind'); f.append(el('b', '', h.id)); if (h.state !== 'changed') f.append(el('div', 'mdNote', h.state === 'new' ? 'New' : 'Removed')); for (const [k, x, y] of h.what) { const d = el('div', 'mdWas'); d.append(el('span', '', `${k}: `), el('s', '', x), document.createTextNode(` ${y}`)); f.append(d); } return f; }; const b = el('div', 'mdBox'); const real = q.wiring.filter((h) => !filled(h)); const noted = q.wiring.filter(filled); if (real.length) b.append(el('h2', '', plural(real.length, 'harness', 'harnesses')), ...real.map(card1)); if (noted.length) { const l = el('div'); l.append(...noted.map(card1)); b.append(folded(`${plural(noted.length, 'harness', 'harnesses')} with details filled in`, l)); } out.push(b); }
+      if (q.build && (q.build.steps.length || q.build.new)) { const b = el('div', 'mdBox'); b.append(el('h2', '', q.build.new ? 'A build plan was added' : plural(q.build.steps.length, 'build step'))); for (const x of q.build.steps) { const go2 = () => { const k = S.asm && S.asm.steps ? S.asm.steps.findIndex((z) => z.id === x.id) : -1; go('build'); if (k >= 0) toStep(k); else S.wantStep = x.id; }; const f = x.state === 'gone' ? el('div', 'mdFind') : btn('', go2, 'mdFind'); f.append(el('b', '', x.title), el('div', 'mdNote', { new: 'New step', gone: 'Removed', moved: 'Moved to another place in the order', changed: 'Changed' }[x.state])); b.append(f); } out.push(b); }
+      if (q.others) out.push(el('div', 'mdBox mdNote', `${plural(q.others, 'other file')} changed too, such as documents and scripts.`));
+      return out;
+    }
+
     function drawChanges() {
       const c = S.changes;
       body.replaceChildren();
@@ -1329,6 +1470,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         if (bs.length) n.onclick = () => show(bs, 'show');
         return n;
       };
+      if (c.story && c.story.found && !c.story.empty) body.append(...story(c.story, line));
+      if (c.story && c.story.measuring) { clearTimeout(volT); volT = setTimeout(async () => { try { const q = await bridge.api('/changes'); if (q && S.mode === 'changes') { S.changes = q; drawChanges(); } } catch (_) { /* the sizes just stay out */ } }, 4000); }
       body.append(...sharing(line), ...oldLinks(c.links));
       if (c.outdated.length) {
         const box = el('div', 'mdBox');
@@ -1595,9 +1738,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const kind = S.area && S.area !== WHOLE ? S.area : '';
       const ask = (t, hint, how) => () => {
         const f = el('form'); const x = el('textarea'); x.placeholder = hint; x.setAttribute('aria-label', 'What should it show?');
-        const send = btn('Ask for it', null, 'bt pri'); send.type = 'submit';
-        f.append(el('b', '', t), x, send);
-        f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) { x.focus(); return; } send.disabled = true; try { await bridge.api('/comments', { text: `Add a view to this project's workbench. ${how} What it should show: ${x.value.trim()}${kind ? ` Line of work: ${kind}.` : ''} The format is at the top of env_core/views.py. Start with env-view new, and finish with env-view check.`, anchor: {}, picture: '' }); bridge.toast('Sent. The tab appears when it is ready.'); shut(); } catch (_) { send.disabled = false; } };
+        const snap = !!window.__VERIMENT_SNAPSHOT__; const send = btn(snap ? 'Copy for the chat' : 'Ask for it', null, 'bt pri'); send.type = 'submit';
+        f.append(el('b', '', t), x, send); if (snap) f.append(el('div', 'mdNote', 'This page is a snapshot, so it can’t reach the AI by itself. Paste the copied text in the chat.'));
+        f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) { x.focus(); return; } if (snap) { try { await navigator.clipboard.writeText(`New view for the workbench: ${x.value.trim()}`); bridge.toast('Copied. Paste it in the chat.'); shut(); } catch (_) { x.select(); bridge.toast('Copy the text and paste it in the chat.'); } return; } send.disabled = true; try { await bridge.api('/comments', { text: `Add a view to this project's workbench. ${how} What it should show: ${x.value.trim()}${kind ? ` Line of work: ${kind}.` : ''} The format is at the top of env_core/views.py. Start with env-view new, and finish with env-view check.`, anchor: {}, picture: '' }); bridge.toast('Sent. The tab appears when it is ready.'); shut(); } catch (_) { send.disabled = false; } };
         menu.replaceChildren(f); x.focus();
       };
       const gone = store(`veriment_closed_${bridge.pid()}`) || [];
@@ -1699,7 +1842,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     nav.nextElementSibling.prepend(areaB);
     const swap = btn('Larger 3D', () => { const on = shell.classList.toggle('swap'); swap.textContent = on ? 'Back to diagram' : 'Larger 3D'; requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) { vp.resize(); if (only) frame([...only]); else roomy(vp, true); } if (D && !on) D.fit(); }); }, 'fl'); swap.id = 'vwSwap';
     bridge.bar.prepend(swap);
-    if (window.__VERIMENT_BUILD3D__) B3 = window.__VERIMENT_BUILD3D__.init({ vp: hook, host: bridge.host }, { step: (i) => { S.screw = ''; toStep(i); } });
+    if (window.__VERIMENT_BUILD3D__) B3 = window.__VERIMENT_BUILD3D__.init({ vp: hook, host: bridge.host }, { step: (i) => { S.screw = ''; S.picked = ''; toStep(i); }, moving: (v) => { S.moving = v; if (S.mode === 'build' && S.step >= 0 && S.asm && S.asm.steps) lightStep(); } });
     if (window.__VERIMENT_INSPECT__) {
       const c = document.getElementById('ctB'); const m = document.getElementById('msB');
       INS = window.__VERIMENT_INSPECT__.init({ vp: hook, host: bridge.host }, () => { c.classList.toggle('on', INS.cutting()); m.classList.toggle('on', INS.measuring()); shell.classList.toggle('tooling', INS.cutting() || INS.measuring()); });

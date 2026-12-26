@@ -104,6 +104,9 @@ def clean_anchor(raw: Any) -> Dict[str, Any]:
     if step.get("title"):
         out["step"] = {"number": int((_nums([step.get("number")], 1) or [0])[0]), "title": _line(step["title"])}
     res = a.get("result") if isinstance(a.get("result"), dict) else {}
+    q = a.get("about") if isinstance(a.get("about"), dict) else {}
+    if q.get("kind") in ("check", "build", "wiring") and q.get("text"):
+        out["about"] = {"kind": q["kind"], "id": _line(q.get("id"), 80), "title": _line(q.get("title")), "text": _line(q["text"], 900)}
     v = _nums([res.get("value")], 1)
     if v:
         out["result"] = {"name": _line(res.get("name"), 60), "value": v[0], "unit": _line(res.get("unit"), 20)}
@@ -234,7 +237,12 @@ def _xyz(v: Any) -> str:
 def describe(c: Dict[str, Any], live_dir: str | Path) -> str:
     """One comment as plain text, with everything needed to find the spot in CAD."""
     a, x = c.get("anchor") or {}, c.get("context") or {}
-    out = [f"Comment #{c['number']} ({c['status']}) from the user on the 3D model:", *(f"> {ln}" for ln in c["text"].splitlines())]
+    q = a.get("about")
+    out = [f"Comment #{c['number']} ({c['status']}) from the user on {'a finding' if q else 'the 3D model'}:", *(f"> {ln}" for ln in c["text"].splitlines())]
+    if q:
+        what = {"check": f"check {q['id']} in Checks", "build": f"step {q['id']} in Build (rerun with env-build check)", "wiring": f"harness {q['id']} in Wiring"}[q["kind"]]
+        out.append(f"About: {what}, \"{q['title']}\"")
+        out.append(f"The finding says: {q['text']}")
     if a.get("body"):
         out.append(f"Part: {a['body']}")
     if x.get("part_file"):

@@ -1,6 +1,9 @@
 /**
  * VeriMent Lightweight 3D Engineering Viewport (`env_core/viewer_3d_src.js`)
  *
+ * Bundle with esbuild 0.2x and three 0.164.1, from a folder that has both installed:
+ *   npx esbuild <repo>/env_core/viewer_3d_src.js --bundle --minify --format=iife --global-name=__VERIMENT_3D__ --outfile=<repo>/env_core/assets/three_viewer.min.js
+ *
  * Bundled via esbuild (tree-shaken Three.js + OrbitControls) into
  * `env_core/assets/three_viewer.min.js` for zero-CDN inline MCP Apps and offline HTML.
  *
@@ -133,6 +136,92 @@ export async function decodePositionsField(body) {
     return pos;
   }
   return decodeFloat32Field(body, 'positions_b64', 'positions_gz_b64');
+}
+
+/** Surface directions from two 12-bit numbers per point. */
+async function decodeNormalsField(body) {
+  if (!body.normals_oct_gz_b64) return decodeFloat32Field(body, 'normals_b64', 'normals_gz_b64');
+  const raw = await b64GzToBytes(body.normals_oct_gz_b64);
+  const M = raw.length >>> 1;
+  const N = M >>> 1;
+  const out = new Float32Array(N * 3);
+  const at = (i) => (((raw[i] << 8) | raw[M + i]) - 2048) / 2047;
+  for (let i = 0; i < N; i++) {
+    let x = at(i);
+    let y = at(N + i);
+    const z = 1 - Math.abs(x) - Math.abs(y);
+    if (z < 0) {
+      const a = x;
+      x = (1 - Math.abs(y)) * (a >= 0 ? 1 : -1);
+      y = (1 - Math.abs(a)) * (y >= 0 ? 1 : -1);
+    }
+    const l = Math.hypot(x, y, z) || 1;
+    out[i * 3] = x / l;
+    out[i * 3 + 1] = y / l;
+    out[i * 3 + 2] = z / l;
+  }
+  return out;
+}
+
+/** Real CAD edges as line segments: pairs of points of the body. */
+async function decodeEdgesField(body, key, pos) {
+  let ix = null;
+  if (body[`${key}_u16_shuf_gz_b64`] !== undefined) ix = await decodeIndicesField({ indices_u16_shuf_gz_b64: body[`${key}_u16_shuf_gz_b64`] });
+  else if (body[`${key}_gz_b64`] !== undefined) ix = await decodeUint32Field(body, '', `${key}_gz_b64`);
+  if (!ix) return null;
+  const out = new Float32Array(ix.length * 3);
+  for (let i = 0; i < ix.length; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = pos[ix[i] * 3 + k];
+  return new BufferGeometry().setAttribute('position', new BufferAttribute(out, 3));
+}
+
+/** Smooth shading for a mesh that came without surface directions: blend neighbors, keep corners sharp. */
+export function creased(geo, deg) {
+  const p = geo.getAttribute('position').array;
+  const ix = geo.index ? geo.index.array : null;
+  const n = ix ? ix.length : p.length / 3;
+  const at = (c) => (ix ? ix[c] : c);
+  const ids = new Map();
+  const id = new Uint32Array(n);
+  const face = new Float32Array(n); // area-weighted, three numbers per triangle
+  const pos = new Float32Array(n * 3);
+  for (let c = 0; c < n; c++) {
+    const v = at(c) * 3;
+    pos.set(p.subarray(v, v + 3), c * 3);
+    const key = `${Math.round(p[v] * 1e3)},${Math.round(p[v + 1] * 1e3)},${Math.round(p[v + 2] * 1e3)}`;
+    let k = ids.get(key);
+    if (k === undefined) ids.set(key, (k = ids.size));
+    id[c] = k;
+  }
+  const near = Array.from({ length: ids.size }, () => []);
+  for (let t = 0; t < n; t += 3) {
+    const a = t * 3;
+    const [ux, uy, uz] = [pos[a + 3] - pos[a], pos[a + 4] - pos[a + 1], pos[a + 5] - pos[a + 2]];
+    const [vx, vy, vz] = [pos[a + 6] - pos[a], pos[a + 7] - pos[a + 1], pos[a + 8] - pos[a + 2]];
+    face[t] = uy * vz - uz * vy;
+    face[t + 1] = uz * vx - ux * vz;
+    face[t + 2] = ux * vy - uy * vx;
+    for (let c = t; c < t + 3; c++) near[id[c]].push(t);
+  }
+  const nor = new Float32Array(n * 3);
+  const cos = Math.cos((deg * Math.PI) / 180);
+  for (let t = 0; t < n; t += 3) {
+    const l = Math.hypot(face[t], face[t + 1], face[t + 2]) || 1;
+    for (let c = t; c < t + 3; c++) {
+      let x = 0;
+      let y = 0;
+      let z = 0;
+      for (const q of near[id[c]]) {
+        const m = Math.hypot(face[q], face[q + 1], face[q + 2]) || 1;
+        if ((face[t] * face[q] + face[t + 1] * face[q + 1] + face[t + 2] * face[q + 2]) / (l * m) < cos) continue;
+        x += face[q];
+        y += face[q + 1];
+        z += face[q + 2];
+      }
+      const m = Math.hypot(x, y, z) || 1;
+      nor.set([x / m, y / m, z / m], c * 3);
+    }
+  }
+  return new BufferGeometry().setAttribute('position', new BufferAttribute(pos, 3)).setAttribute('normal', new BufferAttribute(nor, 3));
 }
 
 export async function decodeIndicesField(body) {
@@ -824,17 +913,15 @@ export class VeriMent3DViewport {
     // Immediately cancel smooth camera glide the instant the user interacts with trackpad/mouse
     this.controls.addEventListener('start', () => { this._camAnim = null; });
 
-    // Bright, high-contrast 3-point CAD studio lighting (illuminates dark interior cavities clearly!)
-    this.scene.add(new HemisphereLight(0xf8fafc, 0x3b4454, 0.95));
-    const keyLight = new DirectionalLight(0xfffcf5, 1.15);
-    keyLight.position.set(-1.3, -1.2, 1.8);
-    this.scene.add(keyLight);
-    const fillLight = new DirectionalLight(0xdbeafe, 0.72);
-    fillLight.position.set(1.4, 1.1, 1.2);
-    this.scene.add(fillLight);
-    const rimLight = new DirectionalLight(0xfde68a, 0.42);
-    rimLight.position.set(0.4, -1.6, -0.7);
-    this.scene.add(rimLight);
+    // Light that comes with the camera, as in CAD programs: every face you look at is lit, from any side.
+    this.scene.add(new HemisphereLight(0xffffff, 0x59616e, 0.95));
+    for (const [tone, power, at] of [[0xffffff, 1.35, [-0.55, 0.75, 1]], [0xe4edff, 0.6, [0.9, 0.1, 0.7]], [0xfff1dc, 0.3, [0, -1, 0.35]]]) {
+      const light = new DirectionalLight(tone, power);
+      light.position.set(...at);
+      this.camera.add(light, light.target);
+      light.target.position.set(0, 0, 0);
+    }
+    this.scene.add(this.camera);
 
     this.rootGroup = new Group();
     this.setupGroup = new Group();
@@ -1316,7 +1403,10 @@ export class VeriMent3DViewport {
       hit = h;
       break;
     }
-    if (!hit) return;
+    if (!hit) {
+      if (this.onPickNone) this.onPickNone();
+      return;
+    }
 
     const meta = hit.object.userData || {};
     if (meta.bodyName) this._lastPickedBodyName = meta.bodyName;
@@ -1454,14 +1544,14 @@ export class VeriMent3DViewport {
       const b = bodies[bi];
       const posArr = await decodePositionsField(b);
       if (!posArr || !posArr.length) continue;
-      const nrmArr = await decodeFloat32Field(b, 'normals_b64', 'normals_gz_b64');
+      const nrmArr = await decodeNormalsField(b);
       const idxArr = await decodeIndicesField(b);
       const dispArr = await decodeFloat32Field(b, 'disp_b64', 'disp_gz_b64');
       if (dispArr && dispArr.length === posArr.length) {
         maxDispScale = Math.max(maxDispScale, Number(b.default_disp_scale || 15.0));
       }
 
-      const baseGeo = new BufferGeometry();
+      let baseGeo = new BufferGeometry();
       baseGeo.setAttribute('position', new BufferAttribute(new Float32Array(posArr), 3));
       if (idxArr && idxArr.length) {
         baseGeo.setIndex(
@@ -1475,9 +1565,9 @@ export class VeriMent3DViewport {
       if (hasProvidedNormals) {
         baseGeo.setAttribute('normal', new BufferAttribute(new Float32Array(nrmArr), 3));
       } else if (needsSmoothNormals) {
-        // Compute indexed smooth vertex normals only when smooth shading (result_field) needs them;
-        // flatShading: true uses screen-space dFdx/dFdy flat normals automatically on GPU!
         baseGeo.computeVertexNormals();
+      } else if (!dispArr) {
+        baseGeo = creased(baseGeo, 32);
       }
       baseGeo.computeBoundingBox();
       if (baseGeo.boundingBox) bounds.union(baseGeo.boundingBox);
@@ -1491,9 +1581,9 @@ export class VeriMent3DViewport {
       const cadMat = new MeshPhongMaterial({
         color: isPrevGhost ? new Color(0x38bdf8) : new Color(rgb[0], rgb[1], rgb[2]),
         emissive: isPrevGhost ? new Color(0x0c4a6e) : new Color(0x000000),
-        specular: new Color(0x3a4252),
-        shininess: isPrevGhost ? 20 : 36,
-        flatShading: !hasProvidedNormals,
+        specular: new Color(0x1b1e24),
+        shininess: isPrevGhost ? 20 : 26,
+        flatShading: !baseGeo.getAttribute('normal'),
         transparent: isPrevGhost || alpha < 0.99,
         opacity: alpha,
         depthWrite: !isPrevGhost,
@@ -1514,11 +1604,14 @@ export class VeriMent3DViewport {
       let edgeLines = null;
       let edgeMat = null;
       if (b.show_edges !== false) {
-        const edgeGeo = new EdgesGeometry(baseGeo, Number(b.edge_angle_deg || 32));
+        // The model's own edges when the drawing has them, otherwise wherever the surface turns sharply
+        const real = await decodeEdgesField(b, 'edges', posArr);
+        const edgeGeo = real || new EdgesGeometry(baseGeo, Number(b.edge_angle_deg || 32));
+        const dark = 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2] < 0.24; // black lines vanish on black parts
         edgeMat = new LineBasicMaterial({
-          color: isPrevGhost ? 0x38bdf8 : 0x0f172a,
+          color: isPrevGhost ? 0x38bdf8 : dark ? 0x7d8794 : 0x0b0f16,
           transparent: true,
-          opacity: isPrevGhost ? 0.58 : 0.36,
+          opacity: isPrevGhost ? 0.58 : real ? (dark ? 0.5 : 0.62) : 0.36,
           clippingPlanes: this._activeClipPlanes,
         });
         edgeLines = new LineSegments(edgeGeo, edgeMat);
@@ -3165,6 +3258,7 @@ export class VeriMent3DViewport {
 
 /** What the workbench's own 3D tools draw with (cut handle, measuring, the build player). */
 export const THREE = {
-  BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, Line, LineBasicMaterial, LineSegments,
-  Mesh, MeshBasicMaterial, MeshPhongMaterial, Plane, PlaneGeometry, Quaternion, Raycaster, SphereGeometry, TorusGeometry, Matrix4, Vector2, Vector3,
+  creased, // smooth shading that keeps corners sharp
+  BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, EdgesGeometry, Float32BufferAttribute, Group, Line,
+  LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshPhongMaterial, Plane, PlaneGeometry, Quaternion, Raycaster, SphereGeometry, TorusGeometry, Matrix4, Vector2, Vector3,
 };
