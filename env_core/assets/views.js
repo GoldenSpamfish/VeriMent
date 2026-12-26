@@ -14,7 +14,7 @@ svg.hn text{font-size:calc(var(--fs,14)*1px);paint-order:stroke;stroke:var(--vie
 .wmap{width:100%;height:auto;display:block;margin:10px 0 4px}.wmap text,.pface text{font:11.5px system-ui,sans-serif;fill:var(--ink)}.wmap .h{font-weight:650}.wmap .q{fill:var(--ink3);font-size:10.5px}.wmap .m{fill:var(--bad)}.wmap .c,.pface .c{fill:var(--raise);stroke:var(--line)}.wmap .p{stroke:var(--ink3);stroke-width:.7}.wmap .p.e,.pface .v.e{fill:none;stroke:var(--ink3);stroke-dasharray:2 2}.wmap .n,.pface .n{font-size:10px;font-weight:650}.wmap .w{fill:none;stroke-width:3}.wmap .o{fill:none;stroke:var(--ink3);stroke-width:4.4}.pface .v{stroke:var(--ink3);stroke-width:.7}.pface .k{fill:var(--ink)}
 svg.hn .plate{fill:light-dark(#fff,#a3aab4);stroke:light-dark(#d5d9df,#c5cad2);stroke-width:.8}svg.hn .cn .fit{transform:scale(min(1,calc(15 / (var(--s) * var(--k,1)))))}svg.hn .cn.port .fit{transform:scale(min(1,calc(17 / (var(--s) * var(--k,1)))))}svg.hn .cn{display:none;pointer-events:none}svg.hn .cn.see{display:inline}svg.hn .cn text{paint-order:normal;stroke:none;font-size:inherit;fill:var(--ink)}svg.hn .cn rect{fill:var(--panel);stroke:var(--line);stroke-width:.4;opacity:.95}svg.hn .cn.port text{font-weight:700}svg.hn .cn.port rect{fill:var(--ink);stroke:none}svg.hn .cn.port text{fill:var(--view)}svg.hn.pick .cn:not(.on){display:none}svg.hn image{filter:saturate(.5) brightness(var(--dim,1));transition:filter .15s}svg.hn .vwN:hover image{filter:saturate(.75) brightness(var(--dim,1))}svg.hn .aim{fill:transparent;stroke:transparent}svg.hn .vwN .body{fill:var(--panel);stroke:var(--ink3);stroke-width:1.2}svg.hn .plug{fill:var(--raise);stroke:var(--ink3);stroke-width:.8}
 svg.hn.simple .vwN text{stroke:var(--panel)}svg.hn .pin{stroke:var(--view);stroke-width:.8;pointer-events:none}svg.hn .dot{stroke:var(--panel);stroke-width:1.4}svg.hn .boot{fill:#1d1f22;stroke:light-dark(rgba(0,0,0,.4),rgba(255,255,255,.6));stroke-width:.8}
-svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .nm{font-weight:600;opacity:0;pointer-events:none}svg.hn:not(.far) .nm.room{opacity:.9}.vwN.words{pointer-events:none}svg.hn .vwL:hover .nm,svg.hn .vwL.on .nm{opacity:1}svg.hn.pick .pin{opacity:.25}svg.hn.pick .vwL:not(.on) .nm.room{opacity:0}
+svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{font-weight:600;fill:var(--ink);font-size:calc(var(--fs,14)*.95px)}svg.hn .nm{font-weight:600;opacity:0;pointer-events:none}svg.hn:not(.far) .nm.room{opacity:.9}.vwN.words{pointer-events:none}svg.hn .vwL:hover .nm,svg.hn .vwL.on .nm{opacity:1}svg.hn.pick .pin{opacity:.25}svg.hn.pick .vwL:not(.on) .nm.room{opacity:0}
 .modes.page #mdView,.modes.page #mdInfoV,.modes.hasView.quiet:not(.swap) #pane3d{display:none!important}
 .modes.hasView:not(.swap) #mdTree{display:none}
 .modes.hasView:not(.swap) #pane3d{top:auto;right:auto;left:12px;bottom:12px;width:min(300px,34%);height:min(230px,36%);z-index:6;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.22)}
@@ -176,6 +176,81 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .nm{
     const line = (o, d, stroke, w, dash, cls) => o.push(s('path', { d, stroke, 'stroke-width': w, class: cls || 'ln', ...(dash ? { 'stroke-dasharray': dash } : {}) }));
     const run = (g, d, w) => { g.under.append(s('path', { class: 'hit', d }), s('path', { class: 'glow', d, 'stroke-width': w + 9 }), s('path', { class: 'edge', d, 'stroke-width': w + 1.8 })); };
     const label = (g, pts) => { for (let i = 1; i < pts.length; i++) { const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (len > g.long) { g.long = len; g.at = [(pts[i][0] + pts[i - 1][0]) / 2, (pts[i][1] + pts[i - 1][1]) / 2, Math.abs(pts[i][0] - pts[i - 1][0]) < 1]; } } };
+    /** Simple: one line per harness that leaves each connector square, and splits into its wires at the end. */
+    /** Ends that leave this sheet: where, which way, and what is on the far side. */
+    const portOf = (sh, p) => { let best = null; for (const b of sh.boxes) { const im = view.images[b.image]; if (p[0] < b.at[0] - 3 || p[0] > b.at[0] + b.at[2] + 3 || p[1] < b.at[1] - 3 || p[1] > b.at[1] + b.at[3] + 3) continue; let port = ''; let d = 30; for (const [k, uv] of Object.entries((im && im.pins) || {})) { const q = Math.hypot(b.at[0] + uv[0] * b.at[2] - p[0], b.at[1] + uv[1] * b.at[3] - p[1]); if (q < d) { d = q; port = k.replace(/_[^_]*$/, ''); } } best = `${b.id}.${port}`; } return best; };
+    const touches = (sh, r) => (r.trunk ? [r.a, r.b].map((e) => (e ? [...new Set(e.wires.map((w) => (Array.isArray(w.to) ? portOf(sh, w.to) : w.to.replace(/_[^_]*$/, ''))).filter(Boolean))] : [])) : [[portOf(sh, r.path[0])].filter(Boolean), [portOf(sh, r.path[r.path.length - 1])].filter(Boolean)]);
+    const whither = (r, side) => {
+      if (r.leads) return r.leads; const here = new Set(sheet.boxes.map((b) => b.id)); const mine = touches(sheet, r)[side ? 0 : 1]; const all = []; const sure = [];
+      for (const sh of view.sheets) for (const q of [...sh.runs, ...sh.wires]) if (q.harness === r.harness) { const t = touches(sh, q); t.forEach((l, i) => { for (const k of l) { const b = sh.boxes.find((x) => x.id === k.split('.')[0]); if (!b || here.has(b.id)) continue; all.push([b, k]); if (t[1 - i].some((m) => mine.includes(m))) sure.push([b, k]); } }); }
+      const l = sure.length ? sure : all; const names = [...new Set(l.map(([b]) => b.label))]; const ports = [...new Set(l.map(([, k]) => k.split('.').slice(1).join('.')))].filter(Boolean);
+      return names.length === 1 ? names[0] + (ports.length === 1 && ports[0].length < 12 ? `, ${ports[0].replace(/_/g, ' ')}` : '') : names.length ? names.slice(0, 2).join(' and ') + (names.length > 2 ? ` and ${names.length - 2} more` : '') : '';
+    };
+    const leaving = () => {
+      const out = []; const add = (r, side, path) => { const p = side ? path[path.length - 1] : path[0]; const q = side ? path[path.length - 2] : path[1]; out.push({ r, p, away: heading(q, p), text: whither(r, side) }); };
+      for (const r of sheet.runs) { if (!r.a) add(r, 0, r.trunk); if (!r.b) add(r, 1, r.trunk); }
+      for (const w of sheet.wires) for (const side of [0, 1]) { const p = side ? w.path[w.path.length - 1] : w.path[0]; if (!inBox(p) && !sheet.runs.some((r) => r.harness === w.harness && along(p, r.trunk))) add(w, side, w.path); }
+      return out;
+    };
+    const drawLeaving = () => {
+      for (const { r, p, away, text } of leaving()) {
+        const g = group(r.harness); const [x, y] = p; const v = DIR[away]; const hose = g.h.type === 'hose'; const c = opts.simple || hose ? lead(g.h) : r.path ? INK[r.color] || INK.GRY : g.h.type === 'ribbon' ? lead(g.h) : (JACKET[g.h.type] || JACKET.plain)[1]; const k = hose ? 1.5 : 1.1; const L1 = 15 * k; const W1 = 7.5 * k;
+        g.over.append(s('path', { class: 'edge', d: `M${x + v[0] * L1} ${y + v[1] * L1}L${x + v[1] * W1} ${y + v[0] * W1}L${x - v[1] * W1} ${y - v[0] * W1}Z`, 'stroke-width': 2, style: `fill:${c}`, 'stroke-linejoin': 'round' }));
+        const flat = v[0] !== 0; const t = s('text', { class: 'to', x: x + v[0] * (L1 + 8), y: y + v[1] * (L1 + 8) + (flat ? 0 : v[1] > 0 ? 10 : -4), 'text-anchor': v[0] < 0 ? 'end' : flat ? 'start' : 'middle', ...(flat ? { dy: '.35em' } : {}) }, text ? `To ${text}` : r.harness); g.n.append(t); outs.push([x + v[0] * (L1 + 8), y + v[1] * 30, away, t.textContent.length]);
+      }
+    };
+    const outs = [];
+    const along = (p, l) => l.some((b, i) => { if (!i) return false; const a = l[i - 1]; const n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / n / n)); return Math.hypot(a[0] + u * (b[0] - a[0]) - p[0], a[1] + u * (b[1] - a[1]) - p[1]) < 8; });
+    const FAN = 20; const reach = (p, d, box) => { const [x, y, w, h] = box.at; return d === 'L' ? [x, p[1]] : d === 'R' ? [x + w, p[1]] : d === 'U' ? [p[0], y] : [p[0], y + h]; };
+    const inBox = (p) => sheet.boxes.find((b) => p[0] >= b.at[0] - 3 && p[0] <= b.at[0] + b.at[2] + 3 && p[1] >= b.at[1] - 3 && p[1] <= b.at[1] + b.at[3] + 3);
+    const heading = (a, b) => (Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1]) ? (b[0] > a[0] ? 'R' : 'L') : b[1] > a[1] ? 'D' : 'U');
+    const plain = () => {
+      const nets = []; const extra = new Map(); const spots = new Map();
+      /** Where the line stops short of the pins: clear of the board when it can be, so the split is easy to see. */
+      const mouth = (pins, dir) => {
+        const v = DIR[dir]; const c = [0, 1].map((n) => (Math.min(...pins.map((q) => q.p[n])) + Math.max(...pins.map((q) => q.p[n]))) / 2); const b = inBox(c); const edge = b ? reach(c, dir, b) : c; const depth = Math.abs(edge[0] - c[0]) + Math.abs(edge[1] - c[1]);
+        const out = Math.max(FAN, depth + 12); return [c[0] + v[0] * out, c[1] + v[1] * out].map(Math.round);
+      };
+      /** The way out of a board: the nearest edge that the pins face, not along a row of pins. */
+      const wayOut = (pins, given) => {
+        const b = inBox(pins[0].p); if (!b) return given; const span = [0, 1].map((n) => Math.max(...pins.map((q) => q.p[n])) - Math.min(...pins.map((q) => q.p[n]))); const c = pins[0].p;
+        const far = (d) => { const e = reach(c, d, b); return Math.abs(e[0] - c[0]) + Math.abs(e[1] - c[1]) + 2 * span[DIR[d][0] ? 0 : 1] + (d === given ? 0 : 14); }; return ['L', 'R', 'U', 'D'].sort((p, q) => far(p) - far(q))[0];
+      };
+      const end = (id, pins, dir) => { const m = mouth(pins, dir); extra.get(id).push({ pins, dir, m }); return { at: m, dir }; };
+      const net = (id, key, ends) => { if (ends.length > 1) nets.push({ id: key, ends }); spots.set(key, id); };
+      sheet.runs.forEach((r, i) => {
+        const key = `r${i}`; extra.set(key, []); const ends = [];
+        for (const e of [r.a, r.b]) {
+          if (!e) continue; const by = new Map();
+          for (const q of e.wires) { const p = where(q.to); lands(r.harness, p); const k = Array.isArray(q.to) ? `${Math.round(p[0] / 40)},${Math.round(p[1] / 40)}` : `${q.to.replace(/_[^_]*$/, '')}|${q.dir}`; if (!by.has(k)) by.set(k, []); by.get(k).push({ p, color: q.color, dir: q.dir, via: q.via }); }
+          for (const pins of by.values()) { ends.push(end(key, pins, wayOut(pins, DIR[pins[0].dir] ? pins[0].dir : e.at[2]))); }
+        }
+        const Z = (p) => p.map(Math.round); if (!r.a) ends.push({ at: Z(r.trunk[0]), dir: heading(r.trunk[0], r.trunk[1]) }); if (!r.b) ends.push({ at: Z(r.trunk[r.trunk.length - 1]), dir: heading(r.trunk[r.trunk.length - 1], r.trunk[r.trunk.length - 2]) });
+        net(r.harness, key, ends);
+      });
+      // A wire that starts on a bundle, not on a connector, is one more end of that bundle
+      sheet.wires.forEach((w, i) => { const key = `w${i}`; extra.set(key, []); const z = w.path.length - 1; const tee = [[0, z], [z, 0]].map(([s1, e1]) => (inBox(w.path[s1]) ? null : [sheet.runs.findIndex((r) => r.harness === w.harness && along(w.path[s1], r.trunk)), e1])).find((q) => q && q[0] >= 0);
+        if (tee) { const n = nets.find((q) => q.id === `r${tee[0]}`); const e = tee[1]; const p = w.path[e]; if (n) { const pins = [{ p, color: w.color }]; n.ends.push(end(n.id, pins, wayOut(pins, heading(p, w.path[e ? e - 1 : 1])))); lands(w.harness, p); return; } }
+        net(w.harness, key, [[w.path[0], w.path[1]], [w.path[z], w.path[z - 1]]].map(([p, q]) => (inBox(p) ? end(key, [{ p, color: w.color }], H.get(w.harness).type === 'hose' ? heading(p, q) : wayOut([{ p }], heading(p, q))) : { at: p.map(Math.round), dir: heading(p, q) }))); lands(w.harness, w.path[0]); lands(w.harness, w.path[z]); });
+      const words2 = sheet.boxes.filter((b) => b.text).map((b) => { const w = b.label.length * 11; const x = b.text[0] - (b.text[2] === 'middle' ? w / 2 : b.text[2] === 'end' ? w : 0); return [x, b.text[1] - 18, x + w, b.text[1] + 6]; });
+      for (const { p, away, text, r } of leaving()) { const w = ((text || r.harness).length + 3) * 9.5; words2.push(away === 'R' ? [p[0] + 22, p[1] - 10, p[0] + 26 + w, p[1] + 10] : away === 'L' ? [p[0] - 26 - w, p[1] - 10, p[0] - 22, p[1] + 10] : [p[0] - w / 2, p[1] + (away === 'D' ? 20 : -40), p[0] + w / 2, p[1] + (away === 'D' ? 40 : -20)]); }
+      const got = window.VMRoutes.route(nets, sheet.boxes.map((b) => [b.at[0], b.at[1], b.at[0] + b.at[2], b.at[1] + b.at[3]]), words2);
+      return { got, extra, spots };
+    };
+    const drawPlain = () => {
+      const plan = view.plain || (view.plain = new Map()); const at = sheet.title; const { got, extra, spots } = plan.get(at) || plain(); if (!plan.has(at)) plan.set(at, { got, extra, spots }); else for (const [k, id] of spots) for (const e of extra.get(k)) for (const q of e.pins) lands(id, q.p);
+      for (const [key, paths] of got) {
+        const g = group(spots.get(key)); const c = lead(g.h); const k = g.h.type === 'hose' ? 7 : 3.4; const ds = paths.map((p) => bends(p, 9));
+        for (const p of paths) label(g, p); for (const d of ds) run(g, d, k); for (const d of ds) g.over.append(s('path', { class: 'ln', d, stroke: c, 'stroke-width': k }));
+        for (const p of paths.slice(1)) g.over.append(s('circle', { cx: p[p.length - 1][0], cy: p[p.length - 1][1], r: 4, fill: c }));
+        for (const { pins, dir, m } of extra.get(key)) {
+          const v = DIR[dir]; if (g.h.type === 'hose') { const d = `M${m}L${pins[0].p}`; run(g, d, k); g.over.append(s('path', { class: 'ln', d, stroke: c, 'stroke-width': k })); continue; }
+          for (const q of pins) { const run1 = Math.abs((m[0] - q.p[0]) * v[0] + (m[1] - q.p[1]) * v[1]); const f = Math.min(FAN, run1) * 0.6; const side = v[0] ? m[1] - q.p[1] : m[0] - q.p[0]; const st = Math.max(0, run1 - Math.max(FAN, Math.abs(side) * 1.3)); const a = [q.p[0] + v[0] * st, q.p[1] + v[1] * st]; const ink = INK[q.color] || INK.GRY; const d = `M${q.p}L${a}C${a[0] + v[0] * f} ${a[1] + v[1] * f} ${m[0] - v[0] * f} ${m[1] - v[1] * f} ${m}`;
+            g.over.append(s('path', { class: 'edge', d, 'stroke-width': 2.8 }), s('path', { class: 'ln', d, stroke: ink, 'stroke-width': 1.9 })); top.append(s('circle', { class: 'pin', cx: q.p[0], cy: q.p[1], r: 2.4, fill: ink })); }
+          if (pins.length > 1) g.over.append(s('circle', { cx: m[0], cy: m[1], r: 3.2, fill: c }));
+        }
+      }
+    };
     /** One end of a bundle: every wire curves from where the bundle opens to its own pin. */
     const open = (g, e, w) => {
       if (!e) return;
@@ -201,7 +276,8 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .nm{
       });
       if (g.h.type !== 'ribbon' && w) { const long = 7; g.cap.push(s('rect', { class: 'boot', x: x - (v[0] ? long / 2 : w / 2 + 1), y: y - (v[0] ? w / 2 + 1 : long / 2), width: v[0] ? long : w + 2, height: v[0] ? w + 2 : long, rx: 1.6 })); }
     };
-    for (const r of sheet.runs) {
+    const routed = opts.simple && window.VMRoutes; if (routed) drawPlain();
+    for (const r of routed ? [] : sheet.runs) {
       const g = group(r.harness); g.cap = []; const h = g.h; const d = bends(r.trunk, 10); label(g, r.trunk);
       const [, jacket, wide, marks] = JACKET[h.type] || JACKET.plain;
       if (opts.simple) { run(g, d, 3.4); g.over.append(s('path', { class: 'ln', d, stroke: lead(h), 'stroke-width': 3.4 })); } else if (h.type === 'ribbon') {
@@ -212,12 +288,13 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .nm{
       const w = opts.simple ? 0 : wide || h.colors.length * 2.1; open(g, r.a, w); open(g, r.b, w); g.over.append(...g.cap);
       if (!r.a) lands(h.id, r.trunk[0]); if (!r.b) lands(h.id, r.trunk[r.trunk.length - 1]);
     }
-    for (const w of sheet.wires) {
+    for (const w of routed ? [] : sheet.wires) {
       const g = group(w.harness); const h = g.h; const d = bends(w.path, 8); label(g, w.path); lands(h.id, w.path[0]); lands(h.id, w.path[w.path.length - 1]);
       const [, jacket, wide, marks] = h.type === 'hose' ? JACKET.hose : ['', INK[w.color] || INK.GRY, 2.6, []]; const c = opts.simple ? lead(h) : jacket; const k = opts.simple ? (h.type === 'hose' ? 7 : 2.4) : wide;
       run(g, d, k); g.over.append(s('path', { class: 'ln', d, stroke: c, 'stroke-width': k })); if (!opts.simple) { for (const [q, z, dash] of marks) g.over.append(s('path', { class: 'ln', d, stroke: q, 'stroke-width': z, ...(dash ? { 'stroke-dasharray': dash } : {}) })); if (w.color === 'PE') g.over.append(s('path', { class: 'ln', d, stroke: '#f2d21b', 'stroke-width': 1.2, 'stroke-dasharray': '5 5' })); }
-      if (h.type !== 'hose') for (const p of [w.path[0], w.path[w.path.length - 1]]) top.append(s('circle', { class: 'pin', cx: p[0], cy: p[1], r: 2.6, fill: c }));
+      if (h.type !== 'hose') for (const p of [w.path[0], w.path[w.path.length - 1]]) if (inBox(p) || sheet.runs.some((r) => r.harness === w.harness && along(p, r.trunk))) top.append(s('circle', { class: 'pin', cx: p[0], cy: p[1], r: 2.6, fill: c }));
     }
+    drawLeaving();
     for (const b of sheet.boxes) {
       const [x, y, w, h] = b.at; const im = view.images[b.image]; const n = s('g', { class: 'vwN' });
       n.append(s('title', {}, [b.label, b.note].filter(Boolean).join('. ')));
@@ -266,7 +343,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .nm{
         tagBox.append(g, p); tags.push([g, size, who, 7.4, b.id], [p, fs, who, 7.6, b.id]);
       }
     }
-    const level = (k) => { for (const [g, size, , min] of tags) g.classList.toggle('see', size * k >= (svg.classList.contains('pick') ? 5.4 : min)); };
+    const level = (k) => { for (const [g, size, , min] of tags) g.classList.toggle('see', size * k >= (svg.classList.contains('pick') ? 5.4 : min) * (opts.simple ? 1.7 : 1)); };
     let zoomed = 1;
 
     let on = '';
@@ -280,7 +357,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .nm{
       if (hit && kind === 'node') hit.classList.add('on');
       level(zoomed); if (tell) onPick(hit ? kind : null, hit ? id : null);
     }
-    const box = () => { const X = []; const Y = []; for (const b of sheet.boxes) { X.push(b.at[0], b.at[0] + b.at[2]); Y.push(b.at[1] - 34, b.at[1] + b.at[3] + 34); if (b.text) { const w = b.label.length * 13; X.push(b.text[2] === 'end' ? b.text[0] - w : b.text[0] - (b.text[2] === 'middle' ? w / 2 : 0), b.text[2] === 'start' ? b.text[0] + w : b.text[0] + (b.text[2] === 'middle' ? w / 2 : 0)); } } for (const r of [...sheet.runs.map((q) => q.trunk), ...sheet.wires.map((q) => q.path)]) for (const p of r) { X.push(p[0]); Y.push(p[1]); } return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
+    const box = () => { const X = []; const Y = []; for (const b of sheet.boxes) { X.push(b.at[0], b.at[0] + b.at[2]); Y.push(b.at[1] - 34, b.at[1] + b.at[3] + 34); if (b.text) { const w = b.label.length * 13; X.push(b.text[2] === 'end' ? b.text[0] - w : b.text[0] - (b.text[2] === 'middle' ? w / 2 : 0), b.text[2] === 'start' ? b.text[0] + w : b.text[0] + (b.text[2] === 'middle' ? w / 2 : 0)); } } for (const r of [...sheet.runs.map((q) => q.trunk), ...sheet.wires.map((q) => q.path)]) for (const p of r) { X.push(p[0]); Y.push(p[1]); } for (const [x, y, away, n] of outs) { X.push(away === 'R' ? x + n * 11 : away === 'L' ? x - n * 11 : x); Y.push(y); } return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
     const pz = panzoom(host, svg, root, box, 1.4, 14, (k) => { svg.style.setProperty('--k', k); svg.style.setProperty('--fs', Math.min(26, Math.max(6, 12.5 / k))); svg.classList.toggle('far', k < 0.72); zoomed = k; level(k); });
     svg.addEventListener('click', () => { if (!pz.moved() && on) pick(null, null, true); });
     const bar = document.createElement('div'); bar.className = 'vwBar';

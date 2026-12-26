@@ -27,6 +27,7 @@ description: >-
 - Describe every device's `ports` (connector type and the signal on each pin) and give every wire both ends as `device.PORT.pin`. The format is at the top of `env_core/connectors.py`. The workbench then checks the harness and draws both plugs. Leave unknown pins out, and mark a pin that needs a look at the real board with `confirm`.
 - For two-row plugs set `latch: top` or `latch: bottom` only from a drawing or the part in hand. Families differ in which row holds pin 1.
 - Split a large machine into `sheets`: one for the whole machine, then one for each area.
+- An end that leaves the sheet gets an arrow and a name by itself, found on the other sheets. If `env-view` can't know it, add `leads: what is there` to that run or wire.
 - Leave out banners, badges and notes drawn on the sheet. Facts about a harness go in its fields and show when it is clicked.
 - Use the same harness IDs as the order sheet, so lengths and pinouts come from there and are never typed twice.
 - Put the wire bodies' CAD names in `parts`.

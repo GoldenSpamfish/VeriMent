@@ -680,6 +680,45 @@ def _render_calculix_plot(
 # 3. Public Python API & Registry Entrypoint
 # ==============================================================================
 
+def _method(summary: Dict[str, Any], mat: Dict[str, Any], size_mm: float, arrows: Sequence[Dict[str, Any]], fixed: Sequence[Dict[str, Any]]) -> Dict[str, str]:
+    """How this run was solved, for the panel beside the result."""
+    kind = {"C3D10": "ten-node tets", "C3D4": "four-node tets"}.get(str(summary.get("element_type")), str(summary.get("element_type")))
+    return {
+        "solver": "CalculiX",
+        "analysis": "Static structural, linear" + (", and natural frequencies" if summary.get("modes") else ""),
+        "mesh": f"{int(summary['n_elements']):,} {kind} from Gmsh, up to {size_mm:g} mm, same size target everywhere",
+        "loads": ", ".join(a["label"] for a in arrows) or "None drawn",
+        "held": f"{len(fixed)} region{'s' if len(fixed) != 1 else ''}, fully fixed",
+        "assumes": f"{mat['name']}, {'softer between layers' if mat.get('orthotropic') else 'same in all directions'}, solid inside. Small movement. No contact, screws or fatigue",
+        "accuracy": "One mesh size, so peak stress at sharp corners can be off. Not checked on a real part",
+    }
+
+
+def _hand_check(m: trimesh.Trimesh, summary: Dict[str, Any], mat: Dict[str, Any], coords: np.ndarray, fixed_idx: np.ndarray, loads: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The same part as a bar held at one end, when there is one load with a known place and the part is slender enough."""
+    from env_core.method import cantilever
+
+    real = [q for q in loads if np.linalg.norm(q.get("force_N") or [0]) > 1e-6]
+    e = next((float(mat[k]) for k in ("E_xy_MPa", "E_MPa") if mat.get(k)), 0.0)
+    if len(real) != 1 or not e or not len(fixed_idx) or len(np.atleast_1d(real[0].get("center") or [])) < 3:
+        return []
+    root = np.asarray(coords)[fixed_idx].mean(axis=0)
+    along = np.asarray(real[0]["center"][:3], float) - root
+    up = float(along[2] ** 2 / max(along @ along, 1e-9))
+    e = 1.0 / ((1.0 - up) / e + up / float(mat.get("E_z_MPa") or e))  # a printed bar standing on end bends across its layers
+    try:
+        bar = cantilever(m, root, real[0]["center"][:3], real[0]["force_N"], e)
+    except Exception:  # noqa: BLE001 - a hand check that can't be made is left out, never guessed
+        return []
+    if not bar:
+        return []
+    how = f"Bar held at one end, {bar['length_mm']:.0f} mm long, using its real cross-section at 40 cuts"
+    return [
+        {"what": "Largest deflection", "by_hand": round(bar["deflection_mm"], 4), "solved": summary["u_max_mm"], "unit": "mm", "how": how + ": sum of M s / E I"},
+        {"what": "Bending stress", "by_hand": round(bar["stress_mpa"], 3), "solved": summary["vm_p99_MPa"], "unit": "MPa", "how": "M c / I at the worst cut, without corners or holes concentrating it"},
+    ]
+
+
 def run_calculix_fea(
     mesh: trimesh.Trimesh,
     out_dir: Path,
@@ -838,6 +877,10 @@ rm -rf "$WORK"
             res_margin_pct = round(100.0 * closest_gap, 1)
         summary["resonance_separation_pct"] = res_margin_pct
 
+        summary["method"] = _method(summary, mat, mesh_size_mm, _load_arrows, fixed_regions)
+        with np.load(work_out / "fea_surface.npz") as _d_npz:
+            summary["hand"] = _hand_check(m, summary, mat, _d_npz["coords"], _d_npz["fixed_idx"], load_regions)
+
         plot_path = out_dir / "calculix_fea_modal.png"
         _render_calculix_plot(
             summary,
@@ -882,6 +925,8 @@ rm -rf "$WORK"
                         *([{"label": "First mode", "value": summary["first_mode_hz"], "unit": "Hz", "limit": min_first_mode_hz, "sense": "min"}] if summary.get("first_mode_hz") else []),
                         {"label": "Elements", "value": summary["n_elements"], "unit": summary["element_type"]},
                     ],
+                    method=summary["method"],
+                    hand=summary["hand"],
                 )
             scene_path = out_dir / "calculix_fea_scene3d.json"
             scene_path.write_text(json.dumps(_res_scene, ensure_ascii=False), encoding="utf-8")

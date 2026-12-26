@@ -1292,6 +1292,19 @@ def solve_pcb_thermal(
     )
 
 
+def _plate_check(geom: PCBGeometry, th: PCBThermalResult, h_air: float = 22.0, emissivity: float = 0.88) -> List[Dict[str, Any]]:
+    """Average temperature of the board as one evenly warm plate that loses heat from both faces."""
+    x0, y0, x1, y1 = geom.bbox_mm
+    area = (x1 - x0) * (y1 - y0) * 1e-6
+    amb = th.t_amb_c + 273.15
+    if area <= 0 or th.total_power_w <= 0:
+        return []
+    t = amb + 10.0
+    for _ in range(40):
+        t = amb + th.total_power_w / (area * (h_air + 2 * emissivity * SIGMA_SB * (t * t + amb * amb) * (t + amb)))
+    return [{"what": "Average board temperature", "by_hand": round(t - 273.15, 1), "solved": round(th.t_mean_c, 1), "unit": "°C", "how": f"Heat ÷ (area × air and radiation on both faces), as one even plate of {area * 1e4:.0f} cm²"}]
+
+
 def solve_coupled_electro_thermal(
     geom: PCBGeometry,
     rails: Sequence[Dict[str, Any]],
@@ -2732,6 +2745,16 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     {"label": "Heat", "value": round(th_res.total_power_w, 2), "unit": "W"},
                     *([{"label": "Worst voltage drop", "value": round(max(r.v_drop_mv for r in ir_list), 1), "unit": "mV"}] if ir_list else []),
                 ],
+                method={
+                    "solver": "VeriMent board solver",
+                    "analysis": "Steady heat flow in every copper layer, with trace losses" if ir_list else "Steady heat flow in every copper layer",
+                    "mesh": f"{len(th_res.xs)} by {len(th_res.ys)} squares on {max(1, len(th_res.t_maps_by_layer or {}))} layers, {abs(float(th_res.xs[1] - th_res.xs[0])):.2f} mm",
+                    "loads": f"{th_res.total_power_w:.2f} W from parts and traces",
+                    "held": f"Air at {t_amb:g} °C on both faces",
+                    "assumes": "Still air, bare board. No enclosure or heat sink",
+                    "accuracy": "Parts are flat heat patches, so a chip's own case runs hotter. Not checked on a real board",
+                },
+                hand=_plate_check(geom, th_res),
             )
             scene_p = Path(out_dir) / f"pcb_thermal_{slug3}_scene3d.json"
             scene_p.write_text(json.dumps(scene, ensure_ascii=False), encoding="utf-8")

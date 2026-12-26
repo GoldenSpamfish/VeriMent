@@ -27,8 +27,16 @@ model. When boxes and lines can't show it, a `page` view brings its own HTML, wh
             trunk: [[200, 300], [360, 300]]
             b: {at: [360, 300, R], wires: [{to: q1.CAN_1, dir: L, color: YLW}]}
         wires: [{harness: H-CAN, color: BLU, path: [[200, 320], [400, 320]]}]     # single wires that aren't in a bundle
+        # An end with no pins leaves the sheet: it gets an arrow and the name of what is there, found on the other sheets. leads: "Air inlet" names it yourself
     page: injector.html         # for kind: page. A file beside this one
     layout: card                # for kind: page. card floats over the 3D model (the default), full takes the whole tab
+
+    method: {solver: CalculiX 2.21, analysis: Static structural, mesh: 3 mm ten-node tets}   # how the numbers were solved
+    hand: [{what: Tip deflection, by_hand: 0.16, solved: 0.17, unit: mm, how: F L³ / 3 E I}]   # and a check by hand
+
+Every view with solved numbers says how (`method`) and backs them with a hand calculation where one applies (`hand`). A solver
+can pass both to `write_values`. Fields and helpers: `env_core/method.py`. A page puts them where it has an element with
+`data-method`, or at its end.
 
 `parts` are CAD body names. A solver keeps its numbers out of the drawing: it calls `write_values`, which makes
 `views/<id>.values.json` with fingerprints of the files it read, so the page can say when a number is out of date.
@@ -46,7 +54,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import yaml
 
-from env_core import connectors
+from env_core import connectors, method as how
 
 DIR = "views"
 KINDS = ("diagram", "harness", "page")
@@ -92,7 +100,7 @@ def _values(root: Path, vid: str) -> Dict[str, Any]:
     if not isinstance(d, dict):
         return {"problem": f"{p.name} can't be read"}
     old = [rel for rel, sha in (d.get("made_from") or {}).items() if (f := _inside(root, str(rel))) is None or _sha(f) != sha]
-    return {"items": d.get("items") if isinstance(d.get("items"), dict) else {}, "headline": d.get("headline") if isinstance(d.get("headline"), dict) else None, "made_by": _text(d.get("made_by")), "old": old}
+    return {"items": d.get("items") if isinstance(d.get("items"), dict) else {}, "headline": d.get("headline") if isinstance(d.get("headline"), dict) else None, "made_by": _text(d.get("made_by")), "old": old, "method": how.clean(d.get("method")), "hand": how.clean_hand(d.get("hand"))}
 
 
 def read(root: Path, path: Path) -> Dict[str, Any]:
@@ -179,8 +187,13 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
     vals = _values(root, vid)
     if vals.get("problem"):
         bad(vals["problem"])
+    for x in how.problems(d.get("method"), d.get("hand")):
+        bad(x)
+    # What the solver wrote wins, since it knows what it ran
+    out["method"] = {**how.clean(d.get("method")), **(vals.get("method") or {})}
+    out["hand"] = (vals.get("hand") or []) or how.clean_hand(d.get("hand"))
     out["values"] = vals
-    stamp.update(json.dumps([vals.get("items"), vals.get("headline")], sort_keys=True).encode())
+    stamp.update(json.dumps([vals.get("items"), vals.get("headline"), vals.get("method"), vals.get("hand")], sort_keys=True).encode())
     return {**out, "stamp": stamp.hexdigest()[:16]}
 
 
@@ -285,7 +298,7 @@ def _harness(root: Path, d: Dict[str, Any], out: Dict[str, Any], items: Any) -> 
                 if who not in known or len(path) < 2:
                     bad(f"{sh['title']}: {who or 'a run'} needs a harness from the list and a path of two or more points")
                     continue
-                sh[kind].append({"harness": who, "trunk": path, "a": end(r.get("a"), who), "b": end(r.get("b"), who)} if kind == "runs" else {"harness": who, "path": path, "color": _text(r.get("color")).upper()})
+                sh[kind].append({"harness": who, "trunk": path, "a": end(r.get("a"), who), "b": end(r.get("b"), who), "leads": _text(r.get("leads"), 60)} if kind == "runs" else {"harness": who, "path": path, "color": _text(r.get("color")).upper(), "leads": _text(r.get("leads"), 60)})
         if not sh["boxes"]:
             bad(f"{sh['title']}: there is nothing to draw yet, add boxes")
         sheets.append(sh)
@@ -301,12 +314,14 @@ def load(root: Path) -> List[Dict[str, Any]]:
     return sorted((read(Path(root).resolve(), p) for p in sorted(d.glob("*.yaml"))[:60]), key=lambda v: (v["order"], v["title"].lower()))
 
 
-def write_values(root: Path, vid: str, items: Mapping[str, Mapping[str, Any]], *, uses: Sequence[str], made_by: str = "", headline: Optional[Mapping[str, Any]] = None) -> Path:
+def write_values(root: Path, vid: str, items: Mapping[str, Mapping[str, Any]], *, uses: Sequence[str], made_by: str = "", headline: Optional[Mapping[str, Any]] = None, method: Optional[Mapping[str, str]] = None, hand: Optional[Sequence[Mapping[str, Any]]] = None) -> Path:
     """For solvers. `items` maps a node or link id to `{"text": "12.1 bar", "state": "ok" | "warn" | "bad"}`.
 
     `uses` lists every file the numbers depend on, relative to the project. When one changes, the view says so.
     """
     root = Path(root).resolve()
+    if wrong := how.problems(method, hand):
+        raise ValueError(". ".join(wrong))
     if not ID.fullmatch(vid):
         raise ValueError(f"{vid!r} is not a view id")
     prints = {}
@@ -317,7 +332,7 @@ def write_values(root: Path, vid: str, items: Mapping[str, Mapping[str, Any]], *
         prints[Path(rel).as_posix()] = _sha(f)
     p = root / DIR / f"{vid}.values.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"made_by": made_by, "made_from": prints, "headline": headline, "items": items}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    p.write_text(json.dumps({"made_by": made_by, "made_from": prints, "headline": headline, "method": how.clean(method), "hand": how.clean_hand(hand), "items": items}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return p
 
 
@@ -349,9 +364,12 @@ def page_html(root: Path, vid: str) -> Optional[str]:
     if f is None:
         return None
     tokens = "\n".join(_TOKENS.findall((Path(__file__).with_name("workbench.html")).read_text(encoding="utf-8")))
-    data = json.dumps(v.get("values") or {}).replace("<", "\\u003c")
+    data = json.dumps({**(v.get("values") or {}), "method": v.get("method"), "hand": v.get("hand")}).replace("<", "\\u003c")
+    block = ""
+    if v.get("method") or v.get("hand"):
+        block = f"<script>{(Path(__file__).with_name('assets') / 'method.js').read_text(encoding='utf-8')}addEventListener('DOMContentLoaded',()=>{{const m=VMMethod.make(veriment.values);if(m)(document.querySelector('[data-method]')||document.body).append(m)}});</script>"
     card = "body{padding:16px 18px;min-height:0;background:transparent}html{background:transparent}h1{padding-right:0}" if v.get("layout") == "card" else ""
-    head = f"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><style>{tokens}\n{KIT}{card}</style><script>{BRIDGE}window.veriment.values={data};</script></head>"
+    head = f"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><style>{tokens}\n{KIT}{card}</style><script>{BRIDGE}window.veriment.values={data};</script>{block}</head>"
     return head + re.sub(r"(?is)^\s*<!doctype[^>]*>", "", f.read_text(encoding="utf-8", errors="replace"))
 
 
@@ -396,6 +414,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"{v['id']:20} {v['kind']:8} {v['area']}: {v['title']}")
         for x in v["problems"]:
             print(f"{v['id']}: {x}")
+        if (v.get("values") or {}).get("items") and not v.get("method"):
+            print(f"{v['id']}: {how.MISSING}")
         if (v.get("values") or {}).get("old"):
             print(f"{v['id']}: its numbers are out of date, because these changed: {', '.join(v['values']['old'])}")
     return 1 if a.cmd == "check" and any(v["problems"] for v in found) else 0
