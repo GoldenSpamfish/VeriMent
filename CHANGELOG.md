@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **MIT license.**
+- **Stress results no longer change from run to run:** CalculiX 2.21 with several solver threads gave a wrong stress in about 1 run of 100, with the right deflection and no warning. The equation step now uses one thread: 900 identical runs, one answer. Rerun any earlier stress result you rely on.
 - **Docker without our image no longer breaks stress runs:** the solvers installed on the computer are used.
 - **Ready for testers:** feedback forms on GitHub, an alpha label and feedback link on the website, and automatic tests on every pull request, set up the way a new user is.
 - **Radio noise against consumer limits (`env-emissions`):** estimates what a board's cables give off, for FCC Part 15 Class B and CISPR 32 Class B, from the copper and planes in its KiCad file. Sliders try slower edges, chokes and shorter cables. Closed formulas for the worst case, checked against a charged plate solved numerically. It prepares for a lab test and doesn't replace one.

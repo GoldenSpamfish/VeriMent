@@ -708,10 +708,7 @@ for mid, m in cfg["materials"].items():
     ccx_env = os.environ.copy()
     ccx_env["OMP_NUM_THREADS"] = ccx_thr
     ccx_env["CCX_NPROC_STIFFNESS"] = ccx_thr
-    if _CCX_CONSTRAINT_RE.search(inp_txt) or _CCX_CONSTRAINT_RE.search(mesh_inc_txt):
-        ccx_env["CCX_NPROC_EQUATION_SOLVER"] = "1"
-    else:
-        ccx_env["CCX_NPROC_EQUATION_SOLVER"] = ccx_env.get("CCX_NPROC_EQUATION_SOLVER", ccx_thr)
+    ccx_env["CCX_NPROC_EQUATION_SOLVER"] = "1"  # more threads sometimes give a wrong stress. See calculix_fea.py
     subprocess.run(["ccx", "-i", "job"], cwd=work_dir, env=ccx_env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     results[mid] = {"solved": True}
 (out_dir / "prop_ccx_results.json").write_text(json.dumps({"n_nodes": n_nodes, "n_tets": len(tets), "materials": results}, indent=2))

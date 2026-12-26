@@ -269,7 +269,7 @@ def test_calculix_solver_env_pins_equation_solver_for_constraint_cards(tmp_path:
     env_plain = calculix_solver_env_for_deck(plain_inp, n_threads=4, base_env={})
     assert env_plain["OMP_NUM_THREADS"] == "4"
     assert env_plain["CCX_NPROC_STIFFNESS"] == "4"
-    assert env_plain["CCX_NPROC_EQUATION_SOLVER"] == "4"
+    assert env_plain["CCX_NPROC_EQUATION_SOLVER"] == "1"  # more threads sometimes give a wrong stress
 
     for card in ("*EQUATION\n2\n1, 1, 1.0, 2, 1, -1.0\n", "*MPC\nBEAM, 1, 2\n", "*RIGID BODY, NSET=NRIG, REF NODE=99\n"):
         deck = tmp_path / "constrained.inp"

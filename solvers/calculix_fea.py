@@ -367,11 +367,9 @@ def run_ccx(job_name: str):
     thr_s = str(max(1, n_threads))
     env["OMP_NUM_THREADS"] = thr_s
     env["CCX_NPROC_STIFFNESS"] = thr_s
-    if _deck_has_constraints(work_dir / f"{job_name}.inp"):
-        # Deterministic single-thread equation solve avoids CCX 2.21 SPOOLES_MT *EQUATION segfaults
-        env["CCX_NPROC_EQUATION_SOLVER"] = "1"
-    else:
-        env["CCX_NPROC_EQUATION_SOLVER"] = env.get("CCX_NPROC_EQUATION_SOLVER", thr_s)
+    # One thread here, always. With more, CalculiX 2.21 gives a wrong stress in about 1 run of 100, and nothing says so:
+    # 11 of 600 identical runs were wrong on 4 cores (18,000 MPa, or 57 for 59), and 0 of 900 with one thread
+    env["CCX_NPROC_EQUATION_SOLVER"] = "1"
     p = subprocess.run(["ccx", "-i", job_name], cwd=str(work_dir), env=env, capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError(f"ccx -i {job_name} failed (RC={p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
@@ -549,15 +547,12 @@ def calculix_solver_env_for_deck(
     n_threads: int = 4,
     base_env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, str]:
-    """Build CalculiX 2.21 thread environment, pinning `CCX_NPROC_EQUATION_SOLVER=1` for constraint-equation decks."""
+    """CalculiX's threads: several to set up the problem, one to solve it, so the answer is the same each time."""
     env = dict(os.environ if base_env is None else base_env)
     thr_s = str(max(1, int(n_threads)))
     env["OMP_NUM_THREADS"] = thr_s
     env["CCX_NPROC_STIFFNESS"] = thr_s
-    if calculix_deck_uses_equation_solver(inp_source):
-        env["CCX_NPROC_EQUATION_SOLVER"] = "1"
-    else:
-        env["CCX_NPROC_EQUATION_SOLVER"] = env.get("CCX_NPROC_EQUATION_SOLVER", thr_s)
+    env["CCX_NPROC_EQUATION_SOLVER"] = "1"  # more threads sometimes give a wrong stress. See `run_ccx`
     return env
 
 
