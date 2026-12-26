@@ -19,7 +19,7 @@ from env_core import cad_surface, fillet_audit
 from env_core.registry import REGISTRY
 from env_core.schema import Culprit, DesignIR, GradeCard, Metric, Status, Tier
 
-VERSION = 1
+VERSION = 2
 FIX = {
     "stops": "Give the block below the same corner radius, or draw both from one outline, so the round runs the full height.",
     "near": "Make the two outlines line up, or slope one into the other with a flare.",

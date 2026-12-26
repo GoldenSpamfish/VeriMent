@@ -149,7 +149,7 @@ def audit(s: Surface) -> List[Dict[str, Any]]:
         if not inside or m["length"] < INSIDE_MIN_MM or m["turn"] < 50:
             continue
         for f in (a, b):
-            edge = [_dense(q["seg"]) for q in rims[f] if q["length"] > 3]
+            edge = [_dense(q["seg"]) for q in rims[f] if q["length"] > 3 and not 25 < q["turn"] < 65]  # a chamfered or eased rim is meant to stop there
             if fs[f]["kind"] != "flat" or not edge:
                 continue
             p = m["seg"].reshape(-1, 3)

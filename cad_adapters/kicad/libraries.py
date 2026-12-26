@@ -135,6 +135,10 @@ def find_ngspice_dll() -> Optional[Path]:
         for name in ("ngspice.dll", "libngspice.so", "libngspice.so.0"):
             if (kb / name).exists():
                 return kb / name
+    # Linux and macOS: the same library as its own package (`libngspice0`, `brew install libngspice`)
+    for pat in ("/usr/lib/*/libngspice.so*", "/usr/lib/libngspice.so*", "/usr/local/lib/libngspice.*", "/opt/homebrew/lib/libngspice*.dylib"):
+        for hit in sorted(Path("/").glob(pat[1:])):
+            return hit
     return None
 
 

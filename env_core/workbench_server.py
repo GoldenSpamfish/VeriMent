@@ -1774,6 +1774,9 @@ def create_workbench_handler(
 
                 if sub == "views" and len(parts) == 2:
                     found = views.load(root)
+                    for v in found:  # a page carries its own numbers, which can be megabytes
+                        if v.get("kind") == "page" and isinstance(v.get("values"), dict):
+                            v["values"] = {k: x for k, x in v["values"].items() if k != "items"}
                     for v in found:
                         if v.get("page"):
                             v["page_url"] = f"/api/project/{pid}/view_page/{v['id']}"
