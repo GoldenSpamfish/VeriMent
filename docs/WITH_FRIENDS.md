@@ -9,7 +9,7 @@ No CAD software, no installs on your computer.
 
 ## Set it up
 
-1. Go to [claude.ai/code](https://claude.ai/code), connect GitHub, and pick `GoldenSpamfish/VeriMent`. Add your own project's repository to the same session if you have one.
+1. Go to [claude.ai/code](https://claude.ai/code), connect GitHub, and pick `GoldenSpamfish/VeriMent`. Make an empty GitHub repository for your own project and add it to the same session. Without one, your work is gone when the session's files are.
 2. Send: **"Run bash scripts/setup_cloud.sh and tell me what works."** It takes about two minutes. It makes a part, bends it, runs a circuit and opens the workbench, so you see each tool work.
 3. Say what you want to build, or attach STEP files.
 
@@ -59,6 +59,12 @@ Before you pay for boards:
 ### Once per project
 
 Run `env-cad setup` in a new project and commit what it changes. SolidCraft files carry a drawn copy of the shape that is about four fifths of their size. This keeps it out of Git, so the project stays small and quick to clone.
+
+## Tell us what broke
+
+VeriMent is an alpha. [Send feedback](https://github.com/GoldenSpamfish/VeriMent/issues/new/choose), or ask Claude: **"Write this up as a VeriMent issue, without anything private."**
+
+To fix something yourself, fork VeriMent on GitHub, start the session on your fork, and ask: **"Fix this, run the tests, and open a pull request to GoldenSpamfish/VeriMent."** Each pull request is tested automatically.
 
 ## Good to know
 

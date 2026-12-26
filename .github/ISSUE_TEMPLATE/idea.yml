@@ -1,0 +1,18 @@
+name: Idea or first impression
+description: What was confusing, missing, or good
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What were you trying to do, and what would have helped?
+    validations:
+      required: true
+  - type: input
+    id: work
+    attributes:
+      label: Your line of work
+      placeholder: Mechanical, electrical, ...
+  - type: markdown
+    attributes:
+      value: This page is public. Leave out anything your employer or client wouldn't want shared.

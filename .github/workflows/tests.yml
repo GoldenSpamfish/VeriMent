@@ -1,0 +1,22 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up VeriMent the way a new user does
+        run: bash scripts/setup_cloud.sh
+      - name: Run the tests
+        run: /opt/veriment/venv/bin/python -m pytest -q tests
