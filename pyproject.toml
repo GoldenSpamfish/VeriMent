@@ -7,6 +7,7 @@ name = "veriment"
 version = "0.12.0"
 description = "Domain-agnostic hardware engineering, multi-physics verification, CAD/EDA integration, photo-first parts inventory, and personal workspace suite."
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26",

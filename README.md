@@ -152,3 +152,9 @@ env-machines use lab                   # every run there, until `env-machines us
 ```bash
 pytest -v tests/test_environment_suite.py tests/test_anti_reward_hacking.py tests/test_thin_wall_audit.py tests/test_emi_and_cnc.py tests/test_retention_joint_proof.py tests/test_emulation_and_cad_adapters.py
 ```
+
+---
+
+## License
+
+[MIT](LICENSE). Bundled code from others keeps its own license, next to it in `env_core/assets/`. The solvers and CAD programs VeriMent calls (CalculiX, OpenFOAM, ngspice, KiCad, SolidCraft) are separate programs with their own licenses.
