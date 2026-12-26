@@ -2,7 +2,8 @@
 """Build a self-contained static GitHub Pages bundle for Veriment (`_site/`).
 
 Produces:
-- `index.html` (static-mode copy of `env_core/setup_ui.html` with relative `./` URLs)
+- `index.html` (the home page, `docs/site/index.html`) and `demo/` (the real workbench with a real project, `docs/site/demo`)
+- `tour.html` (static-mode copy of `env_core/setup_ui.html` with relative `./` URLs)
 - `theme.css` (`env_core/ui_theme.css`)
 - `state.json` (sanitized default setup state with zero local workstation paths or personal data)
 - `docs_assets/...` (only image/brand assets referenced by `state.json` and `index.html`)
@@ -10,6 +11,8 @@ Produces:
 
 Usage:
     python scripts/build_site.py --out _site
+
+Refresh the demo after the workbench changes: `env-snapshot PROJECT --out docs/site/demo --lite --versions 5`
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from env_core.user_profile import (  # noqa: E402
     render_agent_brief,
 )
 
+SITE_DIR = REPO_ROOT / "docs" / "site"
 ASSET_REF_RE = re.compile(r"(?:\.|)/(?:docs_assets)/([A-Za-z0-9_./-]+)")
 
 
@@ -103,6 +107,22 @@ def _assert_clean_bundle(out_dir: Path, state_text: str, html_text: str, home_di
                 raise ValueError(f"Workstation path leak ({needle!r}) found in static {label}")
 
 
+def _assert_demo(out_dir: Path) -> None:
+    """Every file the demo asks for is there, and no folder name of the computer it was made on."""
+    demo = out_dir / "demo"
+    page = (demo / "index.html").read_text(encoding="utf-8")
+    found = re.search(r"const FILES=(\{.*?\});", page)
+    if not found:
+        raise ValueError("docs/site/demo is not a workbench copy. Make it with env-snapshot")
+    lost = [f for f in [*json.loads(found.group(1)).values(), *re.findall(r"'(assets/[a-z0-9_.]+\.js)'", page)] if not (demo / f).is_file()]
+    if lost:
+        raise FileNotFoundError(f"The demo is missing {lost[:3]}")
+    leak = re.compile(r"/home/|/Users/|[A-Za-z]:\\\\?Users|[A-Za-z]:/Users")
+    for f in demo.rglob("*"):
+        if f.suffix in (".json", ".html") and leak.search(f.read_text(encoding="utf-8")):
+            raise ValueError(f"Workstation path leak in the demo: {f.name}")
+
+
 def build_static_site(out_dir: Path) -> Dict[str, Any]:
     """Build the static GitHub Pages bundle in `out_dir` and verify every reference."""
     out_dir = Path(out_dir).resolve()
@@ -165,14 +185,24 @@ def build_static_site(out_dir: Path) -> Dict[str, Any]:
         raise ValueError("Missing </head> tag in env_core/setup_ui.html")
     static_html = static_html.replace("</head>", static_flag_script, 1)
 
-    index_file = out_dir / "index.html"
-    index_file.write_text(static_html, encoding="utf-8")
-    total_bytes += index_file.stat().st_size
+    tour_file = out_dir / "tour.html"
+    tour_file.write_text(static_html, encoding="utf-8")
+    total_bytes += tour_file.stat().st_size
+
+    home = (SITE_DIR / "index.html").read_text(encoding="utf-8")
+    for rel in re.findall(r'(?:src|href)="docs_assets/([^"]+)"', home):
+        if not (out_assets_dir / rel).is_file():
+            (out_assets_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(docs_assets_dir / rel, out_assets_dir / rel)
+    (out_dir / "index.html").write_text(home, encoding="utf-8")
+    shutil.copytree(SITE_DIR / "demo", out_dir / "demo")
+    total_bytes += sum(f.stat().st_size for f in (out_dir / "demo").rglob("*") if f.is_file())
 
     nojekyll_file = out_dir / ".nojekyll"
     nojekyll_file.write_text("", encoding="utf-8")
 
     _assert_clean_bundle(out_dir, state_json_text, static_html, Path.home())
+    _assert_demo(out_dir)
 
     return {
         "out_dir": str(out_dir),

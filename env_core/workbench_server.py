@@ -17,12 +17,14 @@ import argparse
 import base64
 from datetime import datetime, timezone
 import hmac
+import html
 import http.cookies
 import http.server
 import json
 import mimetypes
 import os
 from pathlib import Path
+import contextlib
 import re
 import secrets
 import socket
@@ -37,7 +39,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import cad_context, cad_model, check_freshness, comments, harnesses, motion, part_edit, sync, workbench_modes
+from env_core import assembly, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, harnesses, machines, motion, part_edit, parts_info, sync, views, waits, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -92,9 +94,20 @@ WORKBENCH_HTML_PATH = ENV_CORE_DIR / "workbench.html"
 ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "guide_markdown.js": (ASSETS_DIR / "guide_markdown.js", "application/javascript; charset=utf-8"),
     "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
+    "views.js": (ASSETS_DIR / "views.js", "application/javascript; charset=utf-8"),
     "modes.js": (ASSETS_DIR / "modes.js", "application/javascript; charset=utf-8"),
+    "art.js": (ASSETS_DIR / "art.js", "application/javascript; charset=utf-8"),
+    "tools3d.js": (ASSETS_DIR / "tools3d.js", "application/javascript; charset=utf-8"),
+    "inspect.js": (ASSETS_DIR / "inspect.js", "application/javascript; charset=utf-8"),
+    "build3d.js": (ASSETS_DIR / "build3d.js", "application/javascript; charset=utf-8"),
     "motion.js": (ASSETS_DIR / "motion.js", "application/javascript; charset=utf-8"),
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
+    "routes.js": (ASSETS_DIR / "routes.js", "application/javascript; charset=utf-8"),
+    "diff3d.js": (ASSETS_DIR / "diff3d.js", "application/javascript; charset=utf-8"),
+    "labels.js": (ASSETS_DIR / "labels.js", "application/javascript; charset=utf-8"),
+    "board.js": (ASSETS_DIR / "board.js", "application/javascript; charset=utf-8"),
+    "wait.js": (ASSETS_DIR / "wait.js", "application/javascript; charset=utf-8"),
+    "method.js": (ASSETS_DIR / "method.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
     "ext_apps_with_deps.js": (ASSETS_DIR / "ext_apps_with_deps.js", "application/javascript; charset=utf-8"),
     "ui_theme.css": (ENV_CORE_DIR / "ui_theme.css", "text/css; charset=utf-8"),
@@ -122,6 +135,7 @@ _ALLOWED_PROMOTION_TAGS = {
 }
 
 _PROMOTION_LOCK = threading.Lock()
+BOARD_LOCK = threading.Lock()
 _INVENTORY_LOCK = threading.Lock()
 
 
@@ -593,6 +607,43 @@ def append_promotion_queue_item(
         "open_count": parsed.get("open_count", 0),
         "open_items": parsed.get("open_items", []),
     }
+
+
+_PICTURE_SRC = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"'<>]+?\.(?:png|jpe?g|webp|gif))\2""", re.IGNORECASE)
+_PICTURES_MAX_BYTES = 24 * 1024 * 1024
+
+
+def _html_with_pictures(page: Path, root: Path) -> Optional[bytes]:
+    """The page with its own pictures put inside it, or None if it has none to add.
+
+    Reports name their pictures by relative path, but the workbench serves a page under an ID, where those paths lead nowhere.
+    Only pictures inside the project are read.
+    """
+    try:
+        text = page.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    left, added = _PICTURES_MAX_BYTES, 0
+
+    def put(m: "re.Match[str]") -> str:
+        nonlocal left, added
+        src = unquote(html.unescape(m[3]))
+        if re.match(r"[a-z][a-z0-9+.-]*:|[/\\\\]", src, re.IGNORECASE):
+            return m[0]
+        try:
+            f = (page.parent / src).resolve()
+            if not _is_within(f, root.resolve()) or not f.is_file() or f.stat().st_size > left:
+                return m[0]
+            data = f.read_bytes()
+        except (OSError, ValueError):
+            return m[0]
+        left -= len(data)
+        added += 1
+        kind = mimetypes.guess_type(f.name)[0] or "image/png"
+        return f"{m[1]}{m[2]}data:{kind};base64,{base64.b64encode(data).decode('ascii')}{m[2]}"
+
+    out = _PICTURE_SRC.sub(put, text)
+    return out.encode("utf-8") if added else None
 
 
 def _parse_critic_ledger(project_root: Path) -> Dict[str, Any]:
@@ -1718,7 +1769,8 @@ def create_workbench_handler(
                         tree = workbench_modes.product_tree(root, mdl["path"]) if mdl else []
                         sizes = cad_model.measures(live_dir, mdl["id"]) if mdl else {}
                         if sub == "tree":
-                            out = {"model": mdl["id"] if mdl else "", "parts": tree, "measures": sizes}
+                            about = parts_info.describe(root, tree, cad_context._document(mdl["path"]).get("materials") or {}) if mdl else {"groups": [], "problems": []}
+                            out = {"model": mdl["id"] if mdl else "", "parts": tree, "measures": sizes, **about}
                         elif sub == "checks":
                             out = workbench_modes.checks(root, tree)
                         else:
@@ -1728,6 +1780,64 @@ def create_workbench_handler(
                         self._send_json(500, {"error": str(exc)[:300]})
                     return
 
+                if sub == "views" and len(parts) == 2:
+                    found = views.load(root)
+                    for v in found:  # a page carries its own numbers, which can be megabytes
+                        if v.get("kind") == "page" and isinstance(v.get("values"), dict):
+                            v["values"] = {k: x for k, x in v["values"].items() if k != "items"}
+                    for v in found:
+                        if v.get("page"):
+                            v["page_url"] = f"/api/project/{pid}/view_page/{v['id']}"
+                        if v.get("kind") == "board" and v.get("board"):
+                            v["board_url"] = f"/board/{v['id']}"
+                        for im in (v.get("images") or {}).values():
+                            im["url"] = f"/api/project/{pid}/view_image/{im['file']}" if im["file"] else ""
+                    self._send_json(200, {"views": found}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub in ("board", "board_step") and len(parts) == 3:
+                    from cad_adapters.kicad import board_model
+
+                    v = next((q for q in views.load(root) if q["id"] == parts[2] and q.get("kind") == "board" and q.get("board")), None)
+                    if v is None:
+                        self._send_json(404, {"error": "No such board"})
+                        return
+                    try:
+                        with BOARD_LOCK:  # the first look takes a while, and two at once would do it twice
+                            if sub == "board":
+                                pcb = board_model.find(root, v)
+                                with waits.on(live_dir, "board", kind="board", size=pcb.stat().st_size, what=str(pcb)) if not board_model.ready(root, v) else contextlib.nullcontext():
+                                    raw = board_model.load(root, v, step_url=f"/api/project/{pid}/board_step/{v['id']}")
+                                self._send_bytes(200, raw, "application/json; charset=utf-8", extra_headers=cookie_hdrs)
+                            else:
+                                f = board_model.step_file(root, v)
+                                self._send_bytes(200, f.read_bytes(), "application/step", extra_headers={**(cookie_hdrs or {}), "Content-Disposition": f'attachment; filename="{re.sub(r"[^A-Za-z0-9._-]", "_", Path(v["board"]).stem)}.step"'})
+                    except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                        self._send_json(500, {"error": str(exc)[:300]})
+                    return
+
+                if sub == "view_image" and len(parts) >= 3:
+                    pic = views.picture(root, "/".join(parts[2:]))
+                    if pic is None:
+                        self._send_json(404, {"error": "No such picture"})
+                        return
+                    self._stream_file_with_etag(pic, views.PICTURES[pic.suffix.lower()], extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "view_page" and len(parts) == 3:
+                    page = views.page_html(root, parts[2])
+                    if page is None:
+                        self._send_json(404, {"error": "No such page"})
+                        return
+                    self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8", extra_headers={**(cookie_hdrs or {}), "Content-Security-Policy": views.PAGE_CSP})
+                    return
+
+                if sub == "assembly" and len(parts) == 2:
+                    # The build plan checked against the model. The first time takes a while, so the page asks again
+                    out = assembly.ask(root, live_dir, (qs.get("model") or [""])[0], (qs.get("style") or [""])[0], assembly.stamp(root, live_dir))
+                    self._send_json(200, out, extra_headers=cookie_hdrs)
+                    return
+
                 if sub == "motion" and len(parts) == 2:
                     mdl = next((m for m in cad_model.find_models(root) if m["id"] == (qs.get("model") or [""])[0]), None)
                     try:
@@ -1735,6 +1845,37 @@ def create_workbench_handler(
                         self._send_json(200, {"axes": found}, extra_headers=cookie_hdrs)
                     except Exception as exc:  # noqa: BLE001 - the page shows the reason
                         self._send_json(500, {"error": str(exc)[:300]})
+                    return
+
+                if sub == "compute" and len(parts) == 2:
+                    # Where heavy simulations run, and what fits there. Asking another computer can take a few seconds
+                    self._send_json(200, compute.state(), extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "waits" and len(parts) == 2:
+                    self._send_json(200, {"now": waits.active(live_dir)}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub in ("find", "used") and len(parts) == 2:
+                    # Search CAD files of every project on this computer, or where one part is used
+                    try:
+                        others = [Path(p["root"]) for p in list_registered_projects(include_missing=False) if Path(p["root"]).is_dir() and Path(p["root"]).resolve() != Path(root).resolve()]
+                        q = (qs.get("q") or [""])[0][:120]
+                        rows = cad_repo.find([Path(root), *others], q) if sub == "find" else cad_repo.used(root, q, others)
+                        self._send_json(200, {"rows": [{k: v for k, v in r.items() if k != "root"} for r in rows], "here": Path(root).name}, extra_headers=cookie_hdrs)
+                    except (ValueError, OSError) as exc:
+                        self._send_json(400, {"error": str(exc)[:300]})
+                    return
+
+                if sub == "cad_tree" and len(parts) == 2:
+                    self._send_json(200, cad_diff.tree(root), extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "cad_diff" and len(parts) == 2:
+                    # Two saved versions laid over each other. Drawing an old one takes a minute, so the page asks again
+                    mdl = cad_diff.one_file(root, qs["file"][0]) if qs.get("file") else next((m for m in cad_model.find_models(root) if m["id"] == (qs.get("model") or [""])[0]), None)
+                    out = cad_diff.ask(root, live_dir, mdl, (qs.get("a") or [""])[0], (qs.get("b") or [""])[0], peek=bool(qs.get("peek"))) if mdl else {"error": "Open a 3D model first"}
+                    self._send_json(200, out, extra_headers=cookie_hdrs)
                     return
 
                 if sub == "changes" and len(parts) == 2:
@@ -1846,6 +1987,10 @@ def create_workbench_handler(
                         ctype = mimetypes.guess_type(str(tp))[0] or "application/octet-stream"
                     raw_hdrs = dict(cookie_hdrs or {})
                     raw_hdrs["Content-Security-Policy"] = "sandbox allow-scripts allow-downloads"
+                    page = _html_with_pictures(tp, Path(entry["root"])) if ext in (".html", ".htm") else None
+                    if page is not None:
+                        self._send_bytes(200, page, ctype, extra_headers=raw_hdrs)
+                        return
                     self._stream_file_with_etag(tp, ctype, extra_headers=raw_hdrs)
                     return
 
@@ -2225,10 +2370,30 @@ def create_workbench_handler(
                     self._send_json(200, cad_context.locate_soon(root, live_dir, a["body"], a.get("xyz_mm")), extra_headers=cookie_hdrs)
                     return
 
+                # POST /api/project/<id>/compute: which computer heavy simulations run on, from the ones already set up
+                if parts[1] == "compute" and len(parts) == 2:
+                    name = str(body.get("use") or "")
+                    try:
+                        cfg = machines.load()
+                        if name != machines.HERE:
+                            machines.get(name)
+                        machines.save({**cfg, "use": name})
+                        self._send_json(200, compute.state(), extra_headers=cookie_hdrs)
+                    except machines.MachineError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                    return
                 # POST /api/project/<id>/sync: check out, check in, release, take over or update. Poll /edit/<job> for the result
                 if parts[1] == "sync" and len(parts) == 2:
                     jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))
                     self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/assembly: change the build plan
+                if parts[1] == "assembly" and len(parts) == 2:
+                    try:
+                        self._send_json(200, assembly.edit(root, live_dir, body), extra_headers=cookie_hdrs)
+                    except (ValueError, LookupError) as exc:
+                        self._send_json(409, {"error": str(exc)}, extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/motion: how far an axis gets before it hits something. Poll /edit/<job>
@@ -2649,6 +2814,7 @@ def ensure_workbench_running(
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="VeriMent Stateless Multi-Project Workbench Server")
+    parser.add_argument("project", nargs="?", help="Project folder to add to the list and open")
     parser.add_argument("--port", type=int, default=DEFAULT_WORKBENCH_PORT, help="Listen port (default: 8765)")
     parser.add_argument("--remote", action="store_true", help="Bind 0.0.0.0 / Tailscale with mandatory bearer token")
     parser.add_argument("--host", type=str, default=None, help="Explicit bind host override")
@@ -2657,6 +2823,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--open", action="store_true", help="Open browser on launch")
     parser.add_argument("--verbose", action="store_true", help="Log HTTP requests")
     args = parser.parse_args(argv)
+    first = ""
+    if args.project:
+        if not Path(args.project).is_dir():
+            parser.error(f"{args.project} is not a folder")
+        from env_core.live_viewer import register_project
+
+        first = f"?project={register_project(args.project)['id']}"
 
     handle = start_workbench_server(
         port=args.port,
@@ -2670,7 +2843,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     print(f"\n=== VeriMent Multi-Project Workbench v{WORKBENCH_VERSION} ===")
     print(f"  Bind : {handle.bind_host}:{handle.port}")
-    print(f"  URL  : {handle.url}")
+    print(f"  URL  : {handle.url}{'' if handle.token_required else first}")
     if handle.token_required:
         print("  Auth : Bearer token required (cookie set automatically on first visit with ?token=...)")
     print("  Press Ctrl+C to stop.\n")

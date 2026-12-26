@@ -42,7 +42,7 @@ def test_tier2_solvers_registered() -> None:
     assert REGISTRY.has_solver_for("sw.firmware_sitl")
 
 
-@pytest.mark.skipif(not _HAS_TIER2, reason="ag-env-tier2:latest Docker container not built")
+@pytest.mark.skipif(not _HAS_TIER2 or "missing" in _PROBES["tier2_container"].detail, reason="OpenFOAM isn't installed (setup_cloud.sh --cfd)")
 def test_openfoam_ellipsoid_drag_benchmark(tmp_path: Path) -> None:
     """Streamlined 500x200mm prolate ellipsoid (L/D=2.5) at U=2.0 m/s in seawater."""
     ellip = trimesh.creation.icosphere(subdivisions=3, radius=100.0)

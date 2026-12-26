@@ -6,7 +6,7 @@
 .moAxis{margin-top:10px}.moAxis:first-of-type{margin-top:4px}
 .moHead{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .moAxis input[type=range]{width:100%;margin:6px 0 0;min-height:24px}
-.moEnds{display:flex;justify-content:space-between;font-size:12px;color:#bdbdbd}
+.moEnds{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2)}
 .moAxis .mdNote,.moAxis+.mdNote{margin-top:6px}`;
   const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 

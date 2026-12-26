@@ -2,7 +2,8 @@
 
 `backends.run_in_docker` hands a job to the chosen machine. The job's folder is sent, the same command runs in the same
 container image there, and what it changed comes back, so a solver can't tell the difference. The other machine needs SSH,
-bash and Docker, and nothing of VeriMent. Its own SSH keys and settings are used, so no password is ever stored.
+bash, and either Docker with that image or the solvers themselves, which `env-machines setup NAME` puts on Ubuntu 24.04. Its
+own SSH keys and settings are used, so no password is ever stored.
 
 Machines belong to this computer, not to a project: `~/.veriment/machines.yaml`
 
@@ -153,6 +154,8 @@ def describe(m: Dict[str, str], image: str = IMAGE, max_age_s: float = 0) -> Dic
     text = _quick(m, f"""
 printf 'docker='; docker version -f '{{{{.Server.Version}}}}' 2>&1 | tr '\\n' ' '; echo
 printf 'layers='; {_LAYERS % shlex.quote(image)} | tr -d '\\n'; echo
+echo "native=$(grep -c '^solvers=here' /opt/veriment/machine 2>/dev/null)"
+echo "airflow=$(sed -n 's/^foam=//p' /opt/veriment/machine 2>/dev/null)"
 echo "cores=$(nproc 2>/dev/null)"
 echo "memory_kb=$(sed -n 's/^MemTotal: *\\([0-9]*\\).*/\\1/p' /proc/meminfo 2>/dev/null)"
 echo "gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n1)"
@@ -162,6 +165,7 @@ echo "gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head
     layers = got.get("layers", "").split()
     out = {
         "docker": docker if re.match(r"\d", docker) else "", "docker_error": "" if re.match(r"\d", docker) else docker[:200] or "Docker is not installed",
+        "native": got.get("native", "").strip() == "1", "airflow": bool(got.get("airflow", "").strip()),
         "solvers": hashlib.sha256(" ".join(layers).encode()).hexdigest()[:12] if layers else "",
         "cores": int(got.get("cores") or 0), "memory_gb": round(int(got.get("memory_kb") or 0) / 1048576), "gpu": got.get("gpu", "").strip(),
     }
@@ -175,8 +179,10 @@ def ready(m: Dict[str, str], image: str = IMAGE) -> tuple[bool, str]:
         d = describe(m, image, max_age_s=60)
     except MachineError as exc:
         return False, str(exc)
+    if d.get("native") and not (d["docker"] and d["solvers"]):
+        return True, f"Solvers on {m['name']} ({d['cores']} cores, {d['memory_gb']} GB)" + ("" if d["airflow"] else ", without airflow. Add it with `env-machines setup " + m["name"] + "`")
     if not d["docker"]:
-        return False, f"Docker doesn't work on {m['name']}: {d['docker_error']}"
+        return False, f"Docker doesn't work on {m['name']}: {d['docker_error']}. On Ubuntu, `env-machines setup {m['name']}` installs the solvers without it"
     if not d["solvers"]:
         return False, f"{m['name']} doesn't have {image}. Send it with `env-machines copy-image {m['name']}`"
     return True, f"{image} on {m['name']} ({d['cores']} cores, {d['memory_gb']} GB)"
@@ -198,6 +204,28 @@ late=0
 if [ $((SECONDS - began)) -ge {timeout} ]; then late=1; docker rm -f {name} >/dev/null 2>&1; fi
 echo "$rc $late" >"$d/rc"
 docker run --rm -v "$d:/d" -w /d {image} bash -c {pack} </dev/null
+"""
+# The same on a machine that has the solvers itself. They expect their files at /workspace, so one job at a time gets that name
+_NATIVE = """
+d=$(mktemp -d {folder}/veriment-XXXXXX) || exit 97
+trap 'rm -rf "$d"' EXIT
+mkdir "$d/w"
+tar -xzf - -C "$d/w" || exit 96
+sleep 0.05; touch "$d/mark"
+exec 9>/tmp/veriment_workspace.lock; flock 9 || exit 95
+at=/workspace; [ "$(readlink /workspace)" = /opt/veriment/job ] && at=/opt/veriment/job
+[ ! -e "$at" ] || [ -L "$at" ] || exit 94
+ln -sfn "$d/w" "$at" || exit 94
+foam=$(sed -n 's/^foam=//p' /opt/veriment/machine)
+export PATH="/opt/veriment/venv/bin:${{foam:+$foam/bin:}}$PATH" {exports}; [ -z "$foam" ] || export WM_PROJECT_DIR="$foam"
+cd "$d/w"
+began=$SECONDS
+timeout -k 10 {timeout} bash -c {command} >"$d/out" 2>"$d/err" </dev/null
+rc=$?
+late=0
+[ $((SECONDS - began)) -ge {timeout} ] && late=1
+echo "$rc $late" >"$d/rc"
+cd "$d" && bash -c {pack} </dev/null
 """
 # By change time, which a program can't set back. `rc` goes last, so an archive that was cut short lacks it.
 _PACK = (
@@ -277,8 +305,11 @@ def run(m: Dict[str, str], command: str, mount_dir: str | Path, *, image: str = 
         raise MachineError(why)
     folder = Path(mount_dir).resolve()
     name = f"{re.sub(r'[^A-Za-z0-9_.-]+', '_', container_name or 'veriment').strip('._-') or 'veriment'}_{os.urandom(4).hex()}"  # others may use it too
+    d = describe(m, image, max_age_s=60)
+    native = bool(d.get("native")) and not (d["docker"] and d["solvers"])
     flags = " ".join(["--gpus all"] * gpus + [f"-e {shlex.quote(f'{k}={v}')}" for k, v in (env_vars or {}).items()])
-    script = _script(_JOB.format(
+    script = _script((_NATIVE if native else _JOB).format(
+        exports=" ".join(shlex.quote(f"{k}={v}") for k, v in (env_vars or {}).items()),
         folder=shlex.quote(m["folder"]) if m.get("folder") else '"$HOME"', image=shlex.quote(image), timeout=int(timeout), name=name, flags=flags,
         command=shlex.quote(command), pack=shlex.quote(_PACK),
     ))
@@ -307,7 +338,7 @@ def run(m: Dict[str, str], command: str, mount_dir: str | Path, *, image: str = 
                 raise
         if code:
             text = errs.read_text(encoding="utf-8", errors="replace")
-            known = {97: "it can't create a job folder", 96: "the files didn't arrive in one piece"}.get(code)
+            known = {97: "it can't create a job folder", 95: "another job is in the way", 94: "/workspace can't be used there. Run `env-machines setup` again", 96: "the files didn't arrive in one piece"}.get(code)
             raise MachineError(f"The job on {m['name']} failed: {known or _why(text)}")
         rc, late, out, err = _unpack(back, folder, sent)
     if late:
@@ -318,6 +349,38 @@ def run(m: Dict[str, str], command: str, mount_dir: str | Path, *, image: str = 
 
 
 # --- Command line ------------------------------------------------------------
+
+
+def setup(m: Dict[str, str], airflow: bool = True, say: Any = print) -> None:
+    """Put VeriMent's solvers on an Ubuntu 24.04 machine. Sends this computer's own copy, so both run the same version."""
+    root = Path(__file__).resolve().parent.parent
+    if not (root / "scripts" / "setup_cloud.sh").is_file():
+        raise MachineError("Run this from a copy of the VeriMent repository")
+    names = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=False).stdout.decode().split("\0")
+    skip = ("docs/", "tests/", "examples/")
+    names = [n for n in names if n and not n.startswith(skip) and (root / n).is_file()]
+    if not names:
+        raise MachineError("Run this from a Git clone of VeriMent")
+    script = _script(f"""
+[ "$(id -u)" = 0 ] || sudo -n true 2>/dev/null || {{ echo "it needs a user who can run sudo without a password" >&2; exit 93; }}
+mkdir -p "$HOME/VeriMent" && tar -xzf - -C "$HOME/VeriMent" || exit 96
+bash "$HOME/VeriMent/scripts/setup_cloud.sh" {"--cfd" if airflow else ""} 2>&1 </dev/null
+""")
+    p = subprocess.Popen(_connect(m), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        p.stdin.write(script)  # type: ignore[union-attr]
+        with gzip.GzipFile(fileobj=p.stdin, mode="wb", compresslevel=3) as z, tarfile.open(fileobj=z, mode="w|") as t:
+            for n in names:
+                t.add(root / n, n, recursive=False)
+        p.stdin.close()  # type: ignore[union-attr]
+    except OSError:
+        pass  # it stopped reading; its own message says why
+    for ln in p.stdout:  # type: ignore[union-attr]
+        say(ln.decode("utf-8", "replace").rstrip())
+    err = p.stderr.read().decode("utf-8", "replace")  # type: ignore[union-attr]
+    _seen.clear()
+    if p.wait():
+        raise MachineError(f"Setting up {m['name']} didn't finish: {_why(err)}" if err.strip() else f"Setting up {m['name']} didn't finish. The lines above say what is missing")
 
 
 def _local_docker() -> List[str]:
@@ -404,6 +467,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for n, h in (("remove", "Forget a machine"), ("use", "Run heavy solvers on this machine from now on. `here` for this computer"),
                  ("copy-image", "Send this computer's solver image to it"), ("compare", "Run the same FEA here and there and compare the answers")):
         sub.add_parser(n, help=h).add_argument("name")
+    s = sub.add_parser("setup", help="Install the solvers on an Ubuntu 24.04 machine, about three minutes")
+    s.add_argument("name")
+    s.add_argument("--no-airflow", action="store_true", help="Leave out OpenFOAM")
     o = ap.parse_args(argv)
     try:
         cfg = load()
@@ -422,6 +488,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 get(o.name)
             save({**cfg, "use": o.name})
             print("Heavy solvers run on " + ("this computer" if o.name == HERE else o.name))
+        elif o.cmd == "setup":
+            setup(get(o.name), airflow=not o.no_airflow, say=lambda t: print(t, flush=True))
+            print(f"{o.name} is ready. Send heavy runs there with: env-machines use {o.name}")
         elif o.cmd == "copy-image":
             copy_image(get(o.name))
             print(f"{o.name} now has {IMAGE}")

@@ -1539,6 +1539,34 @@ def verify_declared_joints_against_meshes(
             continue
 
         # ------------------------------------------------------------------
+        # LAYER 2d: Lift-off part held down by magnets. `magnets: [one, other]` names the pair that does the holding.
+        # ------------------------------------------------------------------
+        if mech == "magnet_lift_off":
+            row["force_source"] = "Magnet pair and the part's own weight"
+            pair = [mesh_map.get(str(m)) for m in (dj.get("magnets") or [])] if has_meshes else []
+            if len(pair) != 2 or None in pair:
+                _fail("MISSING_JOINT_BODY", f"`{a_name} <-> {b_name}` needs `magnets: [one, other]` with both in the assembly.", "Name the two magnets that hold this part.")
+                results.append(row)
+                continue
+            lo, hi = np.array([p.bounds[0] for p in pair]), np.array([p.bounds[1] for p in pair])
+            apart = lo.max(axis=0) - hi.min(axis=0)  # above zero on the axis they face along
+            k = int(np.argmax(apart))
+            cover = float(np.prod([max(0.0, -apart[i]) / max(1e-6, (hi - lo)[:, i].min()) for i in range(3) if i != k]))
+            gap = float(max(apart[k], 0.0))
+            sides = [mesh_map.get(a_name), mesh_map.get(b_name)]
+            near = lambda m, s: s is not None and bool((m.bounds[0] <= s.bounds[1] + 1.0).all() and (m.bounds[1] >= s.bounds[0] - 1.0).all())  # noqa: E731
+            touch = sides[0] is not None and sides[1] is not None and near(sides[0], sides[1])
+            if not touch or not any(near(p, sides[0]) and near(q, sides[1]) for p, q in (pair, pair[::-1])):
+                _fail("UNBACKED_DECLARED_JOINT", f"`{a_name}` and `{b_name}` do not meet, or the magnets are not in them.", "Put one magnet in each part, where the parts meet.")
+            elif gap > 1.0 or cover < 0.8:
+                _fail("UNBACKED_DECLARED_JOINT", f"The magnets for `{b_name}` are {gap:.2f} mm apart and overlap {100 * cover:.0f}%.", "Face them within 1 mm and in line.")
+            else:
+                n_pass += 1
+                row["proof_summary"] = f"Magnets {gap:.2f} mm apart, {100 * cover:.0f}% in line. Holds against lifting only by magnet pull and weight."
+            results.append(row)
+            continue
+
+        # ------------------------------------------------------------------
         # LAYER 2c: Adhesive / VHB Non-Magnetic Mount
         # ------------------------------------------------------------------
         if mech in ADHESIVE_MECHANISMS or "adhesive" in mech or "vhb" in mech or "bond" in mech:

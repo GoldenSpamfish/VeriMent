@@ -1,0 +1,34 @@
+"""The copy without a server: complete, and free of this computer's folder names."""
+import json
+import subprocess
+
+import pytest
+
+from env_core import snapshot
+
+
+def test_folder_names_are_cut_to_the_last_part(tmp_path):
+    t = snapshot._clean(json.dumps({"a": f"{tmp_path}/cad/x.sc", "b": "C:\\Users\\Someone\\Engineering\\m.sc", "c": "/home/someone/deep/n.sc"}), tmp_path)
+    assert "someone" not in t.lower().replace("deep", "") and "x.sc" in t and "m.sc" in t and "n.sc" in t
+    assert not snapshot.LEAK.search(t)
+
+
+def test_a_small_project_becomes_a_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("VERIMENT_HOME", str(tmp_path / "home"))
+    p = tmp_path / "Tiny"
+    p.mkdir()
+    (p / "system.yaml").write_text("project: {id: tiny, name: Tiny}\n")
+    (p / "views").mkdir()
+    (p / "views" / "loop.yaml").write_text("title: Loop\nnodes: [{id: a, label: A}, {id: b, label: B}]\nlinks: [{id: L, from: a, to: b}]\n")
+    subprocess.run(["git", "init", "-q", str(p)], check=True)
+    r = snapshot.export(p, tmp_path / "page", lite=True, say=lambda *_: None)
+    page = (tmp_path / "page" / "index.html").read_text(encoding="utf-8")
+    files = json.loads(page.split("const FILES=")[1].split(";const MODEL")[0])
+    assert r["files"] > 15 and all((tmp_path / "page" / f).is_file() for f in files.values())
+    views = json.loads((tmp_path / "page" / files["/api/project/tiny/views"]).read_text(encoding="utf-8"))
+    assert views["views"][0]["title"] == "Loop"
+    assert str(tmp_path) not in "".join((tmp_path / "page" / f).read_text(encoding="utf-8") for f in files.values())
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "mine" / "keep.txt").write_text("x")
+    with pytest.raises(FileExistsError):
+        snapshot.export(p, tmp_path / "mine", lite=True, say=lambda *_: None)

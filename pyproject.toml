@@ -7,6 +7,7 @@ name = "veriment"
 version = "0.12.0"
 description = "Domain-agnostic hardware engineering, multi-physics verification, CAD/EDA integration, photo-first parts inventory, and personal workspace suite."
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26",
@@ -23,11 +24,19 @@ dependencies = [
 [project.optional-dependencies]
 physics = ["mujoco>=3.2"]
 bambu = ["paho-mqtt>=2.0", "imageio-ffmpeg>=0.5"]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "opencv-python-headless>=4.8", "openpyxl>=3.1", "imageio-ffmpeg>=0.5"]
 
 [project.scripts]
 # Core VeriMent multi-domain verification CLIs
 env-grade = "env_core.cli:cmd_grade"
+env-cad = "env_core.cad_repo:main"
+env-compute = "env_core.compute:main"
+env-pcb-check = "cad_adapters.kicad.board_check:main"
+env-pcb-export = "cad_adapters.kicad.fab:main"
+env-pcb-cad = "cad_adapters.kicad.board_step:main"
+env-pcb-models = "cad_adapters.kicad.parts3d:main"
+env-pcb-libraries = "cad_adapters.kicad.get_libraries:main"
+env-emissions = "solvers.emissions:main"
 env-dossier = "env_core.cli:cmd_dossier"
 env-tolerance = "env_core.cli:cmd_tolerance"
 env-pilot = "env_core.cli:cmd_pilot"
@@ -52,6 +61,9 @@ env-results = "env_core.results_view:main"
 env-hooks = "env_core.agent_hooks:main"
 env-comments = "env_core.comments:main"
 env-sync = "env_core.sync:main"
+env-view = "env_core.views:main"
+env-snapshot = "env_core.snapshot:main"
+env-build = "env_core.assembly:main"
 env-machines = "env_core.machines:main"
 env-bench = "env_core.perf:main"
 env-hygiene = "env_core.hygiene:main"

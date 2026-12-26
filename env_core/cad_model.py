@@ -17,10 +17,13 @@ import zipfile
 
 import yaml
 
+from env_core import cad_surface, sc_git_filter, waits
 from env_core.live_viewer import _atomic_write_json, _safe_read_json, _sanitize_id, build_cad_scene
 
 MODEL_KEYS = ("full_assembly_sc", "assembly_sc", "shared_assembly_sc")
 CHORD_MM = 0.1
+DRAWN = 2  # raise this when drawings must be made again
+SURFACE_CHORD_MM = 0.04  # with true surface directions this looks round when zoomed in on a small hole
 RETRY_CHORD_MM = 0.04
 MAX_FACES_PER_BODY = 12000
 BATCHES = 4
@@ -41,7 +44,7 @@ def find_models(project_root: Path) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for key in MODEL_KEYS:
         rel = (mech or {}).get(key) if isinstance(mech, dict) else None
-        if not isinstance(rel, str) or not rel.lower().endswith(".sc"):
+        if not isinstance(rel, str) or not rel.lower().endswith((".sc", ".step", ".stp")):
             continue
         path = (root / rel).resolve()
         if not path.is_relative_to(root) or not path.is_file() or any(m["path"] == path for m in out):
@@ -65,8 +68,8 @@ def model_status(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
         state = "none"
     elif state == "ready" and not scene_p.is_file():
         state = "none"
-    elif state == "ready" and not st.get("measured"):
-        state = "stale"  # drawn by an older version, without sizes
+    elif state == "ready" and st.get("drawn") != DRAWN:
+        state = "stale"  # drawn by an older version
     elif state in ("ready", "error") and float(st.get("source_mtime") or 0) != mtime:
         state = "stale" if scene_p.is_file() else "none"
     return {
@@ -91,11 +94,11 @@ def _colors(sc: Path) -> Dict[str, List[float]]:
         return {}
 
 
-def _export(sc: Path, cache: Path) -> tuple[Dict[str, Any], List[str]]:
+def _export(sc: Path, cache: Path, wanted: Optional[List[str]] = None) -> tuple[Dict[str, Any], List[str]]:
     """Mesh every body. One part SolidCraft can't mesh must not lose the rest, so failures retry finer, alone."""
     from env_core.stl_cache import discover_sc_bodies, load_cached_sc_meshes
 
-    names = discover_sc_bodies(sc)
+    names = wanted or discover_sc_bodies(sc)
     if not names:
         raise RuntimeError("SolidCraft could not open this file, or it has no solid bodies")
     meshes: Dict[str, Any] = {}
@@ -148,6 +151,16 @@ def measures(live_dir: Path, model_id: str) -> Dict[str, Dict[str, Any]]:
     return _measures[str(p)][1]
 
 
+def _timed(live_dir: Path, sc: Path) -> Any:
+    """Shown as a loading bar. A file without its drawn shape takes longer, so those times are kept apart."""
+    cold, size = False, sc.stat().st_size
+    if zipfile.is_zipfile(sc):
+        with zipfile.ZipFile(sc) as z:
+            cold = not any(n.startswith(sc_git_filter.DROP) for n in z.namelist())
+            size = sum(i.file_size for i in z.infolist() if not i.filename.startswith(sc_git_filter.DROP))
+    return waits.on(live_dir, "model", kind="draw_cold" if cold else "draw", size=size, what=str(sc))
+
+
 def build_model(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
     """Build and store the scene. Always leaves a status that says what happened."""
     sc: Path = model["path"]
@@ -157,22 +170,31 @@ def build_model(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
     base = {"source_mtime": mtime, "rel_path": model["rel_path"]}
     _atomic_write_json(status_p, {**base, "state": "building", "started_ts": time.time()})
     try:
-        with tempfile.TemporaryDirectory(prefix="veriment_model_", ignore_cleanup_errors=True) as td:
-            meshes, missing = _export(sc, Path(td))
+        with _timed(live_dir, sc), tempfile.TemporaryDirectory(prefix="veriment_model_", ignore_cleanup_errors=True) as td:
+            smooth = cad_surface.export(sc, Path(td), chord=SURFACE_CHORD_MM)
+            meshes, missing = ({n: cad_surface.solid(q) for n, q in smooth.items()}, []) if smooth else _export(sc, Path(td))
+            if smooth:  # one body SolidCraft left out must still be drawn, the older way
+                from env_core.stl_cache import discover_sc_bodies
+
+                lost = [n for n in discover_sc_bodies(sc) if n not in smooth]
+                more, missing = _export(sc, Path(td), lost) if lost else ({}, [])
+                meshes.update(more)
             if not meshes:
                 raise RuntimeError("SolidCraft could not mesh any part in this file")
             caption = f"{len(meshes)} parts from {model['rel_path']}"
             if missing:
                 caption += f" · {len(missing)} could not be drawn: {', '.join(missing[:4])}"
+            colors = _colors(sc)
             scene = build_cad_scene(
-                meshes, scene_id=model["id"], title=sc.stem, caption=caption, colors=_colors(sc),
+                {n: m for n, m in meshes.items() if n not in smooth}, scene_id=model["id"], title=sc.stem, caption=caption, colors=colors,
                 fast_indexed=True, viewer_max_faces=MAX_FACES_PER_BODY,
             )
+            scene["bodies"] = cad_surface.scene(smooth, colors)["bodies"] + scene["bodies"]
             add_measures(scene, meshes)
         scene["source_file"] = model["rel_path"]
         scene["missing_parts"] = missing
         _atomic_write_json(scene_p, scene)
-        status = {**base, "state": "ready", "measured": True, "bodies": len(meshes), "missing_parts": missing,
+        status = {**base, "state": "ready", "drawn": DRAWN, "bodies": len(meshes), "missing_parts": missing,
                   "built_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     except Exception as exc:  # noqa: BLE001 - the reason is shown to the user
         status = {**base, "state": "error", "error": f"{exc}"[:400]}

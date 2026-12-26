@@ -240,6 +240,13 @@ def guard_before_save(
     if not p.exists():
         return None
 
+    # A part somebody else has checked out, or a released one, is not the agent's to change
+    from env_core import cad_repo
+
+    root = next((d for d in p.parents if (d / "system.yaml").is_file() or (d / ".git").exists()), None)
+    if root is not None:
+        cad_repo.guard(root, p)
+
     st = check_human_edits(p)
     if is_from_scratch and not force_overwrite:
         if st["human_edited"]:

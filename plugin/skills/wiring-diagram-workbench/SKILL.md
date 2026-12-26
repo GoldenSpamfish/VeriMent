@@ -17,6 +17,25 @@ description: >-
 
 # VeriMent Industrial Wire Harness Workbench Standard
 
+## Start here: the workbench draws the diagram
+
+**For the Wiring tab, write data, not a page.** Create `views/wiring.yaml` with `tab: wiring` (the format is at the top of `env_core/views.py`), then run `env-view check`. The workbench draws it in its own style, and clicking a harness lights its wires in 3D.
+
+- **Use `kind: harness` for wiring.** It is a real harness drawing: board pictures, wires landing on pins, and bundles by type. The person switches between Detailed (pictures and every wire) and Simple (outlines and one line per harness), so draw it once. `kind: diagram` is only for a rough plan before the boards are chosen.
+- Get board pictures and pin positions with `wiring_cutout` (Rule 3 below). Save the pictures as `.webp` in `views/img/`, and give pins as fractions of the picture. Never guess a pin position.
+- Give every harness its bundle `type`, wire `colors`, `length` and `pins`. Leave out what no source gives.
+- Describe every device's `ports` (connector type and the signal on each pin) and give every wire both ends as `device.PORT.pin`. The format is at the top of `env_core/connectors.py`. The workbench then checks the harness and draws both plugs. Leave unknown pins out, and mark a pin that needs a look at the real board with `confirm`.
+- For two-row plugs set `latch: top` or `latch: bottom` only from a drawing or the part in hand. Families differ in which row holds pin 1.
+- Split a large machine into `sheets`: one for the whole machine, then one for each area.
+- An end that leaves the sheet gets an arrow and a name by itself, found on the other sheets. If `env-view` can't know it, add `leads: what is there` to that run or wire.
+- Leave out banners, badges and notes drawn on the sheet. Facts about a harness go in its fields and show when it is clicked.
+- Use the same harness IDs as the order sheet, so lengths and pinouts come from there and are never typed twice.
+- Put the wire bodies' CAD names in `parts`.
+- Draw repeated hardware once, with `count: "×4"`.
+- Say which connections you read from a source and which you worked out yourself.
+
+**The rest of this skill is only for a standalone bench document**, when someone asks for one to print or send. Don't make one for the Wiring tab.
+
 Use this skill whenever designing, documenting, or updating system or subsystem electrical wiring diagrams in any VeriMent hardware project.
 
 > **Reference Aesthetic:** **HyDraw CAD 2026 / EPLAN / Altium Harness** — calm docked dark CAD chrome framing an airy, surgical pure-white schematic canvas. **Do what's needed with the least.** Zero bright-orange cartoon headers, zero noisy black/white zebra-striped bundles, zero colored banner boxes stamped on top of PCBs, zero status dots (`●`), and zero AI prose essays.

@@ -5,6 +5,7 @@
 > **Early Alpha · Seeking Testers & Contributors:** Veriment has one sole author so far and one physical build taken end-to-end to real hardware. Help harden **PCB testing**, **multiphysics FEA/CFD correlation**, **CNC / sheet metal / injection molding DFM**, and **new project domains** — see **[CONTRIBUTING.md](CONTRIBUTING.md)** or have your agent distill session findings into a sanitized **[Field Report PR](templates/field_report.md)**.
 
 > **New to Veriment?**
+> - **[Use it with Claude in your browser](docs/WITH_FRIENDS.md)**: nothing to install, about two minutes.
 > - **[Getting Started & "What Can I Ask?" Quick Guide](docs/GETTING_STARTED.md)** — 2-minute tour, starter prompts, and real examples (**Quadrinator**, **AutoScope**, **Project Squid**).
 > - **[How Veriment Works (Visual Technical Guide)](docs/HOW_IT_WORKS.md)** — deep look at DFM, tolerance stackup, FEA, CFD, and EMI checks.
 > - Launch the local interactive tour & preference configurator anytime with **`env-setup`** (or **`env-tour`**).
@@ -138,6 +139,8 @@ docker build -f solvers/wsl_templates/Dockerfile.ardupilot --build-arg VEHICLE=C
 
 Any machine you can reach over SSH with a key, and that has Docker, can run these solvers. VeriMent isn't needed there.
 
+See **[Running bigger simulations](docs/COMPUTE.md)** for when you need this and the steps.
+
 ```bash
 env-machines add lab --ssh me@lab      # Windows with WSL: add --shell "wsl -d Ubuntu-24.04 -- bash -s"
 env-machines copy-image lab            # send this computer's solvers
@@ -151,3 +154,9 @@ env-machines use lab                   # every run there, until `env-machines us
 ```bash
 pytest -v tests/test_environment_suite.py tests/test_anti_reward_hacking.py tests/test_thin_wall_audit.py tests/test_emi_and_cnc.py tests/test_retention_joint_proof.py tests/test_emulation_and_cad_adapters.py
 ```
+
+---
+
+## License
+
+[MIT](LICENSE). Bundled code from others keeps its own license, next to it in `env_core/assets/`. The solvers and CAD programs VeriMent calls (CalculiX, OpenFOAM, ngspice, KiCad, SolidCraft) are separate programs with their own licenses.

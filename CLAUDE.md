@@ -13,19 +13,44 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 7. **Parallel Multi-Agent CAD & FEA Runs:** Freeze an `interfaces.yaml` ICD (`templates/interfaces.template.yaml`) + `Ref_KeepOut_*.sc` boundary ghosts before spawning parallel workers, escalate boundary conflicts via ICR (`send_message`, never silent sibling edits), verify pairwise seams (`env_core.multi_agent_icd`) before master integration, and serialize heavy WSL2 Docker runs under named containers with `OMP_NUM_THREADS=4`.
 8. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, UI standards, and skim-first responses).
 
-## Quick CLI Commands (from VeriMent `.venv`)
-```bash
-# Unified multi-project 100dvh 4-tab Workbench & cross-host lifecycle hooks (v0.12.0)
-env-workbench                                      # Launch shared 3D|2D|Specs|Build daemon (127.0.0.1:8765)
-env-workbench --remote                             # Tokenized remote mode (Tailscale/LAN/phone)
-env-hooks install --global                         # Install Antigravity + Claude Code + Codex hooks
-- **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment.
+## In a Claude cloud session
+- If VeriMent's tools are missing, run `bash scripts/setup_cloud.sh` (`--cfd` adds airflow). It needs no display and tests each tool. Report what works in plain words.
+- The user can't open a server that runs in the cloud. To show the workbench, run `env-snapshot PROJECT --out DIR` and publish that folder as a private page. Refresh it after changes.
+- Keep the user's project in its own repository and commit there. See `docs/WITH_FRIENDS.md`.
+
+## CAD files and Git
+- Rename or move a part with `env-cad move OLD NEW`, never with `mv` or `git mv`: assemblies link parts by path. `env-cad status` lists broken links, `env-cad fix-links` repairs them.
+- Released parts are locked. Before changing one, ask the user, then `env-cad revise PART`. Only release when the user says so.
+- `env-cad find WORDS` and `env-cad used PART` search every body, material and assembly. Look before modeling something that may exist.
+- A Git merge that stops at a `.sc` file: `env-cad combine FILE`. If it refuses, tell the user what clashes and let them choose.
+- In Claude Code, `git status` may call `.sc` files changed when only their drawn shape is. `env-sync status` and `env-cad status` compare the designs themselves.
+
+## Simulations and boards
+- Solvers print how long a run takes and how much memory it needs. Tell the user before a run over 10 minutes. If one is too big for this computer, follow `docs/COMPUTE.md` with them. Don't coarsen the mesh without saying so.
+- Without KiCad 10, `env-pcb-check BOARD.kicad_pcb` does DRC and ERC. It doesn't replace KiCad's own check before ordering.
+- **Emissions for consumer products:** `env-emissions PROJECT VIEW` estimates radio noise from a board against FCC and CISPR limits. What to write in the view is at the top of `solvers/emissions.py`. List every assumed edge time under `assumed`, and what else in the product makes noise under `left_out`.
+- **Making a board, with or without KiCad:** write a script like `examples/fan_switch_board.py` (`SchematicBuilder` for what connects to what, `PCBBuilder` for where parts sit). It routes, fills, checks and exports. The result is an ordinary KiCad project that KiCad 7 or newer opens. The first board on a computer fetches KiCad's parts library by itself (10 MB). For a board somebody edited in KiCad, `env-pcb-export BOARD.kicad_pcb` makes the Gerbers, placement list and pictures; add `--view PROJECT` to show it in the workbench (layers, nets, schematic, 3D, heat). Run `env-pcb-models BOARD` too: it fetches real 3D models. Look at the pictures before you call it done. Rerunning the script replaces the board, so ask first if a person has edited it. Before the user orders, ask them or a friend to open it in KiCad once and run its check. For CAD work around a board (enclosure, heatsink, cables), `env-pcb-cad BOARD.kicad_pcb` writes a STEP file with every part named; `--rooms` adds the space plugs and wires need, `--sc` a SolidCraft file. Put heat, currents and real plug sizes in the view (`power_w`, `amps`, `plugs`: `cad_adapters/kicad/board_model.py`). It names heights that are only typical: check those in the data sheet before you design to them. Each symbol's pin numbers and each part's footprint must match the data sheet: no check catches that.
+
+## Working in the Workbench
+- **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment. A comment can be about a check, build or wiring finding instead of a part; it then carries the finding's text.
 - **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.
+- **Views and tabs:** when a project needs to see something the workbench doesn't show, add a view with `env-view new` (format: `env_core/views.py`). Prefer `kind: diagram`, which is data the workbench draws. Use `kind: page` for calculators and charts, with the ready-made colors and controls. Solvers write numbers with `write_values`, so old ones get flagged. Set `area` to your line of work. Never publish a standalone HTML page where a view would do.
+- **Materials and subassemblies:** keep `parts.yaml` up to date (format: `env_core/parts_info.py`) when you add or change a part.
 - **Shared projects:** before changing a `.sc` file, run `env-sync status`. If someone else has it checked out, stop and tell the user. Otherwise run `env-sync checkout <file>`. Check in (`env-sync checkin`, which commits and pushes) and take over (`--take-over`) only when the user asks.
 - **Motion:** if a mechanism moves and the assembly has no SolidCraft joint for it, describe the axis under `motion.axes` in `system.yaml` (format at the top of `env_core/motion.py`), so the user can move it in the workbench and SolidCraft can find what it hits. List cables, belts and tubes under `motion.flexible`; they are not checked, so say so.
 - **Heavy solvers on another computer:** the user can send FEA and flow jobs to another machine (`env-machines`, or `--on NAME` for one run). If that machine can't be reached the check is skipped; say so, and ask before switching back with `--on here`. Never add a machine or change which one is used without being asked.
+- **Build plan (`assembly.yaml`):** write one for each assembly (format at the top of `env_core/assembly.py`; `env-build draft` makes a first one from CAD). While you design, run `env-build check` after each CAD change, `env-build try --before A B` or `--tool STEP TOOL` for a what-if, and `env-build improve` for order changes that help. It is fast, so use it in a loop. Fix access problems in the part when no order helps. Ask the user before a change that costs them something else, such as stiffness, looks or a part they chose. Say what it doesn't check: hands, bending parts and tilting. Never set `kinds`, `path` or `after` just to make a problem go away. Steps use the tools the user says they own (`tools.yaml` in their VeriMent home, set in the Build tab); don't change that file. Before you call an access problem a design fault, check that the order and the tool list aren't the cause.
+- **Connectors:** in `views/wiring.yaml`, give every port its connector type and the signal on each pin, and every wire both ends as `device.PORT.pin` (format at the top of `env_core/connectors.py`). Take pins from a data sheet or the project's own list. Leave an unknown pin out: the drawing then says so. Give each harness its `wire` type too, because insulation that is too thick won't go in the plug. When a plug has no picture, describe its shape with `art` (same place).
 - **Harness lengths:** the workbench compares each harness's cut length with its route in CAD. The cut lengths come from a CSV with a harness ID column and a length column in mm. Add `harness.routes` to `system.yaml` to say which wire bodies each harness runs through (format at the top of `env_core/harnesses.py`). Never guess a route: leave it out and say so. In a build guide, name each harness by its ID in the step that plugs it in; Build mode then shows its length, both ends and its route in that step.
+
+## Quick CLI Commands (from VeriMent `.venv`)
+```bash
+# The workbench (Design | Wiring | Checks | Build | Changes) and lifecycle hooks
+env-workbench                                      # Open it at 127.0.0.1:8765
+env-workbench --remote                             # Tokenized remote mode (Tailscale/LAN/phone)
+env-hooks install --global                         # Install Antigravity + Claude Code + Codex hooks
 env-bench                                          # Run core speed/size regression suite
+env-build check --project <dir>                     # Can it be assembled? Tool room, order, harness pull-through
 env-hygiene                                        # Audit repo for leaks, bloat, and skill parity
 
 # Optional personal workspace tour/preferences & standalone shop parts inventory

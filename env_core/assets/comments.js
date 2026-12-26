@@ -1,32 +1,84 @@
 /* Comments on parts in the 3D view. The page passes in a small bridge (see `init`); everything else is here. */
 (function () {
   'use strict';
+  /** Hands words to Claude from a copy of the workbench on claude.ai. Where no chat is listening, it keeps them as a comment, or copies them. */
+  const PASS = (() => {
+    let store = null; let can = false; const told = []; const label = () => 'Send to Claude';
+    const look = async () => { try { can = !!store && (await store.canSendToClaude()) === 'available'; } catch (_) { can = false; } return can; };
+    if (window.__VERIMENT_SNAPSHOT__ && window.claude && window.claude.use) window.claude.use('comments').then((c) => { store = c; look(); }).catch(() => {});
+    /** Comments hold 4 KiB and no control characters. */
+    const fit = (t) => { let w = t.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' '); while (new TextEncoder().encode(w).length > 3900) w = w.slice(0, -40); return w; };
+    /** Browsers often refuse the clipboard inside a page like this one, so there is a second, older way. */
+    const copy = async (t) => {
+      try { await navigator.clipboard.writeText(t); return true; } catch (_) { /* the older way */ }
+      const x = document.createElement('textarea'); x.value = t; x.style.cssText = 'position:fixed;left:0;top:0;opacity:0'; const was = document.activeElement; document.body.append(x); x.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (_) { /* neither works */ } x.remove(); if (was && was.focus) was.focus(); return ok;
+    };
+    const GONE = ['unavailable', 'forbidden', 'not_granted', 'capability_disabled', 'capability_removed'];
+    return {
+      label, each: (f) => { told.push(f); f(label()); },
+      /** `ok` means the words are somewhere safe. If not, `words` holds what to copy by hand. */
+      async go(words, near) {
+        const text = fit(words); let why = '';
+        if (store) {
+          await look();
+          for (const way of can ? ['sendToClaude', 'create'] : ['create']) {
+            try {
+              await store[way]({ anchor: await store.anchorFor(near && near.isConnected ? near : document.body), text });
+              return way === 'create' ? { ok: true, saved: true, say: 'Saved as a comment, because Claude isn’t listening right now. In the chat, say “read my comments”.' } : { ok: true, say: 'Sent to Claude. The answer comes under your comment.' };
+            } catch (e) {
+              const code = e && e.code;
+              if (code === 'claude_unavailable') continue; // nothing was posted, so keep it as a plain comment
+              if (code === 'consent_required') return { ok: false, words: text, say: 'Not sent. Allow this page to comment, then press Send again.' };
+              if (code === 'rate_limited') return { ok: false, words: text, say: 'Not sent. Wait a minute, then press Send again.' };
+              if (code === 'thread_limit') why = 'This page can’t hold more comments. ';
+              else if (!GONE.includes(code)) return { ok: false, words: text, say: 'That may not have arrived. Look in the comments before you send it again.' };
+              break;
+            }
+          }
+        }
+        if (await copy(words)) return { ok: true, copied: true, say: `${why}This page can’t reach Claude, so your request is copied. Paste it in the chat.` };
+        return { ok: false, words, say: `${why}This page can’t reach Claude. Copy the text and paste it in the chat.` };
+      },
+      /** A button's whole trip: busy while it sends, then an answer that stays beside it until the reader is done. */
+      async trip(words, near, send, box, done) {
+        if (send.disabled) return; const was = send.textContent; let note = box.querySelector('.psNote'); if (!note) { note = document.createElement('div'); note.className = 'psNote mdNote'; note.setAttribute('role', 'status'); box.append(note); }
+        const say = (t, w) => { note.textContent = t; if (w) { const x = document.createElement('textarea'); x.readOnly = true; x.value = w; x.setAttribute('aria-label', 'Your request, to copy'); x.onfocus = () => x.select(); note.append(x); } };
+        send.disabled = true; send.textContent = 'Sending'; say('');
+        const slow = setTimeout(() => say('Still sending. If you’re asked to let this page comment, allow it.'), 6000);
+        let r; try { r = await this.go(words, near); } catch (_) { r = { ok: false, words, say: 'Not sent. Copy the text and paste it in the chat.' }; }
+        clearTimeout(slow); send.disabled = false; send.textContent = was; say(r.say, r.ok ? '' : r.words); if (r.ok) { send.hidden = true; if (done) done(r); } return r;
+      },
+    };
+  })();
+  window.__VERIMENT_PASS__ = PASS;
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const CSS = `
 #cmBtn b{font-weight:600}
 #cmPins{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4}
-.cmPin{position:absolute;left:0;top:0;min-width:22px;height:22px;padding:0 6px;border-radius:11px;border:1px solid #fff;background:#3b6fb6;color:#fff;font:600 12px/20px inherit;text-align:center;pointer-events:auto;cursor:pointer}
-.cmPin.done{background:#2e7d4f}.cmPin.resolved{background:#555;opacity:.75}.cmPin.on{outline:2px solid #fff;outline-offset:1px}
-#cmPanel{position:absolute;top:44px;right:8px;bottom:8px;width:min(340px,calc(100% - 16px));background:#1f1f1f;border:1px solid #3a3a3a;border-radius:6px;z-index:20;display:flex;flex-direction:column}
+.cmPin{position:absolute;left:0;top:0;min-width:22px;height:22px;padding:0 6px;border-radius:11px;border:1px solid #fff;background:var(--accent);color:var(--ink);font:600 12px/20px inherit;text-align:center;pointer-events:auto;cursor:pointer}
+.cmPin.done{background:#2e7d4f}.cmPin.resolved{background:var(--line);opacity:.75}.cmPin.on{outline:2px solid #fff;outline-offset:1px}
+#cmPanel{position:absolute;top:44px;right:8px;bottom:8px;width:min(340px,calc(100% - 16px));background:var(--panel);border:1px solid var(--line);border-radius:6px;z-index:20;display:flex;flex-direction:column}
 #cmPanel[hidden]{display:none}
-#cmHead{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #333}
-#cmNew{padding:10px;border-bottom:1px solid #333;display:flex;flex-direction:column;gap:6px}
-#cmPanel textarea{width:100%;min-height:64px;resize:vertical;background:#141414;border:1px solid #3a3a3a;border-radius:4px;padding:7px 8px;font:inherit;color:inherit}
-#cmPanel textarea:focus,#cmPanel input:focus{outline:1px solid #4c8dff}
+#cmHead{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--line)}
+#cmNew{padding:10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+#cmPanel textarea{width:100%;min-height:64px;resize:vertical;background:var(--sunk);border:1px solid var(--line);border-radius:4px;padding:7px 8px;font:inherit;color:inherit}
+#cmPanel textarea:focus,#cmPanel input:focus{outline:1px solid var(--accent)}
 #cmNew{max-height:65%;overflow:auto}
 #cmList{overflow:auto;flex:1;min-height:0}
-.cmItem{padding:10px;border-bottom:1px solid #2c2c2c}
-.cmItem.on{background:#262b33}
+.cmItem{padding:10px;border-bottom:1px solid var(--line)}
+.cmItem.on{background:var(--pick)}
 .cmTop{display:flex;gap:6px;align-items:baseline;cursor:pointer}
 .cmTop b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cmText{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
-.cmNote{color:#9a9a9a;font-size:12px;overflow-wrap:anywhere}
-.cmReply{margin:6px 0;padding-left:8px;border-left:2px solid #444;white-space:pre-wrap;overflow-wrap:anywhere}
-.cmReply.user{border-left-color:#3b6fb6}
+.cmNote{color:var(--ink3);font-size:13px;overflow-wrap:anywhere}
+.cmReply{margin:6px 0;padding-left:8px;border-left:2px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.cmReply.user{border-left-color:var(--accent)}
 .cmRow{display:flex;gap:6px;align-items:center;margin-top:6px}
 .cmRow input{flex:1;min-width:0}
 .cmItem img{width:100%;border-radius:4px;margin-top:6px;display:block}
-.cmSt{font-size:12px;color:#9a9a9a;white-space:nowrap}.cmSt.done{color:#5fd08a}
+.psNote:empty{display:none}.psNote{margin-top:8px}.psNote textarea{display:block;width:100%;min-height:72px;margin-top:6px}
+.cmSt{font-size:13px;color:var(--ink3);white-space:nowrap}.cmSt.done{color:var(--ok)}
 @media(max-width:640px){#cmPanel{top:auto;height:62%;left:8px;width:auto}}`;
 
   /**
@@ -56,7 +108,8 @@
     const text = el('textarea'); text.setAttribute('aria-label', 'New comment');
     const row = el('div', 'cmRow');
     const to = el('select', 'in f1'); to.setAttribute('aria-label', 'Send to');
-    const send = el('button', 'bt pri', 'Send');
+    const snap = !!window.__VERIMENT_SNAPSHOT__; // a copy of the workbench on a web page. See PASS below
+    const send = el('button', 'bt pri', snap ? PASS.label() : 'Send'); to.hidden = snap; if (snap) PASS.each((t) => { send.textContent = t; });
     row.append(to, send);
     const hint = el('div', 'cmNote');
     const dims = el('div');
@@ -162,6 +215,12 @@
 
     async function submit() {
       if (sending || !text.value.trim()) return text.focus();
+      if (snap) {
+        const a = anchorNow(target);
+        const where = [a.body && `on ${a.body}`, a.xyz_mm && `at (${a.xyz_mm.join(', ')}) mm`].filter(Boolean).join(' ');
+        sending = true; await PASS.trip(`Workbench comment${where ? ` ${where}` : ''}:\n${text.value.trim()}`, bridge.host, send, compose, () => { text.value = ''; send.hidden = false; }); sending = false;
+        return;
+      }
       sending = true; send.disabled = true;
       try {
         await bridge.drawn(); // a half-loaded model would make a misleading picture
@@ -189,6 +248,7 @@
 
     function show(c) {
       active = c.number;
+      if (c.anchor && c.anchor.about && bridge.about) { bridge.about(c.anchor.about); return draw(true); }
       const vp = bridge.vp();
       const a = c.anchor || {};
       const go = () => {
@@ -225,7 +285,7 @@
       items.replaceChildren(...[...list].sort((x, y) => order[x.status] - order[y.status] || y.number - x.number).map((c) => {
         const it = el('div', `cmItem${c.number === active ? ' on' : ''}`);
         const top = el('div', 'cmTop');
-        top.append(el('b', '', `#${c.number} ${(c.anchor && c.anchor.body) || 'Whole view'}`), el('span', `cmSt ${c.status}`, statusText(c)));
+        top.append(el('b', '', `#${c.number} ${(c.anchor && ((c.anchor.about || {}).title || c.anchor.body)) || 'Whole view'}`), el('span', `cmSt ${c.status}`, statusText(c)));
         top.title = 'Show this spot';
         top.onclick = () => show(c);
         it.append(top, el('div', 'cmText', c.text));
@@ -262,7 +322,7 @@
         to.replaceChildren(new Option(chats.length ? 'Any connected AI' : 'Next AI to connect', ''), ...chats.map((c) => new Option(`${c.host || 'AI'}: ${c.now || c.title || c.id}`.slice(0, 60), c.id)));
         to.value = chats.some((c) => c.id === keep) ? keep : '';
       }
-      hint.textContent = chats.length ? '' : 'No AI is connected to this project right now. The comment waits until one is.';
+      hint.textContent = snap ? 'The part and the exact spot go along with your comment.' : chats.length ? '' : 'No AI is connected to this project right now. The comment waits until one is.';
     }
 
     async function refresh(force) {
@@ -280,7 +340,7 @@
       }
       loadedFor = pid;
       list = next;
-      if (changed || force) draw(force);
+      if (changed || force) { draw(force); if (bridge.talked) bridge.talked(); }
       drawChats();
     }
 
@@ -317,6 +377,10 @@
     refresh();
 
     return {
+      list: () => list,
+      act,
+      /** Send a comment about a finding somewhere else on the page. */
+      say: async (words, about, body) => { const a = anchorNow(body ? { body } : null); a.about = about; const r = await bridge.api('/comments', { text: words, anchor: a, picture: picture(a), target_chat: to.value }); active = r.comment.number; await refresh(true); bridge.toast(`Sent to the AI as comment #${active}`); },
       open: openComposer,
       /** The page showed or hid the panel itself. */
       dock: (on) => { open = on; panel.hidden = !on; button.classList.toggle('on', on); if (on) { setTarget(bridge.pick()); drawChats(); } },

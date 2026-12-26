@@ -205,3 +205,18 @@ def test_tier2_cached_report_reload_without_report_path_key(tmp_path: Path) -> N
     assert len(c_fea) == 1 and c_fea[0].check_id == "mech.fea_heavy_modal" and c_fea[0].status == Status.PASS
     assert c_sitl.check_id == "sw.firmware_sitl" and c_sitl.status == Status.PASS
 
+
+
+def test_flat_ceiling_is_judged_in_the_declared_print_direction() -> None:
+    """A 60 x 60 table top on a leg fails standing up, passes upside down, and only warns when supports are declared."""
+    top = trimesh.creation.box(extents=[60.0, 60.0, 5.0])
+    top.apply_translation([0.0, 0.0, 42.5])
+    leg = trimesh.creation.box(extents=[12.0, 12.0, 42.0])
+    leg.apply_translation([0.0, 0.0, 20.0])
+    table = trimesh.boolean.union([top, leg], engine="manifold")
+    loose = {"sharp_corner_warn_len_mm": 1e6}
+    assert analyze_mesh(table, "Table", policy=loose)["status"] == "FAIL"
+    down = analyze_mesh(table, "Table", policy={**loose, "_print_up": [0, 0, -1]})
+    assert down["status"] == "PASS" and down["flat_ceiling_area_mm2"] == 0.0
+    side = analyze_mesh(table, "Table", policy={**loose, "_print_up": [0, 0, 1], "_print_supports": True})
+    assert side["status"] == "WARN" and side["flat_ceiling_area_mm2"] > 3000

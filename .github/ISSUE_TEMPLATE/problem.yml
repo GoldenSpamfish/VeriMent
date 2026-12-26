@@ -1,0 +1,33 @@
+name: Something broke or is wrong
+description: An error, a wrong number, or something you couldn't work out
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you ask for, and what happened?
+      description: Paste your message to the AI and any error. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: right
+    attributes:
+      label: What should have happened?
+      description: For a wrong number, the right one and how you know it (measured, data sheet, other software).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part?
+      options: [Setup, CAD, Stress or motion, Airflow, Circuit boards, Wiring, Build plan, Workbench, Website, Something else]
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did you run it?
+      options: [Claude in the browser, Windows, Mac, Linux]
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: This page is public. Leave out anything your employer or client wouldn't want shared.

@@ -6,6 +6,8 @@
 
 ## 1. Two-Minute Setup
 
+No CAD software and no local install? [Use it with Claude in your browser](WITH_FRIENDS.md). To install it on your own computer:
+
 ```bash
 # Install dependencies & optional Antigravity plugin (Claude Code auto-reads CLAUDE.md + .claude/skills/)
 .\scripts\setup.ps1 -InstallPlugin -WithDev       # Windows PowerShell

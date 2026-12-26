@@ -87,6 +87,27 @@ controllers:
       ardusub:
         supported: false
 
+  btt_skr3_ez:
+    # Input 12-24 V, motor supply up to 48 V, STM32H743VI: https://global.bttwiki.com/SKR%203%20EZ.html
+    name: "BIGTREETECH SKR 3 EZ (STM32H743, 5-Stepper, 48 V motor supply)"
+    vin_min_v: 12.0
+    vin_max_v: 24.5
+    buses: [spi, uart, can, i2c, pwm, gpio, usb, adc, stepper_tmc]
+    i2c_buses: 1
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      klipper:
+        supported: true
+        target_name: "stm32h743xx"
+        min_version: "0.11.0"
+      marlin:
+        supported: true
+        target_name: "BOARD_BTT_SKR_V3_0_EZ"
+        min_version: "2.1.2"
+      ardusub:
+        supported: false
+
   btt_skr_pico:
     name: "BIGTREETECH SKR Pico v1.0 (RP2040, 4-Stepper TMC2209)"
     vin_min_v: 12.0

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import functools
 import math
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 from typing import Dict, List, Optional, Tuple
 
 from cad_adapters.kicad.sexpr import (
@@ -129,12 +131,37 @@ def find_kicad_python() -> Optional[Path]:
     return None
 
 
+def kicad_can_build() -> bool:
+    """KiCad 10 with its Python is here. If not, VeriMent writes the board itself. `VERIMENT_KICAD=off` picks that on purpose."""
+    if os.environ.get("VERIMENT_KICAD", "").lower() in ("off", "0", "no"):
+        return False
+    cli = find_kicad_cli()
+    return bool(cli and find_kicad_python()) and _generation(str(cli)) >= 10
+
+
+@functools.lru_cache(maxsize=4)
+def _generation(cli: str) -> int:
+    try:
+        out = subprocess.run([cli, "version"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    m = re.search(r"(\d+)\.", out)
+    return int(m[1]) if m else 0
+
+
+LIBRARY_HELP = "KiCad's symbol and footprint libraries aren't on this computer. On Ubuntu or in the cloud the first board fetches them (10 MB, without KiCad itself), so check the internet connection, or run `env-pcb-libraries`. Elsewhere, install KiCad, or set KICAD_SHARE to a folder that holds `symbols` and `footprints`"
+
+
 def find_ngspice_dll() -> Optional[Path]:
     kb = find_kicad_bin()
     if kb:
         for name in ("ngspice.dll", "libngspice.so", "libngspice.so.0"):
             if (kb / name).exists():
                 return kb / name
+    # Linux and macOS: the same library as its own package (`libngspice0`, `brew install libngspice`)
+    for pat in ("/usr/lib/*/libngspice.so*", "/usr/lib/libngspice.so*", "/usr/local/lib/libngspice.*", "/opt/homebrew/lib/libngspice*.dylib"):
+        for hit in sorted(Path("/").glob(pat[1:])):
+            return hit
     return None
 
 
@@ -142,6 +169,10 @@ def find_kicad_share() -> Optional[Path]:
     env_share = os.environ.get("KICAD_SHARE")
     if env_share and Path(env_share).is_dir():
         return Path(env_share).resolve()
+    if not kicad_can_build():  # the current libraries on their own (`env-pcb-libraries`), ahead of an old KiCad's
+        for own in (Path("/opt/veriment/kicad"), Path.home() / ".veriment" / "kicad"):
+            if (own / "parts.zip").is_file() or ((own / "symbols").is_dir() and (own / "footprints").is_dir()):
+                return own
     kb = find_kicad_bin()
     if kb:
         cand = kb.parent / "share" / "kicad"
@@ -165,6 +196,26 @@ def find_footprint_dir() -> Optional[Path]:
     if sh and (sh / "footprints").is_dir():
         return sh / "footprints"
     return None
+
+
+def _pack(get: bool = True):
+    """The compressed libraries VeriMent keeps for itself, fetched when a board first needs a part. None where KiCad's own are used."""
+    if find_symbol_dir() or find_footprint_dir():
+        return None
+    from cad_adapters.kicad import get_libraries
+
+    return get_libraries.pack(get)
+
+
+def has_parts(get: bool = False) -> bool:
+    """KiCad's symbols and footprints can be read here."""
+    return bool(find_symbol_dir() and find_footprint_dir()) or _pack(get) is not None
+
+
+def packed_footprint(fp_id: str) -> Optional[Path]:
+    lib, _, name = fp_id.partition(":")
+    box = _pack()
+    return box.footprint(lib.removesuffix(".pretty"), name) if box and name else None
 
 
 # ==============================================================================
@@ -199,6 +250,12 @@ class SymbolDef:
         return out
 
 
+def _hits(index: Dict[str, List[str]], query: str, lib_filter: Optional[str], limit: int) -> List[str]:
+    q = query.lower()
+    names = (f"{lib}:{n}" for lib in sorted(index) if not lib_filter or lib_filter.lower() in lib.lower() for n in index[lib])
+    return [n for n in names if q in n.lower()][:limit]
+
+
 class SymbolLibraryCache:
     """Caches `.kicad_sym` raw files and flattened `SymbolDef` definitions."""
 
@@ -211,7 +268,14 @@ class SymbolLibraryCache:
     def _lib_text(self, lib_name: str) -> str:
         if lib_name not in self._file_cache:
             if not self.sym_dir:
-                raise FileNotFoundError("KiCad symbols directory not found.")
+                box = _pack()
+                if box is None:
+                    raise FileNotFoundError(LIBRARY_HELP)
+                text = box.symbols(lib_name)
+                if text is None:
+                    raise FileNotFoundError(f"KiCad symbol library not found: {lib_name}")
+                self._file_cache[lib_name] = text
+                return text
             p = self.sym_dir / f"{lib_name}.kicad_sym"
             if not p.exists():
                 raise FileNotFoundError(f"KiCad symbol library not found: {p}")
@@ -319,7 +383,8 @@ class SymbolLibraryCache:
 
     def search(self, query: str, lib_filter: Optional[str] = None, limit: int = 25) -> List[str]:
         if not self.sym_dir:
-            return []
+            box = _pack()
+            return _hits(box.index["symbols"], query, lib_filter, limit) if box else []
         ql = query.lower()
         hits: List[str] = []
         libs = sorted(self.sym_dir.glob("*.kicad_sym"))
@@ -481,7 +546,7 @@ class FootprintLibraryCache:
         if self.fp_dir:
             cand_paths.append(self.fp_dir / pretty_name / f"{fp_name}.kicad_mod")
 
-        mod_path = next((p for p in cand_paths if p.exists()), None)
+        mod_path = next((p for p in cand_paths if p.exists()), None) or (None if self.fp_dir else packed_footprint(fp_id))
         if mod_path is None:
             raise FileNotFoundError(f"Footprint '{fp_id}' not found in {[str(c) for c in cand_paths]}")
 
@@ -575,7 +640,8 @@ class FootprintLibraryCache:
 
     def search(self, query: str, lib_filter: Optional[str] = None, limit: int = 25) -> List[str]:
         if not self.fp_dir:
-            return []
+            box = _pack()
+            return _hits(box.index["footprints"], query, lib_filter, limit) if box else []
         ql = query.lower()
         hits: List[str] = []
         libs = sorted(self.fp_dir.glob("*.pretty"))

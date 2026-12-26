@@ -1,6 +1,85 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **MIT license.**
+- **Docker without our image no longer breaks stress runs:** the solvers installed on the computer are used.
+- **Ready for testers:** feedback forms on GitHub, an alpha label and feedback link on the website, and automatic tests on every pull request, set up the way a new user is.
+- **Radio noise against consumer limits (`env-emissions`):** estimates what a board's cables give off, for FCC Part 15 Class B and CISPR 32 Class B, from the copper and planes in its KiCad file. Sliders try slower edges, chokes and shorter cables. Closed formulas for the worst case, checked against a charged plate solved numerically. It prepares for a lab test and doesn't replace one.
+- **KiCad's parts library arrives with the first new board** and stays compressed: 12 MB instead of 400, and nothing for people who never make one.
+- **Requests sent from a shared copy of the workbench don't get lost:** if Claude isn't listening they are saved as a comment, and if that fails the text stays on screen to copy.
+- **Wiring labels stay off the wires (`env_core/assets/labels.js`):** they are placed after everything is drawn, in the best spot that covers nothing. Arrows get shorter or longer to make room, and ends with the same name share one label. With no room at all, an arrow gets a number and a line under the drawing.
+- **CAD files stay small in Git (`env-cad setup`):** the drawn shape SolidCraft stores in each `.sc` stays on your computer. Quadrinator's 165 saved CAD versions pack into 23 MB instead of 628.
+- **Links follow a moved part:** `env-cad move` updates every assembly. Broken links are found, with where the part went, and fixed with one click. A commit that would leave an assembly without a part is stopped.
+- **Part revisions:** release a part as Rev A and it's locked until somebody starts Rev B. Records are small text files in `revisions/`.
+- **Check-outs count outside VeriMent too:** files others have, and released ones, are read-only on your computer.
+- **Two changes to one part can be combined (`env-cad combine`)** when they touch different dimensions or features. SolidCraft rebuilds the result, and a clash is named, not guessed.
+- **Search every project** by part, body or material, and see where a part is used.
+- **STEP files are compared in 3D** too, and a STEP file can be the project's main model.
+- **Loading bars with the time left (`env_core/waits.py`)**, learned from earlier runs on the same computer.
+- **A real board viewer (`kind: board`, `env_core/assets/board.js`):** layers, nets, pins, track current, checks and measuring; the schematic; and the board in 3D. What you pick lights up in all three. It reads the KiCad files each time, so it is never out of date.
+- **Boards for mechanical work:** KiCad's own 3D models where it has them (`env-pcb-models`), simple shapes otherwise, each marked with where its height comes from. Shows heat, the largest heatsink that clears its neighbors, the room for plugs and wires, and what a lid would hit. `env-pcb-cad` writes a STEP or SolidCraft file with every part named.
+- **MuJoCo in the cloud:** the cloud setup now installs it. It never needed a graphics card.
+- **Live SolidCraft sessions without a graphics card** now draw with the processor instead of stopping.
+- **Circuit boards from nothing, without KiCad:** `PCBBuilder` now writes the schematic, the board with its filled copper, the Gerbers, drill files, placement list and pictures itself when KiCad 10 isn't there. They are ordinary KiCad files (7 and newer). Checked by opening them in KiCad 7: same nets, no errors, and the same copper on every layer. `env-pcb-export` does the last step for any board, `env-pcb-libraries` fetches the parts. Example: `examples/fan_switch_board.py`.
+- **Vias stay out of small solder pads** unless there's no other way, and labels on downward pins no longer cover the part in schematics.
+- **DRC and ERC without KiCad (`env-pcb-check`):** clearance, shorts, open nets, holes, widths, board edge, keep-outs, courtyards, custom rules, and board against schematic. It agrees with KiCad 10 on both Quadrinator boards.
+- **Simulations ask first (`env-compute`):** expected time and memory before each run, a stop when it can't fit, and `env-machines setup` to put the solvers on a bigger Ubuntu computer. Guide: `docs/COMPUTE.md`.
+- **See what a version did to the CAD (`env_core/cad_diff.py`):** the Changes tab starts with the tree of versions. Pick one to lay it over the one before, or over the files now: removed is red, added is green, with a slider from before to after and another for how visible the rest is. Surfaces are compared, not file names, so only real changes light up.
+- **One-command setup in the cloud (`scripts/setup_cloud.sh`):** CAD, stress, circuits and the workbench on a blank Ubuntu 24.04 in about two minutes, with no desktop app. `--cfd` adds airflow. It ends by bending a real part and comparing with a hand calculation.
+- **A page of the whole workbench (`env-snapshot`):** opens without a server, so Claude can show it in a chat, and refuses to save if a private folder name is left in it.
+- **`env-workbench FOLDER`** adds that project and opens it.
+- **Build overview:** always one click away, with a rough hands-on time for the build, each stage and each step.
+- **How it was solved, and a check by hand (`env_core/method.py`):** every simulation view now says which solver, what kind of analysis, the mesh, the loads and what was assumed, with a hand calculation beside the solved number. The FEA, airflow and board heat solvers fill it in themselves. Project views pass `method` and `hand` to `write_values`, or name them in the view's file.
+- **Simple wiring drawing (`env_core/assets/routes.js`):** lines are routed afresh with square corners, few crossings and no overlaps, and each end splits into its real wires.
+- **A tool is checked along its whole path (`env_core/reach.py`):** an angled driver used to be tested only with the screw fully in. Now it is tested while it rides down with the screw and as it pulls out, and the Build animation moves it along exactly that path. Screws that must be started by hand, and carriages that must slide clear, are shown that way.
+- **Wires that leave a sheet** end in an arrow with the name of what is on the other side. `leads:` names one the other sheets don't show.
+- **Checks that could not look now say so:** the retention check passed after looking at no parts, and the mating-face check passed on every linked assembly the same way. Both now report "not checked" instead.
+- **Every screw is measured (`env_core/mate_gap.py`):** air between a screw's head and the parts it holds, at any distance, and screws with nothing to thread into. Read from the CAD surfaces.
+- **Overhangs are judged the way each part prints:** set `mechanical.print_setup` with the direction and whether it uses supports. Short bridges no longer count as overhangs.
+- **Lift-off parts held by magnets** can be declared as `magnet_lift_off`, and the pair is measured.
+- **The assembly check uses the Build tab's result:** order, tool room and a clear way in.
+- **Sheet metal reports** are compared with their own part, not the newest file in the folder.
+- **Boards from a newer KiCad** are reported as "needs KiCad 10", not as broken.
+- **Solvers on Linux without Docker:** set `VERIMENT_LOCAL_SOLVERS=1` to use CalculiX and gmsh installed on the machine. OpenFOAM also needs Open MPI. ngspice is found on Linux too.
+- **BIGTREETECH SKR 3 EZ** is in the controller list.
+- **Bad fillets are caught (`mech.fillets`, `env_core/fillet_audit.py`):** a round that stops short, a corner that just misses the rim it stands on, a radius that changes along one corner, and long sharp inside corners. Read from the CAD's own faces and listed worst first, with the exact spot. It reads shape only, so check the worst with FEA.
+- **Send from a shared copy:** in a copy of the workbench on claude.ai, comments, findings and view requests go to Claude when it can receive them. Otherwise they are copied to paste, with the part and exact spot.
+- **The 3D view looks like CAD (`env_core/cad_surface.py`):** round faces are smooth and the drawn lines are the model's real edges, both taken from SolidCraft's surfaces. Light follows the camera, so no side is dark. The mesh is finer and the file is less than half the size. Models are drawn again once after this update.
+- **Pick from the tools you own:** each step lists every tool that fits, best first. Star a tool to use it wherever it fits, cross out what you don't have, or add your own drill, extender and bit lengths. Saved for all your projects.
+- **Each step shows its fasteners:** size, head, driver, torque, what it goes through and what it threads into.
+- **Tools look like tools (`assets/tools3d.js`):** drills, drivers, keys and ratchets in place of plain cylinders, never bigger than the shape that is checked for room.
+- **Wire steps show what the wire goes around:** parts that join later are drawn see-through.
+- **Clear a selection** with Esc, by clicking empty space, or with the label at the top of the 3D view.
+- **Connector pictures (`assets/art.js`):** a harness card draws both plugs from the wire side with every wire. A project can draw its own plug with `art`. Wire that is too thick for its plug now fails the check.
+- **Tell the AI about a finding:** a button under each check, build and wiring finding, with quick replies. The finding goes along, and the answer appears under it.
+- **Changes tells the story (`env_core/whatchanged.py`):** results before and after, changed CAD with its volume, harnesses with old and new values, and build steps, compared with the branch this one started from.
+- **Build shows the work (`assembly.yaml`, `env_core/assembly.py`, `env-build`):** each step plays in 3D. Parts slide in, screws turn, and the tool that drives them follows. Harnesses are pulled through openings, with when to crimp, plug or solder.
+  - Pick who is building: power tools, light touch, production line or robot. Pick another tool for a step, or move a step earlier or later. `tools.yaml` adds your own tools, in the project or for every project.
+  - Every screw is checked for tool room, and every part for a clear way in. Suggested orders are tried before they are shown.
+  - The model is measured once. After that a new order takes well under a second to check, and a changed part is measured alone, so an agent can try many. `env-build try`, `ideas` and `improve` do this from the command line.
+  - It does not check hands, bending parts or tilting a part in. Robot results are estimates from reach, size and flat faces.
+- **Harnesses are checked pin by pin (`env_core/connectors.py`):** every wire end names a device, a port and a pin. The workbench reports pins that don't exist, are used twice or must stay empty, supplies joined wrongly, wire that doesn't fit the contact, and too much current.
+- **Connector and pin names in the wiring drawing** appear as you zoom in, in both Simple and Detailed. A harness card shows which pin goes to which, and each plug from the wire side.
+- **Easier to see:** dark parts have a light backing in Detailed. In 3D each harness has its own color, and clicking a wire opens its details.
+- **Cut and measure:** drag the arrow to move a cut, type a position, or match it to a face. Measure takes points, edges, circles, faces and whole parts, and gives diameter, radius, length, angle, closest and farthest distance, and center to center.
+- **On a phone** the model and the build player sit above the details card.
+- **Projects add their own tabs (`env-view`, `env_core/views.py`):** a view is one file in `views/`. The workbench draws `diagram` views (wiring, fluids, signals) from data. `page` views are an agent's own HTML with the workbench's colors and controls, and can light or color parts in 3D. Solvers save numbers with `write_values`, and the page says when they are out of date.
+- **What's new comes first:** views, results and checks that changed since you last looked are marked, and listed by line of work. A menu shows only one line of work, and still says when a check failed in another.
+- **The model fills the window:** parts, details and tools float over it and stay hidden until needed.
+- **Parts list:** color, material and subassembly for each part, from the new `parts.yaml` or SolidCraft.
+- **"+" menu:** asks the AI for a new view, and suggests what this project is missing. Closing a tab hides it for you only.
+- **Wiring tab draws a real harness drawing (`kind: harness`):** wires land on pins and join into bundles, drawn by type (braid, ribbon, twisted, shielded and so on). **Detailed** shows pictures of the boards and every wire color. **Simple** shows outlines and one line per harness. Clicking a harness opens its pin table and lights it in a small 3D view.
+- **The model stays centered** in the space left between open panels. Panels can be resized by dragging an edge, and a double-click resets them.
+- **Groups can be selected:** click a group's name, such as "XY gantry", for its parts, materials, size, volume and findings.
+- **One look for the workbench:** every panel shares one set of colors and text sizes, in light and dark. It follows the device, with a switch in the top bar.
+- **Plain names:** parts and checks show readable names, with the CAD name or formal title in the tooltip and details. The tree groups made parts, sheet metal, bought parts, fasteners and wiring.
+- **Each mode opens with the answer:** Design and Checks start with what failed. Passed and never-run checks are folded. "Next finding" moves the camera from one finding to the next.
+- **Solved results in Checks:** stress, flow and heat results open in the same 3D view, with the field, color scale, limit marking and bending controls from `env-results`.
+- **Harness wires in color:** a harness shows both ends and each pin with its wire color, when the order sheet lists the pinout pin by pin.
+- **Build shows one step at a time**, lights up its parts, and "Done, next step" moves on.
+- **Explode and Fit are on the 3D toolbar**, and loading a model says so.
+- **Fixed:** pictures inside check reports didn't load in the workbench.
+- **Fixed:** the 3D view kept drawing while it was hidden, which used power and could stall the page when it came back.
 - **Heavy solvers on another computer (`env_core/machines.py`, `env-machines`):** FEA and flow jobs can run on any machine you can reach over SSH that has Docker. VeriMent doesn't have to be installed there. `env-grade`, `env-fea`, `env-cfd` and `env-prop` take `--on NAME`.
   - `env-machines compare NAME` runs the same FEA on both and compares the answers. `copy-image` sends this computer's solvers, so both run the same programs.
   - A machine that can't be reached is reported. A job never moves to another computer by itself, and a broken transfer changes no files.

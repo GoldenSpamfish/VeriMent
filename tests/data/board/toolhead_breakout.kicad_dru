@@ -1,0 +1,6 @@
+(version 1)
+(rule "Power24V_to_NTC_Isolation"
+	(severity error)
+	(condition "(A.NetClass == 'HEATER_PWR' || A.NetClass == 'FAN_24V') && B.NetClass == 'NTC_ANA'")
+	(constraint clearance (min 0.70mm))
+)

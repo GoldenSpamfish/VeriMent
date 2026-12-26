@@ -35,6 +35,7 @@ import uuid
 import numpy as np
 import trimesh
 
+from env_core import method as how
 from env_core.stl_cache import compute_crease_normals
 
 
@@ -755,6 +756,8 @@ def build_fea_scene(
     stress_limit_mpa: Optional[float] = None,
     deflection_limit_mm: Optional[float] = None,
     readout: Optional[Sequence[Dict[str, Any]]] = None,
+    method: Optional[Dict[str, str]] = None,
+    hand: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Build a solid shaded 3D FEA Setup + Result scene from indexed surface triangles.
 
@@ -893,6 +896,8 @@ def build_fea_scene(
         "setup": setup,
         "result_overlays": {"hotspots": hs_out},
         "readout": list(readout or []),
+        "method": how.clean(method),
+        "hand": how.clean_hand(hand),
     }
 
 
@@ -1152,6 +1157,8 @@ def build_cfd_scene(
     caption: str = "",
     hotspots: Optional[Sequence[Dict[str, Any]]] = None,
     readout: Optional[Sequence[Dict[str, Any]]] = None,
+    method: Optional[Dict[str, str]] = None,
+    hand: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Build a 3D CFD Setup (domain + inlet arrows) & Result (surface Cp + streamlines) scene."""
     verts = np.asarray(hull_mesh.vertices, dtype=np.float32)
@@ -1225,6 +1232,8 @@ def build_cfd_scene(
         },
         "result_overlays": {"streamlines": list(streamlines or []), "hotspots": list(hotspots or [])},
         "readout": list(readout or []),
+        "method": how.clean(method),
+        "hand": how.clean_hand(hand),
     }
 
 
@@ -1321,6 +1330,8 @@ def build_pcb_thermal_scene(
     temp_limit_c: Optional[float] = None,
     hotspot_xy: Optional[Sequence[float]] = None,
     readout: Optional[Sequence[Dict[str, Any]]] = None,
+    method: Optional[Dict[str, str]] = None,
+    hand: Optional[Sequence[Dict[str, Any]]] = None,
     caption: str = "",
 ) -> Dict[str, Any]:
     """Build a solid board colored by solved temperature, one body per copper layer (Explode separates them).
@@ -1413,6 +1424,8 @@ def build_pcb_thermal_scene(
         "setup": {},
         "result_overlays": {"hotspots": hot},
         "readout": list(readout or []),
+        "method": how.clean(method),
+        "hand": how.clean_hand(hand),
     }
 
 

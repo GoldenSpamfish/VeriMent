@@ -2,6 +2,8 @@
 
 Veriment is in **Early Alpha**. It has one sole author so far and **one complete physical hardware build validated end-to-end (an automated motorized fluidic microscope stage)** — which means real-world testing, fab-house DFM diffs, and hardware bring-up reports from external builders are the single fastest way to make Veriment trustworthy across more processes and domains.
 
+**Quickest ways in:** [report a problem or idea](https://github.com/GoldenSpamfish/VeriMent/issues/new/choose), or fork the repository, make a branch, run `pytest`, and open a pull request to `main`. Pull requests are tested automatically.
+
 ## Where Help Matters Most Right Now
 
 1. **PCB Design & Hardware Bring-Up**

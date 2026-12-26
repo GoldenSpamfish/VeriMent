@@ -1,4 +1,4 @@
-"""Declarative KiCad 10 PCB Builder, Placement Validator, Auto-Router & Manufacturing Exporter."""
+"""Boards as code: check the placement, route, fill, check, and export. With KiCad 10 where it's installed, on our own where it isn't."""
 
 from __future__ import annotations
 
@@ -12,14 +12,18 @@ import re
 import subprocess
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from cad_adapters.kicad import board_writer
 from cad_adapters.kicad.libraries import (
+    LIBRARY_HELP,
     FootprintDef,
     FootprintLibraryCache,
     PadDef,
     ensure_kicad_lib_tables,
     find_footprint_dir,
+    has_parts,
     find_kicad_cli,
     find_kicad_python,
+    kicad_can_build,
 )
 from cad_adapters.kicad.router import MultiLayerRouter, PadObstacle, point_in_poly_with_margin
 from cad_adapters.kicad.schematic import NetClassSpec, SchematicBuilder
@@ -493,10 +497,10 @@ class PCBBuilder:
         out_dir = Path(out_dir).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         ensure_kicad_lib_tables()
-        kicad_cli = find_kicad_cli()
-        kicad_py = find_kicad_python()
-        if not kicad_cli or not kicad_py:
-            raise RuntimeError("KiCad 10 CLI / Python not found on system.")
+        own = not kicad_can_build()  # no KiCad 10 here, so VeriMent writes and checks the same files itself
+        kicad_cli, kicad_py = (None, None) if own else (find_kicad_cli(), find_kicad_python())
+        if own and not self.extra_footprint_dirs and not has_parts(get=True):
+            raise RuntimeError(LIBRARY_HELP)
 
         # 1. Sync RouteRule clearances into netclasses if absent, then write schematic + project + rules + BOM
         self._sync_route_rules_to_netclasses(sch_builder)
@@ -505,15 +509,20 @@ class PCBBuilder:
         net_path = out_dir / f"{self.project_name}.net"
         pcb_path = out_dir / f"{self.project_name}.kicad_pcb"
 
-        # 2. Export netlist via KiCad CLI
-        p_net = subprocess.run(
-            [str(kicad_cli), "sch", "export", "netlist", "--format", "kicadsexpr", "-o", str(net_path), str(sch_path)],
-            capture_output=True, text=True, timeout=60,
-        )
-        if p_net.returncode != 0 or not net_path.exists():
-            raise RuntimeError(f"kicad-cli netlist export failed: {p_net.stderr}\n{p_net.stdout}")
+        # 2. Parts and nets: read from the schematic here, or exported by KiCad
+        if own:
+            sch_path.write_text(board_writer.schematic_for_everyone(sch_path.read_text(encoding="utf-8")), encoding="utf-8")
+            comps, nets = board_writer.netlist(sch_path)
+            net_path.unlink(missing_ok=True)
+        else:
+            p_net = subprocess.run(
+                [str(kicad_cli), "sch", "export", "netlist", "--format", "kicadsexpr", "-o", str(net_path), str(sch_path)],
+                capture_output=True, text=True, timeout=60,
+            )
+            if p_net.returncode != 0 or not net_path.exists():
+                raise RuntimeError(f"kicad-cli netlist export failed: {p_net.stderr}\n{p_net.stdout}")
 
-        comps, nets = parse_kicad_netlist(net_path)
+            comps, nets = parse_kicad_netlist(net_path)
         net_names = sorted(nets.keys())
         net_codes = {n: i + 1 for i, n in enumerate(net_names)}
 
@@ -645,8 +654,10 @@ class PCBBuilder:
                     placed_v = False
                     li = router.layer_to_idx.get(pad_side, 0)
                     stub_w = min(max(rule.width_mm, 0.22), max(min(p.size_x, p.size_y) * 0.85, 0.22))
-                    for ox, oy in fan_offsets:
+                    for k_off, (ox, oy) in enumerate([*fan_offsets, *fan_offsets]):
                         vx, vy = p.x + ox, p.y + oy
+                        if k_off < len(fan_offsets) and router.in_small_pad(vx, vy):
+                            continue  # beside a pad first, and in one only when there's no other way
                         if not any(point_in_poly_with_margin(vx, vy, zp, -0.45) for _, zp in zlist):
                             continue
                         if not router.via_ok(vx, vy, rule.via_dia_mm, rule.via_drill_mm, ncode, max(rule.clearance_mm, 0.20)):
@@ -852,7 +863,7 @@ class PCBBuilder:
         # 7. Emit JSON build spec & run KiCad `pcbnew_bridge.py`
         bridge_spec = {
             "pcb_path": str(pcb_path),
-            "footprint_dir": str(find_footprint_dir()),
+            "footprint_dir": str(find_footprint_dir() or ""),
             "extra_footprint_dirs": [str(d) for d in self.extra_footprint_dirs],
             "copper_layer_count": self.stackup.copper_layer_count,
             "board_thickness_mm": self.stackup.total_thickness_mm,
@@ -918,26 +929,29 @@ class PCBBuilder:
         spec_json = out_dir / "_pcbnew_build_spec.json"
         spec_json.write_text(json.dumps(bridge_spec, indent=2), encoding="utf-8")
 
-        bridge_py = Path(__file__).resolve().parent / "pcbnew_bridge.py"
-        p_br = subprocess.run([str(kicad_py), str(bridge_py), str(spec_json)], capture_output=True, text=True, timeout=120)
-        if p_br.returncode != 0 or not pcb_path.exists():
-            raise RuntimeError(f"pcbnew_bridge failed ({p_br.returncode}):\n{p_br.stderr}\n{p_br.stdout}")
+        if own:
+            board_writer.write_board(bridge_spec, self.stackup)
+        else:
+            bridge_py = Path(__file__).resolve().parent / "pcbnew_bridge.py"
+            p_br = subprocess.run([str(kicad_py), str(bridge_py), str(spec_json)], capture_output=True, text=True, timeout=120)
+            if p_br.returncode != 0 or not pcb_path.exists():
+                raise RuntimeError(f"pcbnew_bridge failed ({p_br.returncode}):\n{p_br.stderr}\n{p_br.stdout}")
 
-        # Inject accurate physical dielectric & copper stackup into .kicad_pcb
-        _inject_stackup_into_pcb(pcb_path, self.stackup)
+            # Inject accurate physical dielectric & copper stackup into .kicad_pcb
+            _inject_stackup_into_pcb(pcb_path, self.stackup)
 
-        # Re-fill zones via kicad-cli so saved .kicad_pcb obeys .kicad_pro/.kicad_dru & NPTH hole clearances
-        refill_json = out_dir / "_zone_refill_tmp.json"
-        subprocess.run(
-            [
-                str(kicad_cli), "pcb", "drc",
-                "--refill-zones", "--save-board",
-                "--format", "json", "-o", str(refill_json), str(pcb_path),
-            ],
-            capture_output=True, text=True, timeout=120,
-        )
-        refill_json.unlink(missing_ok=True)
-        _inject_stackup_into_pcb(pcb_path, self.stackup)
+            # Re-fill zones via kicad-cli so saved .kicad_pcb obeys .kicad_pro/.kicad_dru & NPTH hole clearances
+            refill_json = out_dir / "_zone_refill_tmp.json"
+            subprocess.run(
+                [
+                    str(kicad_cli), "pcb", "drc",
+                    "--refill-zones", "--save-board",
+                    "--format", "json", "-o", str(refill_json), str(pcb_path),
+                ],
+                capture_output=True, text=True, timeout=120,
+            )
+            refill_json.unlink(missing_ok=True)
+            _inject_stackup_into_pcb(pcb_path, self.stackup)
 
         result: Dict[str, Any] = {
             "project_name": self.project_name,
@@ -945,15 +959,35 @@ class PCBBuilder:
             "pcb_path": str(pcb_path),
             "pro_path": str(sch_files["pro"]),
             "bom_path": str(sch_files["bom"]),
-            "net_path": str(net_path),
+            "net_path": "" if own else str(net_path),
+            "made_with": "VeriMent" if own else "KiCad",
             "failed_route_segments": failed_segments,
             "track_count": len(router.tracks),
             "via_count": len(router.vias),
+            "vias_in_pads": sum(router.in_small_pad(v.x, v.y) for v in router.vias),  # these need filled vias, which cost extra
             "component_count": len(comps),
         }
 
-        # 8. Live ERC & DRC via kicad-cli
-        if run_erc:
+        # 8. ERC and DRC: VeriMent's own without KiCad, KiCad's otherwise
+        if own and (run_erc or run_drc):
+            from cad_adapters.kicad import board_check
+
+            def tally(rows: Sequence[Dict[str, Any]], sev: str) -> int:
+                return sum(1 for v in rows if v.get("severity") == sev and not v.get("excluded"))
+
+            if run_erc:
+                rep = board_check.check_schematic(sch_path)
+                erc_json = out_dir / "erc_report.json"
+                erc_json.write_text(json.dumps(rep, indent=1), encoding="utf-8")
+                rows = [v for sh in rep["sheets"] for v in sh["violations"]]
+                result.update(erc_report=str(erc_json), erc_errors=tally(rows, "error"), erc_warnings=tally(rows, "warning"))
+            if run_drc:
+                rep = board_check.check_board(pcb_path, sch_path)
+                drc_json = out_dir / "drc_report.json"
+                drc_json.write_text(json.dumps(rep, indent=1), encoding="utf-8")
+                result.update(drc_report=str(drc_json), drc_errors=tally(rep["violations"], "error"), drc_warnings=tally(rep["violations"], "warning"),
+                              unconnected_items=len(rep["unconnected_items"]), parity_errors=tally(rep["schematic_parity"], "error"))
+        elif run_erc:
             erc_json = out_dir / "erc_report.json"
             p_erc = subprocess.run(
                 [str(kicad_cli), "sch", "erc", "--format", "json", "--severity-all", "--severity-exclusions", "-o", str(erc_json), str(sch_path)],
@@ -969,7 +1003,7 @@ class PCBBuilder:
             elif p_erc.returncode not in (0, 5):
                 raise RuntimeError(f"kicad-cli sch erc failed: {p_erc.stderr}")
 
-        if run_drc:
+        if run_drc and not own:
             drc_json = out_dir / "drc_report.json"
             p_drc = subprocess.run(
                 [str(kicad_cli), "pcb", "drc", "--format", "json", "--schematic-parity", "--all-track-errors", "--severity-all", "--severity-exclusions", "-o", str(drc_json), str(pcb_path)],
@@ -1022,10 +1056,14 @@ class PCBBuilder:
         sch_path: Optional[Path] = None,
         pcb_path: Optional[Path] = None,
     ) -> Dict[str, str]:
-        kicad_cli = kicad_cli or find_kicad_cli()
+        kicad_cli = kicad_cli or (find_kicad_cli() if kicad_can_build() else None)
         sch_path = sch_path or (out_dir / f"{self.project_name}.kicad_sch")
         pcb_path = pcb_path or (out_dir / f"{self.project_name}.kicad_pcb")
         exp_dir = out_dir / "exports"
+        if not kicad_cli:
+            from cad_adapters.kicad import fab
+
+            return fab.export(pcb_path, exp_dir)
         gerb_dir = exp_dir / "gerbers"
         gerb_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1067,10 +1105,19 @@ class PCBBuilder:
         kicad_cli: Optional[Path] = None,
         pcb_path: Optional[Path] = None,
     ) -> Dict[str, str]:
-        kicad_cli = kicad_cli or find_kicad_cli()
+        kicad_cli = kicad_cli or (find_kicad_cli() if kicad_can_build() else None)
         pcb_path = pcb_path or (out_dir / f"{self.project_name}.kicad_pcb")
         exp_dir = out_dir / "exports"
         exp_dir.mkdir(parents=True, exist_ok=True)
+        if not kicad_cli:  # flat pictures; the 3D view of the parts needs KiCad
+            from cad_adapters.kicad import fab
+
+            drawn, out = fab.Fab(pcb_path), {}
+            for side, word in (("F", "top"), ("B", "bottom")):
+                p = exp_dir / f"{self.project_name}_{word}.svg"
+                p.write_text(drawn.picture(side), encoding="utf-8")
+                out[f"picture_{word}"] = str(p)
+            return out
         out: Dict[str, str] = {}
         views = [
             ("top", "top", ["-w", "1600", "-h", "1100", "--side", "top", "--perspective", "--zoom", "0.95", "--quality", "high"]),

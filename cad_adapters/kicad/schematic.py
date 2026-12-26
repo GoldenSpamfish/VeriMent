@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import datetime
 from dataclasses import dataclass, field
 import json
 import math
@@ -106,7 +107,7 @@ class SchematicBuilder:
         title: str = "",
         rev: str = "1.0",
         company: str = "",
-        date: str = "2026-12-19",
+        date: str = "",
         paper: str = "A3",
         comments: Sequence[str] = (),
         sym_cache: Optional[SymbolLibraryCache] = None,
@@ -117,7 +118,7 @@ class SchematicBuilder:
         self.title = title or project_name
         self.rev = rev
         self.company = company
-        self.date = date
+        self.date = date or datetime.date.today().isoformat()
         self.paper = paper
         self.comments = list(comments)
         self.sym_cache = sym_cache or SymbolLibraryCache()
@@ -447,7 +448,7 @@ class SchematicBuilder:
             rot = 0 if ox >= 0 else 180
             just = "left" if ox >= 0 else "right"
         else:
-            rot = 90
+            rot = 270 if oy >= 0 else 90
             just = "right" if oy >= 0 else "left"
         if global_label:
             self.add_global_label(name, x2s, y2s, rot=rot, just=just)
