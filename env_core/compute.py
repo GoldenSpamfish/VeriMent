@@ -24,6 +24,7 @@ MEMORY = {"fea": (0.1, 121.0, 1.37), "cfd": (0.6, 1.6, 1.0)}
 POWER = {"fea": 2.0, "cfd": 1.0}
 WORD = {"fea": "nodes", "cfd": "cells"}
 LONG_S = 20 * 60
+STEPS = 280  # solver steps of a quick airflow run
 GUIDE = "docs/COMPUTE.md"
 
 
@@ -73,9 +74,9 @@ def where() -> Dict[str, Any]:
     return {"name": m["name"], "cores": d["cores"], "memory_gb": d["memory_gb"], "gpu": d["gpu"]}
 
 
-def _work(kind: str, size: float) -> float:
-    """The size that time is proportional to."""
-    return size ** POWER[kind] / 1e6
+def _work(kind: str, size: float, steps: int = STEPS) -> float:
+    """The size that time is proportional to. Airflow also takes longer with more steps."""
+    return size ** POWER[kind] / 1e6 * (steps / STEPS if kind == "cfd" else 1)
 
 
 def _kind(kind: str, at: Dict[str, Any]) -> str:
@@ -90,11 +91,11 @@ def largest(kind: str, memory_gb: float) -> int:
     return int(n / p) * p
 
 
-def advise(kind: str, size: float, at: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def advise(kind: str, size: float, at: Optional[Dict[str, Any]] = None, steps: int = STEPS) -> Dict[str, Any]:
     at = at or where()
     base, each, power = MEMORY[kind]
     need = base + each * (size / 1e6) ** power
-    g = waits.guess(_kind(kind, at), _work(kind, size)) or waits.guess(kind, _work(kind, size))
+    g = waits.guess(_kind(kind, at), _work(kind, size, steps)) or waits.guess(kind, _work(kind, size, steps))
     t = g["s"] if g else 0.0
     if g and not g["sure"]:
         t *= 2 / min(max(at["cores"], 1), 16)  # the first guess is for 2 cores
@@ -116,9 +117,9 @@ class TooBig(RuntimeError):
     """Shown to the user as is."""
 
 
-def before(kind: str, size: float, say: Any = print) -> Dict[str, Any]:
+def before(kind: str, size: float, say: Any = print, steps: int = STEPS) -> Dict[str, Any]:
     """Call before a run. Says what to expect, and stops a run that can't fit. VERIMENT_TOO_BIG=run tries anyway."""
-    a = advise(kind, size)
+    a = {**advise(kind, size, steps=steps), "steps": steps}
     say(f"[compute] {a['say']}", flush=True) if say is print else say(a["say"])
     if a["never"] and os.environ.get("VERIMENT_TOO_BIG") != "run":
         raise TooBig(a["say"])
@@ -128,7 +129,7 @@ def before(kind: str, size: float, say: Any = print) -> Dict[str, Any]:
 def after(a: Dict[str, Any], size: float, took: float) -> None:
     """Teach the estimate what this run really was."""
     if size > 0:
-        waits.learn(_kind(a["kind"], a["at"]), _work(a["kind"], size), f"{a['kind']}{size:.0f}", took)
+        waits.learn(_kind(a["kind"], a["at"]), _work(a["kind"], size, a.get("steps", STEPS)), f"{a['kind']}{size:.0f}", took)
 
 
 def fea_nodes(volume_mm3: float, mesh_mm: float, order: int = 2) -> float:
@@ -137,7 +138,7 @@ def fea_nodes(volume_mm3: float, mesh_mm: float, order: int = 2) -> float:
 
 
 NODES2 = 18.0  # nodes per (mesh size)^3 with quadratic tets, measured
-CFD_CELLS = {"fast": 150_000, "standard": 450_000, "fine": 1_600_000}
+CFD_CELLS = {"fast": 450_000, "standard": 1_600_000, "fine": 5_000_000}  # around a blunt body. A slim one takes a third to a half of this
 
 
 def state() -> Dict[str, Any]:

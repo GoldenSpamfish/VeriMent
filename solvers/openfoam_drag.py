@@ -1736,7 +1736,7 @@ rm -rf "$WORK"
 
         from env_core import compute
 
-        asked = compute.before("cfd", compute.CFD_CELLS.get(str(mesh_level).lower(), compute.CFD_CELLS["fast"]))
+        asked = compute.before("cfd", compute.CFD_CELLS.get(str(mesh_level).lower(), compute.CFD_CELLS["fast"]), steps=int(end_time or _mesh_preset(mesh_level)["end_time"]))
         t_run = time.perf_counter()
         proc = run_in_docker(
             "bash /workspace/run_foam.sh",

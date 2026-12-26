@@ -9,13 +9,13 @@ Most work fits in a Claude cloud session or on a laptop. Before a simulation sta
 | Stress on one bracket | 30,000 nodes | 30 seconds |
 | Stress with fine detail | 90,000 nodes | 4 minutes |
 | Stress, the most that fits | about 190,000 nodes | 15 to 20 minutes |
-| Airflow, quick | 150,000 cells | 2 minutes |
-| Airflow, normal | 450,000 cells | 6 minutes |
-| Airflow, fine | 1.6 million cells | 20 minutes or more |
+| Airflow, `fast` mesh | up to 450,000 cells | 6 minutes |
+| Airflow, `standard` mesh | up to 1.6 million cells | 35 minutes |
+| Airflow, `fine` mesh | up to 5 million cells | several hours |
 
 Stress runs grow fast: twice the nodes takes about four times as long. Ask first: `env-compute --nodes 300000` or `env-compute --cells 5000000`.
 
-You need a bigger computer for a whole assembly in one stress run, airflow over about 7 million cells, or many runs at once, such as a parameter sweep.
+You need a bigger computer for a whole assembly in one stress run, a fine airflow mesh, or many runs at once, such as a parameter sweep.
 
 ## Which way
 
