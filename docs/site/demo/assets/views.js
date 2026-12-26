@@ -10,7 +10,7 @@
 .vwL{cursor:pointer}.vwL .hit{stroke:transparent;stroke-width:16;fill:none}.vwL .edge{stroke:light-dark(rgba(0,0,0,.28),rgba(255,255,255,.62));fill:none}.vwL .ln{fill:none}.vwL text{font-size:14px;fill:var(--ink2);paint-order:stroke;stroke:var(--view);stroke-width:4px;stroke-linejoin:round}.vwL:hover text,.vwL.on text{fill:var(--ink);font-weight:600}.vwL .nm{opacity:0}.vwL:hover .nm,.vwL.on .nm,.vwL:focus-visible .nm{opacity:1}.vwL .bad{fill:var(--bad)}.vwL .warn{fill:var(--warn)}.vwL .glow{stroke:var(--accent);opacity:0;fill:none}.vwL:hover .glow{opacity:.25}.vwL.on .glow{opacity:.5}
 .vwL,.vwN{transition:opacity .15s}svg.vw.pick .vwL:not(.on){opacity:.12}svg.vw.pick .vwN:not(.on){opacity:.35}.vwL:focus-visible,.vwN:focus-visible{outline:none}.vwL:focus-visible .glow{opacity:.5}.vwN:focus-visible rect{stroke:var(--accent);stroke-width:3}
 .vwBar select{height:30px;max-width:190px;border:0;border-radius:6px;background:none;color:var(--ink);font-size:13px;padding:0 6px}.vwBar select:hover{background:var(--raise)}@media (max-width:640px){.vwBar [data-zoom]{display:none}.vwBar .fl{padding:0 8px}.vwBar select{max-width:104px}}.vwBar .fl.on{background:var(--pick)}
-svg.hn text{font-size:calc(var(--fs,14)*1px);paint-order:stroke;stroke:var(--view);stroke-width:calc(var(--fs,14)*.28px);stroke-linejoin:round}svg.hn .vwN .t{font-size:calc(var(--fs,14)*1px);font-weight:600}svg.hn .vwN .s{font-size:calc(var(--fs,14)*.92px);fill:var(--ink3)}svg.hn.far .vwN .s{display:none}
+svg.hn text{font-size:calc(var(--fs,14)*1px);paint-order:stroke;stroke:var(--view);stroke-width:calc(var(--fs,14)*.28px);stroke-linejoin:round}svg.hn .vwN .t{font-size:calc(var(--fs,14)*1px);font-weight:600}svg.hn .vwN .s{font-size:calc(var(--fs,14)*.92px);fill:var(--ink3)}svg.hn.far .vwN .s,svg.hn .vwN .s[hidden]{display:none}
 .wmap{width:100%;height:auto;display:block;margin:10px 0 4px}.wmap text,.pface text{font:11.5px system-ui,sans-serif;fill:var(--ink)}.wmap .h{font-weight:650}.wmap .q{fill:var(--ink3);font-size:10.5px}.wmap .m{fill:var(--bad)}.wmap .c,.pface .c{fill:var(--raise);stroke:var(--line)}.wmap .p{stroke:var(--ink3);stroke-width:.7}.wmap .p.e,.pface .v.e{fill:none;stroke:var(--ink3);stroke-dasharray:2 2}.wmap .n,.pface .n{font-size:10px;font-weight:650}.wmap .w{fill:none;stroke-width:3}.wmap .o{fill:none;stroke:var(--ink3);stroke-width:4.4}.pface .v{stroke:var(--ink3);stroke-width:.7}.pface .k{fill:var(--ink)}
 svg.hn .plate{fill:light-dark(#fff,#a3aab4);stroke:light-dark(#d5d9df,#c5cad2);stroke-width:.8}svg.hn .cn .fit{transform:scale(min(1,calc(15 / (var(--s) * var(--k,1)))))}svg.hn .cn.port .fit{transform:scale(min(1,calc(17 / (var(--s) * var(--k,1)))))}svg.hn .cn{display:none;pointer-events:none}svg.hn .cn.see{display:inline}svg.hn .cn text{paint-order:normal;stroke:none;font-size:inherit;fill:var(--ink)}svg.hn .cn rect{fill:var(--panel);stroke:var(--line);stroke-width:.4;opacity:.95}svg.hn .cn.port text{font-weight:700}svg.hn .cn.port rect{fill:var(--ink);stroke:none}svg.hn .cn.port text{fill:var(--view)}svg.hn.pick .cn:not(.on){display:none}svg.hn image{filter:saturate(.5) brightness(var(--dim,1));transition:filter .15s}svg.hn .vwN:hover image{filter:saturate(.75) brightness(var(--dim,1))}svg.hn .aim{fill:transparent;stroke:transparent}svg.hn .vwN .body{fill:var(--panel);stroke:var(--ink3);stroke-width:1.2}svg.hn .plug{fill:var(--raise);stroke:var(--ink3);stroke-width:.8}
 svg.hn.simple .vwN text{stroke:var(--panel)}svg.hn .pin{stroke:var(--view);stroke-width:.8;pointer-events:none}svg.hn .dot{stroke:var(--panel);stroke-width:1.4}svg.hn .boot{fill:#1d1f22;stroke:light-dark(rgba(0,0,0,.4),rgba(255,255,255,.6));stroke-width:.8}
@@ -162,6 +162,11 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
   function harness(host, view, opts, onPick) {
     const sheet = view.sheets[opts.sheet] || view.sheets[0];
     const root = s('g', {}); const svg = s('svg', { class: `vw hn ${opts.simple ? 'simple' : 'full'}`, role: 'group', 'aria-label': `${view.title}, ${sheet.title}` }, root);
+    /** Loose ends can be drawn a little shorter or longer, so their label has room. `opts.ends` says by how much. */
+    const ends = opts.ends || new Map(); const endKey = (r, side, p) => `${r.harness}|${side}|${p}`;
+    const pulled = (path, moves) => { const out = path.slice(); for (const [side, by] of moves) { if (!by) continue; const i = side ? out.length - 1 : 0; const q = out[side ? i - 1 : 1]; const v = DIR[heading(q, out[i])]; out[i] = [out[i][0] + v[0] * by, out[i][1] + v[1] * by]; } return out; };
+    const trunkOf = (r) => pulled(r.trunk, [[0, r.a ? 0 : ends.get(endKey(r, 0, r.trunk[0]))], [1, r.b ? 0 : ends.get(endKey(r, 1, r.trunk[r.trunk.length - 1]))]]);
+    const pathOf = (w) => pulled(w.path, [0, 1].map((k) => [k, ends.get(endKey(w, k, w.path[k ? w.path.length - 1 : 0]))]));
     const low = s('g', {}); const mid = s('g', {}); const top = s('g', {}); const words = s('g', {}); root.append(low, mid, top);
     const B = new Map(sheet.boxes.map((b) => [b.id, b])); const H = new Map(view.links.map((h) => [h.id, h]));
     const L = new Map(); const N = new Map(); const joins = new Map(); // harness id -> boxes it lands on
@@ -187,19 +192,20 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       return names.length === 1 ? names[0] + (ports.length === 1 && ports[0].length < 12 ? `, ${ports[0].replace(/_/g, ' ')}` : '') : names.length ? names.slice(0, 2).join(' and ') + (names.length > 2 ? ` and ${names.length - 2} more` : '') : '';
     };
     const leaving = () => {
-      const out = []; const add = (r, side, path) => { const p = side ? path[path.length - 1] : path[0]; const q = side ? path[path.length - 2] : path[1]; out.push({ r, p, away: heading(q, p), text: whither(r, side) }); };
+      const out = []; const add = (r, side, path) => { const p = side ? path[path.length - 1] : path[0]; const q = side ? path[path.length - 2] : path[1]; out.push({ r, p, away: heading(q, p), text: whither(r, side), key: endKey(r, side, p), room: Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) }); };
       for (const r of sheet.runs) { if (!r.a) add(r, 0, r.trunk); if (!r.b) add(r, 1, r.trunk); }
       for (const w of sheet.wires) for (const side of [0, 1]) { const p = side ? w.path[w.path.length - 1] : w.path[0]; if (!inBox(p) && !sheet.runs.some((r) => r.harness === w.harness && along(p, r.trunk))) add(w, side, w.path); }
       return out;
     };
+    const loose = []; // what leaves this sheet: its arrow, its label, and where the tip is
     const drawLeaving = () => {
-      for (const { r, p, away, text } of leaving()) {
-        const g = group(r.harness); const [x, y] = p; const v = DIR[away]; const hose = g.h.type === 'hose'; const c = opts.simple || hose ? lead(g.h) : r.path ? INK[r.color] || INK.GRY : g.h.type === 'ribbon' ? lead(g.h) : (JACKET[g.h.type] || JACKET.plain)[1]; const k = hose ? 1.5 : 1.1; const L1 = 15 * k; const W1 = 7.5 * k;
-        g.over.append(s('path', { class: 'edge', d: `M${x + v[0] * L1} ${y + v[1] * L1}L${x + v[1] * W1} ${y + v[0] * W1}L${x - v[1] * W1} ${y - v[0] * W1}Z`, 'stroke-width': 2, style: `fill:${c}`, 'stroke-linejoin': 'round' }));
-        const flat = v[0] !== 0; const t = s('text', { class: 'to', x: x + v[0] * (L1 + 8), y: y + v[1] * (L1 + 8) + (flat ? 0 : v[1] > 0 ? 10 : -4), 'text-anchor': v[0] < 0 ? 'end' : flat ? 'start' : 'middle', ...(flat ? { dy: '.35em' } : {}) }, text ? `To ${text}` : r.harness); g.n.append(t); outs.push([x + v[0] * (L1 + 8), y + v[1] * 30, away, t.textContent.length]);
+      for (const { r, p: tip, away, text, key, room } of leaving()) {
+        const v = DIR[away]; const by = ends.get(key) || 0; const p = [tip[0] + v[0] * by, tip[1] + v[1] * by];
+        const g = group(r.harness); const [x, y] = p; const hose = g.h.type === 'hose'; const c = opts.simple || hose ? lead(g.h) : r.path ? INK[r.color] || INK.GRY : g.h.type === 'ribbon' ? lead(g.h) : (JACKET[g.h.type] || JACKET.plain)[1]; const k = hose ? 1.5 : 1.1; const L1 = 15 * k; const W1 = 7.5 * k;
+        g.over.append(s('path', { class: 'edge head', d: `M${x + v[0] * L1} ${y + v[1] * L1}L${x + v[1] * W1} ${y + v[0] * W1}L${x - v[1] * W1} ${y - v[0] * W1}Z`, 'stroke-width': 2, style: `fill:${c}`, 'stroke-linejoin': 'round' }));
+        const t = s('text', { class: 'to' }); g.n.append(t); loose.push({ r, p, v, away, key, room: room + by, L1, W1, t, g: g.n, text: text ? `To ${text}` : r.harness });
       }
     };
-    const outs = [];
     const along = (p, l) => l.some((b, i) => { if (!i) return false; const a = l[i - 1]; const n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / n / n)); return Math.hypot(a[0] + u * (b[0] - a[0]) - p[0], a[1] + u * (b[1] - a[1]) - p[1]) < 8; });
     const FAN = 20; const reach = (p, d, box) => { const [x, y, w, h] = box.at; return d === 'L' ? [x, p[1]] : d === 'R' ? [x + w, p[1]] : d === 'U' ? [p[0], y] : [p[0], y + h]; };
     const inBox = (p) => sheet.boxes.find((b) => p[0] >= b.at[0] - 3 && p[0] <= b.at[0] + b.at[2] + 3 && p[1] >= b.at[1] - 3 && p[1] <= b.at[1] + b.at[3] + 3);
@@ -239,7 +245,9 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     };
     const drawPlain = () => {
       const plan = view.plain || (view.plain = new Map()); const at = sheet.title; const { got, extra, spots } = plan.get(at) || plain(); if (!plan.has(at)) plan.set(at, { got, extra, spots }); else for (const [k, id] of spots) for (const e of extra.get(k)) for (const q of e.pins) lands(id, q.p);
-      for (const [key, paths] of got) {
+      const moved = leaving().filter((e) => ends.get(e.key)).map((e) => [e, e.p.map(Math.round)]);
+      for (const [key, paths0] of got) {
+        const paths = paths0.map((l) => pulled(l, [0, 1].map((n) => { const z = l[n ? l.length - 1 : 0]; const m = moved.find(([e, q]) => e.r.harness === spots.get(key) && q[0] === z[0] && q[1] === z[1]); return [n, m ? ends.get(m[0].key) : 0]; })));
         const g = group(spots.get(key)); const c = lead(g.h); const k = g.h.type === 'hose' ? 7 : 3.4; const ds = paths.map((p) => bends(p, 9));
         for (const p of paths) label(g, p); for (const d of ds) run(g, d, k); for (const d of ds) g.over.append(s('path', { class: 'ln', d, stroke: c, 'stroke-width': k }));
         for (const p of paths.slice(1)) g.over.append(s('circle', { cx: p[p.length - 1][0], cy: p[p.length - 1][1], r: 4, fill: c }));
@@ -278,23 +286,24 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     };
     const routed = opts.simple && window.VMRoutes; if (routed) drawPlain();
     for (const r of routed ? [] : sheet.runs) {
-      const g = group(r.harness); g.cap = []; const h = g.h; const d = bends(r.trunk, 10); label(g, r.trunk);
+      const g = group(r.harness); g.cap = []; const h = g.h; const trunk = trunkOf(r); const d = bends(trunk, 10); label(g, trunk);
       const [, jacket, wide, marks] = JACKET[h.type] || JACKET.plain;
       if (opts.simple) { run(g, d, 3.4); g.over.append(s('path', { class: 'ln', d, stroke: lead(h), 'stroke-width': 3.4 })); } else if (h.type === 'ribbon') {
         const c = h.colors.length ? h.colors : ['GRY']; const all = c.length * 2.1; run(g, d, all);
         // Offsetting the points keeps the wires side by side round corners
-        c.forEach((q, i) => { const o = (i - (c.length - 1) / 2) * 2.1; g.over.append(s('path', { class: 'ln', d: bends(beside(r.trunk, o), 10), stroke: INK[q] || INK.GRY, 'stroke-width': 2.2 })); });
+        c.forEach((q, i) => { const o = (i - (c.length - 1) / 2) * 2.1; g.over.append(s('path', { class: 'ln', d: bends(beside(trunk, o), 10), stroke: INK[q] || INK.GRY, 'stroke-width': 2.2 })); });
       } else { run(g, d, wide); const all = []; line(all, d, jacket, wide); for (const [c, w, dash] of marks) line(all, d, c, w, dash); g.over.append(...all); }
       const w = opts.simple ? 0 : wide || h.colors.length * 2.1; open(g, r.a, w); open(g, r.b, w); g.over.append(...g.cap);
       if (!r.a) lands(h.id, r.trunk[0]); if (!r.b) lands(h.id, r.trunk[r.trunk.length - 1]);
     }
     for (const w of routed ? [] : sheet.wires) {
-      const g = group(w.harness); const h = g.h; const d = bends(w.path, 8); label(g, w.path); lands(h.id, w.path[0]); lands(h.id, w.path[w.path.length - 1]);
+      const g = group(w.harness); const h = g.h; const d = bends(pathOf(w), 8); label(g, w.path); lands(h.id, w.path[0]); lands(h.id, w.path[w.path.length - 1]);
       const [, jacket, wide, marks] = h.type === 'hose' ? JACKET.hose : ['', INK[w.color] || INK.GRY, 2.6, []]; const c = opts.simple ? lead(h) : jacket; const k = opts.simple ? (h.type === 'hose' ? 7 : 2.4) : wide;
       run(g, d, k); g.over.append(s('path', { class: 'ln', d, stroke: c, 'stroke-width': k })); if (!opts.simple) { for (const [q, z, dash] of marks) g.over.append(s('path', { class: 'ln', d, stroke: q, 'stroke-width': z, ...(dash ? { 'stroke-dasharray': dash } : {}) })); if (w.color === 'PE') g.over.append(s('path', { class: 'ln', d, stroke: '#f2d21b', 'stroke-width': 1.2, 'stroke-dasharray': '5 5' })); }
       if (h.type !== 'hose') for (const p of [w.path[0], w.path[w.path.length - 1]]) if (inBox(p) || sheet.runs.some((r) => r.harness === w.harness && along(p, r.trunk))) top.append(s('circle', { class: 'pin', cx: p[0], cy: p[1], r: 2.6, fill: c }));
     }
     drawLeaving();
+    const names = [];
     for (const b of sheet.boxes) {
       const [x, y, w, h] = b.at; const im = view.images[b.image]; const n = s('g', { class: 'vwN' });
       n.append(s('title', {}, [b.label, b.note].filter(Boolean).join('. ')));
@@ -306,18 +315,65 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       }
       const inside = opts.simple && h > 40 && w > b.label.length * 12.5; let [tx, ty, al] = !inside && b.text ? b.text : [x + w / 2, inside ? y + h / 2 : y - 8, 'middle'];
       if (!inside && b.note && ty < y && ty > y - 30) ty = y - 30; // the note goes under the name, not onto the picture
-      const w1 = s('g', { class: 'vwN words' }, s('text', { class: 't', x: tx, y: ty, 'text-anchor': al }, b.label)); if (b.note) w1.append(s('text', { class: 's', x: tx, y: ty, dy: '1.25em', 'text-anchor': al }, b.note));
+      const w1 = s('g', { class: 'vwN words' }, s('text', { class: 't', x: tx, y: ty, 'text-anchor': al }, b.label)); if (b.note) w1.append(s('text', { class: 's', x: tx, y: ty, dy: '1.25em', 'text-anchor': al }, b.note)); names.push({ b, w1, inside, first: [tx, ty, al] });
       act(n, b.label, () => pick('node', b.id, true)); mid.append(n); words.append(w1); N.set(b.id, { classList: { add: (c) => { n.classList.add(c); w1.classList.add(c); } } });
     }
     // Wires are drawn over the boards, because that is where they end
     root.append(mid, low, top, words);
-    // A harness name shows by itself only where it has room. Otherwise it appears when pointed at or picked.
-    const taken = sheet.boxes.map((b) => [b.at[0], b.at[1] - 40, b.at[0] + b.at[2], b.at[1] + b.at[3] + 40]);
-    for (const g of [...L.values()].sort((a, b) => b.long - a.long)) if (g.at) {
-      const [x, y, up] = g.at; const text = `${g.h.id}${g.h.length ? `  ${g.h.length}` : ''}`; const w = text.length * 8.6;
-      const r = [x - w / 2, y - 26, x + w / 2, y + 4]; const room = !up && g.long > w && !taken.some((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (room) taken.push(r);
-      g.n.append(s('text', { class: `nm${room ? ' room' : ''}`, x, y, 'text-anchor': 'middle', dy: '-0.8em', ...(up ? { transform: `rotate(-90 ${x} ${y})` } : {}) }, text));
-    }
+    for (const g of L.values()) if (g.at) { const [x, y, up] = g.at; g.name = s('text', { class: 'nm', x, y, 'text-anchor': 'middle', dy: '-0.8em', ...(up ? { transform: `rotate(-90 ${x} ${y})` } : {}) }, `${g.h.id}${g.h.length ? `  ${g.h.length}` : ''}`); g.n.append(g.name); }
+    const ruler = document.createElement('canvas').getContext('2d'); const wide = (t, fs, bold) => { ruler.font = `${bold ? 600 : 400} 20px ${getComputedStyle(host).fontFamily}`; return (ruler.measureText(t).width / 20) * fs; };
+    const legend = s('g', { class: 'vwN words' }); words.append(legend); let samples = null; let extent = [];
+    /** Lines of text hung on a point: `above` ends there, `below` starts there, `mid` is centered on it, `on` has its first line there. */
+    const first = (v, n) => (v === 'above' ? -0.24 - (n - 1) * 1.2 : v === 'below' ? 0.82 : v === 'mid' ? 0.3 - (n - 1) * 0.6 : 0);
+    const block = (x, y, al, v, w, n, fs) => { const top1 = y + (first(v, n) - 0.82) * fs; const x0 = al === 'middle' ? x - w / 2 : al === 'end' ? x - w : x; return [x0 - 4, top1 - fs * 0.12, x0 + w + 4, top1 + (1.18 + (n - 1) * 1.2) * fs]; };
+    const write = (t, lines, q) => { t.setAttribute('x', q.x); t.setAttribute('y', q.y); t.setAttribute('text-anchor', q.al); t.replaceChildren(...lines.map((l, i) => s('tspan', { x: q.x, dy: `${i ? 1.2 : first(q.v, lines.length)}em` }, l))); };
+    /** Every point of every wire, and which loose end it belongs to. */
+    const sample = () => { const out = []; for (const g of L.values()) for (const e of g.n.querySelectorAll('path.edge:not(.head)')) { const n = e.getTotalLength(); const mine = loose.filter((q) => q.g === g.n); for (let l = 0; l <= n; l += 4) { const q = e.getPointAtLength(l); let tail; let back; for (const z of mine) { const u = (z.p[0] - q.x) * z.v[0] + (z.p[1] - q.y) * z.v[1]; const o = Math.abs((z.p[0] - q.x) * z.v[1]) + Math.abs((z.p[1] - q.y) * z.v[0]); if (o < 7 && u > -3 && u < z.room) { tail = z.key; back = u; } } out.push([q.x, q.y, tail, back]); } } return out; };
+    /** Ends of one kind that lie together share one label. */
+    const bunches = () => { const out = []; for (const e of loose) { const b = out.find((q) => q[0].text === e.text && q[0].away === e.away && q.some((z) => Math.abs((z.p[0] - e.p[0]) * e.v[1]) + Math.abs((z.p[1] - e.p[1]) * e.v[0]) < 46 && Math.abs((z.p[0] - e.p[0]) * e.v[0]) + Math.abs((z.p[1] - e.p[1]) * e.v[1]) < 30)); if (b) b.push(e); else out.push([e]); } return out; };
+    const endSpots = (l, fs, shifts) => {
+      const e = l[0]; const v = e.v; const flat = v[0] !== 0; const text = e.text; const two = window.VMLabels.wrap(text); const out = []; const across = l.map((q) => (flat ? q.p[1] : q.p[0])); const lo = Math.min(...across); const hi = Math.max(...across); const along = Math.max(...l.map((q) => q.p[0] * v[0] + q.p[1] * v[1])); const sum = v[0] + v[1];
+      for (const by of shifts) {
+        const tip = (along + by) * sum; const nose = tip + e.L1 * sum; const mid1 = (lo + hi) / 2; const also = l.map((q) => { const a = flat ? q.p[0] : q.p[1]; const from = by > 0 ? a + 8 * sum : a + by * sum; const to = a + (by + q.L1) * sum; const c = flat ? q.p[1] : q.p[0]; const [m, n] = [Math.min(from, to), Math.max(from, to)]; return flat ? [m, c - q.W1, n, c + q.W1] : [c - q.W1, m, c + q.W1, n]; });
+        const cut = [e.key, Math.max(0, -by) + e.L1]; const cost0 = Math.abs(by) * (by > 0 ? 0.16 : 0.12);
+        for (const lines of two.length > 1 ? [[text], two] : [[text]]) {
+          const w = Math.max(...lines.map((t) => wide(t, fs * 0.95, true))); const n = lines.length; const more = n > 1 ? 7 : 0; const F = fs * 0.95;
+          const add = (x, y, al, vv, cost) => out.push({ x, y, al, v: vv, lines, by, also, cut, cost: cost + cost0 + more, box: block(x, y, al, vv, w, n, F) });
+          if (flat) { const al = v[0] > 0 ? 'start' : 'end'; const back = v[0] > 0 ? 'end' : 'start'; add(nose + 7 * v[0], mid1, al, 'mid', 0); add(nose, hi + e.W1 + 4, back, 'below', 12); add(nose, lo - e.W1 - 4, back, 'above', 13); add(tip - 6 * v[0], hi + e.W1 + 4, al, 'below', 18); add(tip - 6 * v[0], lo - e.W1 - 4, al, 'above', 19); } else { const vv = v[1] > 0 ? 'below' : 'above'; add(mid1, nose + 5 * v[1], 'middle', vv, 0); add(hi + e.W1 + 5, tip + (e.L1 / 2) * v[1], 'start', 'mid', 9); add(lo - e.W1 - 5, tip + (e.L1 / 2) * v[1], 'end', 'mid', 10); add(lo - e.W1, nose + 5 * v[1], 'start', vv, 12); add(hi + e.W1, nose + 5 * v[1], 'end', vv, 13); }
+        }
+        const d = fs * 0.85; const c = [flat ? nose + (d + 5) * v[0] : mid1, flat ? mid1 : nose + (d + 5) * v[1]]; out.push({ tag: c, by, also, cut, cost: 75 + cost0, box: [c[0] - d, c[1] - d, c[0] + d, c[1] + d] });
+      }
+      return out;
+    };
+    /** A part's name goes on its outline, over or under it, or beside it. On two lines, or without its note, only when that helps. */
+    const nameSpots = ({ b, inside, first: [tx, ty, al] }, fs, far) => {
+      const [x, y, w, h] = b.at; const out = []; const two = window.VMLabels.wrap(b.label); const noted = !!b.note && !far;
+      for (const [lines, note, more] of [[[b.label], noted, 0], ...(noted ? [[[b.label], false, 24]] : []), ...(two.length > 1 ? [[two, noted, 9], ...(noted ? [[two, false, 32]] : [])] : [])]) {
+        const n = lines.length + (note ? 1 : 0); const W = Math.max(...lines.map((t) => wide(t, fs, true)), note ? wide(b.note, fs * 0.92) : 0);
+        const add = (x1, y1, a, v, cost, own) => out.push({ x: x1, y: y1, al: a, v, n, lines, note, cost: cost + more, inside: own ? b.id : undefined, box: block(x1, y1, a, v, W, n, fs) });
+        const fits = opts.simple && w > W + 12 && h > n * fs * 1.25 + 8; const c0 = inside ? 0 : 14; if (fits) for (const [u, c] of [[0.5, 0], [0.35, 6], [0.65, 6], [0.22, 12], [0.8, 12]]) for (const [q, c2] of [[0.5, 0], [0.38, 5], [0.62, 5], [0.28, 11], [0.72, 11]]) if (Math.min(q, 1 - q) * w > W / 2 + 5 && Math.min(u, 1 - u) * h > n * fs * 0.62 + 3) add(x + q * w, y + u * h, 'middle', 'mid', c0 + c + c2, true);
+        if (!inside && lines.length === 1) add(tx, ty, al, 'on', 0);
+        const c1 = inside && fits ? 40 : 0; const up = y - 9; const dn = y + h + 9;
+        for (const gap of [0, fs * 1.3, fs * 2.8]) { const c = c1 + gap * 0.9; for (const [px, a, k] of [[x + w / 2, 'middle', 0], [x, 'start', 4], [x + w, 'end', 5], [x + w * 0.3, 'middle', 6], [x + w * 0.7, 'middle', 6], [x, 'middle', 9], [x + w, 'middle', 9]]) { add(px, up - gap, a, 'above', 8 + c + k); add(px, dn + gap, a, 'below', 11 + c + k); } }
+        for (const gap of [10, 10 + fs * 1.4]) for (const [u, vv, c] of [[y, 'below', 17], [y + h * 0.25, 'mid', 17], [y + h / 2, 'mid', 15], [y + h * 0.75, 'mid', 17], [y + h, 'above', 18]]) { add(x + w + gap, u, 'start', vv, c + c1 + gap - 10); add(x - gap, u, 'end', vv, c + c1 + gap - 9); }
+        add(x - 10, up + 2, 'end', 'mid', 26 + c1); add(x + w + 10, up + 2, 'start', 'mid', 26 + c1);
+      }
+      return out;
+    };
+    /** Choose a spot for every label, now that the wires are where they are. Returns the loose ends that should be longer or shorter. */
+    const plan = (fs, far, mayMove) => {
+      if (!window.VMLabels) return new Map(); samples = samples || sample(); const items = []; const l2 = bunches();
+      const parts = sheet.boxes.map((b) => ({ id: b.id, box: [b.at[0] - 4, b.at[1] - 4, b.at[0] + b.at[2] + 4, b.at[1] + b.at[3] + 4] }));
+      names.forEach((q, i) => items.push({ id: `n${i}`, spots: nameSpots(q, fs, far) }));
+      l2.forEach((l, i) => { const room = Math.min(...l.map((q) => q.room)) - 40; const back = room > 0 ? [0.25, 0.5, 0.75, 1].map((u) => -Math.min(room, 260) * u) : []; items.push({ id: `e${i}`, spots: endSpots(l, fs, mayMove ? [0, ...back, 18, 36, 60, 90, 130] : [0]) }); });
+      if (!far) for (const [id, g] of L) if (g.at && !g.at[2]) { const w = wide(g.name.textContent, fs, true); if (g.long > w + 20) items.push({ id: `h${id}`, optional: true, spots: [0, -0.2, 0.2, -0.36, 0.36].flatMap((u) => { const x = g.at[0] + u * (g.long - w); return [[g.at[1] - 0.8 * fs, 'on', 0], [g.at[1] + 7, 'below', 6]].map(([y, v, c]) => ({ x, y, al: 'middle', v, cost: Math.abs(u) * 10 + c, box: block(x, y, 'middle', v, w, 1, fs) })); }) }); }
+      const got = window.VMLabels.place(samples, parts, items); const move = new Map(); l2.forEach((l, i) => { const { spot } = got.get(`e${i}`); if (spot.by) for (const e of l) move.set(e.key, spot.by); }); if (move.size) return move;
+      extent = []; names.forEach((q, i) => { const { spot } = got.get(`n${i}`); extent.push(spot.box); const [t, note] = q.w1.children; const d = spot.v === 'on' ? 0 : first(spot.v, spot.n); for (const z of [t, note]) if (z) { z.setAttribute('x', spot.x); z.setAttribute('y', spot.y); z.setAttribute('text-anchor', spot.al); } t.removeAttribute('dy'); t.replaceChildren(...spot.lines.map((l, k) => s('tspan', { x: spot.x, dy: `${k ? 1.2 : d}em` }, l))); if (note) { note.setAttribute('dy', `${(d + spot.lines.length * 1.2) / 0.92}em`); note.toggleAttribute('hidden', !spot.note); } });
+      const tags = []; l2.forEach((l, i) => { const { spot } = got.get(`e${i}`); extent.push(spot.box); l.forEach((e) => { e.t.replaceChildren(); if (e.tag) e.tag.remove(); }); if (!spot.tag) { write(l[0].t, spot.lines, spot); return; } let k = tags.indexOf(l[0].text); if (k < 0) k = tags.push(l[0].text) - 1; const e = l[0]; e.tag = s('g', { class: 'tag' }, s('circle', { cx: spot.tag[0], cy: spot.tag[1], r: fs * 0.78 }), s('text', { class: 'to', x: spot.tag[0], y: spot.tag[1], dy: '.35em', 'text-anchor': 'middle' }, String(k + 1))); e.g.append(e.tag); });
+      const all = [...parts.map((p) => p.box), ...extent, ...samples.map((q) => [q[0], q[1], q[0], q[1]])]; const x0 = all.reduce((m, q) => Math.min(m, q[0]), 1e9); const y1 = all.reduce((m, q) => Math.max(m, q[3]), -1e9); legend.replaceChildren(...tags.map((t, i) => s('text', { class: 't', x: x0, y: y1 + fs * (1.9 + i * 1.35) }, `${i + 1}   ${t}`))); tags.forEach((t, i) => extent.push([x0, y1, x0 + wide(t, fs, true) + 3 * fs, y1 + fs * (2.2 + i * 1.35)]));
+      for (const [id, g] of L) if (g.name) { const o = got.get(`h${id}`); const q = o && o.spot; g.name.classList.toggle('room', !!q); if (q) { extent.push(q.box); g.name.setAttribute('x', q.x); g.name.setAttribute('y', q.y); g.name.setAttribute('dy', `${first(q.v, 1)}em`); } }
+      return move;
+    };
     // Connector names, then pin numbers and signals, each as soon as there is room to read it
     const tags = []; const tagBox = s('g', {}); root.append(tagBox);
     const facing = new Map(); for (const q of sheet.runs) for (const e of [q.a, q.b]) for (const w of (e && e.wires) || []) if (typeof w.to === 'string' && w.dir) facing.set(w.to.replace(/_[^_]*$/, ''), w.dir);
@@ -357,14 +413,22 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       if (hit && kind === 'node') hit.classList.add('on');
       level(zoomed); if (tell) onPick(hit ? kind : null, hit ? id : null);
     }
-    const box = () => { const X = []; const Y = []; for (const b of sheet.boxes) { X.push(b.at[0], b.at[0] + b.at[2]); Y.push(b.at[1] - 34, b.at[1] + b.at[3] + 34); if (b.text) { const w = b.label.length * 13; X.push(b.text[2] === 'end' ? b.text[0] - w : b.text[0] - (b.text[2] === 'middle' ? w / 2 : 0), b.text[2] === 'start' ? b.text[0] + w : b.text[0] + (b.text[2] === 'middle' ? w / 2 : 0)); } } for (const r of [...sheet.runs.map((q) => q.trunk), ...sheet.wires.map((q) => q.path)]) for (const p of r) { X.push(p[0]); Y.push(p[1]); } for (const [x, y, away, n] of outs) { X.push(away === 'R' ? x + n * 11 : away === 'L' ? x - n * 11 : x); Y.push(y); } return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
+    const box = () => { const X = []; const Y = []; for (const b of sheet.boxes) { X.push(b.at[0], b.at[0] + b.at[2]); Y.push(b.at[1] - 10, b.at[1] + b.at[3] + 10); } for (const r of [...sheet.runs.map(trunkOf), ...sheet.wires.map(pathOf)]) for (const p of r) { X.push(p[0]); Y.push(p[1]); } for (const q of extent) { X.push(q[0], q[2]); Y.push(q[1], q[3]); } if (!extent.length) { X.push(Math.min(...X) - 90, Math.max(...X) + 90); Y.push(Math.min(...Y) - 30, Math.max(...Y) + 30); } return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
     const pz = panzoom(host, svg, root, box, 1.4, 14, (k) => { svg.style.setProperty('--k', k); svg.style.setProperty('--fs', Math.min(26, Math.max(6, 12.5 / k))); svg.classList.toggle('far', k < 0.72); zoomed = k; level(k); });
     svg.addEventListener('click', () => { if (!pz.moved() && on) pick(null, null, true); });
     const bar = document.createElement('div'); bar.className = 'vwBar';
     for (const [text, simple, tip] of [['Simple', true, 'Plain outlines, one line per harness'], ['Detailed', false, 'Board pictures, every wire and pin']]) { const b = pz.button(text, tip, () => opts.change({ simple })); b.setAttribute('aria-pressed', String(!!opts.simple === simple)); if (!!opts.simple === simple) b.classList.add('on'); bar.append(b); }
     if (view.sheets.length > 1) { const q = document.createElement('select'); q.setAttribute('aria-label', 'Sheet'); view.sheets.forEach((x, i) => q.append(new Option(x.title, i, false, x === sheet))); q.onchange = () => opts.change({ sheet: +q.value }); bar.append(q); }
-    { const l = pz.buttons(); l[0].setAttribute('data-zoom', ''); bar.append(...l); } const q3 = pz.button('3D', 'Show or hide the small 3D view', () => opts.corner()); q3.setAttribute('data-corner', ''); bar.append(q3); host.replaceChildren(svg, bar); pz.fit();
-    return { fit: pz.fit, reveal: pz.reveal, has: (id) => L.has(id), pick: (kind, id) => pick(kind, id, false) };
+    { const l = pz.buttons(); l[0].setAttribute('data-zoom', ''); bar.append(...l); } const q3 = pz.button('3D', 'Show or hide the small 3D view', () => opts.corner()); q3.setAttribute('data-corner', ''); bar.append(q3); host.replaceChildren(svg, bar);
+    let placed = 0;
+    /** See all of it, with the labels set for that size. Their size and the zoom depend on each other, so it settles in a few rounds. */
+    const fit = () => {
+      pz.fit(); if (!host.getBoundingClientRect().width) return null;
+      for (let i = 0; i < 3; i++) { const fs = Math.min(26, Math.max(6, 12.5 / zoomed)); if (Math.abs(fs / placed - 1) < 0.04) break; const move = plan(fs, zoomed < 0.72, !opts.ends); if (move.size) return move; placed = fs; pz.fit(); }
+      return null;
+    };
+    const move = fit(); if (move) return harness(host, view, { ...opts, ends: move }, onPick);
+    return { fit, reveal: pz.reveal, has: (id) => L.has(id), pick: (kind, id) => pick(kind, id, false) };
   }
   /** The same path, moved sideways by `o`. */
   function beside(pts, o) {

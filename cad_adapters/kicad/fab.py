@@ -501,7 +501,7 @@ v.onpointerdown=e=>{{d=[e.clientX-x,e.clientY-y];v.setPointerCapture(e.pointerId
     out = project / "views"
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{vid}.html").write_text(page, encoding="utf-8")
-    (out / f"{vid}.yaml").write_text(f"title: {pcb.stem.replace('_', ' ').capitalize()} board\narea: Electrical\nkind: page\nlayout: full\ntab: boards\norder: 40\npage: {vid}.html\nsummary: Both sides of the board, and what its check found.\n", encoding="utf-8")
+    (out / f"{vid}.yaml").write_text(f"title: {pcb.stem.replace('_', ' ').capitalize()} board\narea: Electrical\nkind: page\nlayout: full\ntab: boards\norder: 5\npage: {vid}.html\nsummary: Both sides of the board, and what its check found.\n", encoding="utf-8")
     if project in pcb.parents:  # so the workbench says when the board has changed since
         from env_core import views
 
