@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **MIT license.**
+- **Docker without our image no longer breaks stress runs:** the solvers installed on the computer are used.
 - **Ready for testers:** feedback forms on GitHub, an alpha label and feedback link on the website, and automatic tests on every pull request, set up the way a new user is.
 - **Radio noise against consumer limits (`env-emissions`):** estimates what a board's cables give off, for FCC Part 15 Class B and CISPR 32 Class B, from the copper and planes in its KiCad file. Sliders try slower edges, chokes and shorter cables. Closed formulas for the worst case, checked against a charged plate solved numerically. It prepares for a lab test and doesn't replace one.
 - **KiCad's parts library arrives with the first new board** and stays compressed: 12 MB instead of 400, and nothing for people who never make one.

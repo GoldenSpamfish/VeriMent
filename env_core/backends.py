@@ -324,6 +324,10 @@ def run_in_docker(
     docker_bin = shutil.which("docker")
     if docker_bin:
         rc_srv, _ = _run_quick([docker_bin, "version", "--format", "{{.Server.Version}}"])
+        if rc_srv == 0 and local_solvers():  # Docker can be running without our image, which can't be downloaded
+            rc_img, ids = _run_quick([docker_bin, "images", "-q", image])
+            if rc_img != 0 or not ids.strip():
+                return _run_here(command, Path(mount_dir).resolve(), {**os.environ, **(env_vars or {})}, timeout)
         if rc_srv == 0:
             if cname:
                 _cleanup_docker_container(docker_bin, None, cname)

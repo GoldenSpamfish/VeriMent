@@ -128,3 +128,12 @@ def test_the_reviewers_traps_are_closed() -> None:
     room = trimesh.creation.box(extents=[100.0, 40.0, 30.0])
     sealed = trimesh.boolean.difference([block, room], engine="manifold")
     assert analyze_mesh(sealed, "Sealed", policy={**quiet, "_print_up": [0, 0, 1], "_print_supports": True})["status"] == "FAIL"
+
+
+def test_docker_without_our_image_uses_the_solvers_here(tmp_path, monkeypatch):
+    """GitHub's machines, and some cloud ones, have Docker running but not the image, which can't be downloaded."""
+    monkeypatch.setenv("VERIMENT_LOCAL_SOLVERS", "1")
+    monkeypatch.setattr(backends.shutil, "which", lambda n, **_k: f"/usr/bin/{n}")
+    monkeypatch.setattr(backends, "_run_quick", lambda args, **_k: (0, "" if "images" in args else "27.0"))
+    monkeypatch.setattr(backends, "_run_here", lambda command, *_a: command)
+    assert backends.run_in_docker("ccx job", tmp_path) == "ccx job"
