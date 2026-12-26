@@ -787,6 +787,25 @@ def _needs_newer_kicad(kicad_cli: Optional[Path], files: List[Path]) -> str:
     return f"These boards were saved by KiCad {made:.0f}, and this computer has KiCad {here:.0f}." if made > here else ""
 
 
+def _check_without_kicad(sch: Optional[Path], pcb: Optional[Path], out_dir: Path, slug: str) -> tuple:
+    """`({"erc": (report file, errors), "drc": ...}, why not)` from VeriMent's own reading of the files."""
+    from cad_adapters.kicad import board_check
+
+    got = {}
+    try:
+        for kind, rep in (("erc", board_check.check_schematic(sch) if sch else None), ("drc", board_check.check_board(pcb, sch) if pcb else None)):
+            if rep is None:
+                continue
+            out_dir.mkdir(parents=True, exist_ok=True)
+            p = out_dir / f"veriment_{kind}_{slug}.json"
+            p.write_text(json.dumps(rep, indent=1), encoding="utf-8")
+            rows = rep.get("violations", []) + rep.get("unconnected_items", []) + rep.get("schematic_parity", []) + [v for s in rep.get("sheets", []) for v in s["violations"]]
+            got[kind] = (p, [v["description"] for v in rows if v["severity"] == "error"])
+    except Exception as exc:  # noqa: BLE001 - said in the result, which then counts as not checked
+        return {}, f"{type(exc).__name__}: {exc}"[:200]
+    return got, ""
+
+
 @REGISTRY.register(
     solver_id="eda_kicad_spice",
     check_ids=["elec.kicad_erc_drc", "elec.conducted_emi_spice"],
@@ -817,6 +836,7 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     arts: List[ArtifactRef] = []
     board_notes: List[str] = []
     cannot_open: List[Culprit] = []
+    built_in, by_kicad = False, True
 
     for idx_b, (bname, sch_path, pcb_path, erc_path, drc_path) in enumerate(all_board_srcs):
         b_cfg = boards[idx_b] if idx_b < len(boards) else elec
@@ -828,8 +848,26 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         has_sch = bool(sch_path and sch_path.exists())
         has_pcb = bool(pcb_path and pcb_path.exists())
         too_new = _needs_newer_kicad(kicad_cli, [p for p in (sch_path, pcb_path) if p and p.exists()])
-        if too_new:
-            cannot_open.append(Culprit(bname, f"{too_new} Run this check on a computer that has it.", Status.UNVERIFIED))
+        if (has_sch or has_pcb) and (too_new or not kicad_cli):
+            # No KiCad that can open these files: check them with VeriMent's own DRC and ERC, and use KiCad's saved report as well when it is newer than the files
+            own, why = _check_without_kicad(sch_path if has_sch else None, pcb_path if has_pcb else None, out_dir, slug)
+            if why:
+                cannot_open.append(Culprit(bname, f"{too_new or 'KiCad is not installed.'} VeriMent couldn't read the files either: {why}", Status.UNVERIFIED))
+            else:
+                built_in = True
+                fresh = lambda rep, src: bool(rep and rep.exists() and src and src.stat().st_mtime - rep.stat().st_mtime <= 5.0)  # noqa: E731
+                for kind, src, rep in (("erc", sch_path, erc_path), ("drc", pcb_path, drc_path)):
+                    if kind not in own:
+                        continue
+                    if not fresh(rep, src):
+                        by_kicad = False
+                        if kind == "erc":
+                            erc_path = own[kind][0]
+                        else:
+                            drc_path = own[kind][0]
+                    elif own[kind][1]:  # KiCad's saved report says fine, and this says not
+                        any_report, live_tool_fails = True, live_tool_fails + len(own[kind][1])
+                        culprits += [Culprit(bname, f"{kind.upper()} error: {t}", Status.FAIL) for t in own[kind][1][:6]]
 
         if has_sch and kicad_cli and not too_new:
             live_erc_out = out_dir / (f"live_erc_{slug}.json" if len(all_board_srcs) > 1 else "live_erc_report.json")
@@ -1018,8 +1056,12 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         st = Status.FAIL if hard_fails > 0 else (Status.WARN if (tot_erc_warn + tot_drc_warn + total_excl) > 0 else Status.PASS)
         if cannot_open and st in (Status.PASS, Status.WARN):
             st = Status.UNVERIFIED  # an older report is a good sign, but nobody has checked these files here
+        if built_in and not by_kicad:
+            if st == Status.PASS:
+                st = Status.WARN
+            culprits.append(Culprit("KiCad", "Checked by VeriMent, not by KiCad itself. Run KiCad's own check once before you order the board.", Status.WARN))
         culprits = cannot_open + culprits
-        mode_note = "LIVE kicad-cli" if (any_live_erc or any_live_drc) else "ingested report"
+        mode_note = "LIVE kicad-cli" if (any_live_erc or any_live_drc) else "VeriMent's own check" if built_in and not by_kicad else "KiCad's saved report, checked again by VeriMent" if built_in else "ingested report"
         title_sfx = boards[0].get("pcb_name", elec.get("pcb_name", "Custom PCB")) if len(all_board_srcs) == 1 else f"{len(all_board_srcs)} Boards"
         cards.append(
             GradeCard(
@@ -1035,11 +1077,13 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     + "."
                     + (f" [{'; '.join(board_notes)}]" if len(board_notes) > 1 else "")
                 ),
-                solver="kicad_10_live_cli" if (any_live_erc or any_live_drc) else "kicad_10_erc_drc",
+                solver="kicad_10_live_cli" if (any_live_erc or any_live_drc) else "veriment_board_check" if built_in and not by_kicad else "kicad_10_erc_drc",
                 margin=1.0 if hard_fails == 0 else -float(hard_fails),
                 confidence_note=(
                     f"Executed live via kicad-cli across {len(all_board_srcs)} board(s) with --schematic-parity & --severity-exclusions."
                     if (any_live_erc or any_live_drc)
+                    else "Measured from the KiCad files by VeriMent. Not looked at: silkscreen, solder mask slivers, thermal spokes, length tuning."
+                    if built_in
                     else "Ingested pre-generated JSON report (no live .kicad_sch/.kicad_pcb executed)."
                 ),
                 metrics=[

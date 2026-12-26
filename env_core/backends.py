@@ -87,7 +87,7 @@ def probe_backends(*, include_emulation_images: Optional[bool] = None) -> Dict[s
     probes["kicad_ngspice"] = BackendProbe(
         name="KiCad 10 + ngspice" if kicad_bin else "ngspice (KiCad 10 not found)",
         available=bool(ngspice_dll and ngspice_dll.exists()),
-        detail=(f"Boards and circuits ({kicad_bin})" if kicad_bin else "Circuits only. Board checks need KiCad 10") if (ngspice_dll and ngspice_dll.exists()) else "KiCad 10 ngspice not found",
+        detail=(f"Boards and circuits ({kicad_bin})" if kicad_bin else "Circuits, and VeriMent's own board checks. KiCad 10 is needed to make boards and Gerbers") if (ngspice_dll and ngspice_dll.exists()) else "KiCad 10 ngspice not found",
         path=str(kicad_cli if (kicad_cli and kicad_cli.exists()) else (ngspice_dll or "")),
     )
 

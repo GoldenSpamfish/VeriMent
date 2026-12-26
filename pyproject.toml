@@ -30,6 +30,7 @@ dev = ["pytest>=8.0"]
 # Core VeriMent multi-domain verification CLIs
 env-grade = "env_core.cli:cmd_grade"
 env-cad = "env_core.cad_repo:main"
+env-pcb-check = "cad_adapters.kicad.board_check:main"
 env-dossier = "env_core.cli:cmd_dossier"
 env-tolerance = "env_core.cli:cmd_tolerance"
 env-pilot = "env_core.cli:cmd_pilot"
