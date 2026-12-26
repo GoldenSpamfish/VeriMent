@@ -29,6 +29,7 @@ import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import zipfile
+import zlib
 
 import yaml
 
@@ -139,8 +140,10 @@ def install_filter() -> bool:
 
 
 def _hook() -> str:
-    exe = "'" + Path(sys.executable).as_posix() + "'"
-    return f"#!/bin/sh\n{HOOK_MARK}. Skip it once with: git commit --no-verify\n[ -x {exe} ] || exit 0\nexec {exe} -m env_core.cad_repo --project \"$(git rev-parse --show-toplevel)\" check-commit\n"
+    q = lambda p: "'" + Path(p).as_posix().replace("'", "'\\''") + "'"  # noqa: E731
+    exe, me = q(sys.executable), Path(__file__).resolve()
+    return (f"#!/bin/sh\n{HOOK_MARK}. Skip it once with: git commit --no-verify\n[ -x {exe} ] && [ -f {q(me)} ] || exit 0  # VeriMent has moved or gone\n"
+            f"PYTHONPATH={q(me.parent.parent)} exec {exe} -m env_core.cad_repo --project \"$(git rev-parse --show-toplevel)\" check-commit\n")
 
 
 def install_hook(root: Path) -> str:
@@ -172,7 +175,7 @@ def setup(root: Path) -> Dict[str, Any]:
         a.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         for p in files(t):
             data = p.read_bytes()
-            before, after = before + len(data), after + len(sc_git_filter.slim(data))
+            before, after = before + len(data), after + len(zlib.compress(sc_git_filter.slim(data), 1))
         _git(t, "add", "--", ".gitattributes")
         known = [x for x in _text(t, "ls-files", "--", "*.sc").splitlines() if x]
         if known and _git(t, "add", "--renormalize", "--", *known, timeout=1800) is None:
@@ -832,7 +835,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if a.cmd == "setup":
             got = setup(root)
             if got["before"]:
-                print(f"CAD in Git: {_mb(got['before'])} before, {_mb(got['after'])} now, before Git packs it")
+                print(f"CAD in Git: {_mb(got['before'])} before, {_mb(got['after'])} now")
             print("\n".join(got["notes"]) or "Already set up")
         elif a.cmd == "status":
             s, b = saving(root), broken(root)
