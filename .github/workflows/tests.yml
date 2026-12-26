@@ -13,10 +13,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Set up VeriMent the way a new user does
         run: bash scripts/setup_cloud.sh
+      - name: Let the headless browser start on this test machine
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run the tests
         run: /opt/veriment/venv/bin/python -m pytest -q tests

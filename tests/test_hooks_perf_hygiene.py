@@ -171,7 +171,7 @@ def test_install_hooks_merges_without_clobbering_all_three_hosts(tmp_path: Path)
     proj_codex = json.loads((proj_dir / ".codex" / "hooks.json").read_text(encoding="utf-8"))
     cmd_str = proj_codex["hooks"]["SessionStart"][0]["hooks"][0]["command"]
     assert not cmd_str.startswith("python -m "), f"Project install must not emit bare `python`: {cmd_str}"
-    assert (str(Path(sys.executable).resolve().parent) in cmd_str) or ("env-hooks" in cmd_str)
+    assert (str(Path(sys.executable).parent) in cmd_str) or (str(Path(sys.executable).resolve().parent) in cmd_str) or ("env-hooks" in cmd_str)
 
 
 def test_session_start_all_three_hosts_and_registry(tmp_path: Path) -> None:

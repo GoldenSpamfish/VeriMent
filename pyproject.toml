@@ -24,7 +24,7 @@ dependencies = [
 [project.optional-dependencies]
 physics = ["mujoco>=3.2"]
 bambu = ["paho-mqtt>=2.0", "imageio-ffmpeg>=0.5"]
-dev = ["pytest>=8.0", "opencv-python-headless>=4.8", "openpyxl>=3.1"]
+dev = ["pytest>=8.0", "opencv-python-headless>=4.8", "openpyxl>=3.1", "imageio-ffmpeg>=0.5"]
 
 [project.scripts]
 # Core VeriMent multi-domain verification CLIs
