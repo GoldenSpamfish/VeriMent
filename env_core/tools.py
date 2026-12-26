@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import yaml
@@ -38,6 +39,13 @@ STYLES: Dict[str, Dict[str, Any]] = {
     "hand": {"label": "Light touch", "order": ["hand", "bent", "power", "reach", "angle"], "note": "Hand drivers first, for feel."},
     "shop": {"label": "Production line", "order": ["shop", "power", "angle", "reach", "hand", "bent"], "note": "Clutch and torque-controlled drivers first."},
     "robot": {"label": "Robot", "order": ["robot"], "note": "Only what a robot arm can reach. The rest is left for a person."},
+}
+# Short names for the page. The full name with its sizes goes in the note.
+SHORT = {
+    "electric_screwdriver": "Electric screwdriver", "cordless_drill": "Drill", "industrial_angle_nutrunner": "Right-angle nutrunner", "micro_4mm_ext_125": "Electric screwdriver, 125 mm extender",
+    "drill_ext_slim_100": "Drill, 100 mm bit", "drill_ext_quarter_150": "Drill, 150 mm extender", "drill_ext_quarter_300": "Drill, 300 mm extender", "right_angle_drill_attachment": "Drill, right-angle head",
+    "drill_ball_end_100": "Drill, ball-end bit", "manual_hex_driver": "Hex screwdriver", "precision_rc_hex_driver": "Slim hex driver", "long_hex_driver_150": "Long hex driver", "ball_end_t_handle_150": "Ball-end T-handle",
+    "flex_drill_extension": "Drill, bendy shaft", "right_angle_ratchet": "Bit ratchet", "ball_end_hex_angled": "Ball-end driver", "hex_l_key_short": "L-key, short end in",
 }
 _KIND = {"power": "power", "power_ext": "reach", "right_angle_power": "angle", "manual": "hand", "right_angle": "bent", "angled": "bent"}
 
@@ -68,7 +76,14 @@ def _from_profile(t: assembleability.ToolProfile) -> Dict[str, Any]:
         p = [(r * (1 - math.cos(q)), 0, z + r * math.sin(q)) for q in (0, math.pi / 6, math.pi / 3, math.pi / 2)]
         shape += [_rod(p[i], p[i + 1], 11.2) for i in range(3)] + [_rod(p[3], (p[3][0] + 85, 0, p[3][2]), 14.0)]
         turns = 16
-    return {"label": t.label, "kind": _KIND[t.category], "torque": t.max_torque_nm, "ease": t.ergonomic_score, "level": t.shop_tier, "cost": t.cost_hint, "note": t.notes, "turns": turns, "swing": swing, "shape": shape}
+    return {"label": SHORT.get(t.tool_id, t.label), "kind": _KIND[t.category], "torque": t.max_torque_nm, "ease": t.ergonomic_score, "level": t.shop_tier, "cost": t.cost_hint, "note": f"{t.label}. {t.notes}", "turns": turns, "swing": swing, "shape": shape}
+
+
+def drill(bit: float, bit_dia: float, ext: float = 0, ext_dia: float = 10.5, torque_dia: float = 54.0) -> List[Dict[str, Any]]:
+    """A cordless drill with a bit that sticks out `bit` mm, and maybe an extender behind it."""
+    back = bit + ext
+    up = lambda a, b, d: _rod((0, 0, a), (0, 0, b), d)  # noqa: E731
+    return [up(0.8, bit, bit_dia), *([up(bit, back, ext_dia)] if ext else []), up(back, back + 168, torque_dia), _rod((0, 0, back + 114), (118, 0, back + 114), 36.0), _rod((138, 0, back + 73), (138, 0, back + 155), 40.0)]
 
 
 def _more() -> Dict[str, Dict[str, Any]]:
@@ -79,6 +94,8 @@ def _more() -> Dict[str, Dict[str, Any]]:
         "inline_torque_driver": {"label": "Inline clutch driver", "kind": "power", "torque": 4.5, "ease": 97, "level": "industrial", "cost": "about $300 to $900", "note": "Stops at a set torque. The common choice on a production line.", "shape": [z(0.8, 60, 7), z(60, 270, 38)]},
         "low_profile_torque_driver": {"label": "Low-profile torque driver", "kind": "angle", "torque": 8.0, "ease": 93, "level": "industrial", "cost": "about $1,000 to $3,000", "note": "A flat powered head for screws under an overhang.", "shape": [z(0.8, 19, 20), x(10, 320, 22)], "turns": 24},
         "torque_ratchet_low": {"label": "Low-profile torque ratchet", "kind": "bent", "torque": 10.0, "ease": 70, "level": "industrial", "cost": "about $150", "note": "Clicks at a set torque in 25 mm of headroom.", "shape": [z(0.8, 25, 16), x(15, 160, 16)], "swing": 25.0, "turns": 24},
+        "drill_bit_extender": {"label": "Drill, long extender and slim bit", "kind": "reach", "torque": 15.0, "ease": 88, "level": "standard", "cost": "about $15 for the extender and bits", "note": "A 300 mm extender with a slim bit that sticks out 50 mm. Set your own lengths under My tools.", "shape": drill(50, 4.0, 300, 10.5)},
+        "hex_l_key_long": {"label": "L-key, long end in", "kind": "bent", "torque": 1.5, "ease": 50, "level": "standard", "cost": "", "note": "Reaches down a narrow hole. Slow, and hard to tighten beyond about 1.5 N·m.", "shape": [z(0.8, 50, 3.2), x(48, 19, 3.2)], "swing": 60.0, "turns": 24},
         "nut_driver": {"label": "Nut driver", "kind": "nut", "torque": 6.0, "ease": 84, "level": "standard", "cost": "", "note": "", "shape": [z(-3, 85, 0), z(85, 185, 26)]},
         "socket_ratchet": {"label": "Socket and small ratchet", "kind": "nut", "torque": 30.0, "ease": 70, "level": "standard", "cost": "", "note": "", "shape": [z(-3, 28, 0), z(28, 44, 24), x(36, 130, 16)], "swing": 25.0, "turns": 24},
         "open_wrench": {"label": "Open wrench", "kind": "nut", "torque": 20.0, "ease": 55, "level": "standard", "cost": "", "note": "", "shape": [x(-1.5, 95, 5, 5)], "swing": 40.0, "turns": 24},
@@ -151,6 +168,49 @@ def load(root: Path, home: Optional[Path] = None) -> Dict[str, Any]:
             t["own"] = i in out["own"]
     out["problems"] = bad
     return out
+
+
+def keep_kit(home: Path, d: Mapping[str, Any]) -> None:
+    """Save which tools someone has, which they like to use, and a drill setup of their own. This is personal, so it is kept in their VeriMent home, for every project."""
+    p = Path(home) / "tools.yaml"
+    bad: List[str] = []
+    old = _read(p, bad)
+    if bad:
+        raise ValueError(bad[0])
+    names = lambda v: [str(q)[:60] for q in v][:200] if isinstance(v, list) else None  # noqa: E731
+    if "own" in d:
+        own = names(d["own"])
+        old.pop("own", None)
+        if own is not None:
+            old["own"] = own
+    if "favor" in d:
+        old["favor"] = names(d["favor"]) or []
+    t = d.get("tool")
+    if isinstance(t, dict):
+        num = lambda k, lo, hi, z: min(hi, max(lo, float(t[k]))) if type(t.get(k)) in (int, float) else z  # noqa: E731
+        bit, ext = num("bit", 10, 400, 25), num("ext", 0, 600, 0)
+        label = str(t.get("label") or "").strip()[:60] or (f"My drill, {ext:.0f} mm extender" if ext else "My drill")
+        i = str(t.get("id") or "") or "my_" + (re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_") or "drill")
+        if not re.fullmatch(r"\w{1,60}", i):
+            raise ValueError("That tool name can't be used")
+        old.setdefault("tools", {})[i] = {
+            "label": label, "kind": "reach" if ext or bit > 60 else "power", "torque": num("torque", 0.1, 200, 15), "ease": 96,
+            "setup": {"bit": bit, "bit_dia": num("bit_dia", 1, 20, 4.5), "ext": ext, "ext_dia": num("ext_dia", 3, 30, 10.5)},
+            "shape": drill(bit, num("bit_dia", 1, 20, 4.5), ext, num("ext_dia", 3, 30, 10.5)),
+        }
+        if isinstance(old.get("own"), list) and i not in old["own"]:
+            old["own"].append(i)
+        old["favor"] = [i, *(q for q in old.get("favor") or [] if q != i)]
+    gone = d.get("remove")
+    if isinstance(gone, str) and isinstance(old.get("tools"), dict) and gone in old["tools"]:
+        del old["tools"][gone]
+        for k in ("own", "favor", "avoid"):
+            if isinstance(old.get(k), list):
+                old[k] = [q for q in old[k] if q != gone]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    q = p.with_suffix(".tmp")
+    q.write_text("# Your tools, for every project. The format is at the top of env_core/tools.py in VeriMent.\n" + yaml.safe_dump(old, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    q.replace(p)
 
 
 def rank(book: Mapping[str, Any], style: str, only: Optional[Sequence[str]] = None) -> List[str]:

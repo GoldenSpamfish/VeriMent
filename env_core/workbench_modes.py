@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any, Dict, Iterable, List
 
-from env_core import cad_context, check_freshness, part_edit, sync
+from env_core import cad_context, check_freshness, part_edit, sync, whatchanged
 from env_core.live_viewer import _atomic_write_json, _safe_read_json
 
 _POINT = re.compile(r"\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)")
@@ -150,7 +150,7 @@ def git_state(root: Path) -> Dict[str, Any]:
 
 def changes(root: Path, live_dir: Path) -> Dict[str, Any]:
     root = Path(root).resolve()
-    return {"edits": part_edit.history(live_dir)[:20], "git": git_state(root), "outdated": check_freshness.outdated(root, _raw_cards(root)), "links": sync.old_links(root)}
+    return {"edits": part_edit.history(live_dir)[:20], "git": git_state(root), "outdated": check_freshness.outdated(root, _raw_cards(root)), "links": sync.old_links(root), "story": whatchanged.compare(root, live_dir)}
 
 
 # --- Build progress ----------------------------------------------------------

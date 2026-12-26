@@ -182,6 +182,15 @@ _BUILTIN_SOLVERS: Tuple[Tuple[str, str, Tuple[str, ...], Tier, Optional[str], bo
         "3D ray-cast thin-wall, acute knife-edge (<55 deg wedge), and exposed sharp-corner CAD quality audit.",
     ),
     (
+        "fillet_audit",
+        "solvers.fillet_audit",
+        ("mech.fillets",),
+        Tier.T1_LIVE_GEOM,
+        None,
+        False,
+        "Fillets that stop short, corners that miss each other, and sharp inside corners, read from the CAD's own faces.",
+    ),
+    (
         "tolerance_sim",
         "solvers.tolerance_sim",
         ("mech.tolerance_stackup",),

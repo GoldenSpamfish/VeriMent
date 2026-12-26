@@ -17,10 +17,13 @@ import zipfile
 
 import yaml
 
+from env_core import cad_surface
 from env_core.live_viewer import _atomic_write_json, _safe_read_json, _sanitize_id, build_cad_scene
 
 MODEL_KEYS = ("full_assembly_sc", "assembly_sc", "shared_assembly_sc")
 CHORD_MM = 0.1
+DRAWN = 2  # raise this when drawings must be made again
+SURFACE_CHORD_MM = 0.04  # with true surface directions this looks round when zoomed in on a small hole
 RETRY_CHORD_MM = 0.04
 MAX_FACES_PER_BODY = 12000
 BATCHES = 4
@@ -65,8 +68,8 @@ def model_status(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
         state = "none"
     elif state == "ready" and not scene_p.is_file():
         state = "none"
-    elif state == "ready" and not st.get("measured"):
-        state = "stale"  # drawn by an older version, without sizes
+    elif state == "ready" and st.get("drawn") != DRAWN:
+        state = "stale"  # drawn by an older version
     elif state in ("ready", "error") and float(st.get("source_mtime") or 0) != mtime:
         state = "stale" if scene_p.is_file() else "none"
     return {
@@ -91,11 +94,11 @@ def _colors(sc: Path) -> Dict[str, List[float]]:
         return {}
 
 
-def _export(sc: Path, cache: Path) -> tuple[Dict[str, Any], List[str]]:
+def _export(sc: Path, cache: Path, wanted: Optional[List[str]] = None) -> tuple[Dict[str, Any], List[str]]:
     """Mesh every body. One part SolidCraft can't mesh must not lose the rest, so failures retry finer, alone."""
     from env_core.stl_cache import discover_sc_bodies, load_cached_sc_meshes
 
-    names = discover_sc_bodies(sc)
+    names = wanted or discover_sc_bodies(sc)
     if not names:
         raise RuntimeError("SolidCraft could not open this file, or it has no solid bodies")
     meshes: Dict[str, Any] = {}
@@ -158,21 +161,30 @@ def build_model(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
     _atomic_write_json(status_p, {**base, "state": "building", "started_ts": time.time()})
     try:
         with tempfile.TemporaryDirectory(prefix="veriment_model_", ignore_cleanup_errors=True) as td:
-            meshes, missing = _export(sc, Path(td))
+            smooth = cad_surface.export(sc, Path(td), chord=SURFACE_CHORD_MM)
+            meshes, missing = ({n: cad_surface.solid(q) for n, q in smooth.items()}, []) if smooth else _export(sc, Path(td))
+            if smooth:  # one body SolidCraft left out must still be drawn, the older way
+                from env_core.stl_cache import discover_sc_bodies
+
+                lost = [n for n in discover_sc_bodies(sc) if n not in smooth]
+                more, missing = _export(sc, Path(td), lost) if lost else ({}, [])
+                meshes.update(more)
             if not meshes:
                 raise RuntimeError("SolidCraft could not mesh any part in this file")
             caption = f"{len(meshes)} parts from {model['rel_path']}"
             if missing:
                 caption += f" · {len(missing)} could not be drawn: {', '.join(missing[:4])}"
+            colors = _colors(sc)
             scene = build_cad_scene(
-                meshes, scene_id=model["id"], title=sc.stem, caption=caption, colors=_colors(sc),
+                {n: m for n, m in meshes.items() if n not in smooth}, scene_id=model["id"], title=sc.stem, caption=caption, colors=colors,
                 fast_indexed=True, viewer_max_faces=MAX_FACES_PER_BODY,
             )
+            scene["bodies"] = cad_surface.scene(smooth, colors)["bodies"] + scene["bodies"]
             add_measures(scene, meshes)
         scene["source_file"] = model["rel_path"]
         scene["missing_parts"] = missing
         _atomic_write_json(scene_p, scene)
-        status = {**base, "state": "ready", "measured": True, "bodies": len(meshes), "missing_parts": missing,
+        status = {**base, "state": "ready", "drawn": DRAWN, "bodies": len(meshes), "missing_parts": missing,
                   "built_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     except Exception as exc:  # noqa: BLE001 - the reason is shown to the user
         status = {**base, "state": "error", "error": f"{exc}"[:400]}

@@ -50,10 +50,11 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, 
 import numpy as np
 import yaml
 
-from env_core import assembleability, motion, reach, tools
+from env_core import assembleability, motion, reach, tools, whatchanged
 
 FILE = "assembly.yaml"
-VERSION = 9  # change it when the measurements change meaning
+ROUND_MM = 14.0  # a part this close to a wire is one the wire goes around
+VERSION = 14  # change it when the measurements change meaning
 KINDS = {
     "screw": r"^(bolt|screw|shcs|bhcs|fhcs|capscrew)|(_|\b)screw", "nut": r"^nut|hex_?nut", "insert": r"heat_?set|(^|_)insert", "press": r"^(dowel|pin|mag|magnet)(_|\d|$)",
     "wire": r"^(wire|harness|cable)|(_|\b)(wire|cable)(_|$)", "loose": r"belt|hose|tube|ptfe", "slide": r"carriage",
@@ -185,7 +186,7 @@ class Model:
                             found.append((-float(h[m].max()), b))
                     return found
 
-                got = round_it(0.8, 0.3)
+                got = round_it(0.8, -0.2)
                 if self.kind[n] == "screw" and sum(b not in self.soft for _, b in got) < 2:
                     # The far end is missing. A heat-set insert that nobody drew leaves a hole wider than the screw.
                     got += [x for x in round_it(1.4, -0.3 * s["length"]) if x[1] not in {b for _, b in got}]
@@ -400,16 +401,24 @@ class Check:
 
     # one part
 
+    def axes_of(self, bodies: Sequence[str], screws: Sequence[str]) -> List[List[float]]:
+        """Directions worth trying for these bodies: along this step's screws, then along every screw in them. Tilted parts move along their own axes."""
+        own = set(bodies)
+        out: List[List[float]] = []
+        for n in [*screws, *(k for k, h in self.m.data["holds"].items() if k in own or own & set(h))]:
+            a = self.m.data["screws"].get(n, {}).get("axis")
+            if a and not any(abs(float(np.dot(a, w))) > 0.999 for w in out):
+                out.append(a)
+        return out[:6]
+
     def sides(self, bodies: Sequence[str], there: Set[str], screws: Sequence[str], want: Optional[Sequence[float]]) -> Dict[str, Any]:
         """The side these bodies come in from, and what is in the way."""
         if want:
             hit = {b: w for b, w in self.m.blockers(bodies, want).items() if b in there}
             return {"from": list(want), "by": sorted(hit), "wide": max(hit.values(), default=0.0), "given": True}
         ways: List[List[float]] = []
-        for n in screws:  # a part usually comes in from where its screws go in
-            a = self.m.data["screws"].get(n, {}).get("axis")
-            if a and not any(np.allclose(a, w, atol=1e-2) for w in ways):
-                ways.append(a)
+        for a in self.axes_of(bodies, screws):  # a part usually comes in from where its screws go in
+            ways.append(a)
         flat = [a for a in ways if max(map(abs, a)) > 0.999]
         order = flat + [list(map(float, v)) for v in (reach.AXES["+z"], reach.AXES["+x"], reach.AXES["-x"], reach.AXES["+y"], reach.AXES["-y"], reach.AXES["-z"])] + [a for a in ways if a not in flat]
         order += [[-x for x in a] for a in ways if a not in flat]
@@ -426,7 +435,7 @@ class Check:
     def corner(self, bodies: Sequence[str], there: Set[str], screws: Sequence[str], given: Sequence[Sequence[float]]) -> Optional[List[List[float]]]:
         """Moves that take a part out round a corner: a short one, then all the way. None if there is no such pair, or the given ones hit something."""
         solid = {b for b in there if b not in self.m.soft}
-        return self.once("corner2", solid | set(bodies), [sorted(self.m.fp[b] for b in bodies), list(given)], lambda: self._corner(bodies, solid, screws, given))
+        return self.once("corner3", solid | set(bodies), [sorted(self.m.fp[b] for b in bodies), list(given)], lambda: self._corner(bodies, solid, screws, given))
 
     def _corner(self, bodies: Sequence[str], there: Set[str], screws: Sequence[str], given: Sequence[Sequence[float]]) -> Optional[List[List[float]]]:
         a = np.concatenate([self.m.tri[b] for b in bodies])
@@ -442,15 +451,13 @@ class Check:
                 at = at + np.asarray(v, float)
             return [list(v) for v in given]
         dirs = [np.asarray(v, float) for v in reach.AXES.values()]
-        for n in screws:
-            v = np.asarray(self.m.data["screws"].get(n, {}).get("axis") or [0, 0, 1], float)
-            for w in (v, -v):
+        for v in self.axes_of(bodies, screws):
+            for w in (np.asarray(v, float), -np.asarray(v, float)):
                 if not any(np.allclose(w, q, atol=1e-2) for q in dirs):
                     dirs.append(w)
-        dirs = dirs[:10]
         near = {b: t for b, t in rest.items() if (self.m.box[b][0] < hi + 120).all() and (self.m.box[b][1] > lo - 120).all()}
         for d in dirs:
-            for step in (8.0, 15.0, 25.0, 35.0, 50.0, 75.0, 110.0):  # a short move first, then out to the side
+            for step in (3.0, 5.0, 8.0, 15.0, 25.0, 35.0, 50.0, 75.0, 110.0):  # a short move first, then out to the side
                 if reach.slide(a, near, (0, 0, 0), d, step)[0]:
                     break
                 for e in dirs:
@@ -600,7 +607,7 @@ class Check:
                 if one and s["tool"] and b in turned and pick != one:
                     say(s["id"], "warn", "tool", f"{self.book['tools'][one]['label']} doesn't reach {plain(b)}", [b])
                 q = self.torque(b, s["thread"])
-                r = {"body": b, "kind": kind, **{k: g[k] for k in ("at", "axis", "length", "head", "size")}, "tool": pick, "turn": self.fits(b, pick, there, late[b] and pick == best[b]) if pick else None, "late": late[b] and pick == best[b], "bit": q["drive_bit"] if kind == "screw" else "", "torque": q["torque_nm"] if kind == "screw" and not g["headless"] else None, "holds": self.m.unit_names(holds)}
+                r = {"body": b, "kind": kind, **{k: g.get(k) for k in ("at", "axis", "length", "head", "size", "tall", "style", "headless")}, "tool": pick, "turn": self.fits(b, pick, there, late[b] and pick == best[b]) if pick else None, "late": late[b] and pick == best[b], "bit": q["drive_bit"] if kind == "screw" else "", "torque": q["torque_nm"] if kind == "screw" and not g["headless"] else None, "holds": self.m.unit_names(holds)}
                 if detail:
                     r["ways"], r["no"] = {}, {}
                     for t, x in self.book["tools"].items():
@@ -709,9 +716,14 @@ class Check:
         if not bodies:
             out["issues"].append({"level": "note", "text": f"{hid} isn't drawn in the model, so its route can't be checked"})
             return out
+        near_all: List[str] = []
         for b in bodies:
             line = np.asarray(self.once("line", [b], 0, lambda b=b: np.round(reach.centerline(self.m.tri[b]), 2).tolist()))
             out["path"].append([[round(float(x), 1) for x in p] for p in line[:: max(1, len(line) // 60)]])
+            for n in self.m.tri:  # what the route bends around, there yet or not
+                if n not in self.m.soft and n not in near_all and (self.m.box[n][0] - ROUND_MM < line.max(axis=0)).all() and (line.min(axis=0) < self.m.box[n][1] + ROUND_MM).all():
+                    if self.once("round", [b, n], 0, lambda b=b, n=n, line=line: self._beside(line, n)):
+                        near_all.append(n)
             tight = None
             for k in range(1, len(line) - 1):
                 p, d = line[k], line[k + 1] - line[k - 1]
@@ -726,6 +738,7 @@ class Check:
                 size = 2 * float(np.percentile(tight[1], 25))
                 fits = {e: reach.passes(tight[1], *pl["size"]) for e, pl in out["plugs"].items() if pl.get("size")}
                 out["gates"].append({"at": [round(float(x), 1) for x in tight[0]], "wide": round(size, 1), "body": b, "fits": fits})
+        out["round"] = [n for n in near_all if float((self.m.box[n][1] - self.m.box[n][0]).max()) > 25]  # screws only add clutter
         plugs = out["plugs"]
         ok = {e: all(g["fits"].get(e, True) for g in out["gates"]) for e in ("a", "b")}
         name = lambda e: plugs.get(e, {}).get("label") or f"end {e}"  # noqa: E731
@@ -748,6 +761,11 @@ class Check:
                 out["bare"] = e
                 out["issues"].append({"level": "note", "text": f"{hid}: neither plug fits the {small:g} mm opening, so {name(e)} is crimped after pulling"})
         return out
+
+    def _beside(self, line: np.ndarray, n: str) -> bool:
+        c = self.m.cloud([n], reach.FINE)[0]
+        c = c[(c > line.min(axis=0) - ROUND_MM).all(axis=1) & (c < line.max(axis=0) + ROUND_MM).all(axis=1)]
+        return bool(len(c)) and any(((c - p) ** 2).sum(axis=1).min() < ROUND_MM**2 for p in line)
 
     def _gate(self, p: np.ndarray, d: np.ndarray, near: Sequence[str]) -> Optional[List[float]]:
         q = [c[(np.abs(c - p) < 46).all(axis=1)] for c in self.m.cloud(near, reach.FINE)]
@@ -1009,7 +1027,11 @@ class Project:
         plan = self.plan if self.plan.get("steps") else {**self.plan, **self.check.draft(self.stage, self.plan.get("style", "power"))}
         out = self.check.run(plan, style or None)
         out.update(model=self.info["id"], title=plan.get("title", ""), draft=not self.exists, plan=plan, problems=self.bad + self.book["problems"], gear=gear(self.book), kinds=tools.KINDS, styles={k: {"label": v["label"], "note": v["note"]} for k, v in tools.STYLES.items()}, favor=self.book["favor"], avoid=self.book["avoid"], measured=round(self.model.took, 2))
+        out["order"] = tools.rank({**self.book, "own": [], "favor": [], "tools": {i: {**t, "own": True} for i, t in self.book["tools"].items()}}, out["style"])  # every tool, best first, whoever owns it
+        out["kit"] = {"own": self.book["own"], "favor": self.book["favor"], "usual": [i for i, t in self.book["tools"].items() if t["level"] != "industrial" or t.get("yours")]}
         keep(self.model, self.live)
+        if self.exists and out["style"] == (self.plan.get("style") or "power"):
+            whatchanged.remember(self.live, (self.root / FILE).read_bytes(), out["count"])
         return out
 
 
@@ -1053,9 +1075,14 @@ def stamp(root: Path, live_dir: Path) -> List[Any]:
 
 
 def edit(root: Path, live_dir: Path, body: Mapping[str, Any]) -> Dict[str, Any]:
-    """One change from the page: a new order, a step's tool or side, the worker, or a first plan."""
-    plan, bad = read(root)
+    """One change from the page: a new order, a step's tool or side, the worker, your tools, or a first plan."""
     what = str(body.get("what") or "")
+    if what == "kit":
+        from env_core import user_profile
+
+        tools.keep_kit(user_profile.get_veriment_home(), body)
+        return {"ok": True}
+    plan, bad = read(root)
     if bad and what != "draft":
         raise ValueError(bad[0])
     if what == "draft":

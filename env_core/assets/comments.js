@@ -1,6 +1,26 @@
 /* Comments on parts in the 3D view. The page passes in a small bridge (see `init`); everything else is here. */
 (function () {
   'use strict';
+  /** Hands words to Claude from a copy of the workbench on claude.ai. Where no chat is listening, it copies them instead. */
+  const PASS = (() => {
+    let store = null; let can = false; const told = []; const label = () => (can ? 'Send to Claude' : 'Copy for the chat');
+    const look = async () => { try { const was = can; can = !!store && (await store.canSendToClaude()) === 'available'; if (was !== can) for (const f of told) f(label()); } catch (_) { can = false; } };
+    if (window.__VERIMENT_SNAPSHOT__ && window.claude && window.claude.use) window.claude.use('comments').then((c) => { store = c; look(); setInterval(() => { if (!document.hidden) look(); }, 15000); }).catch(() => {});
+    return {
+      label, each: (f) => { told.push(f); f(label()); },
+      async go(words, near) {
+        if (can) {
+          try { await store.sendToClaude({ anchor: await store.anchorFor(near || document.body), text: words.slice(0, 3900) }); return { ok: true, say: 'Sent to Claude. The answer comes under your comment.' }; } catch (e) {
+            if (e && e.code === 'consent_required') return { ok: false, say: 'Not sent. Allow this page to comment, then try again.' };
+            can = false; for (const f of told) f(label());
+            if (e && !['claude_unavailable', 'unavailable', 'forbidden', 'not_granted'].includes(e.code)) return { ok: false, say: 'That may not have arrived. Check the comments before you send it again.' };
+          }
+        }
+        try { await navigator.clipboard.writeText(words); return { ok: true, say: 'Copied. Paste it in the chat, and Claude knows the exact spot.' }; } catch (_) { return { ok: false, say: 'Copy the text and paste it in the chat.' }; }
+      },
+    };
+  })();
+  window.__VERIMENT_PASS__ = PASS;
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const CSS = `
 #cmBtn b{font-weight:600}
@@ -56,7 +76,8 @@
     const text = el('textarea'); text.setAttribute('aria-label', 'New comment');
     const row = el('div', 'cmRow');
     const to = el('select', 'in f1'); to.setAttribute('aria-label', 'Send to');
-    const send = el('button', 'bt pri', 'Send');
+    const snap = !!window.__VERIMENT_SNAPSHOT__; // a copy of the workbench on a web page. See PASS below
+    const send = el('button', 'bt pri', snap ? PASS.label() : 'Send'); to.hidden = snap; if (snap) PASS.each((t) => { send.textContent = t; });
     row.append(to, send);
     const hint = el('div', 'cmNote');
     const dims = el('div');
@@ -162,6 +183,13 @@
 
     async function submit() {
       if (sending || !text.value.trim()) return text.focus();
+      if (snap) {
+        const a = anchorNow(target);
+        const where = [a.body && `on ${a.body}`, a.xyz_mm && `at (${a.xyz_mm.join(', ')}) mm`].filter(Boolean).join(' ');
+        sending = true; send.disabled = true; const r = await PASS.go(`Workbench comment${where ? ` ${where}` : ''}:\n${text.value.trim()}`, bridge.host); sending = false; send.disabled = false;
+        if (r.ok) text.value = ''; else text.select(); bridge.toast(r.say);
+        return;
+      }
       sending = true; send.disabled = true;
       try {
         await bridge.drawn(); // a half-loaded model would make a misleading picture
@@ -189,6 +217,7 @@
 
     function show(c) {
       active = c.number;
+      if (c.anchor && c.anchor.about && bridge.about) { bridge.about(c.anchor.about); return draw(true); }
       const vp = bridge.vp();
       const a = c.anchor || {};
       const go = () => {
@@ -225,7 +254,7 @@
       items.replaceChildren(...[...list].sort((x, y) => order[x.status] - order[y.status] || y.number - x.number).map((c) => {
         const it = el('div', `cmItem${c.number === active ? ' on' : ''}`);
         const top = el('div', 'cmTop');
-        top.append(el('b', '', `#${c.number} ${(c.anchor && c.anchor.body) || 'Whole view'}`), el('span', `cmSt ${c.status}`, statusText(c)));
+        top.append(el('b', '', `#${c.number} ${(c.anchor && ((c.anchor.about || {}).title || c.anchor.body)) || 'Whole view'}`), el('span', `cmSt ${c.status}`, statusText(c)));
         top.title = 'Show this spot';
         top.onclick = () => show(c);
         it.append(top, el('div', 'cmText', c.text));
@@ -262,7 +291,7 @@
         to.replaceChildren(new Option(chats.length ? 'Any connected AI' : 'Next AI to connect', ''), ...chats.map((c) => new Option(`${c.host || 'AI'}: ${c.now || c.title || c.id}`.slice(0, 60), c.id)));
         to.value = chats.some((c) => c.id === keep) ? keep : '';
       }
-      hint.textContent = chats.length ? '' : 'No AI is connected to this project right now. The comment waits until one is.';
+      hint.textContent = snap ? 'The part and the exact spot go along with your comment.' : chats.length ? '' : 'No AI is connected to this project right now. The comment waits until one is.';
     }
 
     async function refresh(force) {
@@ -280,7 +309,7 @@
       }
       loadedFor = pid;
       list = next;
-      if (changed || force) draw(force);
+      if (changed || force) { draw(force); if (bridge.talked) bridge.talked(); }
       drawChats();
     }
 
@@ -317,6 +346,10 @@
     refresh();
 
     return {
+      list: () => list,
+      act,
+      /** Send a comment about a finding somewhere else on the page. */
+      say: async (words, about, body) => { const a = anchorNow(body ? { body } : null); a.about = about; const r = await bridge.api('/comments', { text: words, anchor: a, picture: picture(a), target_chat: to.value }); active = r.comment.number; await refresh(true); bridge.toast(`Sent to the AI as comment #${active}`); },
       open: openComposer,
       /** The page showed or hid the panel itself. */
       dock: (on) => { open = on; panel.hidden = !on; button.classList.toggle('on', on); if (on) { setTarget(bridge.pick()); drawChats(); } },

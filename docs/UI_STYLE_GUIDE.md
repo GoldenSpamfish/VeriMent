@@ -89,6 +89,9 @@ This section wins over anything older in this guide when the two disagree about 
 - **Tabs come from the project.** Built-in tabs without content don't show. A project's own views get tabs, and the “+” menu adds more. A tab says “New” until this person has opened it.
 - **Lead with the answer.** Each mode opens with one plain sentence or number in large type ("3 checks failed"), then what to do about it. Passed and never-run checks start folded.
 - **Plain names first.** Show `nice()` names and `PLAIN` check names. The CAD name and the formal title go in the tooltip and the details.
+- **CAD looks like CAD.** Surfaces are smooth, drawn lines are the model's real edges (`env_core/cad_surface.py`), and light follows the camera. Never flat-shade a round part.
+- **Selecting and clearing.** A selection always shows its name at the top of the 3D view. Esc, empty space and that label all clear it, in every tab. Never leave a part tinted for another reason without saying why.
+- **Pictures made from sizes.** Screws, tools and plugs are drawn from the same numbers that are checked (`art.js`, `tools3d.js`), never bigger than the checked shape.
 - **One thing at a time.** Build shows one step in full. The step plays in 3D with its real tool shape, and the player stays above the details card on a phone. Checks step from finding to finding. The camera goes there by itself.
 - **Text is 13 px or larger**, apart from small counts.
 

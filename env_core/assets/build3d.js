@@ -19,7 +19,7 @@
     const seekR = el('input'); Object.assign(seekR, { type: 'range', min: 0, max: 1, step: 'any', value: 0 }); seekR.setAttribute('aria-label', 'Move through the step'); seekR.oninput = () => { stop(); seek(+seekR.value * total); };
     const count = el('span'); const fast = btn('1×', 'Speed', () => { rate = rate === 1 ? 2 : rate === 2 ? 0.5 : 1; fast.textContent = `${rate === 0.5 ? '½' : rate}×`; }); const eye = btn('◎', 'Camera follows each step', () => { follow = !follow; eye.style.opacity = follow ? 1 : 0.4; });
     bar.append(prev, play, next, seekR, count, fast, eye);
-    let R = null; let at = -1; let segs = []; let total = 0; let now = 0; let running = false; let rate = 1; let follow = true; let G = null; let vp = null; let recs = new Map(); let tools = {}; let last = 0; let auto = false;
+    let R = null; let at = -1; let segs = []; let total = 0; let now = 0; let running = false; let rate = 1; let follow = true; let G = null; let vp = null; let recs = new Map(); let tools = {}; let last = 0; let auto = false; let draw = null; let around = true; const ghosts = new Set();
     const gone = new Set(); // bodies that aren't there yet
     const base = new Map();
 
@@ -37,21 +37,14 @@
     }
     function shown(name, yes) { const was = !gone.has(name); if (was === yes) return; if (yes) gone.delete(name); else gone.add(name); const r = recs.get(name); if (r) vp._applyBodyVisualState(r); }
 
-    // --- The tool, drawn from the shape that was checked ------------------------
+    // --- The tool, drawn by tools3d.js from the shape that was checked ------------------------
 
-    const PAINT = { power: 0x2f7d6b, reach: 0x2f7d6b, angle: 0x3b6f9e, hand: 0xc07a2c, bent: 0x8d949e, nut: 0x8d949e, heat: 0xb5503a, robot: 0x65748f };
     function rod(a, b, d, color, flat) {
       const A = V(a); const B = V(b); const L = A.distanceTo(B); const g = new T.CylinderGeometry(d / 2, d / 2, L, flat ? 6 : 24); const m = new T.Mesh(g, new T.MeshPhongMaterial({ color, shininess: 40, specular: 0x333333 }));
       m.position.copy(A).add(B).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), B.sub(A).normalize()); return m;
     }
     function toolOf(id, head) {
-      const key = `${id}/${head}`; if (tools[key]) return tools[key]; const t = R.gear[id]; if (!t) return null; const g = new T.Group(); const wide = Math.max(...t.shape.map((r) => r.dia));
-      t.shape.forEach((r, i) => {
-        const d = r.dia || head * 1.35; const thin = d < 12; const grip = r.from[2] === r.to[2] || r.from[0] !== 0; const c = thin ? 0xc3c9d1 : grip && t.kind !== 'bent' && t.kind !== 'nut' ? 0x34383f : t.level === 'industrial' ? 0xcba023 : PAINT[t.kind] || 0x888888;
-        g.add(rod(r.from, r.to, d, c, thin && i === 0));
-        if (!thin && d === wide && r.from[0] === 0 && r.to[0] === 0 && r.to[2] - r.from[2] > 50) { const z = r.to[2] - r.from[2]; for (const k of [0.12, 0.88]) { const s = r.from[2] + z * k; g.add(rod([0, 0, s - 2.5], [0, 0, s + 2.5], d + 1.2, 0x34383f)); } }
-      });
-      return (tools[key] = g);
+      const key = `${id}/${head}`; if (tools[key]) return tools[key]; const t = R.gear[id]; if (!t) return null; draw = draw || window.__VERIMENT_TOOLS3D__.init(T); return (tools[key] = draw(t, id, head));
     }
     /** The same frame the checker uses: z out of the screw head, x where the handle points for turn k. */
     function pose(g, s, k, turns, lift) {
@@ -62,12 +55,14 @@
     // --- Wires -----------------------------------------------------------------
 
     function tube(P, r, color) {
-      const n = 8; const pos = []; const nor = []; const ix = []; let u = null;
+      const n = 14; const pos = []; const nor = []; const ix = []; let u = null;
       P.forEach((p, i) => { const d = V(P[Math.min(P.length - 1, i + 1)]).sub(V(P[Math.max(0, i - 1)])).normalize(); if (!u) u = new T.Vector3().crossVectors(Math.abs(d.x) < 0.8 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0), d); u.addScaledVector(d, -u.dot(d)).normalize(); const w = new T.Vector3().crossVectors(d, u); for (let k = 0; k < n; k++) { const a = (2 * Math.PI * k) / n; const q = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(w, Math.sin(a)); nor.push(q.x, q.y, q.z); pos.push(p[0] + q.x * r, p[1] + q.y * r, p[2] + q.z * r); if (i) { const b = i * n + k; const c = i * n + ((k + 1) % n); ix.push(b - n, b, c - n, c - n, b, c); } } });
       const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); g.setIndex(ix); const m = new T.Mesh(g, new T.MeshPhongMaterial({ color })); m.userData.rings = P.length - 1; m.userData.per = n * 6; return m;
     }
     /** One line through all the drawn pieces of a harness, end to end. */
-    function join(paths) { const L = paths.filter((p) => p.length > 1).map((p) => p.slice()); if (!L.length) return []; const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); let out = L.shift(); while (L.length) { let b = null; L.forEach((p, i) => { for (const [far, front, rev] of [[d(out[out.length - 1], p[0]), 0, 0], [d(out[out.length - 1], p[p.length - 1]), 0, 1], [d(out[0], p[p.length - 1]), 1, 0], [d(out[0], p[0]), 1, 1]]) if (!b || far < b.far) b = { far, i, front, rev }; }); if (b.far > 90) break; const p = L.splice(b.i, 1)[0]; if (b.rev) p.reverse(); out = b.front ? [...p, ...out] : [...out, ...p]; } return out; }
+    function join(paths) { const L = paths.filter((p) => p.length > 1).map((p) => p.slice()); if (!L.length) return []; const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); let out = L.shift(); while (L.length) { let b = null; L.forEach((p, i) => { for (const [far, front, rev] of [[d(out[out.length - 1], p[0]), 0, 0], [d(out[out.length - 1], p[p.length - 1]), 0, 1], [d(out[0], p[p.length - 1]), 1, 0], [d(out[0], p[0]), 1, 1]]) if (!b || far < b.far) b = { far, i, front, rev }; }); if (b.far > 90) break; const p = L.splice(b.i, 1)[0]; if (b.rev) p.reverse(); out = b.front ? [...p, ...out] : [...out, ...p]; } return smooth(out); }
+    /** The measured middle of a wire wobbles a little. Even points and a light blend make it look like wire. */
+    function smooth(P) { if (P.length < 4) return P; const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); const L = [0]; for (let i = 1; i < P.length; i++) L.push(L[i - 1] + far(P[i], P[i - 1])); const n = Math.min(400, Math.max(8, Math.round(L[L.length - 1] / 3))); let j = 1; let Q = Array.from({ length: n + 1 }, (_, k) => { const t = (L[L.length - 1] * k) / n; while (j < L.length - 1 && L[j] < t) j++; const u = (t - L[j - 1]) / (L[j] - L[j - 1] || 1); return P[j - 1].map((v, i) => v + (P[j][i] - v) * u); }); for (let q = 0; q < 10; q++) Q = Q.map((c, i) => (i && i < n ? c.map((v, k) => v * 0.5 + (Q[i - 1][k] + Q[i + 1][k]) * 0.25) : c)); return Q; }
 
     // --- A step as a timeline --------------------------------------------------
 
@@ -114,7 +109,8 @@
       for (let k = 0; k < i; k++) { const q = R.steps[k]; for (const b of [...q.bodies, ...q.screws.map((x) => x.body), ...(q.wires || []).flatMap((w) => w.bodies)]) home.set(b, q.bench); for (const j of q.joins) for (const [b, h] of home) if (h === j) home.set(b, q.bench); }
       for (const [b, h] of home) if (h === s.bench) there.add(b);
       if (s.joins.length) for (const [b, h] of home) if (s.joins.includes(h) && !s.bodies.includes(b)) s.bodies.push(b);
-      for (const n of recs.keys()) { put(n); shown(n, there.has(n)); }
+      ghosts.clear(); if (around) for (const w of s.wires || []) for (const q of w.round || []) if (!there.has(q) && !s.bodies.includes(q)) ghosts.add(q);
+      for (const n of recs.keys()) { put(n); shown(n, there.has(n) || ghosts.has(n)); vp._applyBodyVisualState(recs.get(n)); }
       return there;
     }
     function look(there) {
@@ -132,20 +128,20 @@
       for (const s of segs) { const u = (now - s.t0) / (s.t1 - s.t0); s.f(Math.max(0, Math.min(1, u))); if (now >= s.t0 && now <= s.t1 && s.text) text = s.text; }
       if (say.innerHTML !== text) say.innerHTML = text; seekR.value = total ? now / total : 0; if (vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
     }
-    function stop() { running = false; play.textContent = '▶'; play.title = 'Play'; }
-    function start() { if (running) return; running = true; last = performance.now(); play.textContent = '⏸'; play.title = 'Pause'; requestAnimationFrame(tick); }
+    function stop() { running = false; play.textContent = '▶'; play.title = 'Play'; if (on.moving) on.moving(false); }
+    function start() { if (running) return; running = true; last = performance.now(); play.textContent = '⏸'; play.title = 'Pause'; if (on.moving) on.moving(true); requestAnimationFrame(tick); }
     function tick(t) { if (!running) return; const d = Math.min(0.12, (t - last) / 1000); last = t; seek(now + d * rate); if (now >= total) { stop(); if (auto && at < R.steps.length - 1) on.step(at + 1); return; } requestAnimationFrame(tick); }
 
     return {
-      gone,
+      gone, ghosts, get around() { return around; }, set around(v) { around = v; },
       load(r) { R = r; tools = {}; at = -1; },
       /** Show a step. `go` starts it, otherwise it stands finished. */
       step(i, go) {
         if (!R || !R.steps[i] || !ready()) return false; stop(); at = i; clear(); const there = setup(i); build(i); bar.hidden = false; count.textContent = `${i + 1} of ${R.steps.length}`; prev.disabled = i === 0; next.disabled = i === R.steps.length - 1; look(there); seek(go ? 0 : total); if (go) start(); return true;
       },
       again() { if (at >= 0) { const t = now; clear(); build(at); seek(Math.min(t, total)); } },
-      all() { stop(); clear(); at = -1; bar.hidden = true; if (!ready()) return; for (const n of recs.keys()) { put(n); shown(n, true); } },
-      close() { stop(); clear(); at = -1; bar.hidden = true; if (vp) { for (const n of [...gone]) shown(n, true); for (const n of base.keys()) put(n); } gone.clear(); },
+      all() { stop(); clear(); ghosts.clear(); at = -1; bar.hidden = true; if (!ready()) return; for (const n of recs.keys()) { put(n); shown(n, true); } },
+      close() { stop(); clear(); ghosts.clear(); at = -1; bar.hidden = true; if (vp) { for (const n of [...gone]) shown(n, true); for (const n of base.keys()) put(n); } gone.clear(); },
       auto(v) { auto = v; }, get at() { return at; }, playing: () => running, _seek: seek, _total: () => total,
     };
   }

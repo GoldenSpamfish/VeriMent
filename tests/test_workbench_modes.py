@@ -222,5 +222,5 @@ def test_model_drawn_before_sizes_existed_is_drawn_again(project: Path, tmp_path
     st = {"state": "ready", "source_mtime": m["path"].stat().st_mtime}
     status_p.write_text(json.dumps(st), encoding="utf-8")
     assert cad_model.model_status(tmp_path, m)["state"] == "stale"
-    status_p.write_text(json.dumps({**st, "measured": True}), encoding="utf-8")
+    status_p.write_text(json.dumps({**st, "drawn": cad_model.DRAWN}), encoding="utf-8")
     assert cad_model.model_status(tmp_path, m)["state"] == "ready"

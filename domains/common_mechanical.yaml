@@ -57,6 +57,14 @@ checks:
     required: true
     rationale: Ray-casts 3D meshes to catch sub-1.5mm thin walls, grazing Z-fighting slivers, acute <55-deg razor knife-edges, and sharp unfilleted exterior corners before fabrication.
 
+  - id: mech.fillets
+    title: Fillets and Corners
+    discipline: dfm
+    tier: 1
+    gate: gate1_cdr
+    required: false
+    rationale: Finds rounds that stop short, corners that miss each other and sharp inside corners, which a CAD program reports as fine.
+
   - id: mech.seam_protrusion_and_macro_audit
     title: 3D Seam-Protrusion, Geometry-Transition & Macro Contact-Sheet Audit
     discipline: dfm
