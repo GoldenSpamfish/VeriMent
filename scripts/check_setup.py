@@ -66,6 +66,13 @@ def main() -> int:
         def board():
             import runpy
 
+            from cad_adapters.kicad.libraries import has_parts
+
+            if not has_parts():
+                import cad_adapters.kicad.pcb_builder  # noqa: F401
+
+                return "ready. The parts library (10 MB) comes with your first new board"
+
             got = runpy.run_path(str(Path(__file__).resolve().parents[1] / "examples" / "fan_switch_board.py"))["build"](d / "board")
             if got["drc_errors"] or got["erc_errors"] or got["unconnected_items"] or not Path(got["exports"]["gerbers_zip"]).is_file():
                 raise RuntimeError("the example board has errors")

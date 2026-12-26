@@ -117,6 +117,10 @@ def _find(fp_id: str, folders: Sequence[Path]) -> Path:
         for p in (Path(base) / pretty / f"{name}.kicad_mod", Path(base) / f"{name}.kicad_mod"):
             if p.is_file():
                 return p
+    from cad_adapters.kicad.libraries import packed_footprint
+
+    if got := packed_footprint(fp_id):
+        return got
     raise FileNotFoundError(f"Footprint {fp_id} isn't in {', '.join(map(str, folders))}")
 
 

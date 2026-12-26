@@ -20,6 +20,7 @@ from cad_adapters.kicad.libraries import (
     PadDef,
     ensure_kicad_lib_tables,
     find_footprint_dir,
+    has_parts,
     find_kicad_cli,
     find_kicad_python,
     kicad_can_build,
@@ -498,7 +499,7 @@ class PCBBuilder:
         ensure_kicad_lib_tables()
         own = not kicad_can_build()  # no KiCad 10 here, so VeriMent writes and checks the same files itself
         kicad_cli, kicad_py = (None, None) if own else (find_kicad_cli(), find_kicad_python())
-        if own and not find_footprint_dir() and not self.extra_footprint_dirs:
+        if own and not self.extra_footprint_dirs and not has_parts(get=True):
             raise RuntimeError(LIBRARY_HELP)
 
         # 1. Sync RouteRule clearances into netclasses if absent, then write schematic + project + rules + BOM
@@ -862,7 +863,7 @@ class PCBBuilder:
         # 7. Emit JSON build spec & run KiCad `pcbnew_bridge.py`
         bridge_spec = {
             "pcb_path": str(pcb_path),
-            "footprint_dir": str(find_footprint_dir()),
+            "footprint_dir": str(find_footprint_dir() or ""),
             "extra_footprint_dirs": [str(d) for d in self.extra_footprint_dirs],
             "copper_layer_count": self.stackup.copper_layer_count,
             "board_thickness_mm": self.stackup.total_thickness_mm,

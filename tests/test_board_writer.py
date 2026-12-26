@@ -13,11 +13,11 @@ import zipfile
 import pytest
 
 from cad_adapters.kicad import board_check as bc, board_writer as bw, fab
-from cad_adapters.kicad.libraries import find_footprint_dir, find_symbol_dir
+from cad_adapters.kicad.libraries import has_parts
 
 ROOT = Path(__file__).parents[1]
 SAVED = Path(__file__).parent / "data" / "board" / "toolhead_breakout.kicad_pcb"  # saved by KiCad 10
-parts = pytest.mark.skipif(not find_footprint_dir() or not find_symbol_dir(), reason="KiCad's libraries aren't here (env-pcb-libraries)")
+parts = pytest.mark.skipif(not has_parts(), reason="KiCad's libraries aren't here (env-pcb-libraries)")
 kicad = shutil.which("kicad-cli")
 
 

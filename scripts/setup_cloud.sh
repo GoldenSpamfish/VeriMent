@@ -37,10 +37,6 @@ python_side() { # VeriMent and what it computes with, in its own environment
   local f; for f in "$OPT"/venv/bin/env-* "$OPT"/venv/bin/agcad-*; do $SUDO ln -sfn "$f" "/usr/local/bin/$(basename "$f")"; done
 }
 
-boards() { # KiCad's symbols and footprints, without KiCad
-  "$OPT/venv/bin/env-pcb-libraries"
-}
-
 airflow() { # OpenFOAM from conda-forge, on its own so it can't disturb anything
   [[ -x "$OPT/foam/bin/simpleFoam" ]] && return 0
   mkdir -p "$OPT/mamba"
@@ -60,7 +56,6 @@ try "CAD (SolidCraft, no window)" cad & A=$!
 try "VeriMent, mesher and checks" python_side & B=$!
 C=""; if (( CFD )); then try "Airflow (OpenFOAM)" airflow & C=$!; fi
 wait "$A" || bad=1; wait "$B" || bad=1
-try "Circuit board parts (KiCad's libraries)" boards || bad=1
 [[ -z "$C" ]] || wait "$C" || bad=1
 
 # The solver scripts expect their files at /workspace. Making that name needs root once, so it's done here
