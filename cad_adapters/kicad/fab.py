@@ -476,37 +476,16 @@ def export(pcb: Path, out: Optional[Path] = None) -> Dict[str, str]:
 
 
 def view(pcb: Path, project: Path) -> Path:
-    """Show the board in the project's workbench: both sides, zoomable, with what the check says."""
+    """Show the board in the project's workbench: its layers, parts in 3D and schematic. It is read from the files each time."""
     pcb, project = Path(pcb).resolve(), Path(project).resolve()
-    fab = Fab(pcb)
+    if project not in pcb.parents:
+        raise ValueError("The board has to be inside the project")
     vid = "board-" + re.sub(r"[^a-z0-9]+", "-", pcb.stem.lower()).strip("-")[:30]
-    x0, y0, x1, y1 = fab.board.outline.bounds
-    rep = bc.check_board(pcb)
-    bad = [v["description"] for v in rep["violations"] + rep["unconnected_items"] if v["severity"] == "error"]
-    facts = f"{x1 - x0:.1f} × {y1 - y0:.1f} mm, {len(fab.board.layers)} layers, {len([f for f in fab.board.footprints if f['pads']])} parts, {len(fab.drills)} holes"
-    name = html.escape(pcb.stem.replace("_", " "))
-    verdict = "No errors in the board check" if not bad else f"{len(bad)} errors in the board check. First: {html.escape(bad[0])}"
-    pics = "".join(f'<div class="side" id="{k}"{" hidden" if k == "B" else ""}>{re.sub(chr(32) + "(?:width|height)=" + chr(34) + "[0-9]+" + chr(34) + "(?= (?:height|role))", "", fab.picture(k))}</div>' for k in "FB")
-    page = f"""<style>body{{display:flex;flex-direction:column;height:100vh;box-sizing:border-box;margin:0}}#v{{flex:1;min-height:0;overflow:hidden;cursor:grab;touch-action:none}}.side{{width:100%;height:100%;transform-origin:0 0}}.side svg{{width:100%;height:100%;display:block}}</style>
-<body><h1>{name}</h1><p>{facts}. {verdict}.</p><p><button id="s">Turn over</button> <button id="z">Fit</button></p><div id="v">{pics}</div>
-<script>
-const v=document.getElementById('v'),S=[...document.querySelectorAll('.side')];let k=1,x=0,y=0,d=null;
-const put=()=>S.forEach(e=>e.style.transform=`translate(${{x}}px,${{y}}px) scale(${{k}})`);
-document.getElementById('s').onclick=()=>S.forEach(e=>e.hidden=!e.hidden);
-document.getElementById('z').onclick=()=>{{k=1;x=y=0;put()}};
-v.onwheel=e=>{{e.preventDefault();const r=v.getBoundingClientRect(),f=Math.min(40,Math.max(1,k*Math.exp(-e.deltaY*.0015)))/k,a=e.clientX-r.left,b=e.clientY-r.top;x=a-(a-x)*f;y=b-(b-y)*f;k*=f;if(k<=1)x=y=0;put()}};
-v.onpointerdown=e=>{{d=[e.clientX-x,e.clientY-y];v.setPointerCapture(e.pointerId)}};v.onpointermove=e=>{{if(d){{x=e.clientX-d[0];y=e.clientY-d[1];put()}}}};v.onpointerup=v.onpointercancel=()=>d=null;
-</script></body>
-"""
-    out = project / "views"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / f"{vid}.html").write_text(page, encoding="utf-8")
-    (out / f"{vid}.yaml").write_text(f"title: {pcb.stem.replace('_', ' ').capitalize()} board\narea: Electrical\nkind: page\nlayout: full\ntab: boards\norder: 5\npage: {vid}.html\nsummary: Both sides of the board, and what its check found.\n", encoding="utf-8")
-    if project in pcb.parents:  # so the workbench says when the board has changed since
-        from env_core import views
-
-        views.write_values(project, vid, {}, uses=[pcb.relative_to(project).as_posix()], made_by=f"env-pcb-export {pcb.relative_to(project).as_posix()} --view .")
-    return out / f"{vid}.yaml"
+    f = project / "views" / f"{vid}.yaml"
+    if not f.is_file() or "kind: board" not in f.read_text(encoding="utf-8"):  # one that's here may hold a person's own numbers
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"title: {pcb.stem.replace('_', ' ').capitalize()} board\narea: Electrical\nkind: board\nboard: {pcb.relative_to(project).as_posix()}\ntab: boards\norder: 5\n", encoding="utf-8")
+    return f
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

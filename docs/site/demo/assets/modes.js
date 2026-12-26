@@ -114,7 +114,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .mdName{padding:9px 0;font-size:14px}.mdEye{visibility:visible;padding:8px}.modes .bt{min-height:40px}#mdExp span{display:none!important}.modes #pane3d .ftr{top:8px;right:8px}#mdExp input{width:74px}.modes #topbar{padding:0 8px}
 }
 .mdFaces{display:flex;flex-wrap:wrap;gap:12px 16px;margin-bottom:8px}.mdFaces figure{margin:0}.mdFaces figcaption{font-size:12px;color:var(--ink3);margin-top:3px}.mdFaces svg{max-width:100%}
-.mdWhich{position:absolute;top:14px;right:92px;max-width:45%;min-height:34px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit}@media(max-width:700px){.mdWhich{top:auto;bottom:14px;right:14px;max-width:70%}}.modes.tooling #hoverChip{display:none!important}.modes.tooling.building #b3{bottom:66px}.modes.tooling.building #b3say{bottom:126px}.modes.building #mdFind{display:none}.modes.building #b3say{bottom:78px}.mdStage{font-size:12px;color:var(--ink3);font-weight:600;padding:10px 8px 3px}.mdStepRow{display:grid;grid-template-columns:24px 1fr auto;gap:6px;width:100%;text-align:left;align-items:start;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;cursor:pointer;line-height:1.35}.mdStepRow:hover{background:var(--raise)}.mdStepRow.on{background:var(--pick)}.mdStepRow i{font-style:normal;color:var(--ink3);font-variant-numeric:tabular-nums}.mdStepRow.done i{color:var(--ok)}.mdStepRow em{font-style:normal;width:8px;height:8px;border-radius:50%;margin-top:5px}.mdStepRow em.fail{background:var(--bad)}.mdStepRow em.warn{background:var(--warn)}.mdVer{position:relative;margin:10px -8px 0 0}.mdVer svg{position:absolute;left:0;top:0;pointer-events:none}.mdV{display:block;width:calc(100% - var(--g,38px));margin-left:var(--g,38px);text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;line-height:1.35;padding:7px 8px 9px;border-radius:8px;cursor:pointer}.mdV b{font-weight:500}.mdV.cad b{font-weight:600}.mdV:not(.cad) b{color:var(--ink2)}.mdV:hover{background:var(--raise)}.mdV.on{background:var(--pick)}.mdTags{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}.mdTags span{font-size:11.5px;border:1px solid var(--line);border-radius:5px;padding:0 6px;color:var(--ink2)}.mdTags .here{border-color:var(--accent);color:var(--accent)}.mdVer .mdMore{margin-left:var(--g,38px);padding:6px 0 14px 8px}.mdSeg{display:flex;gap:4px;margin:2px 0 8px}.mdSeg button{flex:1;text-align:center;justify-content:center;border:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:13px;border-radius:7px;padding:6px 4px;cursor:pointer}.mdSeg .on{background:var(--pick);border-color:var(--accent)}.mdRow1{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:baseline;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 6px;border-radius:7px;cursor:pointer}.mdRow1:hover{background:var(--raise)}.mdRow1.on{background:var(--pick)}.mdRow1 span{overflow-wrap:anywhere}.mdRow1 i{width:9px;height:9px;border-radius:50%;background:linear-gradient(90deg,#e0463a 50%,#27a567 50%)}.mdRow1 i.new{background:#27a567}.mdRow1 i.gone{background:#e0463a}
+.mdWhich{position:absolute;z-index:7;top:14px;right:92px;max-width:45%;min-height:34px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit}@media(max-width:700px){.mdWhich{top:auto;bottom:14px;right:14px;max-width:70%}}.modes.tooling #hoverChip{display:none!important}.modes.tooling.building #b3{bottom:66px}.modes.tooling.building #b3say{bottom:126px}.modes.building #mdFind{display:none}.modes.building #b3say{bottom:78px}.mdStage{font-size:12px;color:var(--ink3);font-weight:600;padding:10px 8px 3px}.mdStepRow{display:grid;grid-template-columns:24px 1fr auto;gap:6px;width:100%;text-align:left;align-items:start;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;cursor:pointer;line-height:1.35}.mdStepRow:hover{background:var(--raise)}.mdStepRow.on{background:var(--pick)}.mdStepRow i{font-style:normal;color:var(--ink3);font-variant-numeric:tabular-nums}.mdStepRow.done i{color:var(--ok)}.mdStepRow em{font-style:normal;width:8px;height:8px;border-radius:50%;margin-top:5px}.mdStepRow em.fail{background:var(--bad)}.mdStepRow em.warn{background:var(--warn)}.mdVer{position:relative;margin:10px -8px 0 0}.mdVer svg{position:absolute;left:0;top:0;pointer-events:none}.mdV{display:block;width:calc(100% - var(--g,38px));margin-left:var(--g,38px);text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;line-height:1.35;padding:7px 8px 9px;border-radius:8px;cursor:pointer}.mdV b{font-weight:500}.mdV.cad b{font-weight:600}.mdV:not(.cad) b{color:var(--ink2)}.mdV:hover{background:var(--raise)}.mdV.on{background:var(--pick)}.mdTags{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}.mdTags span{font-size:11.5px;border:1px solid var(--line);border-radius:5px;padding:0 6px;color:var(--ink2)}.mdTags .here{border-color:var(--accent);color:var(--accent)}.mdVer .mdMore{margin-left:var(--g,38px);padding:6px 0 14px 8px}.mdSeg{display:flex;gap:4px;margin:2px 0 8px}.mdSeg button{flex:1;text-align:center;justify-content:center;border:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:13px;border-radius:7px;padding:6px 4px;cursor:pointer}.mdSeg .on{background:var(--pick);border-color:var(--accent)}.mdRow1{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:baseline;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 6px;border-radius:7px;cursor:pointer}.mdRow1:hover{background:var(--raise)}.mdRow1.on{background:var(--pick)}.mdRow1 span{overflow-wrap:anywhere}.mdRow1 i{width:9px;height:9px;border-radius:50%;background:linear-gradient(90deg,#e0463a 50%,#27a567 50%)}.mdRow1 i.new{background:#27a567}.mdRow1 i.gone{background:#e0463a}
 @media(min-width:1100px){.modes.info #mdCmp{left:calc(50% - 176px)}}#mdAway{padding:0 8px 12px;flex:0 1 auto;max-height:46%;overflow-y:auto}#mdAway:empty{display:none}#mdAway h3{margin:14px 0 4px}#mdCmp{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:6;display:flex;align-items:center;gap:18px;background:var(--glass);border:1px solid var(--line);border-radius:11px;padding:8px 12px;max-width:calc(100% - 24px);font-size:13px;color:var(--ink)}#mdCmp[hidden]{display:none}.cmK{display:grid;gap:2px}.cmK span{display:flex;gap:6px;align-items:center;color:var(--ink2)}.cmK i{width:10px;height:10px;border-radius:3px}.cmS{display:flex;align-items:center;gap:6px}.cmS input{width:130px;accent-color:var(--accent)}.cmL,.cmX{border:0;background:none;color:var(--ink2);font:inherit;padding:6px 4px;border-radius:6px;cursor:pointer;white-space:nowrap}.cmL:hover,.cmX:hover{color:var(--ink);background:var(--raise)}@media(max-width:860px){#mdCmp{flex-wrap:wrap;gap:4px 12px;justify-content:center;bottom:8px;width:calc(100% - 16px)}.cmS input{width:96px}}
 .mdStepRow{scroll-margin-top:42px}.mdStepRow.mdOver{position:sticky;top:0;z-index:2;min-height:36px;align-items:center;border-radius:0;border-bottom:1px solid var(--line)}.mdStepRow.mdOver:not(.on):not(:hover){background:var(--panel)}.mdStepAt{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}.mdStepAt .bt{flex-shrink:0}
 .mdWho{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:12px 0 6px}.mdWho button{border:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:13px;border-radius:8px;padding:7px 8px;cursor:pointer}.mdWho button.on{background:var(--pick);border-color:transparent;font-weight:600}
@@ -1726,6 +1726,23 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     /** A harness picked from the list may be on another sheet. */
     function toSheet(id) { const v = current(); if (!v || v.kind !== 'harness' || !D || D.has(id)) return; const i = v.sheets.findIndex((q) => [...q.runs, ...q.wires].some((r) => r.harness === id)); if (i >= 0) { S.sheet[v.id] = i; drawHarness(v); } }
 
+    /** Views that share a tab: a list to pick from. */
+    function which(v) {
+      const all = inTab(S.mode); if (!v || all.length < 2) return;
+      const q = el('select', 'mdWhich'); q.setAttribute('aria-label', 'View'); for (const o of all) q.append(new Option(o.title, o.id, false, o === v)); q.onchange = () => { S.view = q.value; S.openItem = ''; DRAWN(); rest(); }; viewBox.append(q);
+    }
+    /** A circuit board: its layers, its parts in 3D and its schematic (assets/board.js). */
+    let pcb = null;
+    async function drawPcb(v) {
+      const key = viewBox.dataset.key; const note = el('div', 'mdNote'); note.style.cssText = 'position:absolute;inset:0;display:grid;place-content:center'; note.append(waiting('board', 'Reading the board')); if (v.board_url) viewBox.append(note);
+      let d; try { d = await bridge.api(v.board_url); } catch (e) { d = { error: e.message }; }
+      if (viewBox.dataset.key !== key) return;
+      if (d.error) { note.replaceChildren(el('div', 'dmBad', `The board couldn't be read: ${d.error}`)); return; }
+      note.remove(); const look = store('veriment_board_look') || {};
+      pcb = window.VMBoard.make(viewBox, d, { pick: (kind, id) => { S.openItem = id; if (kind) info(true); drawView(); }, mode: (m) => store('veriment_board_look', { mode: m }), inset: () => { const q = shell.classList.contains('info') && innerWidth > 900 && body.getBoundingClientRect(); return q && q.width ? Math.max(0, viewBox.getBoundingClientRect().right - q.left + 8) : 0; } });
+      const go1 = look.mode && look.mode !== 'board' && (look.mode !== 'schematic' || d.schematic) ? look.mode : ''; if (go1) pcb.mode(go1); drawView();
+    }
+
     /** Put this tab's diagram or page in the main area, or clear it. The 3D view moves to the corner. */
     function stage() {
       const cur = V() ? current() : null;
@@ -1739,12 +1756,11 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       viewBox.hidden = !v;
       const key = cur ? `${bridge.pid()}/${cur.id}/${cur.stamp}` : '';
       if (key !== viewBox.dataset.key) {
-        viewBox.dataset.key = key; D = null; frameEl = null; painted = null; viewBox.replaceChildren();
+        viewBox.dataset.key = key; if (pcb) { pcb.stop(); pcb = null; } D = null; frameEl = null; painted = null; viewBox.replaceChildren();
         if (cur && cur.kind === 'page' && cur.page_url) {
           frameEl = el('iframe'); frameEl.title = cur.title; frameEl.setAttribute('sandbox', 'allow-scripts'); frameEl.src = cur.page_url; frameEl.onload = () => { themePage(); sendModel(); }; if (v) viewBox.append(frameEl);
-          const all = inTab(S.mode);
-          if (v && all.length > 1) { const q = el('select', 'mdWhich'); q.setAttribute('aria-label', 'View'); for (const o of all) q.append(new Option(o.title, o.id, false, o === v)); q.onchange = () => { S.view = q.value; S.openItem = ''; DRAWN(); rest(); }; viewBox.append(q); }
-        } else if (v && v.kind === 'harness' && v.sheets.length) { drawHarness(v); quiet(true); }
+          which(v);
+        } else if (v && v.kind === 'board') { drawPcb(v); which(v); } else if (v && v.kind === 'harness' && v.sheets.length) { drawHarness(v); quiet(true); }
         else if (v && v.nodes.length) { D = V().diagram(viewBox, v, pickIn); }
       }
       if (cur) saw(`view:${cur.id}`, cur.stamp);
@@ -1795,6 +1811,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const v = current();
       if (v && frameEl && v.layout === 'card') { if (frameEl.parentNode !== body) body.replaceChildren(...v.problems.map((x) => el('div', 'dmBad', x)), frameEl); return; }
       if (!v) { body.replaceChildren(el('div', 'mdBox mdNote', 'This view is gone, or belongs to another line of work.')); return; }
+      if (v.kind === 'board') { const at = body.scrollTop; const same = body.dataset.pcb === S.openItem; body.dataset.pcb = S.openItem || ''; body.replaceChildren(...v.problems.map((x) => el('div', 'dmBad', x)), ...(pcb ? pcb.panel(v.title) : [])); body.scrollTop = same ? at : 0; return; }
       body.replaceChildren(...viewHead(v));
       const vals = (v.values && v.values.items) || {};
       const name = (id) => (v.nodes.find((n) => n.id === id) || {}).label || id;
@@ -1832,7 +1849,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     /** Everything that can be new: views, solved results and check outcomes. */
     function things() {
       const out = [];
-      for (const v of S.views || []) out.push({ sort: 'view', key: `view:${v.id}`, stamp: v.stamp, title: v.title, area: v.area, what: v.kind === 'page' ? 'Page' : 'Diagram', tab: v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`, open: () => { S.view = v.id; go(v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`); } });
+      for (const v of S.views || []) out.push({ sort: 'view', key: `view:${v.id}`, stamp: v.stamp, title: v.title, area: v.area, what: v.kind === 'page' ? 'Page' : v.kind === 'board' ? 'Board' : 'Diagram', tab: v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`, open: () => { S.view = v.id; go(v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`); } });
       for (const k of (S.checks && S.checks.checks) || []) out.push({ sort: 'check', key: `check:${k.check_id}`, stamp: `${k.status}/${k.findings.length}/${hash(k.summary || '')}`, title: plainCheck(k), area: checkArea(k), what: `Check ${(WORD[k.status] || k.status).toLowerCase()}`, tone: TONE[k.status], open: () => { S.openItem = k.check_id; if (S.mode === 'checks') { drawChecks(); showCheck(); } else go('checks'); } });
       bridge.scenes().forEach((x, i) => { if (!isModel(x) && !/replay|assembleab/i.test(x.kind || '')) out.push({ sort: 'result', key: `result:${x.scene_id}`, stamp: String(x.updated_ts || x.updated_at_utc || ''), title: x.label || x.scene_id, area: x.area || (/pcb/i.test(x.kind || x.scene_id) ? 'Electrical' : /fea/i.test(x.kind || x.scene_id) ? 'Mechanical' : WHOLE), what: 'Solved result', open: () => { go('checks'); loadNote.hidden = false; bridge.openScene(i); } }); });
       return out;
@@ -1966,7 +1983,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       vp._mdTint = c;
       if (vp.scene.background && vp.scene.background.set) vp.scene.background.set(c);
       vp.renderer.setClearColor(c, 1);
-      dimPictures(); themePage();
+      dimPictures(); themePage(); if (pcb) pcb.theme();
       repaint();
     }
     setInterval(() => { tint(); aside(); }, 400);

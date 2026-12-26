@@ -100,10 +100,12 @@ def test_every_character_on_a_board_has_strokes() -> None:
 def test_the_board_shows_up_in_the_workbench(made, tmp_path: Path) -> None:
     from env_core import views
 
-    fab.view(made[0] / "fan_switch.kicad_pcb", tmp_path)
+    shutil.copytree(made[0], tmp_path / "eda")
+    fab.view(tmp_path / "eda" / "fan_switch.kicad_pcb", tmp_path)
     v = views.load(tmp_path)
-    assert [(x["id"], x["kind"]) for x in v] == [("board-fan-switch", "page")] and not v[0].get("problems")
-    assert "No errors in the board check" in views.page_html(tmp_path, "board-fan-switch")
+    assert [(x["id"], x["kind"], x["board"]) for x in v] == [("board-fan-switch", "board", "eda/fan_switch.kicad_pcb")] and not v[0]["problems"]
+    with pytest.raises(ValueError):
+        fab.view(made[0] / "fan_switch.kicad_pcb", tmp_path)
 
 
 @parts

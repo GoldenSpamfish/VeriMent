@@ -116,6 +116,7 @@ async function decodeUint32Field(obj, rawKey, gzKey) {
 }
 
 export async function decodePositionsField(body) {
+  if (body.positions instanceof Float32Array) return body.positions; // put together in the page
   if (body.positions_q16_gz_b64) {
     const bytes = await b64GzToBytes(body.positions_q16_gz_b64);
     const q = new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >>> 1);
@@ -225,6 +226,7 @@ export function creased(geo, deg) {
 }
 
 export async function decodeIndicesField(body) {
+  if (body.indices instanceof Uint32Array) return body.indices;
   if (body.indices_u16_shuf_gz_b64) {
     const raw = await b64GzToBytes(body.indices_u16_shuf_gz_b64);
     const M = raw.length >>> 1;
@@ -1569,10 +1571,17 @@ export class VeriMent3DViewport {
       } else if (!dispArr) {
         baseGeo = creased(baseGeo, 32);
       }
+      // One body in several colors: `tones` says which of `palette` each triangle has
+      const toned = b.tones && b.palette && !hasProvidedNormals && !needsSmoothNormals && !dispArr;
+      if (toned) {
+        const col = new Float32Array(b.tones.length * 9);
+        b.tones.forEach((t, i) => { const c = new Color(...b.palette[t]).toArray(); for (let k = 0; k < 9; k++) col[i * 9 + k] = c[k % 3]; });
+        baseGeo.setAttribute('color', new BufferAttribute(col, 3));
+      }
       baseGeo.computeBoundingBox();
       if (baseGeo.boundingBox) bounds.union(baseGeo.boundingBox);
 
-      const rgb = Array.isArray(b.color_rgb) ? b.color_rgb : [0.72, 0.75, 0.80];
+      const rgb = toned ? [1, 1, 1] : Array.isArray(b.color_rgb) ? b.color_rgb : [0.72, 0.75, 0.80];
       const isPrevGhost = Boolean(b.is_prev_ghost);
       if (isPrevGhost) this.hasPrevGhost = true;
       const alpha = b.alpha !== undefined ? Number(b.alpha) : (isPrevGhost ? 0.22 : 1.0);
@@ -1584,6 +1593,7 @@ export class VeriMent3DViewport {
         specular: new Color(0x1b1e24),
         shininess: isPrevGhost ? 20 : 26,
         flatShading: !baseGeo.getAttribute('normal'),
+        vertexColors: Boolean(toned),
         transparent: isPrevGhost || alpha < 0.99,
         opacity: alpha,
         depthWrite: !isPrevGhost,
@@ -1607,7 +1617,7 @@ export class VeriMent3DViewport {
         // The model's own edges when the drawing has them, otherwise wherever the surface turns sharply
         const real = await decodeEdgesField(b, 'edges', posArr);
         const edgeGeo = real || new EdgesGeometry(baseGeo, Number(b.edge_angle_deg || 32));
-        const dark = 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2] < 0.24; // black lines vanish on black parts
+        const dark = !toned && 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2] < 0.24; // black lines vanish on black parts
         edgeMat = new LineBasicMaterial({
           color: isPrevGhost ? 0x38bdf8 : dark ? 0x7d8794 : 0x0b0f16,
           transparent: true,
@@ -1622,7 +1632,7 @@ export class VeriMent3DViewport {
       let stencilGroup = null;
       let stencilBack = null;
       let stencilFront = null;
-      if (!isPrevGhost && alpha >= 0.45) {
+      if (!isPrevGhost && alpha >= 0.45 && !b.flat) { // a sheet has no inside to hatch
         stencilGroup = new Group();
         stencilGroup.visible = false;
         stencilBack = new Mesh(baseGeo, this._stencilBackMat);
@@ -3257,8 +3267,10 @@ export class VeriMent3DViewport {
 }
 
 /** What the workbench's own 3D tools draw with (cut handle, measuring, the build player). */
+export { b64GzToBytes };
+
 export const THREE = {
   creased, // smooth shading that keeps corners sharp
-  BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, EdgesGeometry, Float32BufferAttribute, Group, Line,
+  Box3, BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, EdgesGeometry, Float32BufferAttribute, Group, Line,
   LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshPhongMaterial, Plane, PlaneGeometry, Quaternion, Raycaster, SphereGeometry, TorusGeometry, Matrix4, Vector2, Vector3,
 };

@@ -11,6 +11,8 @@
 - **Search every project** by part, body or material, and see where a part is used.
 - **STEP files are compared in 3D** too, and a STEP file can be the project's main model.
 - **Loading bars with the time left (`env_core/waits.py`)**, learned from earlier runs on the same computer.
+- **A real board viewer (`kind: board`, `env_core/assets/board.js`):** layers, nets, pins, track current, checks and measuring; the schematic; and the board in 3D. What you pick lights up in all three. It reads the KiCad files each time, so it is never out of date.
+- **Boards for mechanical work:** KiCad's own 3D models where it has them (`env-pcb-models`), simple shapes otherwise, each marked with where its height comes from. Shows heat, the largest heatsink that clears its neighbors, the room for plugs and wires, and what a lid would hit. `env-pcb-cad` writes a STEP or SolidCraft file with every part named.
 - **MuJoCo in the cloud:** the cloud setup now installs it. It never needed a graphics card.
 - **Live SolidCraft sessions without a graphics card** now draw with the processor instead of stopping.
 - **Circuit boards from nothing, without KiCad:** `PCBBuilder` now writes the schematic, the board with its filled copper, the Gerbers, drill files, placement list and pictures itself when KiCad 10 isn't there. They are ordinary KiCad files (7 and newer). Checked by opening them in KiCad 7: same nets, no errors, and the same copper on every layer. `env-pcb-export` does the last step for any board, `env-pcb-libraries` fetches the parts. Example: `examples/fan_switch_board.py`.

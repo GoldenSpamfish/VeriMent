@@ -37,6 +37,11 @@ You don't need KiCad or any board experience. Say what the board does, what plug
 
 You get a schematic, a routed and checked board, a parts list, a picture of each side, and a zip to upload to a board house. It is an ordinary KiCad project, so anyone can open and edit it in KiCad 7 or newer, and Claude can carry on from their version.
 
+In the workbench, the **Boards** tab shows the same board to everyone:
+
+- **Electronics:** layers, nets, pins, track widths and the schematic. Click something in one and it lights up in the others.
+- **Mechanical:** parts in 3D with their heights, how hot the board gets, the largest heatsink that fits on a chip, and the room each plug and its wires need. Download it as a STEP file for your CAD program.
+
 Before you pay for boards:
 
 1. Have someone open it in KiCad once and run its check.

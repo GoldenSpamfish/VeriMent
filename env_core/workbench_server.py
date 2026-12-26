@@ -24,6 +24,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import contextlib
 import re
 import secrets
 import socket
@@ -104,6 +105,7 @@ ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "routes.js": (ASSETS_DIR / "routes.js", "application/javascript; charset=utf-8"),
     "diff3d.js": (ASSETS_DIR / "diff3d.js", "application/javascript; charset=utf-8"),
     "labels.js": (ASSETS_DIR / "labels.js", "application/javascript; charset=utf-8"),
+    "board.js": (ASSETS_DIR / "board.js", "application/javascript; charset=utf-8"),
     "wait.js": (ASSETS_DIR / "wait.js", "application/javascript; charset=utf-8"),
     "method.js": (ASSETS_DIR / "method.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
@@ -133,6 +135,7 @@ _ALLOWED_PROMOTION_TAGS = {
 }
 
 _PROMOTION_LOCK = threading.Lock()
+BOARD_LOCK = threading.Lock()
 _INVENTORY_LOCK = threading.Lock()
 
 
@@ -1785,9 +1788,32 @@ def create_workbench_handler(
                     for v in found:
                         if v.get("page"):
                             v["page_url"] = f"/api/project/{pid}/view_page/{v['id']}"
+                        if v.get("kind") == "board" and v.get("board"):
+                            v["board_url"] = f"/board/{v['id']}"
                         for im in (v.get("images") or {}).values():
                             im["url"] = f"/api/project/{pid}/view_image/{im['file']}" if im["file"] else ""
                     self._send_json(200, {"views": found}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub in ("board", "board_step") and len(parts) == 3:
+                    from cad_adapters.kicad import board_model
+
+                    v = next((q for q in views.load(root) if q["id"] == parts[2] and q.get("kind") == "board" and q.get("board")), None)
+                    if v is None:
+                        self._send_json(404, {"error": "No such board"})
+                        return
+                    try:
+                        with BOARD_LOCK:  # the first look takes a while, and two at once would do it twice
+                            if sub == "board":
+                                pcb = board_model.find(root, v)
+                                with waits.on(live_dir, "board", kind="board", size=pcb.stat().st_size, what=str(pcb)) if not board_model.ready(root, v) else contextlib.nullcontext():
+                                    raw = board_model.load(root, v, step_url=f"/api/project/{pid}/board_step/{v['id']}")
+                                self._send_bytes(200, raw, "application/json; charset=utf-8", extra_headers=cookie_hdrs)
+                            else:
+                                f = board_model.step_file(root, v)
+                                self._send_bytes(200, f.read_bytes(), "application/step", extra_headers={**(cookie_hdrs or {}), "Content-Disposition": f'attachment; filename="{re.sub(r"[^A-Za-z0-9._-]", "_", Path(v["board"]).stem)}.step"'})
+                    except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                        self._send_json(500, {"error": str(exc)[:300]})
                     return
 
                 if sub == "view_image" and len(parts) >= 3:

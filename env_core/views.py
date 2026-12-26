@@ -14,6 +14,8 @@ model. When boxes and lines can't show it, a `page` view brings its own HTML, wh
       - {id: tank, label: Water tank, symbol: tank, note: 5 L, col: 1, parts: [Tank_Shell]}
     links:
       - {id: L1, from: tank, to: valve, label: Feed line, colors: [BLU], note: 3/8 in tube, parts: [Tube_Feed]}
+    # kind: board shows a KiCad board (layers, parts in 3D, schematic, heat): see cad_adapters/kicad/board_model.py
+    board: eda/spine/spine.kicad_pcb
     # kind: harness draws a real wiring drawing: board pictures, wires landing on pins, and bundles by type
     images: {board: {file: img/board.webp, pins: {CAN_1: [0.05, 0.42]}}}    # PORT_pin, as fractions of the picture
     harnesses:
@@ -57,7 +59,7 @@ import yaml
 from env_core import connectors, method as how
 
 DIR = "views"
-KINDS = ("diagram", "harness", "page")
+KINDS = ("diagram", "harness", "page", "board")
 BUNDLES = ("braid", "ribbon", "twisted", "shielded", "mains", "heatshrink", "flex", "hose", "plain")
 PICTURES = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg"}
 SYMBOLS = ("board", "supply", "motor", "sensor", "switch", "heater", "fan", "camera", "tank", "valve", "regulator", "relief", "check", "filter", "pump", "nozzle", "connector")
@@ -175,6 +177,15 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
             out["links"].append({"id": l["id"], "from": ends[0], "to": ends[1], "label": _text(l.get("label"), 80), "note": _text(l.get("note")), "warn": _text(l.get("warn")), "count": _text(l.get("count"), 12), "colors": [c for c in colors if c in COLORS][:8], "parts": _names(l.get("parts"))})
         if not out["nodes"]:
             bad("There is nothing to draw yet: add nodes")
+    elif out["kind"] == "board":
+        pcb = _inside(root, _text(d.get("board")))
+        if pcb is None or pcb.suffix != ".kicad_pcb":
+            bad("Say which board: `board:` is a .kicad_pcb file in this project")
+        else:
+            out["board"] = _text(d["board"])
+            out.update({k: d[k] for k in ("power_w", "volts", "amps", "plugs", "air_c", "limit_c") if k in d})
+            for f in (pcb, *(pcb.with_suffix(e) for e in (".kicad_sch", ".kicad_pro", ".kicad_dru")), root / "system.yaml"):
+                stamp.update(f.read_bytes() if f.is_file() else b"-")
     elif out["kind"] == "harness":
         _harness(root, d, out, items)
     else:

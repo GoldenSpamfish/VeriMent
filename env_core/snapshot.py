@@ -23,7 +23,7 @@ from urllib.parse import quote
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
-SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "wait.js", "labels.js", "diff3d.js", "dimensions.js", "modes.js", "motion.js", "inspect.js", "build3d.js", "art.js", "tools3d.js", "guide_markdown.js")
+SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "wait.js", "labels.js", "board.js", "diff3d.js", "dimensions.js", "modes.js", "motion.js", "inspect.js", "build3d.js", "art.js", "tools3d.js", "guide_markdown.js")
 SHIM = """<script>
 /* A copy without a server: answers the workbench's questions from saved files. */
 {
@@ -150,6 +150,11 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
         (out / "vimg" / u.rsplit("/", 1)[1]).write_bytes(ask.raw(u))
     pages = {}
     for v in json.loads(got[P + "/views"])["views"]:
+        if v.get("board_url"):
+            say(f"Reading {v['title']}")
+            b = json.loads(ask.raw(P + v["board_url"]))
+            b.pop("step_url", None)
+            got[P + v["board_url"]] = json.dumps(b, separators=(",", ":"))
         if v.get("page_url"):
             pages[f"view-{v['id']}.html"] = v["page_url"]
     for u in {} if lite else {u for t in got.values() for u in re.findall(r'"(/api/project/[^"]+/raw_html/[^"]+)"', t)}:
