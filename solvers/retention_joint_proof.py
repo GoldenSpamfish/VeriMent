@@ -1553,7 +1553,12 @@ def verify_declared_joints_against_meshes(
             k = int(np.argmax(apart))
             cover = float(np.prod([max(0.0, -apart[i]) / max(1e-6, (hi - lo)[:, i].min()) for i in range(3) if i != k]))
             gap = float(max(apart[k], 0.0))
-            if gap > 1.0 or cover < 0.8:
+            sides = [mesh_map.get(a_name), mesh_map.get(b_name)]
+            near = lambda m, s: s is not None and bool((m.bounds[0] <= s.bounds[1] + 1.0).all() and (m.bounds[1] >= s.bounds[0] - 1.0).all())  # noqa: E731
+            touch = sides[0] is not None and sides[1] is not None and near(sides[0], sides[1])
+            if not touch or not any(near(p, sides[0]) and near(q, sides[1]) for p, q in (pair, pair[::-1])):
+                _fail("UNBACKED_DECLARED_JOINT", f"`{a_name}` and `{b_name}` do not meet, or the magnets are not in them.", "Put one magnet in each part, where the parts meet.")
+            elif gap > 1.0 or cover < 0.8:
                 _fail("UNBACKED_DECLARED_JOINT", f"The magnets for `{b_name}` are {gap:.2f} mm apart and overlap {100 * cover:.0f}%.", "Face them within 1 mm and in line.")
             else:
                 n_pass += 1

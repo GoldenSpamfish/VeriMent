@@ -81,7 +81,7 @@ def screw(name: str, points: np.ndarray, parts: Mapping[str, np.ndarray], boxes:
         solid = sorted(q for q in solid if q[1] > s["seat"] - 0.3 and q[0] < s["tip"])
         if not solid:
             continue
-        held = max(held, len({q[2] for q in solid}))
+        held = max(held, len({q[2] for q in solid if not q[2].lower().startswith("washer")}))
         at, who, gaps = s["seat"], "the head", []
         for a, b, n in solid:
             if a > at + 1e-3 and n != who:
