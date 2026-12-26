@@ -58,7 +58,7 @@ C=""; if (( CFD )); then try "Airflow (OpenFOAM)" airflow & C=$!; fi
 wait "$A" || bad=1; wait "$B" || bad=1; [[ -z "$C" ]] || wait "$C" || bad=1
 
 # The solver scripts expect their files at /workspace. Making that name needs root once, so it's done here
-[[ -e /workspace || -L /workspace ]] || $SUDO ln -sfn "$OPT/job" /workspace
+[[ -e /workspace && ! -L /workspace ]] || $SUDO ln -sfn "$OPT/job" /workspace
 
 # Use the solvers on this machine, since a cloud session has no Docker image of them
 printf 'solvers=here\nfoam=%s\n' "$([[ -x "$OPT/foam/bin/simpleFoam" ]] && echo "$OPT/foam")" > "$OPT/machine"
