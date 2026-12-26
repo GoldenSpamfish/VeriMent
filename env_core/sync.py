@@ -67,7 +67,7 @@ def _plain(err: str) -> str:
     low = err.lower()
     if any(s in low for s in ("could not resolve", "unable to access", "could not read from remote", "connection", "does not appear to be a git")):
         return "The shared copy can't be reached. Check the network and that this computer is signed in to it."
-    if any(s in low for s in ("authentication", "permission denied", "could not read username", "403")):
+    if any(s in low for s in ("authentication", "permission denied", "could not read username")) or re.search(r"\b403\b", low):  # a commit id can hold 403 too
         return "The shared copy refused this computer. Sign in to it with Git, then try again."
     lines = [x.strip() for x in err.splitlines() if x.strip() and not x.startswith(("hint:", "To "))]
     return ("Git reported: " + " ".join(lines))[:400] if lines else "Git failed without giving a reason"

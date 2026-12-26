@@ -7,7 +7,7 @@
 - **The assembly check uses the Build tab's result:** order, tool room and a clear way in.
 - **Sheet metal reports** are compared with their own part, not the newest file in the folder.
 - **Boards from a newer KiCad** are reported as "needs KiCad 10", not as broken.
-- **Solvers on Linux without Docker:** set `VERIMENT_LOCAL_SOLVERS=1` to use CalculiX, gmsh and OpenFOAM installed on the machine. ngspice is found on Linux too.
+- **Solvers on Linux without Docker:** set `VERIMENT_LOCAL_SOLVERS=1` to use CalculiX and gmsh installed on the machine. OpenFOAM also needs Open MPI. ngspice is found on Linux too.
 - **BIGTREETECH SKR 3 EZ** is in the controller list.
 - **Bad fillets are caught (`mech.fillets`, `env_core/fillet_audit.py`):** a round that stops short, a corner that just misses the rim it stands on, a radius that changes along one corner, and long sharp inside corners. Read from the CAD's own faces and listed worst first, with the exact spot. It reads shape only, so check the worst with FEA.
 - **Send from a shared copy:** in a copy of the workbench on claude.ai, comments, findings and view requests go to Claude when it can receive them. Otherwise they are copied to paste, with the part and exact spot.
