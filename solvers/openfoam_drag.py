@@ -1629,6 +1629,8 @@ def build_result_scene(
             for i, h in enumerate(summary.get("drag_hotspots", [])[:3])
         ],
         readout=readout,
+        method=summary.get("method"),
+        hand=summary.get("hand"),
     )
 
 
@@ -1708,14 +1710,22 @@ export OMP_NUM_THREADS=1
 WORK=/tmp/ag_foam_run_$$
 rm -rf "$WORK"
 mkdir -p "$WORK" /workspace/out
+trap 'tail -n 15 "$(ls -t "$WORK"/log.* 2>/dev/null | head -1)" >&2 || true' ERR
 cp -r /workspace/case/* "$WORK"/
 cd "$WORK"
+MPI="mpirun --allow-run-as-root --oversubscribe"
+if [ -d "${{WM_PROJECT_DIR:-/none}}/lib/dummy" ]; then
+  # conda-forge's build: MPICH, with stand-ins for its parallel and splitting libraries that have to be swapped out
+  export CONDA_PREFIX="$WM_PROJECT_DIR"; set +u; . "$WM_PROJECT_DIR/etc/conda/activate.d/openfoam_activate.sh"; set -u
+  MPI="mpirun -genv LD_PRELOAD $(ls "$WM_PROJECT_DIR"/lib/mpich*/libPstream.so | tail -1)"
+  sed -i 's/^method .*/method simple; simpleCoeffs {{ n ({int(n_procs)} 1 1); delta 0.001; }}/' system/decomposeParDict
+fi
 blockMesh > log.blockMesh 2>&1
 surfaceFeatureExtract > log.surfaceFeatureExtract 2>&1
 snappyHexMesh -overwrite > log.snappyHexMesh 2>&1
 checkMesh > log.checkMesh 2>&1 || true
 decomposePar -force > log.decomposePar 2>&1
-mpirun --allow-run-as-root --oversubscribe -np {int(n_procs)} simpleFoam -parallel > log.simpleFoam 2>&1
+$MPI -np {int(n_procs)} simpleFoam -parallel > log.simpleFoam 2>&1
 reconstructPar -latestTime > log.reconstructPar 2>&1
 postProcess -func writeCellCentres -latestTime > log.cellCentres 2>&1 || true
 python3 /workspace/post_process.py "$WORK" /workspace/out
@@ -1789,6 +1799,24 @@ rm -rf "$WORK"
             hull_mesh_m=combined_m,
         )
         summary["plot_path"] = str(plot_path)
+
+        pre = _mesh_preset(mesh_level)
+        summary["method"] = {
+            "solver": "OpenFOAM, simpleFoam",
+            "analysis": "Steady flow (RANS), k-omega SST turbulence",
+            "mesh": f"{cells:,} cells from snappyHexMesh, {pre['bg_cells_per_L']} per body length, split {pre['surf_min']} to {pre['surf_max']} times at the surface, " + (f"{pre['n_layers']} wall layers" if pre["add_layers"] else "no wall layers"),
+            "loads": f"{speed_mps:g} m/s, density {rho:g} kg/m³",
+            "held": "Far walls slip, body does not",
+            "assumes": "Smooth, rigid body. No gusts or unsteady wake",
+            "accuracy": ("Settled: " if converged else "Not settled: ") + f"drag still moves {osc:.1f}%. One mesh, not checked in a tunnel",
+        }
+        if summary["reynolds_number"] < 5e5:
+            summary["method"]["accuracy"] += f". Treats the flow at the skin as turbulent. At this size and speed (Reynolds {summary['reynolds_number']:,.0f}) it may not be, and a smooth round shape can then drag several times more"
+        plate = 1.17 * q_dyn * a_frontal_m2
+        summary["hand"] = [{"what": "Drag, upper guide", "by_hand": round(plate, 3), "solved": summary["drag_total_N"], "unit": "N", "how": "½ ρ V² A × 1.17, a flat plate with the same outline", "note": "A shaped body should come out below this"}]
+        if analytical_cd:
+            area = analytical_frontal_area_m2 or a_frontal_m2
+            summary["hand"].insert(0, {"what": "Drag", "by_hand": round(analytical_cd * q_dyn * area, 3), "solved": summary["drag_total_N"], "unit": "N", "how": f"½ ρ V² A × {analytical_cd:g}, the design's own drag coefficient"})
 
         # Solid 3D result view. The drag numbers above stand on their own, so a failure here is reported, not fatal.
         try:

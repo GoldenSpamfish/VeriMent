@@ -81,7 +81,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .modes #mdSide .bt{height:auto;min-height:32px;padding:6px 12px;white-space:normal;text-align:left;line-height:1.35}
 .mdStep:not(.cur){-webkit-mask-image:linear-gradient(#000 62%,transparent);mask-image:linear-gradient(#000 62%,transparent)}
 .mdTag{font-size:12px;font-weight:600;color:var(--link);margin-left:7px}.mdLinks .mdTag{margin-left:0;flex-shrink:0}.modes #mTb{overflow-x:auto;scrollbar-width:none}.modes .mb{flex-shrink:0;white-space:nowrap}.modes #mTb select{height:32px;max-width:150px;margin:auto 6px;border:1px solid transparent;border-radius:7px;background:none;color:var(--ink2);font-weight:500}.modes #mTb select.on{color:var(--ink);background:var(--pick)}
-#mdArea{height:32px;max-width:170px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:0 8px;font-size:13px}#mdArea.on{border-color:var(--accent);background:var(--pick)}#mdArea[hidden]{display:none}
+#mTb{flex:0 1 auto!important;min-width:0;scrollbar-width:none}#mdArea{height:32px;max-width:170px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:0 8px;font-size:13px}#mdArea.on{border-color:var(--accent);background:var(--pick)}#mdArea[hidden]{display:none}
 .mdArea{margin:12px 0 2px;font-size:13px;color:var(--ink3)}
 .mdGrip{position:absolute;z-index:3;touch-action:none}.mdGrip.right{right:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.left{left:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.low{left:12px;right:12px;bottom:0;height:9px;cursor:ns-resize}.mdGrip::after{content:'';position:absolute;border-radius:2px;background:transparent;transition:background .12s}.mdGrip.right::after,.mdGrip.left::after{top:calc(50% - 18px);height:36px;width:3px;left:3px}.mdGrip.low::after{left:calc(50% - 18px);width:36px;height:3px;top:3px}.mdGrip:hover::after,.mdGrip:focus-visible::after,.mdGrip.on::after{background:var(--accent)}.mdGrip:focus-visible{outline:none}@media(max-width:860px){.mdGrip{display:none}.modes #mdTree,.modes #mdSide{max-width:none}}
 .modes #mdTree{container-type:inline-size}@container (max-width:262px){.mdMat{display:none}}.mdGroup.on{background:var(--pick)}
@@ -114,7 +114,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .mdName{padding:9px 0;font-size:14px}.mdEye{visibility:visible;padding:8px}.modes .bt{min-height:40px}#mdExp span{display:none!important}.modes #pane3d .ftr{top:8px;right:8px}#mdExp input{width:74px}.modes #topbar{padding:0 8px}
 }
 .mdFaces{display:flex;flex-wrap:wrap;gap:12px 16px;margin-bottom:8px}.mdFaces figure{margin:0}.mdFaces figcaption{font-size:12px;color:var(--ink3);margin-top:3px}.mdFaces svg{max-width:100%}
-.modes.tooling #hoverChip{display:none!important}.modes.tooling.building #b3{bottom:66px}.modes.tooling.building #b3say{bottom:126px}.modes.building #mdFind{display:none}.modes.building #b3say{bottom:78px}.mdStage{font-size:12px;color:var(--ink3);font-weight:600;padding:10px 8px 3px}.mdStepRow{display:grid;grid-template-columns:24px 1fr auto;gap:6px;width:100%;text-align:left;align-items:start;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;cursor:pointer;line-height:1.35}.mdStepRow:hover{background:var(--raise)}.mdStepRow.on{background:var(--pick)}.mdStepRow i{font-style:normal;color:var(--ink3);font-variant-numeric:tabular-nums}.mdStepRow.done i{color:var(--ok)}.mdStepRow em{font-style:normal;width:8px;height:8px;border-radius:50%;margin-top:5px}.mdStepRow em.fail{background:var(--bad)}.mdStepRow em.warn{background:var(--warn)}
+.modes.tooling #hoverChip{display:none!important}.modes.tooling.building #b3{bottom:66px}.modes.tooling.building #b3say{bottom:126px}.modes.building #mdFind{display:none}.modes.building #b3say{bottom:78px}.mdStage{font-size:12px;color:var(--ink3);font-weight:600;padding:10px 8px 3px}.mdStepRow{display:grid;grid-template-columns:24px 1fr auto;gap:6px;width:100%;text-align:left;align-items:start;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;cursor:pointer;line-height:1.35}.mdStepRow:hover{background:var(--raise)}.mdStepRow.on{background:var(--pick)}.mdStepRow i{font-style:normal;color:var(--ink3);font-variant-numeric:tabular-nums}.mdStepRow.done i{color:var(--ok)}.mdStepRow em{font-style:normal;width:8px;height:8px;border-radius:50%;margin-top:5px}.mdStepRow em.fail{background:var(--bad)}.mdStepRow em.warn{background:var(--warn)}.mdVer{position:relative;margin:10px -8px 0 0}.mdVer svg{position:absolute;left:0;top:0;pointer-events:none}.mdV{display:block;width:calc(100% - var(--g,38px));margin-left:var(--g,38px);text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;line-height:1.35;padding:7px 8px 9px;border-radius:8px;cursor:pointer}.mdV b{font-weight:500}.mdV.cad b{font-weight:600}.mdV:not(.cad) b{color:var(--ink2)}.mdV:hover{background:var(--raise)}.mdV.on{background:var(--pick)}.mdTags{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}.mdTags span{font-size:11.5px;border:1px solid var(--line);border-radius:5px;padding:0 6px;color:var(--ink2)}.mdTags .here{border-color:var(--accent);color:var(--accent)}.mdVer .mdMore{margin-left:var(--g,38px);padding:6px 0 14px 8px}.mdSeg{display:flex;gap:4px;margin:2px 0 8px}.mdSeg button{flex:1;text-align:center;justify-content:center;border:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:13px;border-radius:7px;padding:6px 4px;cursor:pointer}.mdSeg .on{background:var(--pick);border-color:var(--accent)}.mdRow1{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:baseline;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 6px;border-radius:7px;cursor:pointer}.mdRow1:hover{background:var(--raise)}.mdRow1.on{background:var(--pick)}.mdRow1 span{overflow-wrap:anywhere}.mdRow1 i{width:9px;height:9px;border-radius:50%;background:linear-gradient(90deg,#e0463a 50%,#27a567 50%)}.mdRow1 i.new{background:#27a567}.mdRow1 i.gone{background:#e0463a}
+#mdCmp{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:6;display:flex;align-items:center;gap:18px;background:var(--glass);border:1px solid var(--line);border-radius:11px;padding:8px 12px;max-width:calc(100% - 24px);font-size:13px;color:var(--ink)}#mdCmp[hidden]{display:none}.cmK{display:grid;gap:2px}.cmK span{display:flex;gap:6px;align-items:center;color:var(--ink2)}.cmK i{width:10px;height:10px;border-radius:3px}.cmS{display:flex;align-items:center;gap:6px}.cmS input{width:130px;accent-color:var(--accent)}.cmL,.cmX{border:0;background:none;color:var(--ink2);font:inherit;padding:6px 4px;border-radius:6px;cursor:pointer;white-space:nowrap}.cmL:hover,.cmX:hover{color:var(--ink);background:var(--raise)}@media(max-width:860px){#mdCmp{flex-wrap:wrap;gap:4px 12px;justify-content:center;bottom:8px;width:calc(100% - 16px)}.cmS input{width:96px}}
+.mdStepRow{scroll-margin-top:42px}.mdStepRow.mdOver{position:sticky;top:0;z-index:2;min-height:36px;align-items:center;border-radius:0;border-bottom:1px solid var(--line)}.mdStepRow.mdOver:not(.on):not(:hover){background:var(--panel)}.mdStepAt{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}.mdStepAt .bt{flex-shrink:0}
 .mdWho{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:12px 0 6px}.mdWho button{border:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:13px;border-radius:8px;padding:7px 8px;cursor:pointer}.mdWho button.on{background:var(--pick);border-color:transparent;font-weight:600}
 .mdTool{display:grid;grid-template-columns:1fr auto;gap:2px 10px;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;cursor:pointer}.mdTool:hover{background:var(--raise)}.mdTool.on{background:var(--pick);font-weight:600}.mdTool span:last-child{color:var(--ink3);font-weight:400;font-variant-numeric:tabular-nums}.mdTool.no{color:var(--ink3)}
 .mdKit{display:grid;grid-template-columns:70px 1fr auto auto;gap:2px 8px;align-items:center;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:7px 6px;border-radius:9px;margin-top:2px}button.mdKit{cursor:pointer}button.mdKit:hover{background:var(--raise)}button.mdKit.on{background:var(--pick)}.mdKit b{font-weight:600;line-height:1.3;display:block}.mdKit .mdNote{margin:1px 0 0}.mdKit.no{opacity:.62;cursor:default}.mdPic{display:flex;align-items:center;min-height:30px}.mdPic.big{margin:12px 0;justify-content:center}.mdStar{border:0;background:none;color:var(--ink3);font:inherit;font-size:18px;width:28px;height:32px;padding:0;border-radius:8px;cursor:pointer;line-height:1}.mdStar:hover{background:var(--raise)}.mdStar.on{color:var(--accent)}span.mdStar{cursor:inherit;width:auto;background:none!important;height:auto}
@@ -222,6 +224,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     let spot = false; // pointing at a place that may be inside the part
     let home = null; // the view before we moved the camera
     const isLight = () => { const m = getComputedStyle(bridge.host).backgroundColor.match(/\d+/g); return !!m && +m[0] > 128; };
+    let DF = null; // two versions of the CAD over each other
     let B3 = null; let INS = null; // the build player, and the cut and measure tools
     let turn = 0; // stops a slow answer from overwriting a newer view
 
@@ -249,6 +252,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
           for (const m of [rec.cadMesh, rec.resultMesh]) if (m) { if (faded) m.raycast = () => {}; else delete m.raycast; } // clicks go through faded parts
         }
         if (B3 && B3.gone.has(rec.name)) { rec.wrapper.visible = false; return; }
+        const cmp = DF && DF.own(rec.name); // comparing two versions: changed parts are drawn by diff3d.js instead
+        if (cmp != null) { if (cmp < 0.02) { rec.wrapper.visible = false; return; } Object.assign(rec.cadMat, { opacity: cmp, transparent: cmp < 0.99, depthWrite: cmp > 0.6 }); if (rec.edgeLines) rec.edgeLines.visible = cmp > 0.35; return; }
         if (rec.userHidden) return;
         const later = !!B3 && B3.ghosts.has(rec.name); // not built yet, shown faintly because a wire goes around it
         if (rec.edgeMat) { if (rec._mdInk == null) rec._mdInk = rec.edgeMat.opacity; rec.edgeMat.opacity = later ? rec._mdInk * 0.5 : rec._mdInk; }
@@ -907,7 +912,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       }
       const bend = Math.max(0, ...(data.bodies || []).map((b) => b.default_disp_scale || 0));
       if (bend) slider('Exaggerated bending', 0, bend * 2, vp.dispScale != null ? vp.dispScale : bend, bend / 50, (v) => `${f(v)}×`, (v) => vp.setDispScale(v));
-      const out = [box]; if (details1) { const d = el('div', 'mdBox'); d.append(details1); out.push(folded('Numbers', d)); }
+      const how2 = window.VMMethod && window.VMMethod.make(data); if (how2) box.append(how2); const out = [box]; if (details1) { const d = el('div', 'mdBox'); d.append(details1); out.push(folded('Numbers', d)); }
       return out;
     }
 
@@ -1048,9 +1053,33 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     function toStep(i, go1 = true) { S.step = i; S.guideOn = false; drawTree(); drawBuild(); play(i, go1); body.scrollTop = 0; }
     async function savePlan(b, ok) { try { await bridge.api('/assembly', b); if (ok) bridge.toast(ok); await loadPlan(); } catch (e) { bridge.toast(e.message); } }
 
+    function toOverview() { S.step = -1; S.screw = ''; S.guideOn = false; drawTree(); drawBuild(); play(-1); body.scrollTop = 0; const v = bridge.vp(); if (v) roomy(v, true); }
+
+    // Rough hands-on seconds. These are typical figures, not timed on this machine.
+    const SECS = { step: 60, part: 30, tight: 60, swap: 15, wire: 240, held: 10, press: 20, insert: 40, none: 60, late: 15, tool: { power: 15, reach: 20, angle: 25, hand: 30, bent: 60, nut: 25, heat: 40, robot: 10 }, work: { crimp: 600, solder: 600, plug: 60, glue: 300, insert: 300, tap: 300, test: 600, note: 60 } };
+    function stepSecs(q) {
+      let t = SECS.step + (q.units || []).length * SECS.part + ((q.by || []).length ? SECS.tight : 0) + (q.wires || []).length * SECS.wire;
+      for (const d of q.do || []) t += SECS.work[d.what] || 60;
+      for (const x of q.screws || []) { const g = x.tool && S.asm.gear[x.tool]; t += x.kind === 'press' || x.kind === 'insert' ? SECS[x.kind] : g ? SECS.tool[g.kind] || 30 : x.held ? SECS.held : SECS.none; if (x.late) t += SECS.late; }
+      return t + new Set((q.screws || []).map((x) => x.tool).filter(Boolean)).size * SECS.swap;
+    }
+    const allSecs = (l) => l.reduce((t, q) => t + stepSecs(q), 0);
+    /** A range, from working steadily to doing it for the first time. */
+    function span(secs) {
+      const lo = secs / 60; const hi = lo * 1.8; const hours = hi >= 90; const r = (v) => (hours ? Math.max(0.5, Math.round(v / 30) / 2) : v < 20 ? Math.max(1, Math.round(v)) : Math.round(v / 5) * 5);
+      const a = r(lo); const b = r(hi); return `${a === b ? `about ${a}` : `${a} to ${b}`} ${hours ? 'h' : 'min'}`;
+    }
+    function timeBox() {
+      const a = S.asm; const done = donePlan(); const left = a.steps.filter((q) => !done[q.id]); const b = el('div', 'mdBox'); const stages = new Map();
+      for (const q of a.steps) { const k = q.stage || 'Other steps'; stages.set(k, [...(stages.get(k) || []), q]); }
+      if (left.length && left.length < a.steps.length) b.append(el('div', '', `Still to do: ${span(allSecs(left))}`));
+      const l = el('div', 'mdLinks'); for (const [k, qs] of stages) { const r = el('div', 'mdTool'); r.style.cursor = 'default'; r.append(el('span', '', k), el('span', '', span(allSecs(qs)))); l.append(r); }
+      b.append(l, el('div', 'mdNote', 'Worked out from typical times for each part, screw, tool change, wire and handwork job in this plan. The low end is steady work, the high end a first build. Nothing was timed on this machine. Printing, machining, glue drying, breaks and fixing mistakes are not included.')); return folded('Where the time goes', b);
+    }
+
     function drawSteps() {
       const a = S.asm; const done = donePlan(); const rows = []; let stage1 = null;
-      const all = btn('', () => { S.step = -1; S.screw = ''; S.guideOn = false; drawTree(); drawBuild(); play(-1); { const v = bridge.vp(); if (v) roomy(v, true); } }, `mdStepRow${S.step < 0 ? ' on' : ''}`); all.append(el('i', '', ''), el('b', '', 'Overview'), el('span')); rows.push(all);
+      const all = btn('', toOverview, `mdStepRow mdOver${S.step < 0 ? ' on' : ''}`); all.append(el('i', '', ''), el('b', '', 'Overview'), el('span')); rows.push(all);
       a.steps.forEach((q, i) => {
         if (q.stage !== stage1) { stage1 = q.stage; if (stage1) rows.push(el('div', 'mdStage', `${stage1}${q.bench ? ', on the bench' : ''}`)); }
         const mine = a.issues.filter((x) => x.step === q.id); q.issues1 = mine; const bad = mine.some((x) => x.level === 'fail') ? 'fail' : mine.some((x) => x.level === 'warn') ? 'warn' : '';
@@ -1070,10 +1099,10 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (a.draft) box.append(el('div', 'dmWarn', 'This order is a first draft worked out from the model. Save it, then change it or let the AI refine it.'));
       box.append(el('div', 'mdNote', 'Who is building it?'), who(), el('div', 'mdNote', a.styles[a.style].note));
       const n = el('div', 'mdNums'); const num = (v, t, bad) => { const d = el('div', bad ? 'bad' : ''); d.append(el('b', '', v), el('span', '', t)); n.append(d); };
-      num(`${c.reached} of ${c.screws}`, a.style === 'robot' ? 'screws a robot can reach' : 'screws a tool can reach', c.reached < c.screws && a.style !== 'robot'); num(c.fail, c.fail === 1 ? 'problem' : 'problems', c.fail > 0); num(c.swaps, 'tool changes'); num(`${c.robot} of ${c.steps}`, 'steps a robot could do'); box.append(n);
+      num(span(allSecs(a.steps)), 'hands-on time, rough estimate'); n.lastChild.style.gridColumn = '1 / -1'; num(`${c.reached} of ${c.screws}`, a.style === 'robot' ? 'screws a robot can reach' : 'screws a tool can reach', c.reached < c.screws && a.style !== 'robot'); num(c.fail, c.fail === 1 ? 'problem' : 'problems', c.fail > 0); num(c.swaps, 'tool changes'); num(`${c.robot} of ${c.steps}`, 'steps a robot could do'); box.append(n);
       const acts = el('div', 'mdBtns'); acts.append(btn('Start building', () => { const k = a.steps.findIndex((q) => !donePlan()[q.id]); toStep(k < 0 ? 0 : k); }, 'bt pri')); if (a.draft) acts.append(btn('Save this plan', () => savePlan({ what: 'draft', model: a.model }, 'Saved as assembly.yaml'))); if (bridge.markdown().length) acts.append(btn('Written guide', () => { S.guideOn = true; B3.close(); drawBuild(); })); box.append(acts); body.append(box);
       for (const x of a.problems) box.append(el('div', 'dmBad', x));
-      body.append(toolBox());
+      body.append(timeBox(), toolBox());
       if (a.thinking) { const b = el('div', 'mdBox'); b.append(el('div', 'mdNote', 'Trying other orders…')); body.append(b); }
       if ((a.ideas || []).length) { const b = el('div', 'mdBox'); b.append(el('h2', '', 'Easier orders'), el('div', 'mdNote', 'Each one was tried before it is shown here.')); for (const q of a.ideas.slice(0, 5)) { const g = q.gain; const it = el('div', 'mdFind'); it.append(el('b', '', q.text), el('div', 'mdNote', [g.fail < 0 ? `${plural(-g.fail, 'problem')} fewer` : '', g.reached > 0 ? `${plural(g.reached, 'more screw', 'more screws')} reached` : '', g.first > 0 ? `${plural(g.first, 'screw')} get a better tool` : '', g.swaps > 0 ? `${plural(g.swaps, 'more tool change')}` : g.swaps < 0 ? `${plural(-g.swaps, 'tool change')} fewer` : ''].filter(Boolean).join(', '))); if (!a.draft) it.append(btn('Use this order', () => savePlan({ what: 'order', order: q.order }, 'Order changed'), 'bt')); b.append(it); } body.append(b); }
       const bad = a.issues.filter((x) => x.level === 'fail'); const soft = a.issues.filter((x) => x.level !== 'fail');
@@ -1154,7 +1183,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
     function planStep() {
       const a = S.asm; const q = a.steps[S.step]; const box = el('div', 'mdBox'); const done = !!donePlan()[q.id];
-      box.append(el('div', 'mdNote', `Step ${S.step + 1} of ${a.steps.length}${q.stage ? `, ${q.stage}` : ''}${q.bench ? '. Built on the bench, on its own' : ''}`), el('h1', '', q.title));
+      const at1 = el('div', 'mdStepAt'); at1.append(el('div', 'mdNote', `Step ${S.step + 1} of ${a.steps.length}${q.stage ? `, ${q.stage}` : ''}${q.bench ? '. Built on the bench, on its own' : ''}`), btn('Overview', toOverview));
+      box.append(at1, el('h1', '', q.title), el('div', 'mdNote', `Roughly ${span(stepSecs(q)).replace('about ', '')}`));
       for (const x of (q.issues1 || a.issues.filter((y) => y.step === q.id)).filter((y) => y.level !== 'note')) box.append(el('div', x.level === 'fail' ? 'dmBad' : 'dmWarn', x.text), tell('build', q.id, q.title, x.text, x.bodies));
       if (q.note) { const n = el('div', '', q.note); n.style.marginTop = '10px'; box.append(n); } if (q.why) box.append(el('div', 'mdNote', `Why now: ${q.why}`));
       const side1 = (v) => { const k = v.map(Math.abs); const m = k.indexOf(Math.max(...k)); return k[m] < 0.98 ? 'at an angle' : [['from the left', 'from the right'], ['from the front', 'from the back'], ['from below', 'from above']][m][v[m] > 0 ? 1 : 0]; };
@@ -1458,6 +1488,70 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       return out;
     }
 
+    // --- Versions: the tree of commits, and what each did to the CAD ----------------------------
+
+    const LANE = ['#2c6fd6', '#d9822b', '#8447c9', '#1f9d8b', '#c2417c', '#7a8794']; let askT = 0;
+    /** Lay one version over another. `peek` shows it only if it is already drawn. */
+    async function compareCad(a, b, id, peek) {
+      clearTimeout(askT); if (!peek) { S.cmp = { a, b, id, state: 'working' }; if (DF) DF.close(); cmpBar(); drawChanges(); }
+      const mine = () => S.mode === 'changes' && (peek ? !S.cmp && S.openItem === id : !!S.cmp && S.cmp.a === a && S.cmp.b === b);
+      const ask = async () => {
+        const model = encodeURIComponent((bridge.scenes().find(isModel) || {}).scene_id || ''); let d;
+        try { d = await bridge.api(`/cad_diff?model=${model}&a=${a}&b=${b}${peek ? '&peek=1' : ''}`); } catch (e) { d = { error: e.message || 'That comparison didn’t load.' }; }
+        if (!mine() || (peek && !d.rows)) return; if (d.working) { askT = setTimeout(ask, 2500); return; }
+        if (d.rows && DF) { const v = bridge.vp(); if (!isModel(bridge.scene() || {}) || !v || !v._bodyRecords || !v._bodyRecords.length) { askT = setTimeout(ask, 800); return; } hook(); show(null); try { await DF.open(d); } catch (e) { d = { error: 'This browser couldn’t draw the comparison.' }; } if (!mine()) { DF.close(); return; } } S.cmp = { a, b, id, state: d.rows ? 'ready' : 'error', error: d.error, d }; drawChanges(); cmpBar();
+      };
+      ask();
+    }
+    function endCompare() { clearTimeout(askT); S.cmp = null; if (DF) DF.close(); cmpBar(); }
+    const cmpEl = el('div'); cmpEl.id = 'mdCmp'; cmpEl.hidden = true; bridge.host.append(cmpEl);
+    /** Before and after, on the 3D view. */
+    function cmpBar() {
+      const on = S.mode === 'changes' && S.cmp && S.cmp.state === 'ready' && DF && DF.data && S.cmp.d.rows.length; cmpEl.hidden = !on; shell.classList.toggle('comparing', !!on); if (!on) return;
+      const slide = (left, right, value, run, name) => { const w = el('div', 'cmS'); const r = el('input'); Object.assign(r, { type: 'range', min: 0, max: 1, step: 0.01, value }); r.setAttribute('aria-label', name); r.oninput = () => run(+r.value); const L = el('button', 'cmL', left); L.onclick = () => { r.value = 0; run(0); }; const Z = el('button', 'cmL', right); Z.onclick = () => { r.value = 1; run(1); }; w.append(L, r, Z); return w; };
+      const legend = el('div', 'cmK'); for (const [c, t] of [['#e0463a', 'Removed'], ['#27a567', 'Added']]) { const s = el('span', '', t); const i = el('i'); i.style.background = c; s.prepend(i); legend.append(s); }
+      const x = btn('✕', () => { endCompare(); drawChanges(); }, 'cmX'); x.title = 'Stop comparing'; x.setAttribute('aria-label', 'Stop comparing');
+      cmpEl.replaceChildren(legend, slide('Before', 'After', DF.mix, (v) => { DF.mix = v; }, 'Fade from the version before to the one after'), slide('Changes only', 'Whole model', DF.rest, (v) => { DF.rest = v; }, 'How visible the unchanged parts are'), x);
+    }
+    const volume = (r) => { if (r.state === 'moved') return `Moved ${r.by < 10 ? r.by : Math.round(r.by)} mm`; const [a, z] = r.volume || [0, 0]; const d = z - a; if (r.state === 'new') return `New, ${(z / 1000).toFixed(1)} cm³`; if (r.state === 'gone') return 'Removed'; const n = Math.abs(d); return n < 1 ? 'Reshaped, same volume' : `${n < 100 ? `${Math.round(n)} mm³` : `${(n / 1000).toFixed(1)} cm³`} ${d < 0 ? 'less' : 'more'}`; };
+    function cadRows() {
+      const box = el('div', 'mdCad'); const c = S.cmp;
+      if (c.state === 'working') { const w = el('div', 'mdNote mdWait', window.__VERIMENT_SNAPSHOT__ ? 'Loading that version…' : 'Drawing that version. The first time takes a minute or two.'); box.append(w); return box; }
+      if (c.state === 'error') { box.append(el('div', 'dmBad', c.error)); return box; }
+      const rows = c.d.rows; if (!rows.length) { box.append(el('div', 'mdNote', 'The CAD looks the same in both.')); return box; }
+      const same = new Map(); rows.forEach((r, i) => { const k = `${r.name.replace(/ \(\d+\)$/, '').replace(/([_ ])\d+$/, '')}|${volume(r)}`; same.set(k, [...(same.get(k) || []), [r, i]]); });
+      const all = [...same.values()]; const draw1 = (l) => { const [r, i] = l[0]; const b = btn('', () => { const on = DF && DF.picked === String(i); if (DF) DF.one(on ? null : i); drawChanges(); }, `mdRow1${DF && DF.picked === String(i) ? ' on' : ''}`); const dot = el('i', r.state); b.append(dot, el('span', '', nice(r.name, prefix) + (l.length > 1 ? ` and ${l.length - 1} like it` : '')), el('span', 'mdNote', volume(r))); return b; };
+      box.append(...all.slice(0, 14).map(draw1)); if (all.length > 14) { const rest1 = el('div'); rest1.append(...all.slice(14).map(draw1)); box.append(folded(`${all.length - 14} more`, rest1)); } return box;
+    }
+    function treeBox() {
+      const t = S.tree; const box = el('div', 'mdBox mdTreeB'); box.append(el('h1', '', 'Versions')); if (!t || !t.commits.length) { box.append(el('div', 'mdNote', t ? 'Nothing is committed yet.' : 'Reading the history…')); return box; }
+      const W = 16; const wide = Math.min(6, Math.max(...t.commits.map((c) => c.wide))); const x = (n) => 10 + Math.min(n, 5) * W; const NS = 'http://www.w3.org/2000/svg'; const s = (tag, at) => { const n = document.createElementNS(NS, tag); for (const k in at) n.setAttribute(k, at[k]); return n; };
+      const list = el('div', 'mdVer'); list.style.setProperty('--g', `${x(wide - 1) + 12}px`); const row = new Map(); const at = new Map(t.commits.map((c, i) => [c.id, i]));
+      const few = !S.treeAll && t.commits.length > 24 ? t.commits.slice(0, 24) : t.commits;
+      if (t.dirty || (S.changes && S.changes.git.files || []).some((f) => /\.sc$/i.test(f.path))) { const h = t.commits.find((c) => c.here) || t.commits[0]; const r = btn('', () => { S.openItem = 'now'; compareCad(h.id, 'now', 'now'); }, `mdV now${S.openItem === 'now' ? ' on' : ''}`); r.append(el('b', '', 'Not saved yet'), el('div', 'mdNote', 'CAD changes since the last commit')); list.append(r); if (S.openItem === 'now' && S.cmp) list.append(cadRows()); }
+      few.forEach((c) => {
+        const open = S.openItem === c.id; const cad = c.cad.length > 0 || (c.from.length > 1); const r = btn('', () => { if (S.openItem === c.id) { S.openItem = ''; endCompare(); drawChanges(); return; } S.openItem = c.id; if (cad && c.from.length) compareCad(c.from[0], c.id, c.id); else { endCompare(); drawChanges(); } }, `mdV${open ? ' on' : ''}${cad ? ' cad' : ''}`);
+        const tags = el('span', 'mdTags'); for (const q of c.refs) { const g = el('span', c.here ? 'here' : '', q); tags.append(g); }
+        r.append(el('b', '', c.title), el('div', 'mdNote', [new Date(c.when).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), c.cad.length ? plural(c.cad.length, 'CAD file') : plural(c.files, 'file')].join(' · '))); if (c.refs.length) r.append(tags); row.set(c.id, r); const cell = el('div'); cell.append(r); list.append(cell);
+        if (open) {
+          const more = el('div', 'mdMore'); const now = S.cmp && S.cmp.b === 'now'; const seg = el('div', 'mdSeg');
+          if (cad && c.from.length) for (const [w, a, b, on] of [['What it changed', c.from[0], c.id, !now], ['Everything since', c.id, 'now', now]]) { const q = btn(w, () => compareCad(a, b, c.id), on ? 'on' : ''); q.setAttribute('aria-pressed', String(!!on)); seg.append(q); }
+          if (seg.childNodes.length) more.append(seg); if (S.cmp && S.cmp.id === c.id) more.append(cadRows()); else if (!c.from.length) more.append(el('div', 'mdNote', 'The first version. Compare it with the files now:'), btn('Everything since', () => compareCad(c.id, 'now', c.id), 'bt')); else if (!cad) more.append(el('div', 'mdNote', 'No CAD changed here.'));
+          cell.append(more);
+        }
+      });
+      if (few.length < t.commits.length) list.append(btn(`Show ${t.commits.length - few.length} older`, () => { S.treeAll = true; drawChanges(); }, 'bt gh'));
+      box.append(list);
+      /** Lines between the dots, once the rows have their heights. */
+      const lines = () => {
+        if (!list.isConnected) return; const old = list.querySelector('svg'); if (old) old.remove(); const top0 = list.getBoundingClientRect().top; const y = (id) => { const r = row.get(id); return r ? r.getBoundingClientRect().top - top0 + 17 : null; }; const H = list.offsetHeight; const g = s('svg', { width: x(wide - 1) + 10, height: H, 'aria-hidden': 'true' });
+        few.forEach((c) => c.from.forEach((p, k) => { const y0 = y(c.id); let y1 = y(p); const q = t.commits[at.get(p)]; if (y1 == null) y1 = H; const x0 = x(c.lane); const x1 = x(q ? q.lane : c.lane); const col = LANE[(k ? (q || c).lane : Math.max(c.lane, q ? q.lane : 0)) % LANE.length]; const d = x0 === x1 ? `M${x0} ${y0}V${y1}` : k ? `M${x0} ${y0}C${x0} ${y0 + 16} ${x1} ${y0 + 6} ${x1} ${y0 + 24}V${y1}` : `M${x0} ${y0}V${y1 - 24}C${x0} ${y1 - 6} ${x1} ${y1 - 16} ${x1} ${y1}`; g.append(s('path', { d, fill: 'none', stroke: col, 'stroke-width': 2 })); }));
+        few.forEach((c) => { const cad = c.cad.length || c.from.length > 1; g.append(s('circle', { cx: x(c.lane), cy: y(c.id), r: cad ? 5.5 : 3.5, fill: c.here ? 'var(--accent)' : cad ? LANE[c.lane % LANE.length] : 'var(--panel)', stroke: LANE[c.lane % LANE.length], 'stroke-width': 2 })); });
+        list.prepend(g);
+      };
+      requestAnimationFrame(lines); return box;
+    }
+
     function drawChanges() {
       const c = S.changes;
       body.replaceChildren();
@@ -1470,7 +1564,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         if (bs.length) n.onclick = () => show(bs, 'show');
         return n;
       };
-      if (c.story && c.story.found && !c.story.empty) body.append(...story(c.story, line));
+      body.append(treeBox());
+      if (c.story && c.story.found && !c.story.empty) { const w = el('div'); w.append(...story(c.story, line)); body.append(folded(`This branch since ${c.story.from}`, w)); }
       if (c.story && c.story.measuring) { clearTimeout(volT); volT = setTimeout(async () => { try { const q = await bridge.api('/changes'); if (q && S.mode === 'changes') { S.changes = q; drawChanges(); } } catch (_) { /* the sizes just stay out */ } }, 4000); }
       body.append(...sharing(line), ...oldLinks(c.links));
       if (c.outdated.length) {
@@ -1511,22 +1606,6 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const left = g.file_count - Math.min(cad.length, 40) - Math.min(rest.length, 12);
       if (left > 0) box.append(el('div', 'mdNote', `and ${left} more`));
       body.append(box);
-      if (g.commits.length) {
-        const h = el('div', 'mdBox'); h.append(el('h2', '', 'History')); body.append(h);
-        for (const k of g.commits) {
-          const it = el('button', `mdItem${S.openItem === k.id ? ' on' : ''}`);
-          it.append(el('b', '', k.title), el('div', 'mdNote', `${k.author}, ${new Date(k.when).toLocaleDateString()}, ${plural(k.file_count, 'file')}`));
-          const bs = [...new Set(k.files.flatMap(bodiesOf))];
-          it.onclick = () => { S.openItem = S.openItem === k.id ? '' : k.id; drawChanges(); show(S.openItem ? bs : null, 'show'); };
-          body.append(it);
-          if (S.openItem === k.id) {
-            const more = el('div', 'mdMore');
-            const parts = k.files.filter((f) => bodiesOf(f).length);
-            more.append(el('div', 'mdNote', parts.length ? `${plural(parts.length, 'part')} in this model changed:` : 'No part in this model changed.'), ...parts.map((f) => line(f)));
-            body.append(more);
-          }
-        }
-      }
     }
 
     // --- Views the project adds ------------------------------------------------
@@ -1668,6 +1747,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       list('Lines', v.links, 'link'); list('Equipment', v.nodes, 'node');
       body.append(...later);
       const on = body.querySelector('.mdItem.on'); if (kind && on) on.scrollIntoView({ block: 'nearest' });
+      const how1 = window.VMMethod && window.VMMethod.make(v); if (how1) { const b = el('div', 'mdBox'); b.append(how1); body.append(b); }
       if (v.values && v.values.made_by) body.append(el('div', 'mdBox mdNote', `Numbers from ${v.values.made_by}`));
     }
 
@@ -1843,6 +1923,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const swap = btn('Larger 3D', () => { const on = shell.classList.toggle('swap'); swap.textContent = on ? 'Back to diagram' : 'Larger 3D'; requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) { vp.resize(); if (only) frame([...only]); else roomy(vp, true); } if (D && !on) D.fit(); }); }, 'fl'); swap.id = 'vwSwap';
     bridge.bar.prepend(swap);
     if (window.__VERIMENT_BUILD3D__) B3 = window.__VERIMENT_BUILD3D__.init({ vp: hook, host: bridge.host }, { step: (i) => { S.screw = ''; S.picked = ''; toStep(i); }, moving: (v) => { S.moving = v; if (S.mode === 'build' && S.step >= 0 && S.asm && S.asm.steps) lightStep(); } });
+    if (window.__VERIMENT_DIFF3D__) DF = window.__VERIMENT_DIFF3D__.init({ vp: hook });
     if (window.__VERIMENT_INSPECT__) {
       const c = document.getElementById('ctB'); const m = document.getElementById('msB');
       INS = window.__VERIMENT_INSPECT__.init({ vp: hook, host: bridge.host }, () => { c.classList.toggle('on', INS.cutting()); m.classList.toggle('on', INS.measuring()); shell.classList.toggle('tooling', INS.cutting() || INS.measuring()); });
@@ -1887,7 +1968,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       bridge.docked(mode === 'design');
       if (!same) drawTree();
       if (!same && mode === 'build' && S.asm && S.asm.steps) { info(true); if (!S.guideOn) play(S.step, false); }
-      if (!same && mode === 'changes') { S.changes = null; drawChanges(); }
+      if (!same) endCompare();
+      if (!same && mode === 'changes') { S.changes = null; S.tree = null; S.openItem = ''; drawChanges(); }
       if (!same) load(mode === 'changes' || mode === 'checks');
       requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) vp.resize(); });
     }
@@ -1911,7 +1993,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (fresh_ || !S.views) jobs.push(get('/views', { views: [] }).then((r) => () => { S.views = r.views; }));
       const t0 = ticks;
       jobs.push(get('/progress', { progress: S.progress }).then((r) => () => { if (t0 === ticks) S.progress = r.progress; })); // a step ticked meanwhile is newer
-      if (S.mode === 'changes') jobs.push(get('/changes', { edits: [], outdated: [], git: { found: false } }).then((r) => () => { S.changes = r; }));
+      if (S.mode === 'changes') jobs.push(get('/changes', { edits: [], outdated: [], git: { found: false } }).then((r) => () => { S.changes = r; })); if (S.mode === 'changes') jobs.push(get('/cad_tree', { commits: [] }).then((r) => () => { const first = !S.tree; S.tree = r; if (first && !S.cmp) { const c = r.commits.find((q) => q.cad.length && q.from.length); if (c) { S.openItem = c.id; compareCad(c.from[0], c.id, c.id, true); } } }));
       inFlight++;
       const set = await Promise.all(jobs).finally(() => { inFlight--; });
       if (mine !== loading || pid !== bridge.pid()) return;

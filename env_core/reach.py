@@ -69,16 +69,34 @@ def cloud(tri: np.ndarray, step: float) -> np.ndarray:
 
 # --- Tools on screws ------------------------------------------------------------------------------------------------
 
+OUT = 8.0  # mm a tool backs off along its own shaft to let go of the screw
+
+
 def _rods(tool: Mapping[str, Any], travel: float) -> List[Tuple[np.ndarray, np.ndarray, float]]:
-    """The tool's cylinders. The screw starts proud by its own length, so the back of the tool needs that much more room."""
+    """Everywhere the tool goes: down with the screw, which starts proud by its own length, and off again along its own shaft.
+
+    The 3D view moves the tool the same way, so nothing it draws is left unchecked. A rod along the screw just gets longer.
+    A leaning shaft or a side handle sweeps sideways as it comes down, so it is tested at several heights."""
     rods = [(np.asarray(r["from"], float), np.asarray(r["to"], float), float(r["dia"]) / 2) for r in tool["shape"]]
-    top = max(max(a[2], b[2]) for a, b, _ in rods)
+    own = rods[0][1] - rods[0][0]
+    own = own / np.linalg.norm(own) if own[2] > 0 else np.array([0.0, 0, 1])
     out = []
     for a, b, r in rods:
-        along = abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6
-        if along and max(a[2], b[2]) > top - 1e-6:
-            a, b = (a, b + [0, 0, travel]) if b[2] >= a[2] else (a + [0, 0, travel], b)
-        out.append((a, b, r))
+        d = b - a
+        n = np.linalg.norm(d)
+        lean = float(np.hypot(d[0], d[1]) / n) if n else 1.0
+        if n and np.linalg.norm(np.cross(d / n, own)) < 1e-6:  # slides off along itself
+            a, b = (a, b + own * OUT) if d @ own >= 0 else (a + own * OUT, b)
+            backs: Tuple[float, ...] = (0.0,)
+        else:
+            backs = (0.0, OUT)
+        if lean < 1e-6:
+            low, high = (a, b) if b[2] >= a[2] else (b, a)
+            out += [(low + own * q, high + own * q + [0, 0, travel], r) for q in backs]
+            continue
+        steps = math.ceil(travel * lean / r) if travel else 0
+        for h in np.linspace(0.0, travel, steps + 1) if steps else (0.0,):
+            out += [(a + own * q + [0, 0, h], b + own * q + [0, 0, h], r) for q in (backs if h in (0.0, travel) else (0.0,))]
     return out
 
 

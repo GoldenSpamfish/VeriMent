@@ -46,10 +46,12 @@
     function toolOf(id, head) {
       const key = `${id}/${head}`; if (tools[key]) return tools[key]; const t = R.gear[id]; if (!t) return null; draw = draw || window.__VERIMENT_TOOLS3D__.init(T); return (tools[key] = draw(t, id, head));
     }
+    /** A tool backs off along its own shaft, as far as the checker tests (OUT in env_core/reach.py). */
+    const shaftOf = (meta) => { const r = meta.shape[0]; const d = r.to.map((v, i) => v - r.from[i]); return d[2] > 0 ? d : [0, 0, 1]; };
     /** The same frame the checker uses: z out of the screw head, x where the handle points for turn k. */
-    function pose(g, s, k, turns, lift) {
+    function pose(g, s, k, turns, lift, off, shaft) {
       const z = V(s.axis).normalize(); const x0 = new T.Vector3().crossVectors(Math.abs(z.x) < 0.8 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0), z).normalize(); const y0 = new T.Vector3().crossVectors(z, x0); const a = (2 * Math.PI * k) / turns;
-      const x = x0.multiplyScalar(Math.cos(a)).addScaledVector(y0, Math.sin(a)); const y = new T.Vector3().crossVectors(z, x); const m = new T.Matrix4().makeBasis(x, y, z); g.quaternion.setFromRotationMatrix(m); g.position.copy(V(s.at)).addScaledVector(z, lift);
+      const x = x0.multiplyScalar(Math.cos(a)).addScaledVector(y0, Math.sin(a)); const y = new T.Vector3().crossVectors(z, x); const m = new T.Matrix4().makeBasis(x, y, z); g.quaternion.setFromRotationMatrix(m); g.position.copy(V(s.at)).addScaledVector(z, Math.min(lift, s.length)); if (off) g.position.addScaledVector(V(shaft).applyQuaternion(g.quaternion).normalize(), off);
     }
 
     // --- Wires -----------------------------------------------------------------
@@ -91,18 +93,20 @@
       const each = Math.max(0.42, Math.min(1.15, 9 / Math.max(1, list.length)));
       list.forEach((q, k) => {
         const z = V(q.axis).normalize(); const up = q.length + 14; const tool = q.tool ? toolOf(q.tool, q.head) : null; const meta = q.tool ? R.gear[q.tool] : null; const pitch = 5; const press = q.kind === 'press' || q.kind === 'insert';
-        const words = press ? `Push in ${q.kind === 'press' ? 'the pin or magnet' : 'the insert'}` : q.held ? 'The nut sits in its pocket' : q.tool ? `<b>${label(q.tool)}</b>${q.bit ? `, ${q.bit}` : ''}${q.torque ? `, ${q.torque} N·m` : ''}` : '<b>No tool reaches this one</b>';
+        const words = press ? `Push in ${q.kind === 'press' ? 'the pin or magnet' : 'the insert'}` : q.held ? 'The nut sits in its pocket' : q.tool ? `${q.late ? 'Start it by hand, then ' : ''}<b>${label(q.tool)}</b>${q.bit ? `, ${q.bit}` : ''}${q.torque ? `, ${q.torque} N·m` : ''}${(q.move || []).length ? '. Slide the carriage clear first' : ''}` : '<b>No tool reaches this one</b>';
         add(each, (u) => {
           shown(q.body, u > 0); const a = ease(Math.min(1, u / 0.35)); const d = ease(Math.max(0, Math.min(1, (u - 0.35) / 0.5))); const h = u >= 1 ? 0 : (1 - a) * 26 + (1 - d) * up; const ang = press || u >= 1 ? 0 : -(1 - d) * q.length * pitch;
           put(q.body, z.clone().multiplyScalar(h), press ? null : { z, a: ang, c: V(q.at) });
-          if (tool) { const vis = u > 0 && u < 1; if (vis) { if (tool.parent !== G) G.add(tool); tool.visible = true; tool.userData.by = q.body; const back = Math.max(0, (u - 0.85) / 0.15) * 30; const sweep = meta.swing ? Math.sin(d * Math.PI * 6) * Math.min(meta.swing, 60) * 0.5 * (meta.turns / 360) : 0; pose(tool, q, (q.turn || 0) + sweep, meta.turns, h + back); } else if (tool.userData.by === q.body) tool.visible = false; }
+          const with1 = !q.late || d > 0.92; for (const b of q.move || []) { const off = u > 0 && u < 1 && with1; if (off && !gone.has(b)) { slid.add(b); shown(b, false); } else if (!off && slid.delete(b)) shown(b, true); }
+          if (tool) { const vis = u > 0 && u < 1 && with1; if (vis) { if (tool.parent !== G) G.add(tool); tool.visible = true; tool.userData.by = q.body; const back = Math.max(Math.max(0, (u - 0.85) / 0.15), 1 - a) * 8; const sweep = meta.swing ? Math.sin(d * Math.PI * 6) * Math.min(meta.swing, 60) * 0.5 * (meta.turns / 360) : 0; pose(tool, q, (q.turn || 0) + sweep, meta.turns, q.late ? 0 : h, back, shaftOf(meta)); } else if (tool.userData.by === q.body) tool.visible = false; }
         }, `${words}<br><span style="color:var(--ink3)">${k + 1} of ${list.length}</span>`);
       });
       for (const d of s.do || []) add(1.6, () => {}, `<b>${{ crimp: 'Crimp', solder: 'Solder', plug: 'Plug in', glue: 'Glue', insert: 'Press the inserts in', tap: 'Tap the holes', test: 'Test', note: 'Note' }[d.what]}</b>${d.harness ? ` ${d.harness}` : ''}`);
       total = t + 0.15;
     }
 
-    function clear() { if (G) while (G.children.length) G.remove(G.children[0]); say.textContent = ''; }
+    const slid = new Set(); // carriages put aside for a moment, so a tool gets past
+    function clear() { slid.clear(); if (G) while (G.children.length) G.remove(G.children[0]); say.textContent = ''; }
     /** Everything in place up to step i, on the same bench. Other benches are put away. */
     function setup(i) {
       const s = R.steps[i]; const there = new Set(); const home = new Map();

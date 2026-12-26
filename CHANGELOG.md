@@ -1,6 +1,15 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **See what a version did to the CAD (`env_core/cad_diff.py`):** the Changes tab starts with the tree of versions. Pick one to lay it over the one before, or over the files now: removed is red, added is green, with a slider from before to after and another for how visible the rest is. Surfaces are compared, not file names, so only real changes light up.
+- **One-command setup in the cloud (`scripts/setup_cloud.sh`):** CAD, stress, circuits and the workbench on a blank Ubuntu 24.04 in about two minutes, with no desktop app. `--cfd` adds airflow. It ends by bending a real part and comparing with a hand calculation.
+- **A page of the whole workbench (`env-snapshot`):** opens without a server, so Claude can show it in a chat, and refuses to save if a private folder name is left in it.
+- **`env-workbench FOLDER`** adds that project and opens it.
+- **Build overview:** always one click away, with a rough hands-on time for the build, each stage and each step.
+- **How it was solved, and a check by hand (`env_core/method.py`):** every simulation view now says which solver, what kind of analysis, the mesh, the loads and what was assumed, with a hand calculation beside the solved number. The FEA, airflow and board heat solvers fill it in themselves. Project views pass `method` and `hand` to `write_values`, or name them in the view's file.
+- **Simple wiring drawing (`env_core/assets/routes.js`):** lines are routed afresh with square corners, few crossings and no overlaps, and each end splits into its real wires.
+- **A tool is checked along its whole path (`env_core/reach.py`):** an angled driver used to be tested only with the screw fully in. Now it is tested while it rides down with the screw and as it pulls out, and the Build animation moves it along exactly that path. Screws that must be started by hand, and carriages that must slide clear, are shown that way.
+- **Wires that leave a sheet** end in an arrow with the name of what is on the other side. `leads:` names one the other sheets don't show.
 - **Checks that could not look now say so:** the retention check passed after looking at no parts, and the mating-face check passed on every linked assembly the same way. Both now report "not checked" instead.
 - **Every screw is measured (`env_core/mate_gap.py`):** air between a screw's head and the parts it holds, at any distance, and screws with nothing to thread into. Read from the CAD surfaces.
 - **Overhangs are judged the way each part prints:** set `mechanical.print_setup` with the direction and whether it uses supports. Short bridges no longer count as overhangs.

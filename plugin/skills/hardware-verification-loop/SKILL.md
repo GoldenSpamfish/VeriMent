@@ -53,6 +53,16 @@ env-backends                                         # Probe local backends & re
 - **Generic Emulation Scaffolding (`emulation/`):** Configure `software.emulation.target: mcu_sim | klipper_sim | arduino_sim | ardupilot | px4` with optional `plant_plugin: "sim/my_plant.py"` (subclassing `emulation.PlantModel`).
 - **Project-Local Domain Packs & Solvers:** Projects with specialized vehicle/machine dynamics keep their custom checklist and solvers in their own repo via `project.domain_blueprint: "domains/my_domain.yaml"` and `project.solver_plugins: ["sim/my_solver.py"]` — keeping VeriMent core 100% domain-agnostic!
 
+## Every simulation says how, and has a check by hand
+
+A person can't trust a picture they can't trace. Whenever you make or change a simulation view:
+
+- Pass `method` to `views.write_values` (or a scene builder): solver, analysis, mesh (count, element, size, where it is finer), loads, held, assumes, accuracy. One short line each, in plain words. A page places the panel with `<div data-method></div>`.
+- Pass `hand`: one to four numbers worked out with a formula a person could redo, beside the solved ones. `env_core.method.cantilever` does a bar with its real cross-section. Compare the same thing in both, not two numbers that happen to be close.
+- When they disagree by more than about 1.5 times, find out why before showing either, and put the reason in `note`. If no formula fits, leave `hand` out. Never make one up.
+- A hand calculation backs the solver. It doesn't replace it.
+- `env-view check` names views that show solved numbers without a method.
+
 ## Fixing Readiness Dossier Blockers
 1. Inspect `<project>/reports/env_dossier/grade_cards.json` (or `subsystem_<scope>_cards.json`).
 2. Fix the real CAD, KiCad, harness, thermal, or firmware root cause — **never loosen locked requirements or add unbacked `declared_joints` strings.**

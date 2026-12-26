@@ -38,7 +38,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import assembly, cad_context, cad_model, check_freshness, comments, harnesses, motion, part_edit, parts_info, sync, views, workbench_modes
+from env_core import assembly, cad_context, cad_diff, cad_model, check_freshness, comments, harnesses, motion, part_edit, parts_info, sync, views, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -101,6 +101,9 @@ ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "build3d.js": (ASSETS_DIR / "build3d.js", "application/javascript; charset=utf-8"),
     "motion.js": (ASSETS_DIR / "motion.js", "application/javascript; charset=utf-8"),
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
+    "routes.js": (ASSETS_DIR / "routes.js", "application/javascript; charset=utf-8"),
+    "diff3d.js": (ASSETS_DIR / "diff3d.js", "application/javascript; charset=utf-8"),
+    "method.js": (ASSETS_DIR / "method.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
     "ext_apps_with_deps.js": (ASSETS_DIR / "ext_apps_with_deps.js", "application/javascript; charset=utf-8"),
     "ui_theme.css": (ENV_CORE_DIR / "ui_theme.css", "text/css; charset=utf-8"),
@@ -1816,6 +1819,17 @@ def create_workbench_handler(
                         self._send_json(500, {"error": str(exc)[:300]})
                     return
 
+                if sub == "cad_tree" and len(parts) == 2:
+                    self._send_json(200, cad_diff.tree(root), extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "cad_diff" and len(parts) == 2:
+                    # Two saved versions laid over each other. Drawing an old one takes a minute, so the page asks again
+                    mdl = next((m for m in cad_model.find_models(root) if m["id"] == (qs.get("model") or [""])[0]), None)
+                    out = cad_diff.ask(root, live_dir, mdl, (qs.get("a") or [""])[0], (qs.get("b") or [""])[0], peek=bool(qs.get("peek"))) if mdl else {"error": "Open a 3D model first"}
+                    self._send_json(200, out, extra_headers=cookie_hdrs)
+                    return
+
                 if sub == "changes" and len(parts) == 2:
                     self._send_json(200, workbench_modes.changes(root, live_dir), extra_headers=cookie_hdrs)
                     return
@@ -2740,6 +2754,7 @@ def ensure_workbench_running(
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="VeriMent Stateless Multi-Project Workbench Server")
+    parser.add_argument("project", nargs="?", help="Project folder to add to the list and open")
     parser.add_argument("--port", type=int, default=DEFAULT_WORKBENCH_PORT, help="Listen port (default: 8765)")
     parser.add_argument("--remote", action="store_true", help="Bind 0.0.0.0 / Tailscale with mandatory bearer token")
     parser.add_argument("--host", type=str, default=None, help="Explicit bind host override")
@@ -2748,6 +2763,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--open", action="store_true", help="Open browser on launch")
     parser.add_argument("--verbose", action="store_true", help="Log HTTP requests")
     args = parser.parse_args(argv)
+    first = ""
+    if args.project:
+        if not Path(args.project).is_dir():
+            parser.error(f"{args.project} is not a folder")
+        from env_core.live_viewer import register_project
+
+        first = f"?project={register_project(args.project)['id']}"
 
     handle = start_workbench_server(
         port=args.port,
@@ -2761,7 +2783,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     print(f"\n=== VeriMent Multi-Project Workbench v{WORKBENCH_VERSION} ===")
     print(f"  Bind : {handle.bind_host}:{handle.port}")
-    print(f"  URL  : {handle.url}")
+    print(f"  URL  : {handle.url}{'' if handle.token_required else first}")
     if handle.token_required:
         print("  Auth : Bearer token required (cookie set automatically on first visit with ?token=...)")
     print("  Press Ctrl+C to stop.\n")

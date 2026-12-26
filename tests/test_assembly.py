@@ -169,3 +169,26 @@ def test_a_change_from_the_page_keeps_the_rest_of_the_file(tmp_path):
     assert plan["steps"][1]["tool"] == "hex_l_key" and plan["steps"][1]["note"] == "Go slowly: twice"
     with pytest.raises(ValueError):
         assembly.edit(tmp_path, tmp_path, {"what": "order", "order": ["base"]})
+
+
+def test_a_leaning_tool_is_checked_all_the_way_down():
+    """An overhang that is clear once the screw is in can still stop the tool while the screw stands proud."""
+    import re
+
+    import numpy as np
+    import trimesh
+
+    from env_core import reach
+
+    lean = np.array([np.sin(np.radians(22)), 0, np.cos(np.radians(22))])
+    tool = {"shape": [{"from": [0, 0, 0.8], "to": list(100 * lean), "dia": 4.5}], "turns": 4}
+    # A bar just above the shaft at the seated height
+    at = 60 * lean + np.array([0, 0, 18.0])
+    bar = trimesh.creation.box([4, 30, 4], trimesh.transformations.translation_matrix(at))
+    clouds = [reach.cloud(np.asarray(bar.triangles), 1.0)]
+    room = lambda travel: reach.tool_room([0, 0, 0], [0, 0, 1], travel, {"t": tool}, reach.Blocks(clouds, 16.0), reach.Blocks(clouds, 40.0))["t"]  # noqa: E731
+    start, seated = room(20.0)
+    assert list(start) == [0] and seated == {}
+    assert room(2.0) == [{}, {}]
+    js = open(reach.__file__.replace("reach.py", "assets/build3d.js"), encoding="utf-8").read()
+    assert re.search(rf"1 - a\) \* {reach.OUT:g};", js)  # the animation backs off exactly as far as was checked

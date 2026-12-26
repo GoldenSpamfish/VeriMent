@@ -13,6 +13,11 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 7. **Parallel Multi-Agent CAD & FEA Runs:** Freeze an `interfaces.yaml` ICD (`templates/interfaces.template.yaml`) + `Ref_KeepOut_*.sc` boundary ghosts before spawning parallel workers, escalate boundary conflicts via ICR (`send_message`, never silent sibling edits), verify pairwise seams (`env_core.multi_agent_icd`) before master integration, and serialize heavy WSL2 Docker runs under named containers with `OMP_NUM_THREADS=4`.
 8. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, UI standards, and skim-first responses).
 
+## In a Claude cloud session
+- If VeriMent's tools are missing, run `bash scripts/setup_cloud.sh` (`--cfd` adds airflow). It needs no display and tests each tool. Report what works in plain words.
+- The user can't open a server that runs in the cloud. To show the workbench, run `env-snapshot PROJECT --out DIR` and publish that folder as a private page. Refresh it after changes.
+- Keep the user's project in its own repository and commit there. See `docs/WITH_FRIENDS.md`.
+
 ## Working in the Workbench
 - **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment. A comment can be about a check, build or wiring finding instead of a part; it then carries the finding's text.
 - **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.

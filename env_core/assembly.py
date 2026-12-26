@@ -54,7 +54,7 @@ from env_core import assembleability, motion, reach, tools, whatchanged
 
 FILE = "assembly.yaml"
 ROUND_MM = 14.0  # a part this close to a wire is one the wire goes around
-VERSION = 14  # change it when the measurements change meaning
+VERSION = 15  # change it when the measurements change meaning
 KINDS = {
     "screw": r"^(bolt|screw|shcs|bhcs|fhcs|capscrew)|(_|\b)screw", "nut": r"^nut|hex_?nut", "insert": r"heat_?set|(^|_)insert", "press": r"^(dowel|pin|mag|magnet)(_|\d|$)",
     "wire": r"^(wire|harness|cable)|(_|\b)(wire|cable)(_|$)", "loose": r"belt|hose|tube|ptfe", "slide": r"carriage",
@@ -362,6 +362,13 @@ class Check:
         room = self.m.data["reach"].get(body, {}).get(tool, [{}, {}])[1 if seated else 0]
         return reach.way((v for b, v in room.items() if b in there and b not in self.m.aside), t["turns"], t["swing"])
 
+    def to_move(self, body: str, tool: str, there: Set[str], seated: bool) -> List[str]:
+        """Carriages that have to be slid along their rail before this tool fits."""
+        k = self.fits(body, tool, there, seated)
+        room = self.m.data["reach"].get(body, {}).get(tool, [{}, {}])[1 if seated else 0]
+        hit = {self.m.unit[b] for b, v in room.items() if k is not None and v >> k & 1 and b in there and self.m.kind[b] == "slide"}
+        return [b for b in self.m.names if self.m.unit[b] in hit and self.m.kind[b] == "slide"]
+
     def choose(self, body: str, style: str, there: Set[str], thread: str) -> Tuple[Optional[str], bool]:
         """The best tool, and whether it only fits once the screw is nearly in."""
         for seated in (False, True):
@@ -607,7 +614,7 @@ class Check:
                 if one and s["tool"] and b in turned and pick != one:
                     say(s["id"], "warn", "tool", f"{self.book['tools'][one]['label']} doesn't reach {plain(b)}", [b])
                 q = self.torque(b, s["thread"])
-                r = {"body": b, "kind": kind, **{k: g.get(k) for k in ("at", "axis", "length", "head", "size", "tall", "style", "headless")}, "tool": pick, "turn": self.fits(b, pick, there, late[b] and pick == best[b]) if pick else None, "late": late[b] and pick == best[b], "bit": q["drive_bit"] if kind == "screw" else "", "torque": q["torque_nm"] if kind == "screw" and not g["headless"] else None, "holds": self.m.unit_names(holds)}
+                r = {"body": b, "kind": kind, **{k: g.get(k) for k in ("at", "axis", "length", "head", "size", "tall", "style", "headless")}, "tool": pick, "turn": self.fits(b, pick, there, late[b] and pick == best[b]) if pick else None, "late": late[b] and pick == best[b], "move": self.to_move(b, pick, there, late[b] and pick == best[b]) if pick else [], "bit": q["drive_bit"] if kind == "screw" else "", "torque": q["torque_nm"] if kind == "screw" and not g["headless"] else None, "holds": self.m.unit_names(holds)}
                 if detail:
                     r["ways"], r["no"] = {}, {}
                     for t, x in self.book["tools"].items():

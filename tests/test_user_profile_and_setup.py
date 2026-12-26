@@ -575,11 +575,11 @@ def test_static_site_github_pages_build(tmp_path: Path, monkeypatch) -> None:
     summary = build_static_site(out_dir)
     assert summary["asset_count"] > 10
 
-    for rel in ("index.html", "theme.css", "state.json", ".nojekyll", "docs_assets/veriment_logo.svg"):
+    for rel in ("index.html", "tour.html", "demo/index.html", "theme.css", "state.json", ".nojekyll", "docs_assets/veriment_logo.svg"):
         assert (out_dir / rel).is_file(), f"Missing static build output: {rel}"
 
     state_txt = (out_dir / "state.json").read_text(encoding="utf-8")
-    index_txt = (out_dir / "index.html").read_text(encoding="utf-8")
+    index_txt = (out_dir / "tour.html").read_text(encoding="utf-8")
     state_obj = json.loads(state_txt)
 
     assert state_obj["static_mode"] is True
@@ -608,6 +608,9 @@ def test_static_site_github_pages_build(tmp_path: Path, monkeypatch) -> None:
 
     referenced = set(re.findall(r"\./docs_assets/([A-Za-z0-9_./-]+)", state_txt + "\n" + index_txt))
     assert len(referenced) == summary["asset_count"]
+    home = (out_dir / "index.html").read_text(encoding="utf-8")
+    for rel in re.findall(r'(?:src|href)="((?:docs_assets|demo|tour)[^"#]*)"', home):
+        assert (out_dir / rel).is_file(), rel
     for rel_asset in referenced:
         assert (out_dir / "docs_assets" / rel_asset).is_file(), f"Broken static asset ref: {rel_asset}"
 

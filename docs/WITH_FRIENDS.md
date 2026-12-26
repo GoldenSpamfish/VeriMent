@@ -1,0 +1,44 @@
+# Use VeriMent with Claude, in your browser
+
+No CAD software, no installs on your computer.
+
+## What you need
+
+- A GitHub account.
+- A Claude plan with cloud sessions: Pro, Max, Ultra or Team, or an Enterprise seat that includes Claude Code.
+
+## Set it up
+
+1. Go to [claude.ai/code](https://claude.ai/code), connect GitHub, and pick `GoldenSpamfish/VeriMent`. Add your own project's repository to the same session if you have one.
+2. Send: **"Run bash scripts/setup_cloud.sh and tell me what works."** It takes about two minutes. It makes a part, bends it, runs a circuit and opens the workbench, so you see each tool work.
+3. Say what you want to build, or attach STEP files.
+
+A private project repository also needs the Claude GitHub App installed on it.
+
+## See your project
+
+Ask: **"Show me the workbench as a page."** Claude runs `env-snapshot` and gives you a page you can turn, measure, step through and comment on. The page is a copy, so ask again after a change. A big project is slow the first time: 382 bodies took about 5 minutes.
+
+## What works where
+
+| In the browser | Better on your own computer |
+| :--- | :--- |
+| Making and changing CAD | Drawing by hand in SolidCraft beside the AI |
+| Stress on a part, circuit simulation | Checking circuit boards (KiCad 10) |
+| Small airflow runs (`setup_cloud.sh --cfd`) | Big airflow runs, or anything that wants a graphics card |
+| Wiring, build plans, comparing versions | Sending prints to your printer |
+
+For your own computer, see [Getting started](GETTING_STARTED.md).
+
+## Work on one project together
+
+- Put the project in its own GitHub repository, not inside VeriMent.
+- Give each change its own branch and pull request. Ask: **"Open a pull request for this."**
+- The Changes tab shows what a version did to the CAD, red for removed and green for added.
+- Don't edit the same `.sc` file in two sessions at once. Git can't merge two versions of one part.
+
+## Good to know
+
+- Push your work before you leave. A cloud session's files don't last forever.
+- Every simulation says how it was run and, where one applies, shows a hand calculation. Read both before you trust a number.
+- Results are estimates until something is measured.

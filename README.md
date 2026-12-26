@@ -5,6 +5,7 @@
 > **Early Alpha · Seeking Testers & Contributors:** Veriment has one sole author so far and one physical build taken end-to-end to real hardware. Help harden **PCB testing**, **multiphysics FEA/CFD correlation**, **CNC / sheet metal / injection molding DFM**, and **new project domains** — see **[CONTRIBUTING.md](CONTRIBUTING.md)** or have your agent distill session findings into a sanitized **[Field Report PR](templates/field_report.md)**.
 
 > **New to Veriment?**
+> - **[Use it with Claude in your browser](docs/WITH_FRIENDS.md)**: nothing to install, about two minutes.
 > - **[Getting Started & "What Can I Ask?" Quick Guide](docs/GETTING_STARTED.md)** — 2-minute tour, starter prompts, and real examples (**Quadrinator**, **AutoScope**, **Project Squid**).
 > - **[How Veriment Works (Visual Technical Guide)](docs/HOW_IT_WORKS.md)** — deep look at DFM, tolerance stackup, FEA, CFD, and EMI checks.
 > - Launch the local interactive tour & preference configurator anytime with **`env-setup`** (or **`env-tour`**).

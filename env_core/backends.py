@@ -85,9 +85,9 @@ def probe_backends(*, include_emulation_images: Optional[bool] = None) -> Dict[s
     ngspice_dll = find_ngspice_dll()
     kicad_cli = find_kicad_cli()
     probes["kicad_ngspice"] = BackendProbe(
-        name="KiCad 10 + ngspice.dll",
+        name="KiCad 10 + ngspice" if kicad_bin else "ngspice (KiCad 10 not found)",
         available=bool(ngspice_dll and ngspice_dll.exists()),
-        detail=f"Native EDA + SPICE engine ({kicad_bin})" if (ngspice_dll and ngspice_dll.exists()) else "KiCad 10 ngspice.dll not found",
+        detail=(f"Boards and circuits ({kicad_bin})" if kicad_bin else "Circuits only. Board checks need KiCad 10") if (ngspice_dll and ngspice_dll.exists()) else "KiCad 10 ngspice not found",
         path=str(kicad_cli if (kicad_cli and kicad_cli.exists()) else (ngspice_dll or "")),
     )
 
@@ -187,7 +187,7 @@ def probe_backends(*, include_emulation_images: Optional[bool] = None) -> Dict[s
         detail="ag-env-tier2:latest (OpenFOAM, CalculiX, Gmsh, CoolProp)" if img_ok else "Not built yet — build via solvers/wsl_templates/Dockerfile.tier2",
     )
     if not img_ok and local_solvers():
-        missing = [t for t in ("ccx", "gmsh", "simpleFoam") if not (shutil.which(t) or shutil.which(t, path=os.path.join(os.environ.get("VERIMENT_SOLVER_PREFIX", ""), "bin")))]
+        missing = [t for t in ("ccx", "gmsh", "simpleFoam") if not (shutil.which(t) or shutil.which(t, path=os.path.join(os.environ.get("VERIMENT_SOLVER_PREFIX", "") or _machine().get("foam", ""), "bin")))]
         have_gmsh = "gmsh" not in missing or importlib.util.find_spec("gmsh") is not None
         missing = [t for t in missing if t != "gmsh" or not have_gmsh]
         probes["tier2_container"] = BackendProbe("Tier-2 Solver Container", "ccx" not in missing and have_gmsh, "Solvers installed on this machine" + (f"; missing {', '.join(missing)}" if missing else ""))
@@ -253,19 +253,33 @@ def _cleanup_docker_container(docker_bin: Optional[str], wsl_distro: Optional[st
         _run_quick(["wsl", "-d", wsl_distro, "--", "docker", "rm", "-f", container_name], timeout=10)
 
 
+MACHINE = Path("/opt/veriment/machine")  # written by scripts/setup_cloud.sh
+
+
+def _machine() -> Dict[str, str]:
+    try:
+        return dict(ln.split("=", 1) for ln in MACHINE.read_text(encoding="utf-8").splitlines() if "=" in ln)
+    except OSError:
+        return {}
+
+
 def local_solvers() -> bool:
-    """Whether to use the solvers installed on this Linux machine instead of the Docker image. Opt in with VERIMENT_LOCAL_SOLVERS=1."""
-    return sys.platform.startswith("linux") and os.environ.get("VERIMENT_LOCAL_SOLVERS") == "1" and shutil.which("bash") is not None
+    """Whether to use the solvers installed on this Linux machine instead of the Docker image.
+
+    On after scripts/setup_cloud.sh, or with VERIMENT_LOCAL_SOLVERS=1. VERIMENT_LOCAL_SOLVERS=0 turns it off."""
+    want = os.environ.get("VERIMENT_LOCAL_SOLVERS", "")
+    return sys.platform.startswith("linux") and (want == "1" or (not want and _machine().get("solvers") == "here")) and shutil.which("bash") is not None
 
 
 def _run_here(command: str, folder: Path, env: Dict[str, str], timeout: int) -> subprocess.CompletedProcess[str]:
     """Run a container command here. The scripts expect their files at /workspace, so that name points at `folder` while they run."""
     import fcntl
 
-    extra = env.get("VERIMENT_SOLVER_PREFIX", "")  # a folder with bin/ and etc/ of a newer OpenFOAM
+    extra = env.get("VERIMENT_SOLVER_PREFIX", "") or _machine().get("foam", "")  # a folder with bin/ and etc/ of a newer OpenFOAM
     if extra:
         env["PATH"] = f"{extra}/bin{os.pathsep}{env.get('PATH', '')}"
         env.setdefault("WM_PROJECT_DIR", extra)
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"  # the scripts call python3, which needs this environment's packages
     link = Path("/workspace")
     with open(Path(tempfile.gettempdir()) / "veriment_workspace.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # one run at a time shares the name

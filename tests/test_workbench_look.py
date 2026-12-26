@@ -11,7 +11,7 @@ import pytest
 from env_core.workbench_server import _html_with_pictures
 
 CORE = Path(__file__).resolve().parents[1] / "env_core"
-PANELS = ("modes.js", "views.js", "comments.js", "dimensions.js", "motion.js", "inspect.js", "build3d.js", "art.js")
+PANELS = ("modes.js", "views.js", "method.js", "comments.js", "dimensions.js", "motion.js", "inspect.js", "build3d.js", "art.js")
 
 
 def _css(name: str) -> str:
