@@ -17,12 +17,17 @@ def shape(points: np.ndarray) -> Dict[str, Any]:
     """A screw's axis from head to tip, its shank and head radius, and where the head's underside sits."""
     mid = points.mean(axis=0)
     lo, hi = points.min(axis=0), points.max(axis=0)
-    size = hi - lo
-    k = int(np.argmax(size))
-    a = np.zeros(3)
-    a[k] = 1.0
-    if size[k] < 1.15 * np.sort(size)[-2]:  # lies at an angle, so use its own longest direction
-        a = np.linalg.svd(points - mid, full_matrices=False)[2][0]
+    # A screw is as wide in every direction across its axis. Try the main axes and the ones its points suggest.
+    w = np.linspace(0, np.pi, 12, endpoint=False)
+
+    def uneven(d: np.ndarray) -> float:
+        e = np.cross(d, [1.0, 0, 0] if abs(d[0]) < 0.9 else [0, 1.0, 0])
+        e /= np.linalg.norm(e)
+        across = points @ (np.outer(np.cos(w), e) + np.outer(np.sin(w), np.cross(d, e))).T
+        return float(np.ptp(np.ptp(across, axis=0)))
+
+    long = np.eye(3)[int(np.argmax(hi - lo))]
+    a = min([long, *np.eye(3), *np.linalg.svd(points - mid, full_matrices=False)[2]], key=lambda d: round(uneven(d), 2))
     u = np.cross(a, [1.0, 0, 0] if abs(a[0]) < 0.9 else [0, 1.0, 0])
     u /= np.linalg.norm(u)
     v = np.cross(a, u)
@@ -63,6 +68,7 @@ def screw(name: str, points: np.ndarray, parts: Mapping[str, np.ndarray], boxes:
     r = s["shank"] + 0.75 * max(s["head"] - s["shank"], 0.4)
     best: List[Tuple[float, str, str, float]] = []
     seen: List[List[Tuple[float, str, str, float]]] = []
+    held, unread = 0, 0
     for w in np.linspace(0, 2 * np.pi, lines, endpoint=False) + 0.13:
         o = s["u"] * (s["center"][0] + r * np.cos(w)) + s["v"] * (s["center"][1] + r * np.sin(w))
         solid: List[Tuple[float, float, str]] = []
@@ -70,9 +76,12 @@ def screw(name: str, points: np.ndarray, parts: Mapping[str, np.ndarray], boxes:
             x = crossings(parts[n], o, s["axis"])
             if len(x) % 2 == 0:
                 solid += [(float(x[i]), float(x[i + 1]), n) for i in range(0, len(x), 2)]
+            else:
+                unread += 1  # the line grazes an edge
         solid = sorted(q for q in solid if q[1] > s["seat"] - 0.3 and q[0] < s["tip"])
         if not solid:
             continue
+        held = max(held, len({q[2] for q in solid}))
         at, who, gaps = s["seat"], "the head", []
         for a, b, n in solid:
             if a > at + 1e-3 and n != who:
@@ -81,19 +90,20 @@ def screw(name: str, points: np.ndarray, parts: Mapping[str, np.ndarray], boxes:
                 at, who = b, n
         seen.append(gaps)
     if not seen:
-        return {"screw": name, "state": "nothing", "gaps": []}
+        return {"screw": name, "state": "nothing", "gaps": [], "held": 0, "unread": unread}
     for pair in {(g[1], g[2]) for gs in seen for g in gs}:
         mine = [next((g for g in gs if (g[1], g[2]) == pair), None) for gs in seen]
         if all(mine):
             best.append(min(mine))  # type: ignore[type-var]
-    return {"screw": name, "state": "ok", "gaps": [{"mm": round(g, 3), "after": a, "before": b} for g, a, b, _ in best]}
+    return {"screw": name, "state": "ok", "held": held, "unread": unread, "gaps": [{"mm": round(g, 3), "after": a, "before": b} for g, a, b, _ in best]}
 
 
-def check(surfaces: Mapping[str, Sequence[Any]], limit: float = 0.25, reach: float = 5.0) -> Dict[str, Any]:
-    """`surfaces` is what `cad_surface.export` gives. Gaps over `limit` and up to `reach` millimetres are reported."""
+def check(surfaces: Mapping[str, Sequence[Any]], limit: float = 0.25) -> Dict[str, Any]:
+    """`surfaces` is what `cad_surface.export` gives. Gaps over `limit` millimetres are reported,
+    and so is a screw that holds one part only: nothing takes its thread."""
     pts = {n: np.asarray(s[0], float) for n, s in surfaces.items()}
     tri = {n: pts[n][np.asarray(s[2], int)] for n, s in surfaces.items() if len(s[2])}
     boxes = {n: (p.min(axis=0), p.max(axis=0)) for n, p in pts.items() if n in tri}
     rows = [screw(n, pts[n], tri, boxes) for n in sorted(tri) if SCREW.match(n)]
-    loose = [{"screw": r["screw"], **g} for r in rows for g in r["gaps"] if limit < g["mm"] <= reach]
-    return {"screws": len(rows), "measured": sum(r["state"] == "ok" for r in rows), "loose": sorted(loose, key=lambda g: -g["mm"]), "nothing": [r["screw"] for r in rows if r["state"] == "nothing"]}
+    loose = [{"screw": r["screw"], **g} for r in rows for g in r["gaps"] if g["mm"] > limit]
+    return {"screws": len(rows), "measured": sum(r["state"] == "ok" for r in rows), "loose": sorted(loose, key=lambda g: -g["mm"]), "nothing": [r["screw"] for r in rows if r["state"] == "nothing"], "single": [r["screw"] for r in rows if r["held"] == 1], "unread": sum(r["unread"] for r in rows)}

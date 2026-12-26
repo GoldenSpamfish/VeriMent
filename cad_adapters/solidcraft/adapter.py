@@ -49,7 +49,8 @@ def _mate_gap_card(asm: Path) -> GradeCard:
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         r = mate_gap.check(cad_surface.export(asm, Path(tmp), chord=0.05))
-    bad = len(r["loose"]) + len(r["nothing"])
+    alone = r["nothing"] + r["single"]
+    bad = len(r["loose"]) + len(alone)
     st = Status.UNVERIFIED if not r["measured"] else Status.FAIL if bad else Status.PASS
     return GradeCard(
         check_id="mech.mate_continuity",
@@ -57,13 +58,13 @@ def _mate_gap_card(asm: Path) -> GradeCard:
         discipline="assembly",
         tier=Tier.T1_LIVE_GEOM,
         status=st,
-        summary=f"Measured the clamped stack at {r['measured']} of {r['screws']} screws: {len(r['loose'])} gap(s) over 0.25 mm, {len(r['nothing'])} screw(s) holding nothing.",
+        summary=f"Measured the clamped stack at {r['measured']} of {r['screws']} screws: {len(r['loose'])} gap(s) over 0.25 mm, {len(alone)} screw(s) with nothing to thread into.",
         solver="env_core.mate_gap",
         margin=1.0 if st == Status.PASS else -float(bad),
         elapsed_s=time.perf_counter() - t0,
         metrics=[Metric("Screws measured", r["measured"], "", str(r["screws"])), Metric("Gaps over 0.25 mm", len(r["loose"]), "", "0", 1.0 if not r["loose"] else -1.0, Status.PASS if not r["loose"] else Status.FAIL)],
         culprits=[Culprit(g["screw"], f"{g['mm']:.2f} mm of air between {g['after']} and {g['before']}.", Status.FAIL, suggested_fix="Seat the parts, or model the washer or spacer that fills it.") for g in r["loose"][:10]]
-        + [Culprit(n, "This screw does not hold any part.", Status.FAIL) for n in r["nothing"][:8]],
+        + [Culprit(n, "This screw goes through one part at most, so nothing takes its thread.", Status.FAIL) for n in alone[:8]],
     )
 
 

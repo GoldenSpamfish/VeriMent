@@ -132,10 +132,22 @@ def _cluster_points(
     return clusters
 
 
+def _sealed_hollow(mesh: trimesh.Trimesh, big: float) -> bool:
+    """A closed hollow wide enough to need supports, which could then never be taken out."""
+    for shell in trimesh.graph.connected_components(mesh.face_adjacency, nodes=np.arange(len(mesh.faces)), min_len=4):
+        t = mesh.triangles[shell]
+        if np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() / 6.0 < -1.0:
+            size = np.sort(np.ptp(t.reshape(-1, 3), axis=0))
+            if size[1] * size[2] >= big:
+                return True
+    return False
+
+
 def _bridged_ceilings(mesh: trimesh.Trimesh, ceil: np.ndarray, height: np.ndarray, max_span: float) -> np.ndarray:
     """Ceiling triangles a printer bridges without supports: narrow patches with walls below at least half their rim.
 
-    A ledge has a wall on one side only, so more than half of its rim hangs free and it is not a bridge."""
+    A ledge has a wall on one side only, so more than half of its rim hangs free and it is not a bridge.
+    Nor is a long recess with an open front: what hangs free may be no longer than two bridge ends."""
     out = np.zeros(len(ceil), dtype=bool)
     idx = np.flatnonzero(ceil)
     if not len(idx):
@@ -167,7 +179,7 @@ def _bridged_ceilings(mesh: trimesh.Trimesh, ceil: np.ndarray, height: np.ndarra
     area: Dict[int, float] = {}
     for i in idx:
         area[group[int(i)]] = area.get(group[int(i)], 0.0) + float(mesh.area_faces[i])
-    good = {g for g, r in rim.items() if r > 0 and 2.0 * area[g] / r <= max_span and held.get(g, 0.0) >= 0.5 * r}
+    good = {g for g, r in rim.items() if r > 0 and 2.0 * area[g] / r <= max_span and held.get(g, 0.0) >= 0.5 * r and r - held.get(g, 0.0) <= 2.0 * max_span}
     out[[int(i) for i in idx if group[int(i)] in good]] = True
     return out
 
@@ -437,7 +449,7 @@ def analyze_mesh(
                     "xyz_mm": [round(float(x), 1) for x in turn.T @ ctr],
                 })
 
-    supported = bool(pol.get("_print_supports"))
+    supported = bool(pol.get("_print_supports")) and not _sealed_hollow(mesh, fc_fail_mm2)
     if supported and flat_ceil_area_mm2 >= fc_fail_mm2:
         fc_fail_mm2 = float("inf")  # supports are declared, so the ceiling is a cost to report, not a fault
 
@@ -692,7 +704,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     cache_dir = out_dir / ".cache" / "thin_wall_audit"
     cache_dir.mkdir(parents=True, exist_ok=True)
     pol_sig = hashlib.sha256(
-        json.dumps({"pol": pol, "ign_p": ignore_prefixes, "ign_b": sorted(ignore_bodies), "mp": mating_planes_map, "print": printing, "v": 3}, sort_keys=True).encode("utf-8")
+        json.dumps({"pol": pol, "ign_p": ignore_prefixes, "ign_b": sorted(ignore_bodies), "mp": mating_planes_map, "print": printing, "v": 4}, sort_keys=True).encode("utf-8")
     ).hexdigest()[:10]
 
     part_results: List[Dict[str, Any]] = []

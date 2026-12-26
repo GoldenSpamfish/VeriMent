@@ -92,3 +92,38 @@ def test_a_gap_under_a_screw_is_found() -> None:
     open_ = mate_gap.check({"Bolt_1": bolt, "Top": body(plate(6, 10, 3.4)), "Base": body(plate(-4, 5, 2.6))})
     assert [(g["after"], g["before"], g["mm"]) for g in open_["loose"]] == [("Top", "Base", 1.0)]
     assert mate_gap.check({"Bolt_1": bolt})["nothing"] == ["Bolt_1"]
+
+
+def test_the_reviewers_traps_are_closed() -> None:
+    """Each of these once passed: a far gap, a screw with no thread, an open alcove, and supports sealed inside."""
+    from env_core import mate_gap
+
+    def body(m: trimesh.Trimesh):
+        return m.vertices, None, m.faces
+
+    def plate(z0: float, z1: float, hole: float) -> trimesh.Trimesh:
+        p = trimesh.creation.box(extents=[20, 20, z1 - z0])
+        h = trimesh.creation.cylinder(radius=hole / 2, height=80)
+        p.apply_translation([0, 0, (z0 + z1) / 2])
+        return trimesh.boolean.difference([p, h], engine="manifold")
+
+    head = trimesh.creation.cylinder(radius=2.75, height=3)
+    head.apply_translation([0, 0, 11.5])
+    shank = trimesh.creation.cylinder(radius=1.5, height=30)
+    shank.apply_translation([0, 0, -4.5])
+    screw = trimesh.boolean.union([head, shank], engine="manifold")
+    tilt = trimesh.transformations.rotation_matrix(0.52, [0.7, 0.7, 0])
+    for turn in (np.eye(4), tilt):
+        s, top, low = (m.copy().apply_transform(turn) for m in (screw, plate(6, 10, 3.4), plate(-20, -2, 2.6)))
+        far = mate_gap.check({"Bolt_1": body(s), "Top": body(top), "Base": body(low)})
+        assert [round(g["mm"], 1) for g in far["loose"]] == [8.0]
+        assert mate_gap.check({"Bolt_1": body(s), "Top": body(top)})["single"] == ["Bolt_1"]
+
+    quiet = {"sharp_corner_warn_len_mm": 1e6}
+    block = trimesh.creation.box(extents=[240.0, 60.0, 60.0])
+    alcove = trimesh.creation.box(extents=[200.0, 10.0, 30.0])
+    alcove.apply_translation([0.0, 25.1, 0.0])
+    assert analyze_mesh(trimesh.boolean.difference([block, alcove], engine="manifold"), "Alcove", policy=quiet)["flat_ceiling_area_mm2"] > 1900
+    room = trimesh.creation.box(extents=[100.0, 40.0, 30.0])
+    sealed = trimesh.boolean.difference([block, room], engine="manifold")
+    assert analyze_mesh(sealed, "Sealed", policy={**quiet, "_print_up": [0, 0, 1], "_print_supports": True})["status"] == "FAIL"

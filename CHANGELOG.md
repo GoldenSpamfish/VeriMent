@@ -2,8 +2,9 @@
 
 ## Unreleased
 - **Checks that could not look now say so:** the retention check passed after looking at no parts, and the mating-face check passed on every linked assembly the same way. Both now report "not checked" instead.
-- **Every screw is measured (`env_core/mate_gap.py`):** air between a screw's head and the parts it holds is found from the CAD surfaces.
+- **Every screw is measured (`env_core/mate_gap.py`):** air between a screw's head and the parts it holds, at any distance, and screws with nothing to thread into. Read from the CAD surfaces.
 - **Overhangs are judged the way each part prints:** set `mechanical.print_setup` with the direction and whether it uses supports. Short bridges no longer count as overhangs.
+- **Lift-off parts held by magnets** can be declared as `magnet_lift_off`, and the pair is measured.
 - **The assembly check uses the Build tab's result:** order, tool room and a clear way in.
 - **Sheet metal reports** are compared with their own part, not the newest file in the folder.
 - **Boards from a newer KiCad** are reported as "needs KiCad 10", not as broken.
