@@ -1,22 +1,53 @@
 /* Comments on parts in the 3D view. The page passes in a small bridge (see `init`); everything else is here. */
 (function () {
   'use strict';
-  /** Hands words to Claude from a copy of the workbench on claude.ai. Where no chat is listening, it copies them instead. */
+  /** Hands words to Claude from a copy of the workbench on claude.ai. Where no chat is listening, it keeps them as a comment, or copies them. */
   const PASS = (() => {
-    let store = null; let can = false; const told = []; const label = () => (can ? 'Send to Claude' : 'Copy for the chat');
-    const look = async () => { try { const was = can; can = !!store && (await store.canSendToClaude()) === 'available'; if (was !== can) for (const f of told) f(label()); } catch (_) { can = false; } };
-    if (window.__VERIMENT_SNAPSHOT__ && window.claude && window.claude.use) window.claude.use('comments').then((c) => { store = c; look(); setInterval(() => { if (!document.hidden) look(); }, 15000); }).catch(() => {});
+    let store = null; let can = false; const told = []; const label = () => 'Send to Claude';
+    const look = async () => { try { can = !!store && (await store.canSendToClaude()) === 'available'; } catch (_) { can = false; } return can; };
+    if (window.__VERIMENT_SNAPSHOT__ && window.claude && window.claude.use) window.claude.use('comments').then((c) => { store = c; look(); }).catch(() => {});
+    /** Comments hold 4 KiB and no control characters. */
+    const fit = (t) => { let w = t.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' '); while (new TextEncoder().encode(w).length > 3900) w = w.slice(0, -40); return w; };
+    /** Browsers often refuse the clipboard inside a page like this one, so there is a second, older way. */
+    const copy = async (t) => {
+      try { await navigator.clipboard.writeText(t); return true; } catch (_) { /* the older way */ }
+      const x = document.createElement('textarea'); x.value = t; x.style.cssText = 'position:fixed;left:0;top:0;opacity:0'; const was = document.activeElement; document.body.append(x); x.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (_) { /* neither works */ } x.remove(); if (was && was.focus) was.focus(); return ok;
+    };
+    const GONE = ['unavailable', 'forbidden', 'not_granted', 'capability_disabled', 'capability_removed'];
     return {
       label, each: (f) => { told.push(f); f(label()); },
+      /** `ok` means the words are somewhere safe. If not, `words` holds what to copy by hand. */
       async go(words, near) {
-        if (can) {
-          try { await store.sendToClaude({ anchor: await store.anchorFor(near || document.body), text: words.slice(0, 3900) }); return { ok: true, say: 'Sent to Claude. The answer comes under your comment.' }; } catch (e) {
-            if (e && e.code === 'consent_required') return { ok: false, say: 'Not sent. Allow this page to comment, then try again.' };
-            can = false; for (const f of told) f(label());
-            if (e && !['claude_unavailable', 'unavailable', 'forbidden', 'not_granted'].includes(e.code)) return { ok: false, say: 'That may not have arrived. Check the comments before you send it again.' };
+        const text = fit(words); let why = '';
+        if (store) {
+          await look();
+          for (const way of can ? ['sendToClaude', 'create'] : ['create']) {
+            try {
+              await store[way]({ anchor: await store.anchorFor(near && near.isConnected ? near : document.body), text });
+              return way === 'create' ? { ok: true, saved: true, say: 'Saved as a comment, because Claude isn’t listening right now. In the chat, say “read my comments”.' } : { ok: true, say: 'Sent to Claude. The answer comes under your comment.' };
+            } catch (e) {
+              const code = e && e.code;
+              if (code === 'claude_unavailable') continue; // nothing was posted, so keep it as a plain comment
+              if (code === 'consent_required') return { ok: false, words: text, say: 'Not sent. Allow this page to comment, then press Send again.' };
+              if (code === 'rate_limited') return { ok: false, words: text, say: 'Not sent. Wait a minute, then press Send again.' };
+              if (code === 'thread_limit') why = 'This page can’t hold more comments. ';
+              else if (!GONE.includes(code)) return { ok: false, words: text, say: 'That may not have arrived. Look in the comments before you send it again.' };
+              break;
+            }
           }
         }
-        try { await navigator.clipboard.writeText(words); return { ok: true, say: 'Copied. Paste it in the chat, and Claude knows the exact spot.' }; } catch (_) { return { ok: false, say: 'Copy the text and paste it in the chat.' }; }
+        if (await copy(words)) return { ok: true, copied: true, say: `${why}This page can’t reach Claude, so your request is copied. Paste it in the chat.` };
+        return { ok: false, words, say: `${why}This page can’t reach Claude. Copy the text and paste it in the chat.` };
+      },
+      /** A button's whole trip: busy while it sends, then an answer that stays beside it until the reader is done. */
+      async trip(words, near, send, box, done) {
+        if (send.disabled) return; const was = send.textContent; let note = box.querySelector('.psNote'); if (!note) { note = document.createElement('div'); note.className = 'psNote mdNote'; note.setAttribute('role', 'status'); box.append(note); }
+        const say = (t, w) => { note.textContent = t; if (w) { const x = document.createElement('textarea'); x.readOnly = true; x.value = w; x.setAttribute('aria-label', 'Your request, to copy'); x.onfocus = () => x.select(); note.append(x); } };
+        send.disabled = true; send.textContent = 'Sending'; say('');
+        const slow = setTimeout(() => say('Still sending. If you’re asked to let this page comment, allow it.'), 6000);
+        let r; try { r = await this.go(words, near); } catch (_) { r = { ok: false, words, say: 'Not sent. Copy the text and paste it in the chat.' }; }
+        clearTimeout(slow); send.disabled = false; send.textContent = was; say(r.say, r.ok ? '' : r.words); if (r.ok) { send.hidden = true; if (done) done(r); } return r;
       },
     };
   })();
@@ -46,6 +77,7 @@
 .cmRow{display:flex;gap:6px;align-items:center;margin-top:6px}
 .cmRow input{flex:1;min-width:0}
 .cmItem img{width:100%;border-radius:4px;margin-top:6px;display:block}
+.psNote:empty{display:none}.psNote{margin-top:8px}.psNote textarea{display:block;width:100%;min-height:72px;margin-top:6px}
 .cmSt{font-size:13px;color:var(--ink3);white-space:nowrap}.cmSt.done{color:var(--ok)}
 @media(max-width:640px){#cmPanel{top:auto;height:62%;left:8px;width:auto}}`;
 
@@ -186,8 +218,7 @@
       if (snap) {
         const a = anchorNow(target);
         const where = [a.body && `on ${a.body}`, a.xyz_mm && `at (${a.xyz_mm.join(', ')}) mm`].filter(Boolean).join(' ');
-        sending = true; send.disabled = true; const r = await PASS.go(`Workbench comment${where ? ` ${where}` : ''}:\n${text.value.trim()}`, bridge.host); sending = false; send.disabled = false;
-        if (r.ok) text.value = ''; else text.select(); bridge.toast(r.say);
+        sending = true; await PASS.trip(`Workbench comment${where ? ` ${where}` : ''}:\n${text.value.trim()}`, bridge.host, send, compose, () => { text.value = ''; send.hidden = false; }); sending = false;
         return;
       }
       sending = true; send.disabled = true;

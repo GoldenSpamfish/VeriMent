@@ -1002,7 +1002,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         const quick = el('div', 'mdQuick'); const area = el('textarea', 'in'); area.rows = 2; area.value = typing; area.placeholder = 'What should happen with this?'; area.setAttribute('aria-label', 'Message to the AI about this finding'); area.oninput = () => drafts.set(key, area.value); for (const ev of ['keyup', 'keypress']) area.addEventListener(ev, (e) => e.stopPropagation());
         const send = async (t) => {
           if (!t.trim()) return area.focus();
-          if (snap) { const r = await window.__VERIMENT_PASS__.go(`About “${title}”: ${flat(text)}\n${t}`, box); if (r.ok) { drafts.delete(key); draw(); } bridge.toast(r.say); return; }
+          if (snap) { await window.__VERIMENT_PASS__.trip(`About “${title}”: ${flat(text)}\n${t}`, box, go1, box, () => { drafts.delete(key); area.readOnly = true; quick.remove(); r.replaceChildren(btn('Done', draw, 'bt gh')); }); return; }
           go1.disabled = true; try { await cm().say(t, { kind, id, title, text: flat(text).slice(0, 900) }, (bodies || [])[0]); drafts.delete(key); draw(); } catch (e) { go1.disabled = false; bridge.toast(e.message || 'That was not sent.'); }
         };
         for (const [w, full] of [['Fix this', 'Fix this.'], ['Give me options', 'Give me two or three ways to fix this, with what each one costs.'], ['Explain it', 'Explain what this means and how sure you are.']]) quick.append(btn(w, () => send(full), ''));
@@ -1906,14 +1906,18 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         const f = el('form'); const x = el('textarea'); x.placeholder = hint; x.setAttribute('aria-label', 'What should it show?');
         const snap = !!window.__VERIMENT_SNAPSHOT__; const send = btn(snap ? window.__VERIMENT_PASS__.label() : 'Ask for it', null, 'bt pri'); send.type = 'submit';
         f.append(el('b', '', t), x, send);
-        f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) { x.focus(); return; } if (snap) { const r = await window.__VERIMENT_PASS__.go(`New view for the workbench: ${x.value.trim()}`, plus); if (r.ok) shut(); else x.select(); bridge.toast(r.say); return; } send.disabled = true; try { await bridge.api('/comments', { text: `Add a view to this project's workbench. ${how} What it should show: ${x.value.trim()}${kind ? ` Line of work: ${kind}.` : ''} The format is at the top of env_core/views.py. Start with env-view new, and finish with env-view check.`, anchor: {}, picture: '' }); bridge.toast('Sent. The tab appears when it is ready.'); shut(); } catch (_) { send.disabled = false; } };
+        f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) { x.focus(); return; } if (snap) { await window.__VERIMENT_PASS__.trip(`New view for the workbench: ${x.value.trim()}`, plus, send, f, () => { x.readOnly = true; f.append(btn('Done', shut)); }); return; } send.disabled = true; try { await bridge.api('/comments', { text: `Add a view to this project's workbench. ${how} What it should show: ${x.value.trim()}${kind ? ` Line of work: ${kind}.` : ''} The format is at the top of env_core/views.py. Start with env-view new, and finish with env-view check.`, anchor: {}, picture: '' }); bridge.toast('Sent. The tab appears when it is ready.'); shut(); } catch (_) { send.disabled = false; } };
         menu.replaceChildren(f); x.focus();
       };
       const gone = store(`veriment_closed_${bridge.pid()}`) || [];
       for (const v of (S.views || []).filter((q) => gone.includes(q.id))) opt(v.title, 'Open this closed tab again', () => { store(`veriment_closed_${bridge.pid()}`, gone.filter((g) => g !== v.id)); shut(); go(`view:${v.tab}`); });
       // First what this project is missing, then the general kinds
       if (S.wiring && S.wiring.harnesses.length && !(S.views || []).some((v) => v.tab === 'wiring')) opt('Wiring diagram', `Draw the ${S.wiring.harnesses.length} harnesses`, ask('Wiring diagram', 'Anything it should leave out or stress?', 'Make it a diagram with tab: wiring.'));
-      for (const k of inArea((S.checks && S.checks.never) || [], checkArea).slice(0, 2)) opt(plainCheck(k), 'Never checked in this project', async () => { try { await bridge.api('/comments', { text: `Run the check ${k.check_id} for this project and show me the result.`, anchor: {}, picture: '' }); bridge.toast('Sent to the AI'); shut(); } catch (_) { /* the page says why */ } });
+      for (const k of inArea((S.checks && S.checks.never) || [], checkArea).slice(0, 2)) opt(plainCheck(k), 'Never checked in this project', async (e) => {
+        const words = `Run the check ${k.check_id} for this project and show me the result.`; const b = e.currentTarget;
+        if (window.__VERIMENT_SNAPSHOT__) { const f = el('form'); f.onsubmit = (q) => q.preventDefault(); const s = btn(window.__VERIMENT_PASS__.label(), null, 'bt pri'); f.append(el('b', '', plainCheck(k)), s); menu.replaceChildren(f); await window.__VERIMENT_PASS__.trip(words, plus, s, f, () => f.append(btn('Done', shut))); return; }
+        b.disabled = true; try { await bridge.api('/comments', { text: words, anchor: {}, picture: '' }); bridge.toast('Sent to the AI'); shut(); } catch (_) { b.disabled = false; }
+      });
       opt('Diagram', 'Fluids, signals, air, anything with lines', ask('New diagram', 'For example: the cooling loop, from the pump to the cold plates', 'Make it kind: diagram, with real part names so it lights up in 3D.'));
       opt('Calculator or chart', 'Sliders and results, tied to the 3D model', ask('New calculator or chart', 'For example: belt tension against tooth load', 'Make it kind: page with layout: card, and use window.veriment to light parts in 3D. If it needs real solving, write a solver that calls write_values.'));
       opt('Something else', 'Describe it to your AI', ask('New view', 'What do you need to see?', 'Pick the kind that fits.'));

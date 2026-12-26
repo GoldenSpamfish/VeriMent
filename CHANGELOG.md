@@ -2,6 +2,9 @@
 
 ## Unreleased
 - **MIT license.**
+- **Radio noise against consumer limits (`env-emissions`):** estimates what a board's cables give off, for FCC Part 15 Class B and CISPR 32 Class B, from the copper and planes in its KiCad file. Sliders try slower edges, chokes and shorter cables. Closed formulas for the worst case, checked against a charged plate solved numerically. It prepares for a lab test and doesn't replace one.
+- **KiCad's parts library arrives with the first new board** and stays compressed: 12 MB instead of 400, and nothing for people who never make one.
+- **Requests sent from a shared copy of the workbench don't get lost:** if Claude isn't listening they are saved as a comment, and if that fails the text stays on screen to copy.
 - **Wiring labels stay off the wires (`env_core/assets/labels.js`):** they are placed after everything is drawn, in the best spot that covers nothing. Arrows get shorter or longer to make room, and ends with the same name share one label. With no room at all, an arrow gets a number and a line under the drawing.
 - **CAD files stay small in Git (`env-cad setup`):** the drawn shape SolidCraft stores in each `.sc` stays on your computer. Quadrinator's 165 saved CAD versions pack into 23 MB instead of 628.
 - **Links follow a moved part:** `env-cad move` updates every assembly. Broken links are found, with where the part went, and fixed with one click. A commit that would leave an assembly without a part is stopped.

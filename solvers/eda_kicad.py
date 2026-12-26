@@ -560,6 +560,12 @@ I_sw_f2 f_u1 0 PULSE(0.0 {i_sw2_pp:.3f} 0.5u 10n 10n {0.35 * t_per2_us:.4f}u {t_
         "homeplug_2_28mhz_unfiltered_dbuv": round(peak_hp_u, 1),
         "homeplug_2_28mhz_filtered_dbuv": round(peak_hp_f, 1),
     }
+    # The loudest line in each of 160 steps, for a plot
+    steps = np.geomspace(150e3, 30e6, 161)
+    hold = [(a, b, (freqs_fft >= a) & (freqs_fft < b)) for a, b in zip(steps[:-1], steps[1:])]
+    spectrum = [[round(float(freqs_fft[k][np.argmax(mag_u_dbuv[k])]) / 1e6, 4), round(float(mag_u_dbuv[k].max()), 1), round(float(mag_f_dbuv[k].max()), 1)] for _a, _b, k in hold if k.any()]
+    if cfg.get("keep_spectrum"):
+        summary["cispr32_fft"]["spectrum"] = spectrum
 
     # --- 3. Hot-Plug + Regen/Inductive TVS Clamp Surge Transient ---
     r_eq_load = (v_bus_max ** 2) / max(conv_power_w, 1.0)
