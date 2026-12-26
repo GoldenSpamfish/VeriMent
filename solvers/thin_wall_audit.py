@@ -87,6 +87,7 @@ DEFAULT_POLICY: Dict[str, Any] = {
     "flat_ceiling_bed_z_tol_mm": 0.40,
     "flat_ceiling_warn_mm2": 250.0,
     "flat_ceiling_fail_mm2": 900.0,
+    "bridge_max_mm": 12.0,
     "steep_overhang_nz_max": -0.715,
     "steep_overhang_warn_mm2": 1500.0,
     "non_fdm_bodies": [],
@@ -129,6 +130,46 @@ def _cluster_points(
         if len(clusters) >= top_k:
             break
     return clusters
+
+
+def _bridged_ceilings(mesh: trimesh.Trimesh, ceil: np.ndarray, height: np.ndarray, max_span: float) -> np.ndarray:
+    """Ceiling triangles a printer bridges without supports: narrow patches with walls below at least half their rim.
+
+    A ledge has a wall on one side only, so more than half of its rim hangs free and it is not a bridge."""
+    out = np.zeros(len(ceil), dtype=bool)
+    idx = np.flatnonzero(ceil)
+    if not len(idx):
+        return out
+    pairs, edges = mesh.face_adjacency, mesh.face_adjacency_edges
+    inside = ceil[pairs].all(axis=1)
+    parent = {int(i): int(i) for i in idx}
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a, b in pairs[inside]:
+        parent[root(int(a))] = root(int(b))
+    group = {int(i): root(int(i)) for i in idx}
+    length = np.linalg.norm(mesh.vertices[edges[:, 0]] - mesh.vertices[edges[:, 1]], axis=1)
+    rim: Dict[int, float] = {}
+    held: Dict[int, float] = {}
+    for k in np.flatnonzero(ceil[pairs].sum(axis=1) == 1):
+        a, b = (int(v) for v in pairs[k])
+        if ceil[b]:
+            a, b = b, a
+        g = group[a]
+        rim[g] = rim.get(g, 0.0) + length[k]
+        if height[b] < height[a]:
+            held[g] = held.get(g, 0.0) + length[k]
+    area: Dict[int, float] = {}
+    for i in idx:
+        area[group[int(i)]] = area.get(group[int(i)], 0.0) + float(mesh.area_faces[i])
+    good = {g for g, r in rim.items() if r > 0 and 2.0 * area[g] / r <= max_span and held.get(g, 0.0) >= 0.5 * r}
+    out[[int(i) for i in idx if group[int(i)] in good]] = True
+    return out
 
 
 def analyze_mesh(
@@ -348,6 +389,7 @@ def analyze_mesh(
     # ------------------------------------------------------------------
     non_fdm = is_non_fdm_part(body_name, str(pol.get("_source_file", "")), pol)
     flat_ceil_area_mm2 = 0.0
+    bridge_area_mm2 = 0.0
     steep_ov_area_mm2 = 0.0
     flat_ceil_hotspots: List[Dict[str, Any]] = []
     fc_warn_mm2 = float(pol.get("flat_ceiling_warn_mm2", 250.0))
@@ -360,12 +402,19 @@ def analyze_mesh(
     if run_flat_ceil and len(mesh.faces) > 0:
         nz_max = float(pol.get("flat_ceiling_nz_max", -0.95))
         bed_tol = float(pol.get("flat_ceiling_bed_z_tol_mm", 0.40))
-        z_bed = float(mesh.bounds[0][2])
-        f_cents = mesh.triangles_center
-        f_norms = mesh.face_normals
+        # Judge the part the way it is printed: turn it so its declared print direction points up.
+        up = np.asarray(pol.get("_print_up") or (0.0, 0.0, 1.0), dtype=float)
+        up = up / (float(np.linalg.norm(up)) or 1.0)
+        turn = trimesh.geometry.align_vectors(up, (0.0, 0.0, 1.0))[:3, :3]
+        f_cents = mesh.triangles_center @ turn.T
+        f_norms = mesh.face_normals @ turn.T
+        z_bed = float((mesh.vertices @ turn.T)[:, 2].min())
         f_areas = mesh.area_faces
         above_bed = f_cents[:, 2] > (z_bed + bed_tol)
         ceil_mask = (f_norms[:, 2] < nz_max) & above_bed
+        bridged = _bridged_ceilings(mesh, ceil_mask, f_cents[:, 2], float(pol.get("bridge_max_mm", 12.0)))
+        bridge_area_mm2 = float(np.sum(f_areas[bridged]))
+        ceil_mask &= ~bridged
         steep_ov_mask = (f_norms[:, 2] < steep_nz_max) & above_bed
         if np.any(steep_ov_mask):
             steep_ov_area_mm2 = float(np.sum(f_areas[steep_ov_mask]))
@@ -385,8 +434,12 @@ def analyze_mesh(
                 flat_ceil_hotspots.append({
                     "area_mm2": round(a_sum, 1),
                     "z_mm": round(zv, 2),
-                    "xyz_mm": [round(float(x), 1) for x in ctr],
+                    "xyz_mm": [round(float(x), 1) for x in turn.T @ ctr],
                 })
+
+    supported = bool(pol.get("_print_supports"))
+    if supported and flat_ceil_area_mm2 >= fc_fail_mm2:
+        fc_fail_mm2 = float("inf")  # supports are declared, so the ceiling is a cost to report, not a fault
 
     status = "PASS"
     if n_crit > 0 or n_fail >= fail_min_hits or knife_len_mm > knife_fail_len or flat_ceil_area_mm2 >= fc_fail_mm2:
@@ -423,6 +476,10 @@ def analyze_mesh(
         "flat_ceiling_area_mm2": round(flat_ceil_area_mm2, 1),
         "flat_ceiling_hotspots": flat_ceil_hotspots,
         "steep_overhang_area_mm2": round(steep_ov_area_mm2, 1),
+        "bridge_area_mm2": round(bridge_area_mm2, 1),
+        "print_up": [round(float(v), 3) for v in (pol.get("_print_up") or (0.0, 0.0, 1.0))],
+        "print_direction_declared": bool(pol.get("_print_up")),
+        "supports_declared": supported,
         "process": "non_fdm_metal" if non_fdm else "fdm",
         "flat_ceiling_exempted": bool(non_fdm and not pol.get("force_fdm_flat_ceiling", False)),
     }
@@ -579,6 +636,18 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         if k in pol:
             pol[k] = list(v) if isinstance(v, (list, tuple)) and k in ("non_fdm_bodies", "non_fdm_prefixes") else v
 
+    # {part file, file stem or body name: [x, y, z]} or {...: {up: [x, y, z], supports: true}}
+    printing: Dict[str, Tuple[Optional[List[float]], bool]] = {}
+    for key, val in (mech.get("print_setup") or {}).items():
+        up = (val.get("up") if isinstance(val, dict) else val) or None
+        printing[str(key).lower()] = ([float(v) for v in up] if up else None, bool(isinstance(val, dict) and val.get("supports")))
+
+    def _printing(bname: str, fname: str) -> Dict[str, Any]:
+        for key in (bname.lower(), fname.lower(), Path(fname).stem.lower()):
+            if key in printing:
+                return {"_print_up": printing[key][0], "_print_supports": printing[key][1]}
+        return {}
+
     ignore_prefixes = tuple(user_pol.get("ignore_prefixes", DEFAULT_IGNORE_PREFIXES))
     ignore_bodies = set(user_pol.get("ignore_bodies", []))
     mating_planes_map: Dict[str, List[Tuple[int, float, float]]] = {}
@@ -623,7 +692,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     cache_dir = out_dir / ".cache" / "thin_wall_audit"
     cache_dir.mkdir(parents=True, exist_ok=True)
     pol_sig = hashlib.sha256(
-        json.dumps({"pol": pol, "ign_p": ignore_prefixes, "ign_b": sorted(ignore_bodies), "mp": mating_planes_map}, sort_keys=True).encode("utf-8")
+        json.dumps({"pol": pol, "ign_p": ignore_prefixes, "ign_b": sorted(ignore_bodies), "mp": mating_planes_map, "print": printing, "v": 3}, sort_keys=True).encode("utf-8")
     ).hexdigest()[:10]
 
     part_results: List[Dict[str, Any]] = []
@@ -673,7 +742,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 mesh = trimesh.load(str(stl_p), force="mesh")
                 if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
                     continue
-                part_pol = {**pol, "_source_file": sc_path.name}
+                part_pol = {**pol, "_source_file": sc_path.name, **_printing(bname, sc_path.name)}
                 res = analyze_mesh(mesh, bname, mating_planes_map.get(bname, ()), part_pol)
                 res["source_file"] = sc_path.name
                 per_body_cache_paths[bname].write_text(json.dumps(res, indent=2), encoding="utf-8")
@@ -698,7 +767,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 pass
         mesh = trimesh.load(str(stl_path), force="mesh")
         if isinstance(mesh, trimesh.Trimesh) and len(mesh.faces) > 0:
-            part_pol = {**pol, "_source_file": stl_path.name}
+            part_pol = {**pol, "_source_file": stl_path.name, **_printing(bname, stl_path.name)}
             res = analyze_mesh(mesh, bname, mating_planes_map.get(bname, ()), part_pol)
             res["source_file"] = stl_path.name
             cfile.write_text(json.dumps(res, indent=2), encoding="utf-8")
@@ -731,7 +800,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         if float(p["knife_edge_total_len_mm"]) > k_fail:
             ke = p["knife_edge_hotspots"][0] if p["knife_edge_hotspots"] else {}
             reasons.append(f"knife_edges={p['knife_edge_total_len_mm']:.1f}mm (sharpest {ke.get('min_val', 0):.1f}° @ {ke.get('xyz_mm')})")
-        if float(p.get("flat_ceiling_area_mm2", 0.0)) >= float(pol.get("flat_ceiling_fail_mm2", 900.0)):
+        if float(p.get("flat_ceiling_area_mm2", 0.0)) >= float(pol.get("flat_ceiling_fail_mm2", 900.0)) and not p.get("supports_declared"):
             fc0 = (p.get("flat_ceiling_hotspots") or [{}])[0]
             reasons.append(f"unsupported_flat_ceiling={p['flat_ceiling_area_mm2']:.0f}mm² (n_z<-0.95 @ Z={fc0.get('z_mm')}mm)")
         culprits.append(
@@ -752,7 +821,8 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             reasons.append(f"unfilleted sharp exterior ridges={p['major_sharp_edge_len_mm']:.0f}mm")
         if float(p.get("flat_ceiling_area_mm2", 0.0)) >= float(pol.get("flat_ceiling_warn_mm2", 250.0)):
             fc0 = (p.get("flat_ceiling_hotspots") or [{}])[0]
-            reasons.append(f"flat_ceiling_overhang={p['flat_ceiling_area_mm2']:.0f}mm² @ Z={fc0.get('z_mm')}mm")
+            label = "prints_on_supports" if p.get("supports_declared") else "flat_ceiling_overhang"
+            reasons.append(f"{label}={p['flat_ceiling_area_mm2']:.0f}mm² @ Z={fc0.get('z_mm')}mm")
         if float(p.get("steep_overhang_area_mm2", 0.0)) >= float(pol.get("steep_overhang_warn_mm2", 1500.0)):
             reasons.append(f"steep_>45.6deg_overhang={p['steep_overhang_area_mm2']:.0f}mm²")
         culprits.append(

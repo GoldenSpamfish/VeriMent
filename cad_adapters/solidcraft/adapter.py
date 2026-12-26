@@ -40,6 +40,67 @@ def _load_json(path: Optional[Path]) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _mate_gap_card(asm: Path) -> GradeCard:
+    """Every screw in the assembly: does its head sit down, and do the parts it holds touch?"""
+    import tempfile
+
+    from env_core import cad_surface, mate_gap
+
+    t0 = time.perf_counter()
+    with tempfile.TemporaryDirectory() as tmp:
+        r = mate_gap.check(cad_surface.export(asm, Path(tmp), chord=0.05))
+    bad = len(r["loose"]) + len(r["nothing"])
+    st = Status.UNVERIFIED if not r["measured"] else Status.FAIL if bad else Status.PASS
+    return GradeCard(
+        check_id="mech.mate_continuity",
+        title="Screwed Parts Touch",
+        discipline="assembly",
+        tier=Tier.T1_LIVE_GEOM,
+        status=st,
+        summary=f"Measured the clamped stack at {r['measured']} of {r['screws']} screws: {len(r['loose'])} gap(s) over 0.25 mm, {len(r['nothing'])} screw(s) holding nothing.",
+        solver="env_core.mate_gap",
+        margin=1.0 if st == Status.PASS else -float(bad),
+        elapsed_s=time.perf_counter() - t0,
+        metrics=[Metric("Screws measured", r["measured"], "", str(r["screws"])), Metric("Gaps over 0.25 mm", len(r["loose"]), "", "0", 1.0 if not r["loose"] else -1.0, Status.PASS if not r["loose"] else Status.FAIL)],
+        culprits=[Culprit(g["screw"], f"{g['mm']:.2f} mm of air between {g['after']} and {g['before']}.", Status.FAIL, suggested_fix="Seat the parts, or model the washer or spacer that fills it.") for g in r["loose"][:10]]
+        + [Culprit(n, "This screw does not hold any part.", Status.FAIL) for n in r["nothing"][:8]],
+    )
+
+
+def _build_plan_card(root: Path) -> Optional[GradeCard]:
+    """The Build tab's result as a check: every step in order, with tool room for each screw and a clear way in for each part."""
+    from env_core.assembly import Project
+    from env_core.live_viewer import resolve_project_live_dir
+
+    t0 = time.perf_counter()
+    try:
+        p = Project(root, resolve_project_live_dir(root))
+    except LookupError:
+        return None  # the 3D model has not been drawn yet, so there is nothing to check against
+    if not p.plan.get("steps"):
+        return None
+    r = p.check.run(p.plan, None)
+    c = r["count"]
+    level = {"fail": Status.FAIL, "warn": Status.WARN}
+    found = [i for i in r["issues"] if i["level"] in level]
+    missed = c["reached"] < c["screws"]
+    st = Status.FAIL if c["fail"] or missed else Status.WARN if found else Status.PASS
+    return GradeCard(
+        check_id="mech.assembly_sequence",
+        title="Build Order, Tool Room & Clear Way In",
+        discipline="assembly",
+        tier=Tier.T1_LIVE_GEOM,
+        status=st,
+        summary=f"{c['steps']} steps: {c['reached']} of {c['screws']} screws can be reached with {c['tools']} tools. {c['fail']} problem(s).",
+        solver="env_core.assembly",
+        margin=1.0 if st == Status.PASS else -1.0 if st == Status.FAIL else 0.0,
+        elapsed_s=time.perf_counter() - t0,
+        metrics=[Metric("Screws reached", c["reached"], "", str(c["screws"]), -1.0 if missed else 1.0, Status.FAIL if missed else Status.PASS)],
+        culprits=[Culprit(str(i.get("step") or "build"), str(i["text"]), level[i["level"]]) for i in found[:12]],
+        confidence_note="Hands, bending parts and tilting a part in are not checked.",
+    )
+
+
 @register_cad_adapter
 class SolidCraftAdapter(CADAdapter):
     """First-class bundled CAD adapter for SolidCraft (`.sc`) parametric assemblies & parts."""
@@ -250,7 +311,9 @@ class SolidCraftAdapter(CADAdapter):
                     )
                 )
 
-        if mate_path and mate_path.exists():
+        if not (mate_path and mate_path.exists()) and live_mode and asm_sc and asm_sc.exists() and find_solidcraft_cli():
+            cards.append(_mate_gap_card(asm_sc))
+        elif mate_path and mate_path.exists():
             mdata = _load_json(mate_path) or {}
             fails = int(mdata.get("failures_count", 0))
             ifaces = int(mdata.get("interfaces_checked", 0))
@@ -301,7 +364,7 @@ class SolidCraftAdapter(CADAdapter):
             _run_sc_module(
                 "retention_audit",
                 [str(asm_sc), "--config", str(ret_cfg), "--out", str(ret_rep)],
-                timeout=180,
+                timeout=int(mech.get("retention_timeout_s", 900)),
             )
         rdata = _load_json(ret_rep)
 
@@ -341,6 +404,10 @@ class SolidCraftAdapter(CADAdapter):
             base_pass = bool(rdata.get("pass", True)) if rdata else True
             st = Status.FAIL if (n_fail > 0 or n_detached > 0 or not base_pass) else (Status.WARN if n_warn > 0 else Status.PASS)
             culprits: List[Culprit] = []
+            if n_bodies == 0 and st == Status.PASS:
+                # Nothing was looked at, so nothing passed.
+                st = Status.UNVERIFIED
+                culprits.append(Culprit(str(asm_sc.name if asm_sc else "assembly"), "The retention audit has not looked at any part yet.", Status.UNVERIFIED, suggested_fix="Set mechanical.run_live_cad: true, or run the grade with --live-cad."))
             if dj_audit:
                 culprits.extend(c for c in dj_audit.get("culprits", []) if c.severity == Status.FAIL)
             culprits.extend(
@@ -426,6 +493,11 @@ class SolidCraftAdapter(CADAdapter):
                     artifacts=arts,
                 )
             )
+
+        elif (design.project_root / "assembly.yaml").is_file():
+            card = _build_plan_card(design.project_root)
+            if card:
+                cards.append(card)
 
         # ------------------------------------------------------------------
         # 6. Parametric Adaptation Stress-Test

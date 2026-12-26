@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -769,6 +770,23 @@ def _run_live_kicad_drc(kicad_cli: Path, pcb_path: Path, out_json: Path) -> bool
     return out_json.exists() and p.returncode in (0, 5)
 
 
+def _needs_newer_kicad(kicad_cli: Optional[Path], files: List[Path]) -> str:
+    """Why the installed KiCad can't open these files, or an empty string. KiCad opens older files but not newer ones."""
+    if not kicad_cli:
+        return ""
+    made = 0.0
+    for f in files:
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            m = re.search(r'\(generator_version "?(\d+)', fh.read(2000))
+        made = max(made, float(m.group(1)) if m else 0.0)
+    try:
+        out = subprocess.run([str(kicad_cli), "version"], capture_output=True, text=True, timeout=30).stdout
+        here = float(re.search(r"(\d+)", out).group(1))
+    except Exception:
+        return ""
+    return f"These boards were saved by KiCad {made:.0f}, and this computer has KiCad {here:.0f}." if made > here else ""
+
+
 @REGISTRY.register(
     solver_id="eda_kicad_spice",
     check_ids=["elec.kicad_erc_drc", "elec.conducted_emi_spice"],
@@ -798,6 +816,7 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     culprits: List[Culprit] = []
     arts: List[ArtifactRef] = []
     board_notes: List[str] = []
+    cannot_open: List[Culprit] = []
 
     for idx_b, (bname, sch_path, pcb_path, erc_path, drc_path) in enumerate(all_board_srcs):
         b_cfg = boards[idx_b] if idx_b < len(boards) else elec
@@ -808,8 +827,11 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         drc_failed_live = False
         has_sch = bool(sch_path and sch_path.exists())
         has_pcb = bool(pcb_path and pcb_path.exists())
+        too_new = _needs_newer_kicad(kicad_cli, [p for p in (sch_path, pcb_path) if p and p.exists()])
+        if too_new:
+            cannot_open.append(Culprit(bname, f"{too_new} Run this check on a computer that has it.", Status.UNVERIFIED))
 
-        if has_sch and kicad_cli:
+        if has_sch and kicad_cli and not too_new:
             live_erc_out = out_dir / (f"live_erc_{slug}.json" if len(all_board_srcs) > 1 else "live_erc_report.json")
             try:
                 if _run_live_kicad_erc(kicad_cli, sch_path, live_erc_out):
@@ -833,7 +855,7 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     Culprit(bname, f"Live kicad-cli ERC crashed/timed out for `{sch_path.name}`: {type(exc).__name__}: {exc}", Status.FAIL)
                 )
 
-        if has_pcb and kicad_cli:
+        if has_pcb and kicad_cli and not too_new:
             live_drc_out = out_dir / (f"live_drc_{slug}.json" if len(all_board_srcs) > 1 else "live_drc_report.json")
             try:
                 if _run_live_kicad_drc(kicad_cli, pcb_path, live_drc_out):
@@ -994,6 +1016,9 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         total_excl = tot_erc_excl + tot_drc_excl
         hard_fails = tot_erc_err + tot_drc_err + tot_unconn + tot_parity + live_tool_fails
         st = Status.FAIL if hard_fails > 0 else (Status.WARN if (tot_erc_warn + tot_drc_warn + total_excl) > 0 else Status.PASS)
+        if cannot_open and st in (Status.PASS, Status.WARN):
+            st = Status.UNVERIFIED  # an older report is a good sign, but nobody has checked these files here
+        culprits = cannot_open + culprits
         mode_note = "LIVE kicad-cli" if (any_live_erc or any_live_drc) else "ingested report"
         title_sfx = boards[0].get("pcb_name", elec.get("pcb_name", "Custom PCB")) if len(all_board_srcs) == 1 else f"{len(all_board_srcs)} Boards"
         cards.append(

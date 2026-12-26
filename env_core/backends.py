@@ -9,11 +9,14 @@ Docker when enabled, and degrade gracefully with actionable setup hints when abs
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import importlib.util
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 from typing import Dict, List, Optional
 
 
@@ -183,6 +186,11 @@ def probe_backends(*, include_emulation_images: Optional[bool] = None) -> Dict[s
         available=img_ok,
         detail="ag-env-tier2:latest (OpenFOAM, CalculiX, Gmsh, CoolProp)" if img_ok else "Not built yet — build via solvers/wsl_templates/Dockerfile.tier2",
     )
+    if not img_ok and local_solvers():
+        missing = [t for t in ("ccx", "gmsh", "simpleFoam") if not (shutil.which(t) or shutil.which(t, path=os.path.join(os.environ.get("VERIMENT_SOLVER_PREFIX", ""), "bin")))]
+        have_gmsh = "gmsh" not in missing or importlib.util.find_spec("gmsh") is not None
+        missing = [t for t in missing if t != "gmsh" or not have_gmsh]
+        probes["tier2_container"] = BackendProbe("Tier-2 Solver Container", "ccx" not in missing and have_gmsh, "Solvers installed on this machine" + (f"; missing {', '.join(missing)}" if missing else ""))
     # Another machine can run the solvers instead (`env-machines`). If it can't, say so rather than quietly run here
     from env_core import machines
 
@@ -245,6 +253,33 @@ def _cleanup_docker_container(docker_bin: Optional[str], wsl_distro: Optional[st
         _run_quick(["wsl", "-d", wsl_distro, "--", "docker", "rm", "-f", container_name], timeout=10)
 
 
+def local_solvers() -> bool:
+    """Whether to use the solvers installed on this Linux machine instead of the Docker image. Opt in with VERIMENT_LOCAL_SOLVERS=1."""
+    return sys.platform.startswith("linux") and os.environ.get("VERIMENT_LOCAL_SOLVERS") == "1" and shutil.which("bash") is not None
+
+
+def _run_here(command: str, folder: Path, env: Dict[str, str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run a container command here. The scripts expect their files at /workspace, so that name points at `folder` while they run."""
+    import fcntl
+
+    extra = env.get("VERIMENT_SOLVER_PREFIX", "")  # a folder with bin/ and etc/ of a newer OpenFOAM
+    if extra:
+        env["PATH"] = f"{extra}/bin{os.pathsep}{env.get('PATH', '')}"
+        env.setdefault("WM_PROJECT_DIR", extra)
+    link = Path("/workspace")
+    with open(Path(tempfile.gettempdir()) / "veriment_workspace.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one run at a time shares the name
+        if link.is_symlink():
+            link.unlink()  # left by a run that was stopped
+        if link.exists():
+            raise RuntimeError("/workspace already exists on this machine, so the solvers can't be run here without Docker.")
+        link.symlink_to(folder)
+        try:
+            return subprocess.run(["bash", "-c", command], cwd=str(folder), env=env, capture_output=True, text=True, timeout=timeout)
+        finally:
+            link.unlink(missing_ok=True)
+
+
 def run_in_docker(
     command: str,
     mount_dir: str | Path,
@@ -295,6 +330,8 @@ def run_in_docker(
                 raise
 
     wsl_distro = _detect_wsl_distro()
+    if not wsl_distro and local_solvers():
+        return _run_here(command, Path(mount_dir).resolve(), {**os.environ, **(env_vars or {})}, timeout)
     if not wsl_distro:
         raise RuntimeError("Neither Windows Docker Desktop nor WSL2 Docker Engine is available.")
     if cname:

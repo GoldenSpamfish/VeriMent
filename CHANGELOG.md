@@ -1,6 +1,14 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Checks that could not look now say so:** the retention check passed after looking at no parts, and the mating-face check passed on every linked assembly the same way. Both now report "not checked" instead.
+- **Every screw is measured (`env_core/mate_gap.py`):** air between a screw's head and the parts it holds is found from the CAD surfaces.
+- **Overhangs are judged the way each part prints:** set `mechanical.print_setup` with the direction and whether it uses supports. Short bridges no longer count as overhangs.
+- **The assembly check uses the Build tab's result:** order, tool room and a clear way in.
+- **Sheet metal reports** are compared with their own part, not the newest file in the folder.
+- **Boards from a newer KiCad** are reported as "needs KiCad 10", not as broken.
+- **Solvers on Linux without Docker:** set `VERIMENT_LOCAL_SOLVERS=1` to use CalculiX, gmsh and OpenFOAM installed on the machine. ngspice is found on Linux too.
+- **BIGTREETECH SKR 3 EZ** is in the controller list.
 - **Bad fillets are caught (`mech.fillets`, `env_core/fillet_audit.py`):** a round that stops short, a corner that just misses the rim it stands on, a radius that changes along one corner, and long sharp inside corners. Read from the CAD's own faces and listed worst first, with the exact spot. It reads shape only, so check the worst with FEA.
 - **Send from a shared copy:** in a copy of the workbench on claude.ai, comments, findings and view requests go to Claude when it can receive them. Otherwise they are copied to paste, with the part and exact spot.
 - **The 3D view looks like CAD (`env_core/cad_surface.py`):** round faces are smooth and the drawn lines are the model's real edges, both taken from SolidCraft's surfaces. Light follows the camera, so no side is dark. The mesh is finer and the file is less than half the size. Models are drawn again once after this update.

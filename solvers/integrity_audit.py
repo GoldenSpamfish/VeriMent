@@ -467,6 +467,10 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 if cand.exists():
                     sib_step = cand
                     break
+            if sib_step is None:
+                # STEP names often add the stock: 02_bracket_dfm_report.json goes with 02_bracket_5052_0080in.step
+                named = [p for p in step_files if p.stem.startswith(f"{base_stem}_")]
+                sib_step = max(named, key=lambda p: p.stat().st_mtime) if named else None
             ref_step = sib_step or newest_step_file
             if ref_step is not None:
                 lag_scs = ref_step.stat().st_mtime - rep_p.stat().st_mtime
