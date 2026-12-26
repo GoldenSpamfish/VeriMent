@@ -1,6 +1,17 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **MIT license.**
+- **CAD files stay small in Git (`env-cad setup`):** the drawn shape SolidCraft stores in each `.sc` stays on your computer. Quadrinator's 165 saved CAD versions pack into 23 MB instead of 628.
+- **Links follow a moved part:** `env-cad move` updates every assembly. Broken links are found, with where the part went, and fixed with one click. A commit that would leave an assembly without a part is stopped.
+- **Part revisions:** release a part as Rev A and it's locked until somebody starts Rev B. Records are small text files in `revisions/`.
+- **Check-outs count outside VeriMent too:** files others have, and released ones, are read-only on your computer.
+- **Two changes to one part can be combined (`env-cad combine`)** when they touch different dimensions or features. SolidCraft rebuilds the result, and a clash is named, not guessed.
+- **Search every project** by part, body or material, and see where a part is used.
+- **STEP files are compared in 3D** too, and a STEP file can be the project's main model.
+- **Loading bars with the time left (`env_core/waits.py`)**, learned from earlier runs on the same computer.
+- **DRC and ERC without KiCad (`env-pcb-check`):** clearance, shorts, open nets, holes, widths, board edge, keep-outs, courtyards, custom rules, and board against schematic. It agrees with KiCad 10 on both Quadrinator boards.
+- **Simulations ask first (`env-compute`):** expected time and memory before each run, a stop when it can't fit, and `env-machines setup` to put the solvers on a bigger Ubuntu computer. Guide: `docs/COMPUTE.md`.
 - **See what a version did to the CAD (`env_core/cad_diff.py`):** the Changes tab starts with the tree of versions. Pick one to lay it over the one before, or over the files now: removed is red, added is green, with a slider from before to after and another for how visible the rest is. Surfaces are compared, not file names, so only real changes light up.
 - **One-command setup in the cloud (`scripts/setup_cloud.sh`):** CAD, stress, circuits and the workbench on a blank Ubuntu 24.04 in about two minutes, with no desktop app. `--cfd` adds airflow. It ends by bending a real part and comparing with a hand calculation.
 - **A page of the whole workbench (`env-snapshot`):** opens without a server, so Claude can show it in a chat, and refuses to save if a private folder name is left in it.

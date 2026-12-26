@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Mapping, Optional
 
 import yaml
 
+from env_core import waits
+
 HISTORY = "build_history.json"
 _LOCK = threading.Lock()
 _BUSY: Dict[str, threading.Thread] = {}
@@ -202,6 +204,12 @@ def _measure(path: Path) -> Optional[Dict[str, float]]:
     return {"volume": round(sum(float(x["volume_mm3"]) for x in b), 1), "bodies": len(b)} if b else None
 
 
+def _id(root: Path, f: Path) -> str:
+    from env_core import cad_repo
+
+    return cad_repo.blob_id(f) if cad_repo.filtered(cad_repo.top(root)) else _git(root, "hash-object", str(f))
+
+
 def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
     """CAD files that changed. Volumes are measured in the background, once per version of a file."""
     prefix = _git(root, "rev-parse", "--show-prefix") or ""
@@ -219,7 +227,7 @@ def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
         row: Dict[str, Any] = {"path": rel, "state": {"A": "new", "D": "gone"}.get(how, "changed"), "volume": None}
         f = Path(root) / rel
         if how == "M" and f.is_file() and not f.name.startswith("asm_"):
-            a, z = _git(root, "rev-parse", f"{rev}:{prefix}{rel}"), _git(root, "hash-object", str(f))
+            a, z = _git(root, "rev-parse", f"{rev}:{prefix}{rel}"), _id(root, f)
             if a in known and z in known:
                 if known[a] and known[z]:
                     row["volume"] = [known[a]["volume"], known[z]["volume"]]
@@ -228,7 +236,14 @@ def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
         out.append(row)
 
     def work() -> None:
-        for rel, a, z in todo:
+        with waits.on(live_dir, "volumes", kind="volumes", size=len(todo), what=str(live_dir)) as w:
+            for i, row in enumerate(todo):
+                measure(*row)
+                w.at(i + 1, len(todo))
+        keep.write_text(json.dumps(known), encoding="utf-8")
+
+    def measure(rel: str, a: str, z: str) -> None:
+        if rel:
             for k, data in ((a, _old(root, rev, rel)), (z, (Path(root) / rel).read_bytes())):
                 if k in known:
                     continue
@@ -239,7 +254,6 @@ def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
                         known[k] = _measure(q)
                 except Exception:  # noqa: BLE001 - no SolidCraft here, or an old file it can't open
                     known[k] = None
-        keep.write_text(json.dumps(known), encoding="utf-8")
 
     busy = False
     if todo:

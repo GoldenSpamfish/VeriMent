@@ -38,7 +38,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import assembly, cad_context, cad_diff, cad_model, check_freshness, comments, harnesses, motion, part_edit, parts_info, sync, views, workbench_modes
+from env_core import assembly, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, harnesses, machines, motion, part_edit, parts_info, sync, views, waits, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -103,6 +103,7 @@ ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
     "routes.js": (ASSETS_DIR / "routes.js", "application/javascript; charset=utf-8"),
     "diff3d.js": (ASSETS_DIR / "diff3d.js", "application/javascript; charset=utf-8"),
+    "wait.js": (ASSETS_DIR / "wait.js", "application/javascript; charset=utf-8"),
     "method.js": (ASSETS_DIR / "method.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),
     "ext_apps_with_deps.js": (ASSETS_DIR / "ext_apps_with_deps.js", "application/javascript; charset=utf-8"),
@@ -1819,13 +1820,33 @@ def create_workbench_handler(
                         self._send_json(500, {"error": str(exc)[:300]})
                     return
 
+                if sub == "compute" and len(parts) == 2:
+                    # Where heavy simulations run, and what fits there. Asking another computer can take a few seconds
+                    self._send_json(200, compute.state(), extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "waits" and len(parts) == 2:
+                    self._send_json(200, {"now": waits.active(live_dir)}, extra_headers=cookie_hdrs)
+                    return
+
+                if sub in ("find", "used") and len(parts) == 2:
+                    # Search CAD files of every project on this computer, or where one part is used
+                    try:
+                        others = [Path(p["root"]) for p in list_registered_projects(include_missing=False) if Path(p["root"]).is_dir() and Path(p["root"]).resolve() != Path(root).resolve()]
+                        q = (qs.get("q") or [""])[0][:120]
+                        rows = cad_repo.find([Path(root), *others], q) if sub == "find" else cad_repo.used(root, q, others)
+                        self._send_json(200, {"rows": [{k: v for k, v in r.items() if k != "root"} for r in rows], "here": Path(root).name}, extra_headers=cookie_hdrs)
+                    except (ValueError, OSError) as exc:
+                        self._send_json(400, {"error": str(exc)[:300]})
+                    return
+
                 if sub == "cad_tree" and len(parts) == 2:
                     self._send_json(200, cad_diff.tree(root), extra_headers=cookie_hdrs)
                     return
 
                 if sub == "cad_diff" and len(parts) == 2:
                     # Two saved versions laid over each other. Drawing an old one takes a minute, so the page asks again
-                    mdl = next((m for m in cad_model.find_models(root) if m["id"] == (qs.get("model") or [""])[0]), None)
+                    mdl = cad_diff.one_file(root, qs["file"][0]) if qs.get("file") else next((m for m in cad_model.find_models(root) if m["id"] == (qs.get("model") or [""])[0]), None)
                     out = cad_diff.ask(root, live_dir, mdl, (qs.get("a") or [""])[0], (qs.get("b") or [""])[0], peek=bool(qs.get("peek"))) if mdl else {"error": "Open a 3D model first"}
                     self._send_json(200, out, extra_headers=cookie_hdrs)
                     return
@@ -2322,6 +2343,18 @@ def create_workbench_handler(
                     self._send_json(200, cad_context.locate_soon(root, live_dir, a["body"], a.get("xyz_mm")), extra_headers=cookie_hdrs)
                     return
 
+                # POST /api/project/<id>/compute: which computer heavy simulations run on, from the ones already set up
+                if parts[1] == "compute" and len(parts) == 2:
+                    name = str(body.get("use") or "")
+                    try:
+                        cfg = machines.load()
+                        if name != machines.HERE:
+                            machines.get(name)
+                        machines.save({**cfg, "use": name})
+                        self._send_json(200, compute.state(), extra_headers=cookie_hdrs)
+                    except machines.MachineError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                    return
                 # POST /api/project/<id>/sync: check out, check in, release, take over or update. Poll /edit/<job> for the result
                 if parts[1] == "sync" and len(parts) == 2:
                     jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))

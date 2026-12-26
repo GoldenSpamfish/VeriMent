@@ -24,8 +24,9 @@ Ask: **"Show me the workbench as a page."** Claude runs `env-snapshot` and gives
 | In the browser | Better on your own computer |
 | :--- | :--- |
 | Making and changing CAD | Drawing by hand in SolidCraft beside the AI |
-| Stress on a part, circuit simulation | Checking circuit boards (KiCad 10) |
-| Small airflow runs (`setup_cloud.sh --cfd`) | Big airflow runs, or anything that wants a graphics card |
+| Stress on a part, circuit simulation | Making circuit boards and Gerbers (KiCad 10) |
+| Checking circuit boards against their rules | Large stress and airflow runs: [how to use a bigger computer](COMPUTE.md) |
+| Small airflow runs (`setup_cloud.sh --cfd`) | Anything that wants a graphics card |
 | Wiring, build plans, comparing versions | Sending prints to your printer |
 
 For your own computer, see [Getting started](GETTING_STARTED.md).
@@ -35,7 +36,13 @@ For your own computer, see [Getting started](GETTING_STARTED.md).
 - Put the project in its own GitHub repository, not inside VeriMent.
 - Give each change its own branch and pull request. Ask: **"Open a pull request for this."**
 - The Changes tab shows what a version did to the CAD, red for removed and green for added.
-- Don't edit the same `.sc` file in two sessions at once. Git can't merge two versions of one part.
+- Check a part out before you change it, so nobody else takes it. Ask: **"Check out the frame tower."**
+- If two of you changed one part anyway, VeriMent can combine the changes when they touch different dimensions or features. If not, it says what clashes.
+- When a part is ready to make, release it: **"Release the frame tower as Rev A."** It's then locked until somebody starts Rev B.
+
+### Once per project
+
+Run `env-cad setup` in a new project and commit what it changes. SolidCraft files carry a drawn copy of the shape that is about four fifths of their size. This keeps it out of Git, so the project stays small and quick to clone.
 
 ## Good to know
 

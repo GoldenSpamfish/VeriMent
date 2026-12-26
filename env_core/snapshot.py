@@ -23,7 +23,7 @@ from urllib.parse import quote
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
-SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "diff3d.js", "dimensions.js", "modes.js", "motion.js", "inspect.js", "build3d.js", "art.js", "tools3d.js", "guide_markdown.js")
+SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "wait.js", "diff3d.js", "dimensions.js", "modes.js", "motion.js", "inspect.js", "build3d.js", "art.js", "tools3d.js", "guide_markdown.js")
 SHIM = """<script>
 /* A copy without a server: answers the workbench's questions from saved files. */
 {
@@ -34,6 +34,14 @@ const reply=(o,s=200)=>new Response(JSON.stringify(o),{status:s,headers:{'Conten
 let t=0;
 const notice=()=>{const n=document.getElementById('snapNote');if(!n)return;n.style.opacity=1;n.textContent='This is a copy to look at. Saving needs the real workbench.';clearTimeout(t);t=setTimeout(()=>{n.style.opacity=0;},6000);};
 const ticks={};
+/* Count a large download as it comes in, so the page can say how long is left. */
+const SIZE=__SIZES__;const loads=window.__VERIMENT_LOADS__={};
+const counted=async(f,u)=>{
+  const r=await real(f);if(!(SIZE[f]>300000)||!r.body||!r.ok)return r;
+  const v=/cad_diff.*[?&]a=([^&]+)&b=([^&]+)/.exec(u);
+  const d=loads[f]={key:v?'diff:'+v[1]+':'+v[2]:u.includes('/assembly')?'plan':u.endsWith('/scene')?'model':f,size:SIZE[f],got:0,t:performance.now(),done:false};
+  return new Response(r.body.pipeThrough(new TransformStream({transform(c,q){d.got+=c.length;q.enqueue(c);},flush(){d.done=true;}})),{status:r.status,headers:r.headers});
+};
 window.fetch=async(u,o={})=>{
   u=String(u&&u.url||u).replace('&peek=1','');
   if(!u.startsWith('/api/'))return real(u,o);
@@ -45,7 +53,7 @@ window.fetch=async(u,o={})=>{
   if(u.endsWith('/progress'))return reply({progress:ticks});
   const bare=u.split('?')[0];
   const f=u.includes('/cad_diff')?FILES[u]:FILES[u]||FILES[bare+'?model='+MODEL]||FILES[bare+'?model=']||FILES[bare];
-  return f?real(f):reply({error:u.includes('/cad_diff')?'This pair isn’t in the copy. The live workbench can compare any two.':'not in this copy'},404);
+  return f?counted(f,u):reply({error:u.includes('/cad_diff')?'This pair isn’t in the copy. The live workbench can compare any two.':'not in this copy'},404);
 };
 }
 </script>"""
@@ -177,7 +185,7 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
     if old not in page:
         raise RuntimeError("workbench.html changed how it finds guide pictures. Update snapshot.py")
     shim = SHIM
-    for k, v in (("__FILES__", files), ("__MODEL__", mid)):
+    for k, v in (("__FILES__", files), ("__MODEL__", mid), ("__SIZES__", {n: (out / n).stat().st_size for n in files.values()})):
         shim = shim.replace(k, json.dumps(v))
     page = page.replace(old, "`img/${q.slice(-1).map(").replace("<head>", "<head>" + shim, 1)
     at = page.rindex("</body>")

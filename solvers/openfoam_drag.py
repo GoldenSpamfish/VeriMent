@@ -1734,6 +1734,10 @@ rm -rf "$WORK"
 """
         (host_dir / "run_foam.sh").write_text(run_sh, encoding="utf-8", newline="\n")
 
+        from env_core import compute
+
+        asked = compute.before("cfd", compute.CFD_CELLS.get(str(mesh_level).lower(), compute.CFD_CELLS["fast"]), steps=int(end_time or _mesh_preset(mesh_level)["end_time"]))
+        t_run = time.perf_counter()
         proc = run_in_docker(
             "bash /workspace/run_foam.sh",
             host_dir,
@@ -1748,6 +1752,7 @@ rm -rf "$WORK"
 
         work_out = host_dir / "out"
         summary = json.loads((work_out / "foam_summary.json").read_text(encoding="utf-8"))
+        compute.after(asked, float((summary.get("mesh") or {}).get("cells") or 0), time.perf_counter() - t_run)
         summary["ran_on"] = getattr(proc, "ran_on", "")
         summary["bounds_m"] = case_info["bounds_m"]
         summary["dims_m"] = case_info["dims_m"]

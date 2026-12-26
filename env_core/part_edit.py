@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from env_core import cad_context, cad_model, motion, sync
+from env_core import cad_context, cad_model, motion, sync, waits
 from env_core.live_viewer import _atomic_write_json, _safe_read_json, build_cad_scene, write_steer_note
 
 TIMEOUT_S = 300
@@ -33,6 +33,24 @@ _write_lock = threading.Lock()  # one apply or undo at a time
 
 class EditError(ValueError):
     """Shown to the user as is."""
+
+
+def _guard(root: Path, part: Path) -> None:
+    """Not a file somebody else has, and not a released one."""
+    from env_core import cad_repo
+
+    sync.refuse_if_held(root, part)
+
+    try:
+        cad_repo.guard(root, part)
+    except cad_repo.CadError as exc:
+        raise EditError(str(exc)) from None
+
+
+def _released(root: Path, p: Path) -> bool:
+    from env_core import cad_repo
+
+    return p.is_relative_to(root) and cad_repo.state_of(root, p.relative_to(root).as_posix())["state"] == "released"
 
 
 def _sha(p: Path) -> str:
@@ -213,11 +231,11 @@ def apply(root: Path, live_dir: Path, done: Dict[str, Any]) -> Dict[str, Any]:
     if done["blockers"]:
         raise EditError("This change breaks the part, so it can't be applied")
     part = resolve_part(root, done["part_file"])
-    sync.refuse_if_held(root, part)
+    _guard(root, part)
     with _write_lock:
         if _sha(part) != done["part_sha"]:
             raise EditError("The part file changed after this preview. Preview it again")
-        assemblies = _assemblies(root, part)
+        assemblies = [a for a in _assemblies(root, part) if not _released(root, a)]  # a released assembly keeps the parts it was released with
         files = [part, *assemblies]
         drawn = [m for m in cad_model.find_models(root) if cad_model.model_status(live_dir, m)["state"] == "ready"]
         backups = {p: snapshot_design(p, tag="pre_dimension_edit") for p in files}
@@ -259,7 +277,7 @@ def undo(root: Path, live_dir: Path, edit_id: str) -> Dict[str, Any]:
         edit = _safe_read_json(path)
         if not edit or edit["undone"]:
             raise EditError("There is no such change to undo")
-        sync.refuse_if_held(root, root / edit["part_file"])
+        _guard(root, root / edit["part_file"])
         pairs = [(root / f["path"], Path(f["backup"]), f["sha_after"]) for f in edit["files"]]
         for p, b, sha in pairs:
             if not p.is_file() or _sha(p) != sha:
@@ -316,9 +334,19 @@ def start(kind: str, root: Path, live_dir: Path, **kw: Any) -> str:
         _jobs[jid] = {"state": "working", "kind": kind, "root": str(root)}
         source: Optional[Dict[str, Any]] = _jobs.get(str(kw.get("preview") or ""))
 
+    def size() -> int:
+        """Bytes SolidCraft has to read, which is what the time depends on."""
+        rels = [kw.get("part_file"), *(kw.get("paths") or []), ((source or {}).get("result") or {}).get("part_file")]
+        try:
+            return sum((Path(root) / r).stat().st_size for r in rels if isinstance(r, str) and (Path(root) / r).is_file())
+        except OSError:
+            return 0
+
+    what = {"sync": {"combine": "combine", "fix_links": "relink", "refresh_links": "relink", "slim": "slim"}.get(str(kw.get("what")), "sync")}.get(kind, kind)
+
     def work() -> None:
         try:
-            with _busy:
+            with _busy, waits.on(live_dir, f"job:{jid}", kind=what, size=size(), what=f"{root}|{kw.get('what') or ''}|{kw.get('paths') or kw.get('part_file') or ''}"):
                 if kind == "preview":
                     result = preview(root, resolve_part(root, kw["part_file"]), clean_changes(kw["changes"]))
                 elif kind == "apply":

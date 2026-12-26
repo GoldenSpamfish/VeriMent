@@ -87,7 +87,7 @@ def probe_backends(*, include_emulation_images: Optional[bool] = None) -> Dict[s
     probes["kicad_ngspice"] = BackendProbe(
         name="KiCad 10 + ngspice" if kicad_bin else "ngspice (KiCad 10 not found)",
         available=bool(ngspice_dll and ngspice_dll.exists()),
-        detail=(f"Boards and circuits ({kicad_bin})" if kicad_bin else "Circuits only. Board checks need KiCad 10") if (ngspice_dll and ngspice_dll.exists()) else "KiCad 10 ngspice not found",
+        detail=(f"Boards and circuits ({kicad_bin})" if kicad_bin else "Circuits, and VeriMent's own board checks. KiCad 10 is needed to make boards and Gerbers") if (ngspice_dll and ngspice_dll.exists()) else "KiCad 10 ngspice not found",
         path=str(kicad_cli if (kicad_cli and kicad_cli.exists()) else (ngspice_dll or "")),
     )
 
@@ -281,6 +281,8 @@ def _run_here(command: str, folder: Path, env: Dict[str, str], timeout: int) -> 
         env.setdefault("WM_PROJECT_DIR", extra)
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"  # the scripts call python3, which needs this environment's packages
     link = Path("/workspace")
+    if link.is_symlink() and os.readlink(link) == "/opt/veriment/job":
+        link = Path("/opt/veriment/job")  # made by scripts/setup_cloud.sh, for users who can't write in /
     with open(Path(tempfile.gettempdir()) / "veriment_workspace.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # one run at a time shares the name
         if link.is_symlink():

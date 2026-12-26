@@ -1,4 +1,5 @@
 """Two versions of the CAD over each other: only real changes may light up."""
+from pathlib import Path
 import subprocess
 
 import numpy as np
@@ -107,3 +108,42 @@ def test_only_commits_can_be_asked_for(tmp_path):
     model = {"id": "m", "rel_path": "cad/m.sc"}
     for bad in ("--output=x", "HEAD;ls", "", "../x"):
         assert "error" in cad_diff.ask(tmp_path, tmp_path / "live", model, bad, "now")
+
+
+def test_a_step_file_from_another_program_is_compared_by_itself(tmp_path: Path) -> None:
+    """Fusion, Onshape or SolidWorks: export STEP, commit, and see what changed."""
+    import json
+    import time
+
+    from cad_adapters.solidcraft.engine.sc_client import resolve_solidcraft_exe
+
+    try:
+        exe = resolve_solidcraft_exe()
+    except Exception:  # noqa: BLE001
+        pytest.skip("SolidCraft is not installed")
+    root, live = tmp_path / "p", tmp_path / "live"
+    root.mkdir()
+    live.mkdir()
+
+    def git(*a: str) -> str:
+        return subprocess.run(["git", "-C", str(root), "-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false", *a], check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    ids = []
+    for h in (10, 14):
+        cmd = {"commands": [{"command": "solid.box", "params": {"length": 40, "width": 20, "height": h, "corner": [0, 0, 0], "operation": "new_body", "body_name": "Block"}}]}
+        subprocess.run([exe, "run", "-", "--out", str(root / "block.step"), "--quiet"], input=json.dumps(cmd), text=True, check=True, capture_output=True)
+        git("add", "-A")
+        git("commit", "-qm", f"{h} mm")
+        ids.append(git("rev-parse", "--short", "HEAD"))
+    assert cad_diff.tree(root)["commits"][0]["cad"] == ["block.step"]
+    model = cad_diff.one_file(root, "block.step")
+    for _ in range(240):
+        d = cad_diff.ask(root, live, model, *ids)
+        if not d.get("working"):
+            break
+        time.sleep(0.5)
+    assert d["alone"] == "block.step" and d["keep"] == []
+    a, b = d["rows"][0]["volume"]
+    assert (a, b) == (pytest.approx(8000, abs=1), pytest.approx(11200, abs=1))
+    assert cad_diff.one_file(root, "../x.step") is None and cad_diff.one_file(root, "notes.md") is None

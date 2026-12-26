@@ -18,6 +18,17 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 - The user can't open a server that runs in the cloud. To show the workbench, run `env-snapshot PROJECT --out DIR` and publish that folder as a private page. Refresh it after changes.
 - Keep the user's project in its own repository and commit there. See `docs/WITH_FRIENDS.md`.
 
+## CAD files and Git
+- Rename or move a part with `env-cad move OLD NEW`, never with `mv` or `git mv`: assemblies link parts by path. `env-cad status` lists broken links, `env-cad fix-links` repairs them.
+- Released parts are locked. Before changing one, ask the user, then `env-cad revise PART`. Only release when the user says so.
+- `env-cad find WORDS` and `env-cad used PART` search every body, material and assembly. Look before modeling something that may exist.
+- A Git merge that stops at a `.sc` file: `env-cad combine FILE`. If it refuses, tell the user what clashes and let them choose.
+- In Claude Code, `git status` may call `.sc` files changed when only their drawn shape is. `env-sync status` and `env-cad status` compare the designs themselves.
+
+## Simulations and boards
+- Solvers print how long a run takes and how much memory it needs. Tell the user before a run over 10 minutes. If one is too big for this computer, follow `docs/COMPUTE.md` with them. Don't coarsen the mesh without saying so.
+- Without KiCad 10, `env-pcb-check BOARD.kicad_pcb` does DRC and ERC. It doesn't replace KiCad's own check before ordering. Making boards and Gerbers still needs KiCad 10.
+
 ## Working in the Workbench
 - **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment. A comment can be about a check, build or wiring finding instead of a part; it then carries the finding's text.
 - **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.

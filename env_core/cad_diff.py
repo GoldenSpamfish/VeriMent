@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 
-from env_core import cad_model, motion
+from env_core import cad_model, motion, waits
 
 NOW = "now"
 CAD = (".sc", ".step", ".stp")
@@ -66,7 +66,7 @@ def tree(root: Path) -> Dict[str, Any]:
         refs = [r.replace("HEAD -> ", "") for r in said if r not in ("HEAD", "grafted")]
         near = [r for r in refs if "/" not in r or not any(r.endswith("/" + s) for s in refs)]  # origin/x beside x says nothing new
         names = [f for f in files.splitlines() if f.strip()]
-        out.append({"id": q[0], "from": q[1].split(), "author": q[2], "when": q[3], "refs": [r.removeprefix("tag: ") for r in near if not r.endswith("/HEAD")][:4], "here": any(r == "HEAD" or r.startswith("HEAD ->") for r in said), "title": q[5][:200], "files": len(names), "cad": [f for f in names if f.lower().endswith(".sc")][:60]})
+        out.append({"id": q[0], "from": q[1].split(), "author": q[2], "when": q[3], "refs": [r.removeprefix("tag: ") for r in near if not r.endswith("/HEAD")][:4], "here": any(r == "HEAD" or r.startswith("HEAD ->") for r in said), "title": q[5][:200], "files": len(names), "cad": [f for f in names if f.lower().endswith(CAD)][:60]})
     lanes: List[Optional[str]] = []
     for c in out:
         mine = [i for i, x in enumerate(lanes) if x == c["id"]]
@@ -118,11 +118,18 @@ def version(root: Path, live_dir: Path, model: Mapping[str, Any], rev: str) -> T
     rel = Path(model["rel_path"]).as_posix()
     if rev == NOW:
         p = cad_model.scene_path(live_dir, model["id"])
+        if model.get("alone") and (p is None or cad_model.model_status(live_dir, dict(model))["state"] != "ready"):
+            if not Path(model["path"]).is_file():
+                return "gone", {}
+            cad_model.build_model(live_dir, dict(model))
+            p = cad_model.scene_path(live_dir, model["id"])
         if p is None:
             raise LookupError("Open the 3D model once first")
         st = p.stat()
         return f"now{st.st_mtime_ns}", _bodies(json.loads(p.read_text(encoding="utf-8")))
     rows = _files(root, rev)
+    if model.get("alone") and rel not in [r[0] for r in rows]:
+        return "none", {}  # added or removed: the other version has it
     if rel not in [r[0] for r in rows]:
         raise LookupError(f"{Path(rel).name} isn't in that version yet")
     key = _key(rows, rel)
@@ -307,13 +314,17 @@ def _pack(t: np.ndarray) -> Optional[Dict[str, Any]]:
     return {"at": [round(float(x), 4) for x in lo], "step": step, "n": [len(v), len(i)], "p": e(v), "i": e(i), "wide": wide} if len(i) else None
 
 
-def _result(root: Path, live_dir: Path, model: Mapping[str, Any], a: str, b: str) -> Dict[str, Any]:
+def _result(root: Path, live_dir: Path, model: Mapping[str, Any], a: str, b: str, w: Optional[waits.Wait] = None) -> Dict[str, Any]:
     ka, va = version(root, live_dir, model, a)
+    if w:
+        w.at(4, 10, "Drew the version before")
     kb, vb = version(root, live_dir, model, b)
+    if w:
+        w.at(8, 10, "Drew both versions")
     rows = [] if ka == kb else compare(va, vb)
     changed = {r["name"] for r in rows}
     # Parts that didn't change are drawn from the model on screen when they are in it, and sent along when they aren't
-    shown = vb if b == NOW else version(root, live_dir, model, NOW)[1]
+    shown = {} if model.get("alone") else vb if b == NOW else version(root, live_dir, model, NOW)[1]
     still = [n for n in vb if n not in changed]
     here = [n for n in still if n in shown and (b == NOW or np.array_equal(np.sort(_ids(vb[n])), np.sort(_ids(shown[n]))))]
     rest = [vb[n] for n in still if n not in set(here)]
@@ -323,7 +334,16 @@ def _result(root: Path, live_dir: Path, model: Mapping[str, Any], a: str, b: str
         if r["state"] == "moved":  # one shape, drawn twice
             r = {**r, "gone": r["gone"][:0], "shift": [round(float(x), 3) for x in r["gone"].reshape(-1, 3).min(axis=0) - r["new"].reshape(-1, 3).min(axis=0)]}
         out.append({"name": r["name"], "state": r["state"], **({"shift": r["shift"]} if "shift" in r else {}), **({"by": r["by"]} if "by" in r else {}), **({"volume": [round(x, 1) for x in v]} if v else {}), **{k: _pack(r[k]) for k in ("same", "gone", "new")}})
-    return {"a": a, "b": b, "model": model["id"], "rows": out, "keep": here, "rest": _pack(np.concatenate(rest)) if rest else None}
+    return {"a": a, "b": b, "model": model["id"], **({"alone": model["rel_path"]} if model.get("alone") else {}), "rows": out, "keep": here, "rest": _pack(np.concatenate(rest)) if rest else None}
+
+
+def one_file(root: Path, rel: str) -> Optional[Dict[str, Any]]:
+    """Any CAD file of the project, a STEP file too, to compare by itself. It doesn't have to be in the assembly, or still exist."""
+    root = Path(root).resolve()
+    p = (root / rel).resolve()
+    if not p.is_relative_to(root) or p.suffix.lower() not in CAD:
+        return None
+    return {"id": "file_" + hashlib.sha256(rel.encode()).hexdigest()[:12], "path": p, "rel_path": p.relative_to(root).as_posix(), "alone": True}
 
 
 def ask(root: Path, live_dir: Path, model: Mapping[str, Any], a: str, b: str, peek: bool = False) -> Dict[str, Any]:
@@ -340,8 +360,8 @@ def ask(root: Path, live_dir: Path, model: Mapping[str, Any], a: str, b: str, pe
         if not full:
             return {"error": "That version isn't on this computer"}
         revs.append(full)
-    now = cad_model.scene_path(live_dir, model["id"])
-    mark = hashlib.sha256(json.dumps(["v2", *revs, model["id"], now.stat().st_mtime_ns if now else 0]).encode()).hexdigest()[:20]
+    now = None if model.get("alone") and not Path(model["path"]).is_file() else cad_model.scene_path(live_dir, model["id"]) if not model.get("alone") else Path(model["path"])
+    mark = hashlib.sha256(json.dumps(["v3", *revs, model["id"], now.stat().st_mtime_ns if now else 0]).encode()).hexdigest()[:20]
     keep = _folder(live_dir) / f"diff_{mark}.json"
     if keep.is_file():
         return json.loads(keep.read_text(encoding="utf-8"))
@@ -355,7 +375,8 @@ def ask(root: Path, live_dir: Path, model: Mapping[str, Any], a: str, b: str, pe
 
             def work() -> None:
                 try:
-                    got = _result(root, live_dir, model, *revs)
+                    with waits.on(live_dir, f"diff:{a}:{b}", kind="compare", size=Path(model["path"]).stat().st_size if Path(model["path"]).is_file() else 0, what=str(model["path"])) as w:
+                        got = _result(root, live_dir, model, *revs, w)
                     got.update(a=a, b=b)
                     part = keep.with_suffix(".part")
                     part.write_text(json.dumps(got, separators=(",", ":")), encoding="utf-8")

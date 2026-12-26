@@ -50,7 +50,7 @@
     async function busy(note, text, fn) {
       if (working) return;
       working = true;
-      note.className = 'cmNote'; note.textContent = text;
+      note.className = 'cmNote'; note.textContent = text; if (text && window.VMWait) note.replaceChildren(window.VMWait.bar('job:*', text.replace(/…$/, '')));
       slot.querySelectorAll('button,input').forEach((n) => { n.disabled = true; });
       try { await fn(); } catch (e) {
         note.className = 'dmBad'; note.textContent = e.message || 'That did not work.';
