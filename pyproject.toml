@@ -29,6 +29,7 @@ dev = ["pytest>=8.0"]
 [project.scripts]
 # Core VeriMent multi-domain verification CLIs
 env-grade = "env_core.cli:cmd_grade"
+env-cad = "env_core.cad_repo:main"
 env-dossier = "env_core.cli:cmd_dossier"
 env-tolerance = "env_core.cli:cmd_tolerance"
 env-pilot = "env_core.cli:cmd_pilot"

@@ -50,7 +50,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, 
 import numpy as np
 import yaml
 
-from env_core import assembleability, motion, reach, tools, whatchanged
+from env_core import assembleability, cad_model, motion, reach, tools, waits, whatchanged
 
 FILE = "assembly.yaml"
 ROUND_MM = 14.0  # a part this close to a wire is one the wire goes around
@@ -1057,8 +1057,9 @@ def ask(root: Path, live_dir: Path, model_id: str, style: str, stamp: Any) -> Di
 
         def work() -> None:
             try:
-                p = Project(root, live_dir, model_id)
-                first = p.result(style)
+                with waits.on(live_dir, "plan", kind="plan" if (Path(live_dir) / "assembly_room.json").is_file() else "plan_first", size=len(cad_model.measures(live_dir, model_id)) or 100, what=f"{root}|{model_id}"):
+                    p = Project(root, live_dir, model_id)
+                    first = p.result(style)
                 job["out"], job["done"] = {**first, "thinking": True}, True  # show the check now. Suggestions follow
                 job["out"] = {**first, "ideas": p.check.ideas(first["plan"], style or None)}
             except LookupError as e:

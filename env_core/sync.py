@@ -140,6 +140,11 @@ class Repo:
         for it in items:
             if len(it) > 3:
                 out.add(it[3:])
+        if self.slim and out:
+            cad = {k for k in out if k.lower().endswith(".sc") and self.path(k).is_file()}
+            if cad:  # Git can call a CAD file changed when only its drawn shape is, or when it may not run the filter
+                there = {ln.split("\t", 1)[1]: ln.split()[2] for ln in _git(self.top, "ls-tree", "-r", "HEAD", "--", *sorted(cad), ok=False).splitlines() if "\t" in ln}
+                out -= {k for k in cad if there.get(k) == self.file_blob(k, self.path(k))}
         return out
 
     def diff(self, a: str, b: str) -> Dict[str, str]:
@@ -149,7 +154,17 @@ class Repo:
     def blob(self, commit: str, key: str) -> str:
         return _git(self.top, "rev-parse", "--verify", "--quiet", f"{commit}:{key}", ok=False).strip()
 
+    @property
+    def slim(self) -> bool:
+        from env_core import cad_repo
+
+        return cad_repo.filtered(self.top)
+
     def file_blob(self, key: str, file: Path) -> str:
+        if key.lower().endswith(".sc") and self.slim:
+            from env_core import cad_repo
+
+            return cad_repo.blob_id(file)
         return _git(self.top, "hash-object", f"--path={key}", str(file), ok=False).strip()
 
 
@@ -193,6 +208,9 @@ def refresh(repo: Repo) -> None:
             if n not in there and have[n]:
                 _git(repo.root, "update-ref", "-d", mine)
         note.update(at=time.time(), error="")
+        from env_core import cad_repo
+
+        cad_repo.protect(repo.root)
     except SyncError as exc:
         note.update(tried=time.time(), error=str(exc))
         raise
@@ -264,6 +282,9 @@ def _change_locks(repo: Repo, change: Callable[[Locks], str]) -> None:
             time.sleep(0.1 * (attempt + 1))
             continue
         _git(repo.root, "update-ref", REF, new)
+        from env_core import cad_repo
+
+        cad_repo.protect(repo.root)
         return
     raise SyncError("Other computers keep changing the check-outs. Try again in a moment.")
 
@@ -448,17 +469,21 @@ def _in_use(repo: Repo, keys: Sequence[str]) -> List[str]:
     return busy
 
 
-def _get(repo: Repo, live_dir: Path) -> Dict[str, Any]:
+def _get(repo: Repo, live_dir: Path, combined: Optional[Dict[str, bytes]] = None) -> Dict[str, Any]:
+    """Take the update. `combined` holds parts that changed on both sides, already put together (see cad_merge)."""
     from cad_adapters.solidcraft.engine.collab import snapshot_design
 
     plan = _plan(repo, live_dir)
+    for k in combined or {}:
+        if plan["blocked"].pop(k, None):
+            plan["links"][k] = set()
     if plan["why"]:
         raise SyncError(plan["why"])
     if not plan["files"]:
         return {"files": [], "warnings": []}
     if plan["blocked"]:
         names = ", ".join(repo.local(k) for k in list(plan["blocked"])[:5])
-        raise SyncError(f"Changed both here and by someone else: {names}. CAD files can't be merged, so choose which version to keep. Ask the connected AI to help, or keep a copy of yours elsewhere first.")
+        raise SyncError(f"Changed both here and by someone else: {names}. Combine them, or choose which version to keep. The connected AI can help.")
     busy = _in_use(repo, list(plan["files"]))
     if busy:
         raise SyncError(f"Close {', '.join(busy[:5])} in other programs first")
@@ -495,6 +520,8 @@ def _get(repo: Repo, live_dir: Path) -> Dict[str, Any]:
             for k, data in kept.items():
                 repo.path(k).write_bytes(data)
         raise
+    for k, data in (combined or {}).items():
+        repo.path(k).write_bytes(data)
     # Links: assemblies that lost this computer's refresh, and assemblies that came without a part's new version
     warnings, locks, me = [], _locks(repo), _me(repo)
     came = {k for k, kind in plan["files"].items() if kind != "D" and k.lower().endswith(".sc")}
@@ -675,8 +702,11 @@ def refresh_assembly(root: Path, live_dir: Path, rel: str) -> Dict[str, Any]:
 def state(root: Path, live_dir: Path, ask: bool = True) -> Dict[str, Any]:
     """Everything the workbench shows about sharing. Doesn't wait for the network."""
     repo = Repo(root)
+    from env_core import cad_repo
+
+    cad = cad_repo.state(repo.root) if repo.top else {}
     if repo.why:
-        return {"shared": False, "why": repo.why}
+        return {"shared": False, "why": repo.why, "cad": cad}
     if ask:
         refresh_soon(repo)
     note, me, locks, dirty = _seen.get(str(repo.dir), {}), _me(repo), _locks(repo), repo.dirty()
@@ -693,7 +723,7 @@ def state(root: Path, live_dir: Path, ask: bool = True) -> Dict[str, Any]:
         "loose": sorted(repo.local(k) for k in dirty if k.lower().endswith(".sc") and k.startswith(repo.prefix) and k.casefold() not in held
                         and "/." not in f"/{k}" and _only_links(repo, live_dir, k, "HEAD") is None),
         "update": {"files": [repo.local(k) for k in plan["files"]], "commits": plan["commits"], "blocked": [repo.local(k) for k in plan["blocked"]], "why": plan["why"]},
-        "to_send": plan["ahead"], "checked": note.get("at") or 0, "error": note.get("error") or "",
+        "cad": cad, "to_send": plan["ahead"], "checked": note.get("at") or 0, "error": note.get("error") or "",
     }
 
 
@@ -707,6 +737,13 @@ def act(root: Path, live_dir: Path, what: str, paths: Sequence[str] = (), note: 
         return refresh_assembly(root, live_dir, paths[0])
     if what in ("check_out", "take_over", "release") and len(paths) == 1:
         return release(root, paths[0]) if what == "release" else check_out(root, paths[0], str(note or ""), take_over=what == "take_over")
+    from env_core import cad_repo
+
+    if what in cad_repo.ACTIONS:
+        try:
+            return cad_repo.act(root, live_dir, what, paths, str(note or ""))
+        except cad_repo.CadError as exc:
+            raise SyncError(str(exc)) from None
     raise SyncError("Unknown action")
 
 
