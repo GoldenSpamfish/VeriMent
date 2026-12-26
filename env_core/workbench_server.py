@@ -103,6 +103,7 @@ ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
     "routes.js": (ASSETS_DIR / "routes.js", "application/javascript; charset=utf-8"),
     "diff3d.js": (ASSETS_DIR / "diff3d.js", "application/javascript; charset=utf-8"),
+    "labels.js": (ASSETS_DIR / "labels.js", "application/javascript; charset=utf-8"),
     "wait.js": (ASSETS_DIR / "wait.js", "application/javascript; charset=utf-8"),
     "method.js": (ASSETS_DIR / "method.js", "application/javascript; charset=utf-8"),
     "three_viewer.min.js": (ASSETS_DIR / "three_viewer.min.js", "application/javascript; charset=utf-8"),

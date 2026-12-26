@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **MIT license.**
+- **Wiring labels stay off the wires (`env_core/assets/labels.js`):** they are placed after everything is drawn, in the best spot that covers nothing. Arrows get shorter or longer to make room, and ends with the same name share one label. With no room at all, an arrow gets a number and a line under the drawing.
 - **CAD files stay small in Git (`env-cad setup`):** the drawn shape SolidCraft stores in each `.sc` stays on your computer. Quadrinator's 165 saved CAD versions pack into 23 MB instead of 628.
 - **Links follow a moved part:** `env-cad move` updates every assembly. Broken links are found, with where the part went, and fixed with one click. A commit that would leave an assembly without a part is stopped.
 - **Part revisions:** release a part as Rev A and it's locked until somebody starts Rev B. Records are small text files in `revisions/`.
