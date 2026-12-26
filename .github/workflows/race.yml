@@ -1,0 +1,14 @@
+name: Race
+on: {push: {branches: [repeatable-stress]}}
+permissions: {contents: read}
+jobs:
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy: {fail-fast: false, matrix: {case: [as_now, results1, solver1, both1, all1]}}
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/setup_cloud.sh
+      - run: PYTHONPATH=. /opt/veriment/venv/bin/python .github/race/deck.py
+      - run: PAR=1 TH=4 /opt/veriment/venv/bin/python .github/race/loop.py 150 ${{ matrix.case }}
+      - run: PAR=3 TH=4 /opt/veriment/venv/bin/python .github/race/loop.py 150 ${{ matrix.case }}
