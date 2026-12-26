@@ -71,6 +71,14 @@ def main() -> int:
                 raise RuntimeError("the example board has errors")
             return f"made one with {got['component_count']} parts, with its Gerbers"
 
+        def motion():
+            from solvers.tolerance_sim import run_mujoco_stroke_bind_check as slide
+
+            free, stuck = (slide(misalignment_mm=m, stiffness_n_per_mm=400.0, drive_force_n=25.0, stroke_m=0.2) for m in (0.0, 0.5))
+            if not (free["ran"] and stuck["ran"]) or free["stalled"] or not stuck["stalled"]:
+                raise RuntimeError("MuJoCo gave no answer or a wrong one")
+            return "a straight slide runs and a crooked one jams"
+
         def page():
             from env_core import method, views, workbench_server  # noqa: F401
 
@@ -80,6 +88,7 @@ def main() -> int:
         step("Stress", stress)
         step("Circuits", circuit)
         step("Circuit boards", board)
+        step("Motion physics", motion)
         step("Workbench", page)
     return 1 if bad else 0
 

@@ -539,6 +539,10 @@ class SolidCraftSession:
             while not info_file.exists() or info_file.stat().st_size == 0:
                 if self.proc.poll() is not None:
                     err_txt = self.proc.stderr.read() if self.proc.stderr else ""
+                    if "--render-gpu" in args and "HostUnavailable" in err_txt:  # no graphics card here: draw with the processor
+                        args.remove("--render-gpu")
+                        self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                        continue
                     raise RuntimeError(f"solidcraft-cli mcp exited early (rc={self.proc.returncode}): {err_txt.strip()}")
                 if time.perf_counter() > deadline:
                     raise TimeoutError(f"Timed out after {boot_timeout:.1f}s waiting for MCP info file {info_file}")

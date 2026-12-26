@@ -91,19 +91,19 @@ def probe_backends(*, include_emulation_images: Optional[bool] = None) -> Dict[s
         path=str(kicad_cli if (kicad_cli and kicad_cli.exists()) else (ngspice_dll or "")),
     )
 
-    # MuJoCo (native Windows Python)
+    # MuJoCo
     try:
         import mujoco  # type: ignore
         probes["mujoco"] = BackendProbe(
             name="MuJoCo Physics",
             available=True,
-            detail=f"mujoco {mujoco.__version__} (native Windows)",
+            detail=f"mujoco {mujoco.__version__}",
         )
     except Exception:
         probes["mujoco"] = BackendProbe(
             name="MuJoCo Physics",
             available=False,
-            detail="Install with: uv pip install mujoco",
+            detail="Install with: pip install mujoco",
         )
 
     # NVIDIA GPU

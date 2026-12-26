@@ -33,7 +33,7 @@ cad() { # SolidCraft's command-line build, from its own releases, checked agains
 
 python_side() { # VeriMent and what it computes with, in its own environment
   [[ -x "$OPT/venv/bin/python" ]] || python3 -m venv "$OPT/venv" || return 1
-  "$OPT/venv/bin/pip" install -q --disable-pip-version-check -e "$REPO[dev]" gmsh manifold3d pypardiso shapely mapbox_earcut rtree || return 1
+  "$OPT/venv/bin/pip" install -q --disable-pip-version-check -e "$REPO[dev,physics]" gmsh manifold3d pypardiso shapely mapbox_earcut rtree || return 1
   local f; for f in "$OPT"/venv/bin/env-* "$OPT"/venv/bin/agcad-*; do $SUDO ln -sfn "$f" "/usr/local/bin/$(basename "$f")"; done
 }
 

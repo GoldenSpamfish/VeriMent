@@ -11,6 +11,8 @@
 - **Search every project** by part, body or material, and see where a part is used.
 - **STEP files are compared in 3D** too, and a STEP file can be the project's main model.
 - **Loading bars with the time left (`env_core/waits.py`)**, learned from earlier runs on the same computer.
+- **MuJoCo in the cloud:** the cloud setup now installs it. It never needed a graphics card.
+- **Live SolidCraft sessions without a graphics card** now draw with the processor instead of stopping.
 - **Circuit boards from nothing, without KiCad:** `PCBBuilder` now writes the schematic, the board with its filled copper, the Gerbers, drill files, placement list and pictures itself when KiCad 10 isn't there. They are ordinary KiCad files (7 and newer). Checked by opening them in KiCad 7: same nets, no errors, and the same copper on every layer. `env-pcb-export` does the last step for any board, `env-pcb-libraries` fetches the parts. Example: `examples/fan_switch_board.py`.
 - **Vias stay out of small solder pads** unless there's no other way, and labels on downward pins no longer cover the part in schematics.
 - **DRC and ERC without KiCad (`env-pcb-check`):** clearance, shorts, open nets, holes, widths, board edge, keep-outs, courtyards, custom rules, and board against schematic. It agrees with KiCad 10 on both Quadrinator boards.
