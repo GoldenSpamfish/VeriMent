@@ -1,0 +1,540 @@
+"""Everything a board house needs from a KiCad board, without KiCad.
+
+    env-pcb-export board.kicad_pcb                  # writes exports/ beside the board
+    env-pcb-export board.kicad_pcb --view PROJECT   # and adds the board to that project's workbench
+
+Gerbers with layer, pad and net names (X2), drill files, a zip to upload, the placement list, and a picture of each side. It
+reads boards saved by KiCad 7 or newer, so a board that somebody edited in KiCad exports here too.
+"""
+
+from __future__ import annotations
+
+import csv
+from datetime import datetime, timezone
+import html
+import math
+from pathlib import Path
+import re
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+import zipfile
+
+from cad_adapters.kicad import board_check as bc
+from cad_adapters.kicad.sexpr import Sym, child_float, child_val, first_child, iter_children, parse_sexpr, tag_name
+
+NAMES = {"F.Silkscreen": "F.SilkS", "B.Silkscreen": "B.SilkS"}
+FILES = {"F.Paste": ("F_Paste", "gtp", "Paste,Top", "Positive"), "B.Paste": ("B_Paste", "gbp", "Paste,Bot", "Positive"), "F.SilkS": ("F_Silkscreen", "gto", "Legend,Top", "Positive"), "B.SilkS": ("B_Silkscreen", "gbo", "Legend,Bot", "Positive"),
+         "F.Mask": ("F_Mask", "gts", "Soldermask,Top", "Negative"), "B.Mask": ("B_Mask", "gbs", "Soldermask,Bot", "Negative"), "Edge.Cuts": ("Edge_Cuts", "gm1", "Profile,NP", "Positive")}
+
+# --- Lettering: one stroke wide, on a grid 4 wide and 6 high ------------------------------------
+_L = """A 00 26 40;12 32|B 00 06 36 45 44 33 03;33 42 41 30 00|C 45 36 16 05 01 10 30 41|D 00 06 26 44 42 20 00|E 46 06 00 40;03 33|F 46 06 00;03 33|G 45 36 16 05 01 10 30 41 43 23|H 00 06;40 46;03 43|I 16 36;26 20;10 30|J 46 41 30 10 01
+K 00 06;46 02;13 40|L 06 00 40|M 00 06 23 46 40|N 00 06 40 46|O 10 01 05 16 36 45 41 30 10|P 00 06 36 45 44 33 03|Q 10 01 05 16 36 45 41 30 10;22 40|R 00 06 36 45 44 33 03;23 40|S 45 36 16 05 04 13 33 42 41 30 10 01|T 06 46;26 20
+U 06 01 10 30 41 46|V 06 20 46|W 06 10 23 30 46|X 00 46;06 40|Y 06 23 46;23 20|Z 06 46 00 40|0 10 01 05 16 36 45 41 30 10;11 35|1 04 26 20;10 30|2 05 16 36 45 44 00 40|3 05 16 36 45 44 33 13;33 42 41 30 10 01|4 30 36 02 42|5 46 06 03 33 42 41 30 10 01
+6 45 36 16 05 01 10 30 41 42 33 03|7 06 46 10|8 13 04 05 16 36 45 44 33 13 02 01 10 30 41 42 33|9 01 10 30 41 45 36 16 05 04 13 43|a 14 34 43 40 10 01 12 42|b 06 00 30 41 43 34 04|c 43 34 14 03 01 10 30 41|d 46 40 10 01 03 14 44|e 02 42 43 34 14 03 01 10 30 41|f 36 26 15 10;03 33|g 40 10 01 03 14 44 4a 3b 1b|h 00 06;04 34 43 40
+i 24 20;26 25|j 24 2a 1b 0b;26 25|k 06 00;44 02;13 40|l 16 26 20;10 30|m 00 04 14 23 20;23 34 43 40|n 00 04 34 43 40|o 10 01 03 14 34 43 41 30 10|p 04 0b;04 34 43 41 30 00|q 44 4b;44 14 03 01 10 40|r 00 04;02 14 34|s 43 34 14 03 12 32 41 30 10 01|t 16 11 20 30;04 34
+u 04 01 10 40;44 40|v 04 20 44|w 04 10 23 30 44|x 00 44;04 40|y 04 20;44 1b 0b|z 04 44 00 40|. 20 21|, 21 20 1a|: 20 21;23 24|; 21 20 1a;23 24|! 26 22;20 21|? 05 16 36 45 44 22;20 21|- 03 43|+ 03 43;25 21|= 02 42;04 44|_ 00 40|/ 00 46|\\ 06 40|( 36 25 21 30|) 16 25 21 10|[ 36 16 10 30|] 16 36 30 10
+{ 36 25 24 13 22 21 30|} 16 25 24 33 22 21 10|< 45 03 41|> 05 43 01|* 24 22;14 32;34 12|# 10 16;30 36;02 42;04 44|% 00 46;05 16;30 41|& 40 05 16 25 01 10 20 42|' 26 24|" 16 14;36 34|@ 32 12 14 34 32 42 45 36 16 05 01 10 40|~ 03 14 32 43|^ 04 26 44|$ 45 05 03 43 41 01;26 20|µ 04 0b;01 10 30 41;44 40|° 16 05 14 25 16|± 04 44;26 22;00 40|Ω 00 10 12 04 16 36 44 32 30 40|| 26 2a"""
+
+
+def _glyphs() -> Dict[str, List[List[Tuple[float, float]]]]:
+    deep = {"a": -1, "b": -2}
+    out: Dict[str, List[List[Tuple[float, float]]]] = {}
+    for row in _L.split("\n"):
+        for g in re.split(r"\|(?=\S )", row):
+            out[g[0]] = [[(int(p[0]), deep.get(p[1]) if p[1] in deep else int(p[1])) for p in s.split()] for s in g[2:].split(";")] if g[0] != ";" else [[(2, 1), (2, 0), (1, -1)], [(2, 3), (2, 4)]]
+    return out
+
+
+GLYPHS = _glyphs()
+
+
+def letters(text: str, at: Tuple[float, float], size: Tuple[float, float], deg: float = 0.0, just: Sequence[str] = (), mirror: bool = False) -> List[List[Tuple[float, float]]]:
+    """The strokes of a text, in board coordinates (y down)."""
+    out = []
+    sx, sy, step = size[0] / 6.6, size[1] / 6, 5.7
+    lines = text.replace("\\n", "\n").split("\n")
+    for k, line in enumerate(lines):
+        w = max(len(line) * step - 1.7, 0)
+        x0 = 0.0 if "left" in just else -w if "right" in just else -w / 2
+        drop = 6 if "top" in just else 0 if "bottom" in just else 3
+        y0 = drop + k * 9.7 - (0 if "top" in just else (len(lines) - 1) * 9.7 * (1 if "bottom" in just else 0.5))
+        for i, ch in enumerate(line):
+            for s in GLYPHS.get(ch) or GLYPHS.get({"μ": "µ", "–": "-", "—": "-", "×": "x"}.get(ch, ch)) or ([] if ch.isspace() else GLYPHS["?"]):
+                row = []
+                for x, y in s:
+                    p = ((x0 + i * step + x) * sx * (-1 if mirror else 1), (y0 - y) * sy)
+                    q = bc._turn(p, deg)
+                    row.append((at[0] + q[0], at[1] + q[1]))
+                out.append(row)
+    return out
+
+
+# --- What is drawn on each layer ----------------------------------------------------------------
+
+
+class Layer:
+    """Things to draw: strokes with a round pen, and closed shapes (flashed when they repeat)."""
+
+    def __init__(self) -> None:
+        self.lines: List[Tuple[List[Tuple[float, float]], float, str, str]] = []
+        self.arcs: List[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], float]] = []
+        self.flashes: List[Tuple[Any, Tuple[float, float], str, str, str]] = []  # shape around 0, place, function, net, part.pin
+        self.areas: List[Tuple[Any, str, str]] = []
+
+
+def _on(names: Iterable[str], layer: str) -> bool:
+    side, kind = layer.split(".", 1)
+    return any(n == layer or n == f"*.{kind}" or (n == f"F&B.{kind}" and side in "FB") for n in names)
+
+
+def _float(node: Any, tag: str) -> Optional[float]:
+    v = child_val(node, tag, None)
+    return float(v) if isinstance(v, (int, float)) else None
+
+
+def _yes(node: Any, tag: str) -> bool:
+    return any((isinstance(x, Sym) and str(x) == tag) or (tag_name(x) == tag and (len(x) == 1 or str(x[1]) == "yes")) for x in node)
+
+
+class Fab:
+    def __init__(self, pcb: Path) -> None:
+        from shapely import affinity
+
+        self.path = Path(pcb)
+        self.board = bc.Board(self.path)
+        if self.board.outline is None:
+            raise ValueError(f"{self.path.name} has no closed outline on Edge.Cuts")
+        tree = parse_sexpr(self.path.read_text(encoding="utf-8"), coerce_numbers=True)
+        self.layers: Dict[str, Layer] = {n: Layer() for n in [*self.board.layers, *FILES]}
+        self.drills: List[Tuple[float, Tuple[float, float], Tuple[float, float], bool, str]] = []
+        self.places: List[Dict[str, Any]] = []
+        setup = first_child(tree, "setup") or []
+        mask0, paste0, ratio0 = (child_float(setup, k, 0.0) for k in ("pad_to_mask_clearance", "pad_to_paste_clearance", "pad_to_paste_clearance_ratio"))
+        self.web = child_float(setup, "solder_mask_min_width", 0.0)
+        nets = {str(n[1]): str(n[2]) for n in iter_children(tree, "net") if len(n) > 2}
+
+        def net(node: Any) -> str:
+            c = first_child(node, "net")
+            return "" if not c or len(c) < 2 else str(c[2]) if len(c) > 2 else nets.get(str(c[1]), str(c[1]))
+
+        for g in tree[1:]:
+            t = tag_name(g)
+            if t in ("segment", "arc") and str(child_val(g, "layer")) in self.layers:
+                a, b = bc._pt(g, "start"), bc._pt(g, "end")
+                self.layers[str(child_val(g, "layer"))].lines.append(([a, b] if t == "segment" else bc._arc(a, bc._pt(g, "mid"), b), child_float(g, "width"), "Conductor", net(g)))
+            elif t == "via":
+                from shapely.geometry import Point
+
+                at, d = bc._pt(g, "at"), child_float(g, "drill")
+                ends = [str(x) for x in (first_child(g, "layers") or [None, "F.Cu", "B.Cu"])[1:]]
+                if {"F.Cu", "B.Cu"} - set(ends):
+                    raise ValueError("Blind and buried vias can't be exported here. Use KiCad for this board")
+                disc = Point(0, 0).buffer(child_float(g, "size") / 2, bc.ROUND)
+                for ly in self.board.layers:
+                    self.layers[ly].flashes.append((disc, at, "ViaPad", net(g), ""))
+                self.drills.append((d, at, at, True, "ViaDrill"))
+            elif t and t.startswith("gr_"):
+                self._draw(g, (0.0, 0.0), 0.0)
+            elif t == "footprint":
+                self._footprint(g, net, mask0, paste0, ratio0, affinity)
+        for it in self.board.items:
+            if it.type in ("Zone", "Graphic"):
+                for ly, s in it.shapes.items():
+                    self.layers[ly].areas.append((s, "Conductor", it.net))
+        if self.web > 0:
+            self._webs()
+
+    def _footprint(self, g: Any, net: Any, mask0: float, paste0: float, ratio0: float, affinity: Any) -> None:
+        fa = first_child(g, "at")
+        at, rot = (float(fa[1]), float(fa[2])), float(fa[3]) if len(fa) > 3 else 0.0
+        words = {str(q[1]).lower(): str(q[2]) for q in [*iter_children(g, "property"), *iter_children(g, "fp_text")] if len(q) > 2}
+        ref, value = words.get("reference", ""), words.get("value", "")
+        attr = [str(q) for q in (first_child(g, "attr") or [None])[1:]]
+        back = str(child_val(g, "layer", "F.Cu")) == "B.Cu"
+        if "exclude_from_pos_files" not in attr:
+            self.places.append({"ref": ref, "value": value, "package": str(g[1]).split(":")[-1], "x": at[0], "y": -at[1], "rot": 180 - (180 - rot) % 360, "side": "bottom" if back else "top"})
+
+        def pick(p: Any, key: str, base: float) -> float:
+            for n in (p, g):
+                v = _float(n, key)
+                if v is not None:
+                    return v
+            return base
+
+        for q in g[1:]:
+            t = tag_name(q)
+            if t == "pad":
+                num, kind, shape = str(q[1]), str(q[2]), str(q[3])
+                pa, sz, d = first_child(q, "at"), first_child(q, "size"), first_child(q, "drill")
+                w, h = float(sz[1]), float(sz[2])
+                dx, dy = bc._turn((float(pa[1]), float(pa[2])), rot)
+                spot, spin = (at[0] + dx, at[1] + dy), float(pa[3]) if len(pa) > 3 else 0.0
+                off = first_child(d, "offset") if d else None
+                hole = None
+                nums = [float(str(z)) for z in (d or [None])[1:] if not isinstance(z, list) and re.fullmatch(r"-?[\d.]+", str(z))]
+                if nums and kind != "smd":
+                    hw, hh = nums[0], nums[1] if len(nums) > 1 else nums[0]
+                    reach = abs(hw - hh) / 2
+                    ex, ey = bc._turn((reach, 0.0) if hw > hh else (0.0, reach), spin)
+                    hole = min(hw, hh)
+                    self.drills.append((hole, (spot[0] - ex, spot[1] - ey), (spot[0] + ex, spot[1] + ey), kind != "np_thru_hole", "ComponentDrill"))
+
+                def made(grow: float = 0.0, gx: float = 0.0, gy: float = 0.0) -> Any:
+                    s = bc._pad_shape(q, shape, w, h)
+                    if gx or gy:
+                        s = affinity.scale(s, (w + 2 * gx) / w, (h + 2 * gy) / h, origin=(0, 0))
+                    if grow:
+                        s = s.buffer(grow, bc.ROUND)
+                    if off:
+                        s = affinity.translate(s, float(off[1]), float(off[2]))
+                    return affinity.rotate(s, -spin, origin=(0, 0))
+
+                names = [str(z) for z in (first_child(q, "layers") or [None])[1:]]
+                bare = kind == "np_thru_hole" and hole is not None and max(w, h) <= max(nums) * 1.01
+                n = net(q)
+                fn = "ComponentPad" if kind == "thru_hole" else "SMDPad,CuDef" if kind != "np_thru_hole" else "WasherPad"
+                if not bare:
+                    s = made()
+                    for ly in self.board.layers:
+                        if _on(names, ly):
+                            self.layers[ly].flashes.append((s, spot, fn, n, f"{ref},{num}"))
+                m = pick(q, "solder_mask_margin", mask0)
+                pm, pr = pick(q, "solder_paste_margin", paste0), pick(q, "solder_paste_margin_ratio", 0.0) or pick(q, "solder_paste_ratio", ratio0)
+                for side in "FB":
+                    if _on(names, f"{side}.Mask"):
+                        s = made(m)
+                        if not s.is_empty:
+                            self.layers[f"{side}.Mask"].flashes.append((s, spot, "Material", "", ""))
+                    if _on(names, f"{side}.Paste") and w + 2 * (pm + pr * w) > 0 and h + 2 * (pm + pr * h) > 0:
+                        self.layers[f"{side}.Paste"].flashes.append((made(0.0, pm + pr * w, pm + pr * h), spot, "Material", "", ""))
+            elif t and (t.startswith("fp_") or t == "property"):
+                self._draw(q, at, rot, {"${REFERENCE}": ref, "${VALUE}": value})
+
+    def _draw(self, g: Any, at: Tuple[float, float], rot: float, words: Optional[Dict[str, str]] = None) -> None:
+        ly = NAMES.get(str(child_val(g, "layer", "")), str(child_val(g, "layer", "")))
+        if ly not in FILES:
+            return
+        L, t = self.layers[ly], tag_name(g)
+
+        def put(p: Tuple[float, float]) -> Tuple[float, float]:
+            q = bc._turn(p, rot)
+            return (at[0] + q[0], at[1] + q[1])
+
+        if t in ("fp_text", "gr_text", "property"):
+            eff = first_child(g, "effects") or []
+            if _yes(g, "hide") or _yes(eff, "hide"):
+                return
+            text = str(g[2] if t in ("fp_text", "property") else g[1])
+            for k, v in (words or {}).items():
+                text = text.replace(k, v)
+            f = first_child(eff, "font") or []
+            sz = first_child(f, "size")
+            h, w = (float(sz[1]), float(sz[2])) if sz else (1.0, 1.0)
+            pen = child_float(f, "thickness", 0.0) or 0.15 * h
+            just = [str(x) for x in (first_child(eff, "justify") or [None])[1:]]
+            a = first_child(g, "at")
+            deg = float(a[3]) if len(a) > 3 and isinstance(a[3], (int, float)) else 0.0
+            if t != "gr_text" and not _yes(g, "unlocked"):  # a part's text is kept readable
+                deg = (deg + 90) % 180 - 90 or 0.0
+                deg = 90.0 if deg == -90 else deg
+            for s in letters(text, put((float(a[1]), float(a[2]))), (w, h), deg, just, "mirror" in just):
+                L.lines.append((s, pen, "Other", ""))
+            return
+        st = first_child(g, "stroke")
+        pen = child_float(st, "width", 0.0) if st else child_float(g, "width", 0.0)
+        kind = t.split("_", 1)[1]
+        fill = str(child_val(g, "fill", "no")) in ("yes", "solid")
+        s = bc._graphic(g) if fill else None
+        if s is not None and not s.is_empty:
+            from shapely import affinity
+
+            L.areas.append((affinity.translate(affinity.rotate(s, -rot, origin=(0, 0)), *at), "Other", ""))
+            return
+        pen = pen or 0.1
+        if kind == "line":
+            L.lines.append(([put(bc._pt(g, "start")), put(bc._pt(g, "end"))], pen, "Other", ""))
+        elif kind == "arc":
+            L.arcs.append((put(bc._pt(g, "start")), put(bc._pt(g, "mid")), put(bc._pt(g, "end")), pen))
+        elif kind == "circle":
+            c, e = bc._pt(g, "center"), bc._pt(g, "end")
+            r = math.dist(c, e)
+            p = [put((c[0] + r * x, c[1] + r * y)) for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1))]
+            L.arcs += [(p[0], p[1], p[2], pen), (p[2], p[3], p[0], pen)]
+        elif kind == "rect":
+            (a, b), (c, d) = bc._pt(g, "start"), bc._pt(g, "end")
+            L.lines.append(([put(x) for x in ((a, b), (c, b), (c, d), (a, d), (a, b))], pen, "Other", ""))
+        elif kind == "poly":
+            p = [put(x) for x in bc._pts(g)]
+            if len(p) > 1:
+                L.lines.append(([*p, p[0]], pen, "Other", ""))
+
+    def _webs(self) -> None:
+        """Strips of solder mask thinner than the board house can hold are opened up instead."""
+        from shapely.ops import unary_union
+
+        for side in ("F.Mask", "B.Mask"):
+            s = self.shape(side)
+            if not s.is_empty:
+                more = s.buffer(self.web / 2, 16).buffer(-self.web / 2, 16).difference(s.buffer(1e-4)).buffer(-0.002).buffer(0.003)
+                for p in getattr(more, "geoms", [more]):
+                    if not p.is_empty and p.area > 1e-3 and unary_union([x for x in getattr(s, "geoms", [s]) if x.distance(p) < 0.01]).geom_type == "MultiPolygon":
+                        self.layers[side].areas.append((p, "Other", ""))
+
+    def shape(self, layer: str) -> Any:
+        """All that is on a layer, as one shape."""
+        from shapely import affinity
+        from shapely.geometry import LineString
+        from shapely.ops import unary_union
+
+        L = self.layers[layer]
+        out = [affinity.translate(s, *p) for s, p, *_ in L.flashes] + [s for s, *_ in L.areas]
+        out += [LineString(p).buffer(w / 2, 12) for p, w, *_ in L.lines if len(p) > 1] + [LineString(bc._arc(a, m, b)).buffer(w / 2, 12) for a, m, b, w in L.arcs]
+        return unary_union(out)
+
+    # --- Gerber ---------------------------------------------------------------------------------
+
+    def gerber(self, layer: str) -> str:
+        L = self.layers[layer]
+        n = len(self.board.layers)
+        if layer in FILES:
+            _, _, role, pol = FILES[layer]
+        else:
+            i = self.board.layers.index(layer) + 1
+            role, pol = f"Copper,L{i},{'Top' if i == 1 else 'Bot' if i == n else 'Inr'}", "Positive"
+        head = ["%TF.GenerationSoftware,VeriMent,env-pcb-export,1*%", f"%TF.CreationDate,{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S+00:00')}*%", "%TF.SameCoordinates,Original*%", f"%TF.FileFunction,{role}*%", *([] if layer == "Edge.Cuts" else [f"%TF.FilePolarity,{pol}*%"]), "%FSLAX46Y46*%", "%MOMM*%", "%LPD*%", "G01*", "G75*"]
+        defs: List[str] = []
+        known: Dict[Any, int] = {}
+        body: List[str] = []
+        state = {"net": "", "pin": "", "tool": 0}
+        copper = layer.endswith(".Cu")
+
+        def c(v: float) -> int:
+            return int(round(v * 1e6))
+
+        def xy(p: Sequence[float]) -> str:
+            return f"X{c(p[0])}Y{c(-p[1])}"
+
+        def tool(key: Any, make: Any, fn: str) -> None:
+            k = (key, fn)
+            if k not in known:
+                known[k] = 10 + len(known)
+                if fn != "Other":
+                    defs.append(f"%TA.AperFunction,{fn}*%")
+                defs.extend(make(known[k]))
+                if fn != "Other":
+                    defs.append("%TD*%")
+            if state["tool"] != known[k]:
+                body.append(f"D{known[k]}*")
+                state["tool"] = known[k]
+
+        def about(net: str, pin: str) -> None:
+            if not copper or (state["net"], state["pin"]) == (net, pin):
+                return
+            esc = lambda s: re.sub(r"[%*,\\]", lambda m: f"\\u{ord(m[0]):04X}", s)  # noqa: E731
+            if state["net"] or state["pin"]:
+                body.append("%TD*%")
+            if pin:
+                body.append("%TO.P," + ",".join(esc(x) for x in pin.split(",", 1)) + "*%")
+            if net or pin:
+                body.append(f"%TO.N,{esc(net)}*%")
+            state["net"], state["pin"] = net, pin
+
+        def pen(w: float, fn: str) -> None:
+            tool(("C", round(w, 6)), lambda d: [f"%ADD{d}C,{w:.6f}*%"], fn)
+
+        def region(p: Any) -> None:
+            from cad_adapters.kicad.board_writer import _polys, one_ring
+
+            for q in _polys(p):
+                ring = one_ring(q)
+                body.append("G36*")
+                body.append(f"{xy(ring[0])}D02*")
+                body.extend(f"{xy(z)}D01*" for z in [*ring[1:], ring[0]])
+                body.append("G37*")
+
+        for s, _, net in L.areas:
+            about(net, "")
+            region(s)
+        for pts, w, fn, net in L.lines:
+            about(net, "")
+            pen(w, fn if copper else "Profile" if layer == "Edge.Cuts" else "Other")
+            body.append(f"{xy(pts[0])}D02*")
+            body.extend(f"{xy(p)}D01*" for p in pts[1:])
+        for a, m, b, w in L.arcs:
+            pen(w, "Profile" if layer == "Edge.Cuts" else "Other")
+            ux, uy = _middle(a, m, b)
+            turn = (m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0])
+            if abs(turn) < 1e-12:  # half a circle: go by the middle point
+                turn = (a[0] - ux) * (m[1] - uy) - (a[1] - uy) * (m[0] - ux)
+            body += [f"{xy(a)}D02*", "G02*" if turn > 0 else "G03*", f"{xy(b)}I{c(ux - a[0])}J{c(-(uy - a[1]))}D01*", "G01*"]
+        for s, at, fn, net, pin in L.flashes:
+            about(net, pin)
+            x0, y0, x1, y1 = s.bounds
+            w, h = x1 - x0, y1 - y0
+            mid = max(abs(x0 + x1), abs(y0 + y1)) < 1e-6
+            if mid and abs(w - h) < 1e-6 and abs(s.area / (math.pi * w * w / 4) - 1) < 2e-3 and len(s.interiors if hasattr(s, "interiors") else [1]) == 0:
+                tool(("C", round(w, 6)), lambda d: [f"%ADD{d}C,{w:.6f}*%"], fn)
+            elif mid and abs(s.area - w * h) < 1e-9:
+                tool(("R", round(w, 6), round(h, 6)), lambda d: [f"%ADD{d}R,{w:.6f}X{h:.6f}*%"], fn)
+            elif s.geom_type == "Polygon" and not s.interiors and len(s.exterior.coords) < 1000:
+                ring = [(round(x, 6) + 0.0, round(-y, 6) + 0.0) for x, y in s.exterior.coords]
+                tool(tuple(ring), lambda d: [f"%AMP{d}*", f"4,1,{len(ring) - 1},", *[f"{x:.6f},{y:.6f}," for x, y in ring], "0*%", f"%ADD{d}P{d}*%"], fn)
+            else:
+                from shapely import affinity
+
+                region(affinity.translate(s, *at))
+                continue
+            body.append(f"{xy(at)}D03*")
+        about("", "")
+        return "\n".join([*head, *defs, *body, "M02*"]) + "\n"
+
+    def drill(self, plated: bool) -> str:
+        rows = [d for d in self.drills if d[3] == plated]
+        tools = sorted({(round(d[0], 3), d[4]) for d in rows})
+        n = len(self.board.layers)
+        out = ["M48", "; DRILL file VeriMent", "; FORMAT={-:-/ absolute / metric / decimal}", f"; #@! TF.FileFunction,{'Plated' if plated else 'NonPlated'},1,{n},{'PTH' if plated else 'NPTH'}", "FMAT,2", "METRIC"]
+        for i, (d, k) in enumerate(tools, 1):
+            out += [f"; #@! TA.AperFunction,{'Plated,PTH' if plated else 'NonPlated,NPTH'},{k}", f"T{i}C{d:.3f}"]
+        out += ["%", "G90", "G05"]
+        f = lambda v: f"{v + 0.0:.3f}"  # noqa: E731
+        for i, key in enumerate(tools, 1):
+            out.append(f"T{i}")
+            for _, a, b, _, _ in sorted(d for d in rows if (round(d[0], 3), d[4]) == key):
+                out.append(f"X{f(a[0])}Y{f(-a[1])}" + (f"G85X{f(b[0])}Y{f(-b[1])}" if math.dist(a, b) > 1e-6 else ""))
+                if math.dist(a, b) > 1e-6:
+                    out.append("G05")
+        return "\n".join([*out, "M30"]) + "\n"
+
+    # --- A picture ------------------------------------------------------------------------------
+
+    def picture(self, side: str = "F") -> str:
+        """The board from above, or from below as you see it once it's turned over."""
+        from shapely.geometry import LineString
+        from shapely.ops import unary_union
+
+        edge = self.board.outline
+        x0, y0, x1, y1 = edge.bounds
+        m = 2.0
+        copper, mask, silk = self.shape(f"{side}.Cu").intersection(edge), self.shape(f"{side}.Mask"), self.shape(f"{side}.SilkS").intersection(edge)
+        holes = unary_union([LineString([a, (b[0] + 1e-6, b[1])]).buffer(d / 2, 12) for d, a, b, _, _ in self.drills]) if self.drills else edge.difference(edge)
+
+        def path(g: Any) -> str:
+            from cad_adapters.kicad.board_writer import _polys
+
+            return "".join("M" + "L".join(f"{x:.2f} {y:.2f}" for x, y in r.coords[:-1]) + "Z" for p in _polys(g.simplify(0.012)) for r in (p.exterior, *p.interiors))
+
+        layers = [(edge, "#14523a"), (copper.difference(mask), "#1d6b4c"), (copper.intersection(mask), "#d9b45b"), (silk.difference(mask), "#f4f4ee"), (holes, "#17191c")]
+        flip = f' transform="translate({x0 + x1:.3f} 0) scale(-1 1)"' if side == "B" else ""
+        title = html.escape(f"{self.path.stem}, {'top' if side == 'F' else 'bottom'}")
+        return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x0 - m:.2f} {y0 - m:.2f} {x1 - x0 + 2 * m:.2f} {y1 - y0 + 2 * m:.2f}" width="{(x1 - x0 + 2 * m) * 10:.0f}" height="{(y1 - y0 + 2 * m) * 10:.0f}" role="img" aria-label="{title}"><title>{title}</title><g fill-rule="evenodd"{flip}>'
+                + "".join(f'<path fill="{c}" d="{path(g)}"/>' for g, c in layers if not g.is_empty) + "</g></svg>\n")
+
+
+def _middle(a: Sequence[float], m: Sequence[float], b: Sequence[float]) -> Tuple[float, float]:
+    ax, ay, bx, by, cx, cy = *a, *m, *b
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-12:
+        return ((ax + cx) / 2, (ay + cy) / 2)
+    return (((ax**2 + ay**2) * (by - cy) + (bx**2 + by**2) * (cy - ay) + (cx**2 + cy**2) * (ay - by)) / d, ((ax**2 + ay**2) * (cx - bx) + (bx**2 + by**2) * (ax - cx) + (cx**2 + cy**2) * (bx - ax)) / d)
+
+
+def export(pcb: Path, out: Optional[Path] = None) -> Dict[str, str]:
+    """Write everything into `exports/` beside the board."""
+    pcb = Path(pcb)
+    out = Path(out) if out else pcb.parent / "exports"
+    fab, name = Fab(pcb), pcb.stem
+    gerb = out / "gerbers"
+    gerb.mkdir(parents=True, exist_ok=True)
+    for old in gerb.iterdir():  # a layer that's gone mustn't stay in the zip
+        if old.is_file() and old.name.startswith(f"{name}") and old.suffix.lower() in (".gbr", ".gbrjob", ".drl", ".gtl", ".gbl", ".gts", ".gbs", ".gto", ".gbo", ".gtp", ".gbp", ".gm1") or re.fullmatch(r"\.g\d+", old.suffix):
+            old.unlink()
+    wrote = []
+    for ly in fab.layers:
+        base, ext = FILES[ly][:2] if ly in FILES else (ly.replace(".", "_"), {"F.Cu": "gtl", "B.Cu": "gbl"}.get(ly) or f"g{re.sub(r'[^0-9]', '', ly)}")
+        p = gerb / f"{name}-{base}.{ext}"
+        p.write_text(fab.gerber(ly), encoding="utf-8")
+        wrote.append(p)
+    for plated in (True, False):
+        if any(d[3] == plated for d in fab.drills):
+            p = gerb / f"{name}-{'PTH' if plated else 'NPTH'}.drl"
+            p.write_text(fab.drill(plated), encoding="utf-8")
+            wrote.append(p)
+    zp, cpl = out / f"{name}_gerbers.zip", out / f"{name}_cpl.csv"
+    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in wrote:
+            z.write(p, p.name)
+    with cpl.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["Ref", "Val", "Package", "PosX", "PosY", "Rot", "Side"])
+        for r in sorted(fab.places, key=lambda r: r["ref"]):
+            w.writerow([r["ref"], r["value"], r["package"], f"{r['x']:.6f}", f"{r['y']:.6f}", f"{r['rot']:.6f}", r["side"]])
+    pics = {}
+    for side, word in (("F", "top"), ("B", "bottom")):
+        p = out / f"{name}_{word}.svg"
+        p.write_text(fab.picture(side), encoding="utf-8")
+        pics[word] = str(p)
+    return {"gerbers_dir": str(gerb), "gerbers_zip": str(zp), "cpl_csv": str(cpl), "picture_top": pics["top"], "picture_bottom": pics["bottom"]}
+
+
+def view(pcb: Path, project: Path) -> Path:
+    """Show the board in the project's workbench: both sides, zoomable, with what the check says."""
+    pcb, project = Path(pcb).resolve(), Path(project).resolve()
+    fab = Fab(pcb)
+    vid = "board-" + re.sub(r"[^a-z0-9]+", "-", pcb.stem.lower()).strip("-")[:30]
+    x0, y0, x1, y1 = fab.board.outline.bounds
+    rep = bc.check_board(pcb)
+    bad = [v["description"] for v in rep["violations"] + rep["unconnected_items"] if v["severity"] == "error"]
+    facts = f"{x1 - x0:.1f} × {y1 - y0:.1f} mm, {len(fab.board.layers)} layers, {len([f for f in fab.board.footprints if f['pads']])} parts, {len(fab.drills)} holes"
+    name = html.escape(pcb.stem.replace("_", " "))
+    verdict = "No errors in the board check" if not bad else f"{len(bad)} errors in the board check. First: {html.escape(bad[0])}"
+    pics = "".join(f'<div class="side" id="{k}"{" hidden" if k == "B" else ""}>{re.sub(chr(32) + "(?:width|height)=" + chr(34) + "[0-9]+" + chr(34) + "(?= (?:height|role))", "", fab.picture(k))}</div>' for k in "FB")
+    page = f"""<style>body{{display:flex;flex-direction:column;height:100vh;box-sizing:border-box;margin:0}}#v{{flex:1;min-height:0;overflow:hidden;cursor:grab;touch-action:none}}.side{{width:100%;height:100%;transform-origin:0 0}}.side svg{{width:100%;height:100%;display:block}}</style>
+<body><h1>{name}</h1><p>{facts}. {verdict}.</p><p><button id="s">Turn over</button> <button id="z">Fit</button></p><div id="v">{pics}</div>
+<script>
+const v=document.getElementById('v'),S=[...document.querySelectorAll('.side')];let k=1,x=0,y=0,d=null;
+const put=()=>S.forEach(e=>e.style.transform=`translate(${{x}}px,${{y}}px) scale(${{k}})`);
+document.getElementById('s').onclick=()=>S.forEach(e=>e.hidden=!e.hidden);
+document.getElementById('z').onclick=()=>{{k=1;x=y=0;put()}};
+v.onwheel=e=>{{e.preventDefault();const r=v.getBoundingClientRect(),f=Math.min(40,Math.max(1,k*Math.exp(-e.deltaY*.0015)))/k,a=e.clientX-r.left,b=e.clientY-r.top;x=a-(a-x)*f;y=b-(b-y)*f;k*=f;if(k<=1)x=y=0;put()}};
+v.onpointerdown=e=>{{d=[e.clientX-x,e.clientY-y];v.setPointerCapture(e.pointerId)}};v.onpointermove=e=>{{if(d){{x=e.clientX-d[0];y=e.clientY-d[1];put()}}}};v.onpointerup=v.onpointercancel=()=>d=null;
+</script></body>
+"""
+    out = project / "views"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{vid}.html").write_text(page, encoding="utf-8")
+    (out / f"{vid}.yaml").write_text(f"title: {pcb.stem.replace('_', ' ').capitalize()} board\narea: Electrical\nkind: page\nlayout: full\ntab: boards\norder: 40\npage: {vid}.html\nsummary: Both sides of the board, and what its check found.\n", encoding="utf-8")
+    if project in pcb.parents:  # so the workbench says when the board has changed since
+        from env_core import views
+
+        views.write_values(project, vid, {}, uses=[pcb.relative_to(project).as_posix()], made_by=f"env-pcb-export {pcb.relative_to(project).as_posix()} --view .")
+    return out / f"{vid}.yaml"
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    import argparse
+    import sys
+
+    ap = argparse.ArgumentParser(prog="env-pcb-export", description="Gerbers, drill files, placement list and pictures from a KiCad board, without KiCad.")
+    ap.add_argument("board", type=Path)
+    ap.add_argument("-o", "--out", type=Path)
+    ap.add_argument("--anyway", action="store_true", help="export even if the board check finds errors")
+    ap.add_argument("--view", type=Path, metavar="PROJECT", help="also show the board in this project's workbench")
+    a = ap.parse_args(argv)
+    try:
+        rep = bc.check_board(a.board)
+        bad = [v for v in rep["violations"] + rep["unconnected_items"] if v["severity"] == "error"]
+        if bad and not a.anyway:
+            print(f"{len(bad)} errors on the board, so nothing was exported. First: {bad[0]['description']}\nSee them all: env-pcb-check {a.board}", file=sys.stderr)
+            return 1
+        got = export(a.board, a.out)
+        if a.view:
+            got["view"] = str(view(a.board, a.view))
+    except (OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    for k, v in got.items():
+        print(f"{k:15} {v}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

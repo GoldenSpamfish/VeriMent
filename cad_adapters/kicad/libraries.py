@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import functools
 import math
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 from typing import Dict, List, Optional, Tuple
 
 from cad_adapters.kicad.sexpr import (
@@ -129,6 +131,27 @@ def find_kicad_python() -> Optional[Path]:
     return None
 
 
+def kicad_can_build() -> bool:
+    """KiCad 10 with its Python is here. If not, VeriMent writes the board itself. `VERIMENT_KICAD=off` picks that on purpose."""
+    if os.environ.get("VERIMENT_KICAD", "").lower() in ("off", "0", "no"):
+        return False
+    cli = find_kicad_cli()
+    return bool(cli and find_kicad_python()) and _generation(str(cli)) >= 10
+
+
+@functools.lru_cache(maxsize=4)
+def _generation(cli: str) -> int:
+    try:
+        out = subprocess.run([cli, "version"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    m = re.search(r"(\d+)\.", out)
+    return int(m[1]) if m else 0
+
+
+LIBRARY_HELP = "KiCad's symbol and footprint libraries aren't on this computer. On Ubuntu or in the cloud run `env-pcb-libraries` (10 MB, without KiCad itself). Elsewhere, install KiCad, or set KICAD_SHARE to a folder that holds `symbols` and `footprints`"
+
+
 def find_ngspice_dll() -> Optional[Path]:
     kb = find_kicad_bin()
     if kb:
@@ -146,6 +169,10 @@ def find_kicad_share() -> Optional[Path]:
     env_share = os.environ.get("KICAD_SHARE")
     if env_share and Path(env_share).is_dir():
         return Path(env_share).resolve()
+    if not kicad_can_build():  # the current libraries on their own (`env-pcb-libraries`), ahead of an old KiCad's
+        for own in (Path("/opt/veriment/kicad"), Path.home() / ".veriment" / "kicad"):
+            if (own / "symbols").is_dir() and (own / "footprints").is_dir():
+                return own
     kb = find_kicad_bin()
     if kb:
         cand = kb.parent / "share" / "kicad"

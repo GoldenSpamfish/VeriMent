@@ -63,6 +63,14 @@ def main() -> int:
                 raise RuntimeError(r.stderr or "no answer")
             return "a divider gives 2.5 V"
 
+        def board():
+            import runpy
+
+            got = runpy.run_path(str(Path(__file__).resolve().parents[1] / "examples" / "fan_switch_board.py"))["build"](d / "board")
+            if got["drc_errors"] or got["erc_errors"] or got["unconnected_items"] or not Path(got["exports"]["gerbers_zip"]).is_file():
+                raise RuntimeError("the example board has errors")
+            return f"made one with {got['component_count']} parts, with its Gerbers"
+
         def page():
             from env_core import method, views, workbench_server  # noqa: F401
 
@@ -71,6 +79,7 @@ def main() -> int:
         step("CAD", cad)
         step("Stress", stress)
         step("Circuits", circuit)
+        step("Circuit boards", board)
         step("Workbench", page)
     return 1 if bad else 0
 

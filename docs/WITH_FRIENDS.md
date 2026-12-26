@@ -24,12 +24,23 @@ Ask: **"Show me the workbench as a page."** Claude runs `env-snapshot` and gives
 | In the browser | Better on your own computer |
 | :--- | :--- |
 | Making and changing CAD | Drawing by hand in SolidCraft beside the AI |
-| Stress on a part, circuit simulation | Making circuit boards and Gerbers (KiCad 10) |
-| Checking circuit boards against their rules | Large stress and airflow runs: [how to use a bigger computer](COMPUTE.md) |
+| Stress on a part, circuit simulation | Reviewing a board by hand, and its check before you order (KiCad) |
+| Circuit boards: [from an idea to the files you order](#make-a-circuit-board) | Large stress and airflow runs: [how to use a bigger computer](COMPUTE.md) |
 | Small airflow runs (`setup_cloud.sh --cfd`) | Anything that wants a graphics card |
 | Wiring, build plans, comparing versions | Sending prints to your printer |
 
 For your own computer, see [Getting started](GETTING_STARTED.md).
+
+## Make a circuit board
+
+You don't need KiCad or any board experience. Say what the board does, what plugs into it, its size and its screw holes. For example: **"Make a 56 × 30 mm board that switches a 24 V fan from a 3.3 V signal, with four M3 holes."**
+
+You get a schematic, a routed and checked board, a parts list, a picture of each side, and a zip to upload to a board house. It is an ordinary KiCad project, so anyone can open and edit it in KiCad 7 or newer, and Claude can carry on from their version.
+
+Before you pay for boards:
+
+1. Have someone open it in KiCad once and run its check.
+2. Compare each connector's and chip's pins with its data sheet. No program can check that for you.
 
 ## Work on one project together
 

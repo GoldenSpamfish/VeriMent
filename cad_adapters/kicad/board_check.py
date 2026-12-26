@@ -804,6 +804,13 @@ class Schematic:
                         self._join(key(_pt(p, "at")), key(a))
             self._sheet(sub, inner, f"{inst}/{child_val(sh, 'uuid', '')}", depth + 1)
 
+    def _own_name(self, q: Dict[str, Any], open_pin: bool) -> str:
+        """What KiCad calls a net that nobody named: by its first pin."""
+        said = "" if q["name"] in ("", "~", q["num"]) else q["name"].replace("/", "{slash}")
+        twin = any(p is not q and p["ref"] == q["ref"] and p["name"] == q["name"] and p["num"] != q["num"] for p in self.pins)
+        tail = (said + (f"-Pad{q['num']}" if open_pin or twin else "")) if said else f"Pad{q['num']}"
+        return f"{'unconnected' if open_pin else 'Net'}-({q['ref']}-{tail})"
+
     def _finish(self) -> None:
         best: Dict[Any, Tuple[int, str]] = {}
         for k, s, n in self._names:
@@ -818,7 +825,7 @@ class Schematic:
             name = best[r][1] if r in best else None
             if name is None:
                 q = min(real, key=lambda p: (p["ref"], p["num"])) if real else None
-                name = f"Net-({q['ref']}-{q['name'] or q['num']})" if q and len(real) > 1 else f"unconnected-({q['ref']}-{q['name'] or q['num']})" if q else "?"
+                name = self._own_name(q, len(real) == 1) if q else "?"
             while name in self.nets:
                 name += "'"
             self.nets[name] = ps

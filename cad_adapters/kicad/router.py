@@ -223,6 +223,7 @@ class MultiLayerRouter:
         self.net_nodes: Dict[int, List[Tuple[float, float, int]]] = {}
         self.pads_by_net: Dict[int, List[PadObstacle]] = {}
         self.all_pads: List[PadObstacle] = []
+        self.small_pads: List[Tuple[float, float, float, float]] = []  # a hole in one of these drains its solder
         self.silk_block_boxes_f: List[Tuple[float, float, float, float]] = []
         self.silk_block_boxes_b: List[Tuple[float, float, float, float]] = []
         self.silk_block_boxes = self.silk_block_boxes_f
@@ -424,6 +425,8 @@ class MultiLayerRouter:
         else:
             pad_clr = pad.pad_clearance
 
+        if not pad.is_tht and not pad.is_npth and min(pad.size_x, pad.size_y) < 2.0:  # big pads want their vias
+            self.small_pads.append((pad.x - rx - 0.2, pad.y - ry - 0.2, pad.x + rx + 0.2, pad.y + ry + 0.2))
         code = -1 if (pad.is_npth or pad.net_code <= 0) else pad.net_code
         self.mark_rect(l_idxs, pad.x - rx - pad_clr, pad.y - ry - pad_clr, pad.x + rx + pad_clr, pad.y + ry + pad_clr, code, is_pad=True)
 
@@ -488,6 +491,9 @@ class MultiLayerRouter:
                 return False
         return True
 
+    def in_small_pad(self, x: float, y: float) -> bool:
+        return any(a <= x <= c and b <= y <= d for a, b, c, d in self.small_pads)
+
     def _cell_free(self, occ_list: List[List[int]], ix: int, iy: int, li: int, net_code: int, rad_cells: int, pad_exit_r2: float, sx: int, sy: int, tx: int, ty: int) -> bool:
         nx, ny = self.nx, self.ny
         if ix - rad_cells < 1 or iy - rad_cells < 1 or ix + rad_cells >= nx - 1 or iy + rad_cells >= ny - 1:
@@ -535,8 +541,13 @@ class MultiLayerRouter:
         y_min_mm: float = 0.0,
         y_max_mm: Optional[float] = None,
         max_expansions: int = 100000,
+        vias_in_pads: Optional[bool] = None,
     ) -> bool:
-        """Octilinear 8-direction weighted A* across allowed copper layers."""
+        """Octilinear 8-direction weighted A* across allowed copper layers. Vias go inside small pads only when nothing else works."""
+        if vias_in_pads is None:
+            kw = dict(allowed_layers=allowed_layers, y_min_mm=y_min_mm, y_max_mm=y_max_mm, max_expansions=max_expansions)
+            return self.route_two_points(net_name, net_code, p1, p2, width_mm, clr_mm, via_dia, via_drill, vias_in_pads=False, **kw) or (
+                bool(self.small_pads) and self.route_two_points(net_name, net_code, p1, p2, width_mm, clr_mm, via_dia, via_drill, vias_in_pads=True, **kw))
         allow = tuple(allowed_layers) if allowed_layers is not None else tuple(range(self.nl))
         sx, sy = self._to_ij(p1[0], p1[1])
         tx, ty = self._to_ij(p2[0], p2[1])
@@ -619,8 +630,9 @@ class MultiLayerRouter:
                 flat_idx = cy * nx + cx
                 if hole_blk_list[flat_idx] == 0 and via_ko_list[flat_idx] == 0 and (cx, cy) != (sx, sy) and (cx, cy) != (tx, ty):
                     vx_mm, vy_mm = cx * self.g, cy * self.g
+                    barred = not vias_in_pads and self.in_small_pad(vx_mm, vy_mm)
                     for ol in allow:
-                        if ol == cl:
+                        if ol == cl or barred:
                             continue
                         nxt = (cx, cy, ol)
                         if not self._cell_free(occ_list, cx, cy, ol, net_code, via_rad, 0.0, sx, sy, tx, ty):
