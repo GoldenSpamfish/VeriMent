@@ -130,7 +130,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
   const PLAIN = {
     'sys.requirements_integrity': 'Requirements locked', 'sys.independent_adversarial_critic': 'Independent review', 'sys.artifact_provenance_and_consistency': 'Reports match the design',
     'sys.adversarial_stress_suite': 'Worst-case combinations', 'mech.retention_graph': 'Parts held in place', 'mech.thin_wall_sharp_edges': 'Thin walls and sharp edges',
-    'mech.sketch_hygiene': 'Sketches fully defined', 'mech.dfm_lint': 'Printable as drawn', 'mech.mate_continuity': 'Fasteners line up', 'mech.assembly_sequence': 'Can be put together',
+    'mech.sketch_hygiene': 'Sketches fully defined', 'mech.fillets': 'Fillets and corners', 'mech.dfm_lint': 'Printable as drawn', 'mech.mate_continuity': 'Fasteners line up', 'mech.assembly_sequence': 'Can be put together',
     'mech.tolerance_stackup': 'Fits with real tolerances', 'mech.fea_static_contact': 'Strength under load', 'mech.fea_heavy_modal': 'Vibration', 'mech.parametric_adapt': 'Survives size changes',
     'mech.seam_protrusion_and_macro_audit': 'Seams and protrusions', 'elec.kicad_erc_drc': 'Schematic and board rules', 'elec.conducted_emi_spice': 'Power noise and surges',
     'elec.harness_power_flow': 'Harness current and fuses', 'elec.pcb_3d_em_si': 'Board signal quality', 'elec.pcb_power_thermal': 'Board heat and voltage drop', 'elec.pcb_mechanical_envelope': 'Boards fit the CAD',
@@ -936,12 +936,12 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         const quick = el('div', 'mdQuick'); const area = el('textarea', 'in'); area.rows = 2; area.value = typing; area.placeholder = 'What should happen with this?'; area.setAttribute('aria-label', 'Message to the AI about this finding'); area.oninput = () => drafts.set(key, area.value); for (const ev of ['keyup', 'keypress']) area.addEventListener(ev, (e) => e.stopPropagation());
         const send = async (t) => {
           if (!t.trim()) return area.focus();
-          if (snap) { try { await navigator.clipboard.writeText(`About “${title}”: ${flat(text)}\n${t}`); drafts.delete(key); draw(); bridge.toast('Copied. Paste it in the chat, since this page is only a snapshot.'); } catch (_) { bridge.toast('This page is a snapshot. The real workbench sends this to the AI.'); } return; }
+          if (snap) { const r = await window.__VERIMENT_PASS__.go(`About “${title}”: ${flat(text)}\n${t}`, box); if (r.ok) { drafts.delete(key); draw(); } bridge.toast(r.say); return; }
           go1.disabled = true; try { await cm().say(t, { kind, id, title, text: flat(text).slice(0, 900) }, (bodies || [])[0]); drafts.delete(key); draw(); } catch (e) { go1.disabled = false; bridge.toast(e.message || 'That was not sent.'); }
         };
         for (const [w, full] of [['Fix this', 'Fix this.'], ['Give me options', 'Give me two or three ways to fix this, with what each one costs.'], ['Explain it', 'Explain what this means and how sure you are.']]) quick.append(btn(w, () => send(full), ''));
         quick.append(btn('It’s fine because…', () => { area.value = 'This is fine because '; drafts.set(key, area.value); area.focus(); area.setSelectionRange(area.value.length, area.value.length); }, ''));
-        const go1 = btn(snap ? 'Copy for the chat' : 'Send', () => send(area.value), 'bt pri'); area.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(area.value); } if (e.key === 'Escape') { drafts.delete(key); draw(); } };
+        const go1 = btn(snap ? window.__VERIMENT_PASS__.label() : 'Send', () => send(area.value), 'bt pri'); area.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(area.value); } if (e.key === 'Escape') { drafts.delete(key); draw(); } };
         const r = el('div', 'mdBtns'); r.append(go1, btn('Cancel', () => { drafts.delete(key); draw(); }, 'bt gh')); box.append(quick, area, r);
       };
       box._draw = draw; talks.add(box); draw(); return box;
@@ -953,7 +953,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     function checkDetail(k) {
       const more = el('div', 'mdMore');
       const sum = el('div', 'mdNote mdClamp', k.summary); sum.onclick = () => sum.classList.toggle('mdClamp');
-      more.append(el('div', '', k.title), sum);
+      if (k.title !== plainCheck(k)) more.append(el('div', '', k.title)); more.append(sum);
       const spots = [];
       if (k.findings.filter((f) => f.bodies.length).length > 1) {
         const step = el('div', 'mdBtns'); let at = -1;
@@ -1738,9 +1738,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const kind = S.area && S.area !== WHOLE ? S.area : '';
       const ask = (t, hint, how) => () => {
         const f = el('form'); const x = el('textarea'); x.placeholder = hint; x.setAttribute('aria-label', 'What should it show?');
-        const snap = !!window.__VERIMENT_SNAPSHOT__; const send = btn(snap ? 'Copy for the chat' : 'Ask for it', null, 'bt pri'); send.type = 'submit';
-        f.append(el('b', '', t), x, send); if (snap) f.append(el('div', 'mdNote', 'This page is a snapshot, so it can’t reach the AI by itself. Paste the copied text in the chat.'));
-        f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) { x.focus(); return; } if (snap) { try { await navigator.clipboard.writeText(`New view for the workbench: ${x.value.trim()}`); bridge.toast('Copied. Paste it in the chat.'); shut(); } catch (_) { x.select(); bridge.toast('Copy the text and paste it in the chat.'); } return; } send.disabled = true; try { await bridge.api('/comments', { text: `Add a view to this project's workbench. ${how} What it should show: ${x.value.trim()}${kind ? ` Line of work: ${kind}.` : ''} The format is at the top of env_core/views.py. Start with env-view new, and finish with env-view check.`, anchor: {}, picture: '' }); bridge.toast('Sent. The tab appears when it is ready.'); shut(); } catch (_) { send.disabled = false; } };
+        const snap = !!window.__VERIMENT_SNAPSHOT__; const send = btn(snap ? window.__VERIMENT_PASS__.label() : 'Ask for it', null, 'bt pri'); send.type = 'submit';
+        f.append(el('b', '', t), x, send);
+        f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) { x.focus(); return; } if (snap) { const r = await window.__VERIMENT_PASS__.go(`New view for the workbench: ${x.value.trim()}`, plus); if (r.ok) shut(); else x.select(); bridge.toast(r.say); return; } send.disabled = true; try { await bridge.api('/comments', { text: `Add a view to this project's workbench. ${how} What it should show: ${x.value.trim()}${kind ? ` Line of work: ${kind}.` : ''} The format is at the top of env_core/views.py. Start with env-view new, and finish with env-view check.`, anchor: {}, picture: '' }); bridge.toast('Sent. The tab appears when it is ready.'); shut(); } catch (_) { send.disabled = false; } };
         menu.replaceChildren(f); x.focus();
       };
       const gone = store(`veriment_closed_${bridge.pid()}`) || [];

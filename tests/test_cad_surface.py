@@ -113,3 +113,82 @@ def test_a_branch_is_compared_with_the_one_it_started_from(tmp_path):
         git("add", ".")
         git("commit", "-m", name)
     assert whatchanged.base(tmp_path)["name"] == "first"
+
+
+# --- Fillets: rounds that stop short, and corners that miss each other ---
+
+
+def prism(outline, z0, z1):
+    """A straight block from an outline of (x, y, normal) runs. Each run is one CAD face."""
+    P, N, F = [], [], []
+
+    def face(p, n, tris):
+        at = sum(map(len, P))
+        P.append(np.asarray(p, float))
+        N.append(np.asarray(n, float))
+        F.extend(tuple(at + i for i in t) for t in tris)
+
+    for run in outline:
+        k = len(run)
+        face([(x, y, z) for z in (z0, z1) for x, y, _ in run], [(*n, 0) for _ in (z0, z1) for _, _, n in run], [q for i in range(k - 1) for q in ((i, i + 1, k + i + 1), (i, k + i + 1, k + i))])
+    ring = [(x, y) for run in outline for x, y, _ in run[:-1]]
+    k = len(ring)
+    for z, up in ((z0, -1), (z1, 1)):
+        c = np.mean(ring, axis=0)
+        face([(*c, z), *((x, y, z) for x, y in ring)], [(0, 0, up)] * (k + 1), [(0, 1 + i, 1 + (i + 1) % k)[:: up] for i in range(k)])
+    return np.concatenate(P), np.concatenate(N), np.array(F)
+
+
+def block(r):
+    """20 mm square with one corner rounded to r, or square when r is 0."""
+    side = lambda a, b, n: [(*a, n), (*b, n)]  # noqa: E731
+    if not r:
+        return [side((0, 0), (20, 0), (0, -1)), side((20, 0), (20, 20), (1, 0)), side((20, 20), (0, 20), (0, 1)), side((0, 20), (0, 0), (-1, 0))]
+    arc = [(20 - r + r * np.cos(t), 20 - r + r * np.sin(t), (np.cos(t), np.sin(t))) for t in np.linspace(0, np.pi / 2, 9)]
+    return [side((0, 0), (20, 0), (0, -1)), side((20, 0), (20, 20 - r), (1, 0)), arc, side((20 - r, 20), (0, 20), (0, 1)), side((0, 20), (0, 0), (-1, 0))]
+
+
+def stack(*parts):
+    P, N, F, at = [], [], [], 0
+    for p, n, f in parts:
+        P.append(p)
+        N.append(n)
+        F.append(f + at)
+        at += len(p)
+    return np.concatenate(P), np.concatenate(N), np.concatenate(F)
+
+
+@pytest.mark.parametrize("low,high,kinds", [(0, 3, {"stops"}), (3, 3, set()), (3, 1.5, {"clash"})])
+def test_a_round_has_to_run_the_whole_corner(low, high, kinds):
+    from env_core import fillet_audit
+
+    found = fillet_audit.audit(stack(prism(block(low), 0, 10), prism(block(high), 10, 16)))
+    assert {q["kind"] for q in found if q["kind"] in ("stops", "clash")} == kinds
+    if "stops" in kinds:
+        assert np.allclose(found[0]["at"], [20, 20, 10], atol=0.01) and found[0]["length"] == 10
+
+
+def test_a_leg_that_just_misses_the_rim_is_found():
+    from env_core import fillet_audit
+
+    def step(gap):  # a 10 mm wall standing on a plate, its corner `gap` short of the plate's rim
+        P = [(0, 0, 0), (20, 0, 0), (20, 20, 0), (0, 20, 0)] + [(8, 0 + gap, 0), (20, 12, 0), (20, 12, 10), (8, gap, 10)] + [(0, 0, 0), (0, 0, -5), (20, 0, -5), (20, 0, 0)]
+        n = np.array([12, -8, 0]) / np.hypot(12, 8)
+        # plate top is split where the wall stands, so the two faces meet along its foot
+        top = [(0, 0, 0), (20, 0, 0), (20, 12, 0), (8, gap, 0)]
+        P[:4] = top
+        return np.array(P, float), np.array([(0, 0, 1)] * 4 + [tuple(n)] * 4 + [(0, -1, 0)] * 4), np.array([(0, 1, 3), (1, 2, 3), (4, 5, 6), (4, 6, 7), (8, 9, 10), (8, 10, 11)])
+
+    assert any(q["kind"] == "near" for q in fillet_audit.audit(step(0.3)))
+    assert not any(q["kind"] == "near" for q in fillet_audit.audit(step(3.0)))
+
+
+def test_the_check_reports_each_fault_where_it_is(tmp_path, monkeypatch):
+    from env_core.schema import DesignIR, Status
+    from solvers import fillet_audit as solver
+
+    (tmp_path / "a.sc").write_bytes(b"x")
+    monkeypatch.setattr(solver.cad_surface, "export", lambda *a, **k: {"Bracket": stack(prism(block(0), 0, 10), prism(block(3), 10, 16))})
+    d = DesignIR(project_id="t", name="t", domain="general", version="1", manifest_path=tmp_path / "system.yaml", project_root=tmp_path, mechanical={"part_files": ["a.sc"]})
+    card = solver.run_fillet_audit(d, tmp_path / "out")[0]
+    assert card.status == Status.FAIL and card.culprits[0].entity == "Bracket" and card.culprits[0].location_xyz_mm == [20, 20, 10]

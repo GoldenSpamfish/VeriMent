@@ -1,6 +1,8 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Bad fillets are caught (`mech.fillets`, `env_core/fillet_audit.py`):** a round that stops short, a corner that just misses the rim it stands on, a radius that changes along one corner, and long sharp inside corners. Read from the CAD's own faces and listed worst first, with the exact spot. It reads shape only, so check the worst with FEA.
+- **Send from a shared copy:** in a copy of the workbench on claude.ai, comments, findings and view requests go to Claude when it can receive them. Otherwise they are copied to paste, with the part and exact spot.
 - **The 3D view looks like CAD (`env_core/cad_surface.py`):** round faces are smooth and the drawn lines are the model's real edges, both taken from SolidCraft's surfaces. Light follows the camera, so no side is dark. The mesh is finer and the file is less than half the size. Models are drawn again once after this update.
 - **Pick from the tools you own:** each step lists every tool that fits, best first. Star a tool to use it wherever it fits, cross out what you don't have, or add your own drill, extender and bit lengths. Saved for all your projects.
 - **Each step shows its fasteners:** size, head, driver, torque, what it goes through and what it threads into.
