@@ -15,7 +15,7 @@
 .plRow.words{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 122px 30px}.plRow.words .plV input{width:100%;text-align:left;font-weight:400}.plG{padding:14px 14px 6px;border-top:1px solid var(--line);font-weight:600;color:var(--ink2);font-size:13px}.plG:first-child{border-top:0}.plG+.plRow{border-top:0}.plAdd.words{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto!important}.plAdd input[hidden]{display:none}.plAdd{display:grid;grid-template-columns:minmax(0,1fr) auto 90px 80px auto;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}.plBox>.plAdd:first-child{border-top:0}
 .plQ{padding:14px;border-top:1px solid var(--line)}.plQ:first-child{border-top:0}.plQ b{font-weight:600}.plQ form,.plOpts{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}.plQ form input{flex:1;min-width:160px}
 .plTo{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}.plTo s{color:var(--ink3)}.plFact{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;margin-top:6px}.plFact span{color:var(--ink3)}.plLock{display:flex;align-items:center;gap:14px;margin-top:20px;flex-wrap:wrap}.plLock>div{flex:1;min-width:220px}#plan .bt.pri[disabled]{opacity:.45;cursor:default}#plan details{margin-top:22px}#plan summary{cursor:pointer;color:var(--ink2)}#plan details .plBox{margin-top:10px}.plErr{color:var(--bad);margin:8px 0}
-#plan.split{left:auto;width:56%;border-left:1px solid var(--line);background:var(--panel)}#plan.split .plW{max-width:none;padding:18px 18px 40px}.modes.planSplit #stage3dMount{right:56%!important;width:44%!important}.modes.planSplit #mdLoad{right:56%}
+#plan .plW::after{content:'';display:block;height:80px}#plan.split{left:auto;width:56%;border-left:1px solid var(--line);background:var(--panel)}#plan.split .plW{max-width:none;padding:18px 18px 40px}.modes.planSplit #stage3dMount{right:56%!important;width:44%!important}.modes.planSplit #mdLoad{right:56%}
 .plC{overflow-x:auto;margin:14px -18px 0;padding:0 18px}.plC table{border-collapse:separate;border-spacing:0;width:100%}.plC th,.plC td{text-align:left;vertical-align:top;padding:9px 12px;border-top:1px solid var(--line);font-weight:400;min-width:138px}.plC tr>:first-child{padding-left:0;min-width:116px;color:var(--ink2)}.plC thead th{border-top:0;padding-top:12px}
 .plC .sel{background:var(--pick)}.plC thead .sel{border-radius:10px 10px 0 0}.plC tbody tr:last-child .sel{border-radius:0 0 10px 10px}.plC .off{opacity:.55}.plC thead button.plT{border:0;background:none;color:var(--ink);font:inherit;font-weight:600;font-size:15px;text-align:left;padding:0;cursor:pointer;line-height:1.3}.plC thead button.plT:hover{text-decoration:underline}
 .plC .bad{color:var(--bad);font-weight:600}.plC .gap{color:var(--ink3)}.plC ul{margin:0;padding:0;list-style:none}.plC li+li{margin-top:3px}.plTag{display:inline-block;font-size:12px;font-weight:600;padding:1px 7px;border-radius:5px;background:var(--okbg);color:var(--ok);margin-top:5px}.plTag.dropped{background:var(--raise);color:var(--ink3)}.plC img{width:100%;border-radius:7px;margin-bottom:8px;display:block}.plBtns{display:flex;gap:6px;flex-wrap:wrap}
@@ -26,7 +26,7 @@
   function init(bridge, on) {
     const css = el('style'); css.textContent = CSS; document.head.append(css);
     const pane = el('div'); pane.id = 'plan'; pane.hidden = true; bridge.host.parentElement.append(pane);
-    const shut = !!window.__VERIMENT_SNAPSHOT__;
+    const shut = !!window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__;
     let kind = ''; let goals = null; let block = null; let sel = ''; let error = ''; let asking = ''; const drafts = {};
     const get = async (p) => { try { return await bridge.api(p); } catch (_) { return null; } };
     async function send(path, body) {
@@ -123,7 +123,7 @@
       t.append(th, tb); box.append(t); w.append(box);
       if (asking) {
         const [op, id] = asking.split(' '); const o = O.find((x) => x.id === id);
-        if (o) { const f = el('form', 'plSay'); const i = el('input'); i.placeholder = op === 'picked' ? `Why ${o.title}? (optional)` : `Why drop ${o.title}? (optional)`; i.setAttribute('aria-label', i.placeholder); const y = btn(op === 'picked' ? `Pick ${o.title}` : `Drop ${o.title}`, null, 'bt pri'); y.type = 'submit'; f.append(i, y, btn('Cancel', () => { asking = ''; draw(); })); f.onsubmit = (e) => { e.preventDefault(); decide(o, op, i.value.trim()); }; w.append(f); requestAnimationFrame(() => { i.focus(); f.scrollIntoView({ block: 'nearest' }); }); }
+        if (o) { const f = el('form', 'plSay'); const i = el('input'); i.placeholder = op === 'picked' ? `Why ${o.title}? (optional)` : `Why drop ${o.title}? (optional)`; i.setAttribute('aria-label', i.placeholder); const y = btn(op === 'picked' ? `Pick ${o.title}` : `Drop ${o.title}`, null, 'bt pri'); y.type = 'submit'; f.append(i, y, btn('Cancel', () => { asking = ''; draw(); })); f.onsubmit = (e) => { e.preventDefault(); decide(o, op, i.value.trim()); }; w.append(f); requestAnimationFrame(() => { i.focus(); f.scrollIntoView({ block: 'center' }); }); }
       }
       return w;
     }

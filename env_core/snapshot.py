@@ -45,6 +45,8 @@ const counted=async(f,u)=>{
 window.fetch=async(u,o={})=>{
   u=String(u&&u.url||u).replace('&peek=1','');
   if(!u.startsWith('/api/'))return real(u,o);
+  const T=window.__VERIMENT_TRY__,id=T&&/^\/api\/project\/([^/]+)\//.exec(u);
+  if(id){const r=await T(u,(o.method||'GET')!=='GET'?JSON.parse(o.body||'{}'):null,k=>real(FILES[`/api/project/${id[1]}/${k}`]).then(x=>x.json()));if(r!==undefined)return reply(r,r.status||200);}
   if((o.method||'GET')!=='GET'){
     if(u.endsWith('/progress')){const b=JSON.parse(o.body);const g=ticks[b.guide]||(ticks[b.guide]={});if(b.done)g[b.step]=true;else delete g[b.step];return reply({progress:ticks});}
     if(!u.endsWith('/locate'))notice();
@@ -82,7 +84,7 @@ class _Ask:
             time.sleep(1.0)
 
 
-def export(project: Path, out: Path, *, lite: bool = False, versions: int = 12, note: str = "A copy to look at. Nothing here changes the project.", say: Any = print) -> Dict[str, Any]:
+def export(project: Path, out: Path, *, lite: bool = False, versions: int = 12, note: str = "", tryout: bool = False, say: Any = print) -> Dict[str, Any]:
     """Write the folder. Returns the file count and size."""
     from env_core.live_viewer import register_project
     from env_core.workbench_server import start_workbench_server
@@ -91,12 +93,12 @@ def export(project: Path, out: Path, *, lite: bool = False, versions: int = 12, 
     pid = register_project(project)["id"]
     h = start_workbench_server(port=18700 + os.getpid() % 200, write_lock=False, background=True)
     try:
-        return _export(_Ask(h.port), project, pid, Path(out).resolve(), lite, versions, note, say)
+        return _export(_Ask(h.port), project, pid, Path(out).resolve(), lite, versions, note or ("Try things. It all resets when you reload." if tryout else "A copy to look at. Nothing here changes the project."), say, tryout)
     finally:
         h.stop()
 
 
-def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions: int, note: str, say: Any) -> Dict[str, Any]:
+def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions: int, note: str, say: Any, tryout: bool = False) -> Dict[str, Any]:
     from env_core import blockouts, cad_model
 
     if out.exists():
@@ -208,7 +210,9 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
     old = "`/api/project/${U(pid)}/doc_image/${q.map("
     if old not in page:
         raise RuntimeError("workbench.html changed how it finds guide pictures. Update snapshot.py")
-    shim = SHIM
+    shim = ('<script src="assets/tryout.js"></script>' if tryout else "") + SHIM
+    if tryout:
+        shutil.copy(HERE / "assets" / "tryout.js", out / "assets" / "tryout.js")
     for k, v in (("__FILES__", files), ("__MODEL__", mid), ("__SIZES__", {n: (out / n).stat().st_size for n in files.values()})):
         shim = shim.replace(k, json.dumps(v))
     page = page.replace(old, "`img/${q.slice(-1).map(").replace("<head>", "<head>" + shim, 1)
@@ -234,10 +238,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--out", default="workbench-page")
     ap.add_argument("--lite", action="store_true", help="leave out the long reports and the other tool styles")
     ap.add_argument("--versions", type=int, default=12, help="how many CAD versions can be compared (default 12)")
-    ap.add_argument("--note", default="A copy to look at. Nothing here changes the project.")
+    ap.add_argument("--note", default="", help="the line shown when it opens")
+    ap.add_argument("--try", dest="tryout", action="store_true", help="Requirements, blockouts and folders can be changed in the page. Nothing is kept")
     a = ap.parse_args(argv)
     try:
-        r = export(Path(a.project), Path(a.out), lite=a.lite, versions=a.versions, note=a.note)
+        r = export(Path(a.project), Path(a.out), lite=a.lite, versions=a.versions, note=a.note, tryout=a.tryout)
     except (RuntimeError, OSError, TimeoutError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

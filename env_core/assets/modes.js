@@ -114,7 +114,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .modes #mTb{gap:3px;align-items:center}.fd{display:flex;align-items:center;flex-shrink:0;border-radius:9px;height:36px}.fd.open{background:color-mix(in srgb,var(--fc) 11%,transparent);padding-right:3px}.fd.over{outline:2px solid var(--fc);outline-offset:-2px}.modes #mTb.drag .fd{outline:1px dashed var(--line);outline-offset:-1px}
 .fdB{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 11px;border:0;background:none;color:var(--ink2);font:inherit;font-weight:500;border-radius:9px;cursor:pointer;white-space:nowrap}.fdB:hover{background:color-mix(in srgb,var(--fc) 12%,transparent);color:var(--ink)}.fd.open .fdB{color:var(--ink);font-weight:600}.fdI{width:16px;height:16px;fill:color-mix(in srgb,var(--fc) 24%,transparent);stroke:var(--fc);stroke-width:1.4}.fd.open .fdI{fill:var(--fc)}
 .modes #mTb.tight .fd:not(.open) .fdB{padding:0 9px}.modes #mTb.tight .fd:not(.open) .fdB>span:not(.mdTag),.modes #mTb.tight .fdOk{display:none}.modes #mTb.tighter{gap:0}.modes #mTb.tighter .fd:not(.open) .fdB{padding:0 6px}.modes #mTb.tighter .fd .mb{padding:0 7px}.modes #mTb.tighter>.mb{padding:0 8px}.fdOk{line-height:0;color:var(--fc)}.fdOk svg{width:13px;height:13px}.fdV{width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.6}.modes .fd .mb{height:30px;padding:0 11px;border-radius:7px;border-bottom:0;font-size:13.5px}.modes .fd .mb.on{background:var(--panel);box-shadow:0 0 0 1px color-mix(in srgb,var(--fc) 45%,transparent)}.modes .fd .mb[hidden]{display:none}.modes .fd .mb.on::after{display:none}
-#mdNext{position:fixed;left:14px;bottom:14px;z-index:30;display:flex;align-items:center;gap:12px;max-width:min(460px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:0 6px 24px rgba(0,0,0,.16);padding:8px 6px 8px 14px;font-size:14px}#mdNext[hidden]{display:none}#mdNext b{display:block;font-size:12px;font-weight:600;color:var(--ink3)}#mdNext.you b{color:var(--link)}#mdNext.done b{color:var(--ok)}#mdNext .bt{flex-shrink:0;min-height:32px}.mdNextX{border:0;background:none;color:var(--ink3);width:26px;height:30px;font-size:17px;cursor:pointer;margin-left:-8px;border-radius:6px}.mdNextX:hover{color:var(--ink)}.mbPop.fdPop{width:320px;padding:14px 16px;border-top:3px solid var(--fc);font-size:14px;color:var(--ink)}.fdFor{color:var(--ink2);margin-top:2px}.fdSteps{list-style:none;margin:12px 0;padding:0}.fdSteps li{display:flex;gap:9px;padding:4px 0}.fdSteps i{flex:none;width:16px;height:16px;margin-top:2px;border:1.5px solid var(--ink3);border-radius:50%;line-height:0}.fdSteps .ok i{border-color:var(--fc);color:var(--fc)}.fdSteps .ok i svg{width:13px;height:13px}.fdSteps .ok{color:var(--ink2)}.fdPop .mbItem{margin:0 -10px}.fdPop input,.fdPop textarea,.fdPop select{font:inherit;color:var(--ink);background:var(--sunk);border:1px solid var(--line);border-radius:7px;padding:6px 9px;width:100%;margin-bottom:8px;resize:vertical}
+#mdBar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:26;background:var(--panel);border:1px solid var(--line);border-radius:13px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:8px;width:min(420px,calc(100% - 20px));font-size:14px}#mdBar[hidden]{display:none}#mdBar.back{width:auto;padding:4px;white-space:nowrap}.mdBarH{display:flex;align-items:center;gap:8px;padding:0 2px 6px 8px}.mdBarH b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.mdBarX{border:0;background:none;color:var(--ink3);font-size:20px;width:40px;height:32px;cursor:pointer}.mdBarA{display:grid;grid-template-columns:repeat(4,auto);gap:6px}#mdBar button:not(.mdBarX){min-height:40px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;font:inherit;font-size:13px;padding:0 8px;cursor:pointer;white-space:nowrap;text-align:center;justify-content:center}#mdBar.back button:not(.mdBarX){border-color:transparent;padding:0 14px}.mdRow.thru .mdName{opacity:.6}@media(max-width:860px){.modes.hasBar #mdNext,.modes.info #mdNext,.modes.treeOpen #mdNext{display:none}}#mdNext{position:fixed;left:14px;bottom:14px;z-index:30;display:flex;align-items:center;gap:12px;max-width:min(460px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:0 6px 24px rgba(0,0,0,.16);padding:8px 6px 8px 14px;font-size:14px}#mdNext[hidden]{display:none}#mdNext b{display:block;font-size:12px;font-weight:600;color:var(--ink3)}#mdNext.you b{color:var(--link)}#mdNext.done b{color:var(--ok)}#mdNext .bt{flex-shrink:0;min-height:32px}.mdNextX{border:0;background:none;color:var(--ink3);width:26px;height:30px;font-size:17px;cursor:pointer;margin-left:-8px;border-radius:6px}.mdNextX:hover{color:var(--ink)}.mbPop.fdPop{width:320px;padding:14px 16px;border-top:3px solid var(--fc);font-size:14px;color:var(--ink)}.fdFor{color:var(--ink2);margin-top:2px}.fdSteps{list-style:none;margin:12px 0;padding:0}.fdSteps li{display:flex;gap:9px;padding:4px 0}.fdSteps i{flex:none;width:16px;height:16px;margin-top:2px;border:1.5px solid var(--ink3);border-radius:50%;line-height:0}.fdSteps .ok i{border-color:var(--fc);color:var(--fc)}.fdSteps .ok i svg{width:13px;height:13px}.fdSteps .ok{color:var(--ink2)}.fdPop .mbItem{margin:0 -10px}.fdPop input,.fdPop textarea,.fdPop select{font:inherit;color:var(--ink);background:var(--sunk);border:1px solid var(--line);border-radius:7px;padding:6px 9px;width:100%;margin-bottom:8px;resize:vertical}
 .fdCols{display:flex;gap:8px;margin:4px 0 12px}.fdCols button{width:26px;height:26px;border-radius:50%;border:2px solid var(--panel);cursor:pointer;padding:0}.fdCols button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}.fdMove{display:grid;grid-template-columns:minmax(0,1fr) auto 124px;gap:8px;align-items:center;padding:3px 0}.fdMove select{margin:0}.fdRow{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.modes.planning #scB,.modes.planning #pane3d .ftr,.modes.planning #mdPill,.modes.planning #mdInfoV,.modes.planning #mdTree,.modes.planning #hoverChip{display:none!important}
 .mbG{display:inline-flex;align-items:center;gap:6px}.mbG::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.7}.mbPop{position:fixed;z-index:80;min-width:220px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 64px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:6px}.mbPop[hidden]{display:none}.mbItem{display:flex;align-items:center;border-radius:8px}.mbItem:hover{background:var(--raise)}.mbItem.on{background:var(--pick)}.mbItem>button{border:0;background:none;color:var(--ink);cursor:pointer;padding:9px 12px;text-align:left;border-radius:8px}.mbItem>button:first-child{flex:1;min-width:0}.mbPin{color:var(--ink3)!important;padding:8px!important;line-height:0}.mbPin[aria-pressed=true]{color:var(--accent)!important}.mbPin svg{width:15px;height:15px}
 #mdMenu{position:fixed;z-index:80;width:310px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 64px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:6px}#mdMenu button.opt{display:block;width:100%;text-align:left;border:0;background:none;border-radius:8px;padding:8px 12px}#mdMenu button.opt:hover{background:var(--raise)}#mdMenu b{display:block;font-weight:600}#mdMenu form{padding:10px}#mdMenu textarea{width:100%;min-height:92px;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sunk);resize:vertical}
@@ -253,19 +253,22 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (vp._loop && vp.renderer) { // no drawing while the 3D view is out of sight
         const turn = vp._loop;
         vp._loop = function () {
-          if (!this._disposed && !this.renderer.domElement.clientWidth) { this._lastFrameMs = performance.now(); this._rafId = requestAnimationFrame(() => this._loop()); return; }
+          if (!this._disposed && (this._mdBusy || !this.renderer.domElement.clientWidth)) { this._lastFrameMs = performance.now(); this._rafId = requestAnimationFrame(() => this._loop()); return; }
           turn.call(this);
         };
       }
+      const read = vp.loadScene; // drawing between every two parts makes a big model many times slower to load
+      vp.loadScene = async function (...a) { this._mdBusy = (this._mdBusy || 0) + 1; try { return await read.apply(this, a); } finally { this._mdBusy -= 1; } };
       vp.onPickNone = () => clearAll();
       const plain = vp._applyBodyVisualState;
       vp._applyBodyVisualState = function (rec) {
         plain.call(this, rec);
         if (!rec || rec.isPrevGhost) return;
         const faded = !!only && !only.has(rec.name);
-        if (faded !== !!rec._mdFaded) {
-          rec._mdFaded = faded;
-          for (const m of [rec.cadMesh, rec.resultMesh]) if (m) { if (faded) m.raycast = () => {}; else delete m.raycast; } // clicks go through faded parts
+        const thru = faded || !!rec.userXRay;
+        if (thru !== !!rec._mdFaded) {
+          rec._mdFaded = thru;
+          for (const m of [rec.cadMesh, rec.resultMesh]) if (m) { if (thru) m.raycast = () => {}; else delete m.raycast; } // clicks go through faded and see-through parts
         }
         if (B3 && B3.gone.has(rec.name)) { rec.wrapper.visible = false; return; }
         const cmp = DF && DF.own(rec.name); // comparing two versions: changed parts are drawn by diff3d.js instead
@@ -290,7 +293,25 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     const chip = btn('', () => clearAll(), ''); chip.id = 'mdSel'; chip.hidden = true; chip.title = 'Clear the selection (Esc)'; bridge.host.append(chip);
     const chosen = () => (S.group ? S.group.name : S.mode === 'build' ? (S.screw || S.picked ? called(S.screw || S.picked) : '') : S.picked ? called(S.picked) : (S.mode === 'wiring' || S.mode === 'checks' || S.mode.startsWith('view:')) && S.openItem ? (S.mode === 'checks' ? (only ? 'This check' : '') : S.openItem) : '');
-    function chipNow() { const t = chosen(); chip.hidden = !t; if (t && chip.dataset.t !== t) { chip.dataset.t = t; chip.replaceChildren(el('i', ''), el('b', '', t), el('kbd', '', 'Esc')); } }
+    const small = matchMedia('(max-width:860px)');
+    const glass = () => { const vp = bridge.vp(); return [...((vp && vp._userXRaySet) || [])]; };
+    /** Make parts see-through, or solid again. Taps go through a see-through part, so the selection is cleared and the next tap reaches what is behind it. */
+    function seeThru(bodies, on) { const vp = bridge.vp(); if (!vp) return; for (const b of bodies) vp.setBodyXRay(b, on); if (on) { only = null; clearAll(); } repaint(); drawTree(); if (S.picked || S.group) card(); }
+    const thruBtn = (bodies) => { const g = new Set(glass()); const on = bodies.length > 0 && bodies.every((b) => g.has(b)); return btn(on ? 'Make it solid' : 'See through', () => seeThru(bodies, !on)); };
+    /** On a phone, a tapped part gets a small bar instead of a card over half the model. */
+    const bar = el('div'); bar.id = 'mdBar'; bar.hidden = true; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'The selected part'); bridge.host.append(bar);
+    function barNow() {
+      const all = S.group ? groupBodies(S.group) : S.picked ? [S.picked] : []; const g = glass(); const back = !all.length && g.length > 0 && S.mode === 'design';
+      const show1 = back || (all.length > 0 && small.matches && S.mode === 'design' && !shell.classList.contains('info')); shell.classList.toggle('hasBar', show1); bar.hidden = !show1; bar.classList.toggle('back', back);
+      if (!show1) return;
+      if (back) { bar.replaceChildren(btn(`Make ${plural(g.length, 'part')} solid again`, () => seeThru(g, false))); return; }
+      const h = el('div', 'mdBarH'); const x = btn('×', () => clearAll(), 'mdBarX'); x.setAttribute('aria-label', 'Clear the selection'); h.append(el('b', '', chosen()), x);
+      const acts = el('div', 'mdBarA'); const lone = all.length === (only ? only.size : -1);
+      acts.append(thruBtn(all), btn(lone ? 'Show all' : 'Show only', () => { if (lone) clearAll(); else show(all, 'show', false); }), btn('Hide', () => { const vp = bridge.vp(); for (const b of all) vp.setBodyVisible(b, false); clearAll(); bridge.toast(`Hidden. Bring it back from Parts.`); }), btn('Details', () => { info(true); barNow(); }));
+      bar.replaceChildren(h, acts);
+    }
+    small.addEventListener('change', () => barNow());
+    function chipNow() { barNow(); const t = chosen(); chip.hidden = !t || (small.matches && S.mode === 'design'); if (t && chip.dataset.t !== t) { chip.dataset.t = t; chip.replaceChildren(el('i', ''), el('b', '', t), el('kbd', '', 'Esc')); } }
     /** Nothing selected, nothing colored, whatever tab this is. */
     function clearAll() {
       const had = !!chosen(); const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false;
@@ -315,7 +336,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
 
     /** Show or hide the details card. Each tab decides whether it needs it, and the person can always change that. */
-    function info(on) { shell.classList.toggle('info', !!on); infoB.classList.toggle('on', !!on); infoV.classList.toggle('on', !!on); aside(); }
+    function info(on) { requestAnimationFrame(() => barNow()); shell.classList.toggle('info', !!on); infoB.classList.toggle('on', !!on); infoV.classList.toggle('on', !!on); aside(); }
     /** Keep the model in the middle of whatever space the floating panels leave, and small enough to fit there. */
     const cam = { dx: 0, dy: 0, zoom: 1, key: '', run: 0 };
     function aside() {
@@ -446,6 +467,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (S.mode === 'build' && S.asm && S.asm.steps && S.asm.steps.length && !S.guideOn) return void drawSteps();
       const vp = bridge.vp();
       const hidden = new Set((vp && vp._userHiddenSet) || []);
+      const clear1 = new Set(glass());
       const drawn = new Set(((vp && vp._bodyRecords) || []).filter((r) => !r.isPrevGhost).map((r) => r.name));
       let parts = S.parts.filter((p) => p.bodies.some((b) => drawn.has(b)));
       if (!parts.length) parts = [...drawn].map((b) => ({ name: b, bodies: [b], part_file: '' })); // a scene that isn't the CAD assembly
@@ -484,6 +506,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         const found = bodies.reduce((t, b) => t + (w.count.get(b) || 0), 0);
         if (found) { const bad = bodies.some((b) => w.get(b) === 'fail'); const d = el('span', `mdBad${bad ? ' fail' : ''}`, found); d.title = `${plural(found, 'finding')} from the checks`; r.append(d); }
         if (about1 && about1.material) { const mt = el('span', 'mdMat', about1.material); mt.title = [about1.material, about1.process].filter(Boolean).join(', '); r.append(mt); }
+        if (bodies.every((b) => clear1.has(b))) { const s = el('button', 'mdEye', 'Solid'); s.title = 'Make it solid again'; s.setAttribute('aria-label', `Make ${label} solid again`); s.onclick = () => seeThru(bodies, false); r.append(s); r.classList.add('thru'); }
         r.append(eye);
         rows.push(r);
       };
@@ -528,7 +551,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (S.mode !== 'design') go('design');
       if (S.picked) { bridge.select(null); pick(null); }
       S.group = g; only = null; marks = new Map(g ? groupBodies(g).map((b) => [b, isLight() ? LIGHT.show : PICKED]) : []);
-      shell.classList.remove('writing'); drawings.hidden = !!g; info(!!g); repaint(); drawTree(); card();
+      shell.classList.remove('writing'); drawings.hidden = !!g; info(!!g && !small.matches); repaint(); drawTree(); card();
     }
     const groupBodies = (g) => g.parts.flatMap((p) => p.bodies);
     function groupCard(g) {
@@ -541,7 +564,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       ]));
       const vp = bridge.vp(); const gone = new Set((vp && vp._userHiddenSet) || []); const off = all.every((b) => gone.has(b));
       const acts = el('div', 'mdBtns');
-      acts.append(btn('Zoom to it', () => frame(all)), btn(only ? 'Show everything' : 'Show only this', () => { if (only) pickGroup(g); else { show(all, 'show', false); groupCard(g); } }), btn(off ? 'Show it' : 'Hide it', () => { for (const b of all) vp.setBodyVisible(b, off); groupCard(g); }), btn('Comment', () => { write(); const t = side.querySelector('#cmNew textarea'); if (t && !t.value) t.value = `${g.name}: `; }), btn('Clear', () => pickGroup(null)));
+      acts.append(btn('Zoom to it', () => frame(all)), btn(only ? 'Show everything' : 'Show only this', () => { if (only) pickGroup(g); else { show(all, 'show', false); groupCard(g); } }), thruBtn(all), btn(off ? 'Show it' : 'Hide it', () => { for (const b of all) vp.setBodyVisible(b, off); groupCard(g); }), btn('Comment', () => { write(); const t = side.querySelector('#cmNew textarea'); if (t && !t.value) t.value = `${g.name}: `; }), btn('Clear', () => pickGroup(null)));
       cardBox.append(acts);
       const found = ((S.checks || {}).checks || []).map((c) => [c, c.findings.filter((f) => f.bodies.some((b) => all.includes(b))).length]).filter(([, n]) => n);
       if (found.length) cardBox.append(el('h3', '', 'Checks'), ...found.map(([c, n]) => btn(`${plainCheck(c)}: ${plural(n, 'finding')}`, () => { S.openItem = c.check_id; go('checks'); }, 'mdFind')));
@@ -556,7 +579,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       shell.classList.remove('writing');
       const owner = partOf(S.picked);
       if (owner && owner.bodies.length > 1 && !fromTree) S.open.add(owner.name);
-      if (S.mode === 'design') info(!!S.picked);
+      if (S.mode === 'design') info(!!S.picked && !small.matches);
       drawings.hidden = !!(S.picked || S.group);
       if (fromTree) { if (innerWidth <= 860) { shell.classList.remove('treeOpen'); const tb = document.getElementById('mdTreeB'); if (tb) tb.classList.remove('on'); } const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
       S.scroll = !fromTree;
@@ -679,7 +702,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         ['Point', S.at ? S.at.join(', ') : ''],
       ]));
       const acts = el('div', 'mdBtns');
-      acts.append(btn('Zoom to it', () => frame([b])), btn('Clear', () => { show(null); bridge.select(null); pick(null); }), btn(only ? 'Show everything' : 'Show only this', () => { if (only) show(null); else show([b], 'show'); card(); }), btn('Comment', () => write()));
+      acts.append(btn('Zoom to it', () => frame([b])), btn('Clear', () => { show(null); bridge.select(null); pick(null); }), btn(only ? 'Show everything' : 'Show only this', () => { if (only) show(null); else show([b], 'show'); card(); }), thruBtn([b]), btn('Comment', () => write()));
       cardBox.append(acts);
       if (own.length) cardBox.append(el('h3', '', 'Checks'), ...own.map(([c, n]) => {
         const f = btn(`${plainCheck(c)}: ${plural(n, 'finding')}`, () => { S.openItem = c.check_id; go('checks'); }, 'mdFind');
@@ -2099,7 +2122,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       opt('Diagram', 'Fluids, signals, air, anything with lines', ask('New diagram', 'For example: the cooling loop, from the pump to the cold plates', 'Make it kind: diagram, with real part names so it lights up in 3D.'));
       opt('Calculator or chart', 'Sliders and results, tied to the 3D model', ask('New calculator or chart', 'For example: belt tension against tooth load', 'Make it kind: page with layout: card, and use window.veriment to light parts in 3D. If it needs real solving, write a solver that calls write_values.'));
       opt('Something else', 'Describe it to your AI', ask('New view', 'What do you need to see?', 'Pick the kind that fits.'));
-      if (!window.__VERIMENT_SNAPSHOT__) opt('Folder', 'For a part of the project with several tabs', () => { const f = el('form'); const x = el('input'); x.placeholder = 'Name, such as Gripper'; x.maxLength = 32; x.setAttribute('aria-label', 'Name'); const y = btn('Add folder', null, 'bt pri'); y.type = 'submit'; f.append(el('b', '', 'New folder'), x, y); f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) return; shut(); await editFolder('new', { name: x.value }); }; menu.replaceChildren(f); x.focus(); });
+      if (!window.__VERIMENT_SNAPSHOT__ || window.__VERIMENT_TRY__) opt('Folder', 'For a part of the project with several tabs', () => { const f = el('form'); const x = el('input'); x.placeholder = 'Name, such as Gripper'; x.maxLength = 32; x.setAttribute('aria-label', 'Name'); const y = btn('Add folder', null, 'bt pri'); y.type = 'submit'; f.append(el('b', '', 'New folder'), x, y); f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) return; shut(); await editFolder('new', { name: x.value }); }; menu.replaceChildren(f); x.focus(); });
       addEventListener('pointerdown', away, true); const b0 = menu.querySelector('button'); if (b0) b0.focus();
     }
     // --- Folders. The project's layout is in S.folders (env_core/folders.py)
@@ -2116,7 +2139,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     function openFolder(id, h) {
       const was = popFor === id && pop; const keep = was ? pop.scrollTop : 0; closeFolder(); const f = S.folders.folders.find((x) => x.id === id); if (!f) return; popFor = id;
       pop = el('div', 'mbPop fdPop'); pop.style.setProperty('--fc', `var(--f-${f.color})`); pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', f.name); document.body.append(pop);
-      const again = () => openFolder(id, h); const snap = !!window.__VERIMENT_SNAPSHOT__;
+      const again = () => openFolder(id, h); const snap = !!window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__;
       if (!editing) {
         pop.append(el('b', '', f.name)); if (f.for) pop.append(el('div', 'fdFor', f.for));
         if (f.steps.length) { const u = el('ul', 'fdSteps'); for (const s of f.steps) { const li = el('li', s.ok ? 'ok' : ''); const m = el('i'); m.innerHTML = s.ok ? TICK : ''; const t = el('div', '', s.text); if (s.left) t.append(el('div', 'mdNote', s.left)); li.append(m, t); u.append(li); } pop.append(u); }
@@ -2155,7 +2178,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         const redo = popFor; nav.dataset.key = key; closeFolder();
         const tab = (k, l, one) => {
           const b = btn(l, () => go(k), 'mb'); b.dataset.mode = k; if (news.has(k)) b.append(el('span', 'mdTag', 'New')); if (one) { b.hidden = true; return b; }
-          if (!window.__VERIMENT_SNAPSHOT__) { b.draggable = true; b.ondragstart = (e) => { e.dataTransfer.setData('text/veriment-tab', k); e.dataTransfer.effectAllowed = 'move'; nav.classList.add('drag'); }; b.ondragend = () => nav.classList.remove('drag'); }
+          if (!window.__VERIMENT_SNAPSHOT__ || window.__VERIMENT_TRY__) { b.draggable = true; b.ondragstart = (e) => { e.dataTransfer.setData('text/veriment-tab', k); e.dataTransfer.effectAllowed = 'move'; nav.classList.add('drag'); }; b.ondragend = () => nav.classList.remove('drag'); }
           return b;
         };
         const make = (f) => {
@@ -2219,7 +2242,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const nextB = el('div'); nextB.id = 'mdNext'; nextB.setAttribute('role', 'status'); nextB.hidden = true; bridge.shell.append(nextB);
     function drawNext() {
       const n = (S.folders || {}).next; const key = `veriment_next_${bridge.pid()}`; const id = n ? `${n.who}:${n.text}` : '';
-      if (!n || window.__VERIMENT_SNAPSHOT__ || store(key) === id || (n.who !== 'ai' && S.mode === n.go)) { nextB.hidden = true; nextB.dataset.step = ''; return; }
+      if (!n || (window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__) || store(key) === id || (n.who !== 'ai' && S.mode === n.go)) { nextB.hidden = true; nextB.dataset.step = ''; return; }
       if (!nextB.hidden && nextB.dataset.step === id) return; nextB.dataset.step = id; nextB.className = n.who;
       const t = el('div'); t.append(el('b', '', n.who === 'you' ? 'Your turn' : n.who === 'ai' ? 'Next' : 'Done'), el('span', '', n.text)); const close = () => { store(key, id); nextB.hidden = true; };
       const run = n.who === 'ai' ? btn('Ask my AI', async () => { run.disabled = true; try { await bridge.api('/comments', { text: n.ask, anchor: {}, picture: '' }); bridge.toast('Sent to your AI'); close(); } catch (_) { run.disabled = false; bridge.toast('That didn’t send. Try again.'); } }, 'bt pri') : btn(n.who === 'you' ? 'Go' : 'See', () => { go(n.go); }, 'bt pri');
@@ -2370,7 +2393,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); if (INS) INS.reset(); if (S.asm && S.mode !== 'checks') { if (S.mode === 'build') loadPlan(); else S.asm = null; } load(true); if (S.mode === 'checks') drawChecks(); if ((S.mode === 'wiring' || (S.mode || '').startsWith('view:')) && !S.openItem) rest(); if (motion) motion.drawn(); },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body
-      project: () => { Object.assign(S, { group: null, sheet: {}, parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, views: null, folders: null, view: '', area: store(`veriment_area_${bridge.pid()}`) || '', progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); if (P) P.reset(); S.open.clear(); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAWN(); first = true; load(true); } },
+      project: () => { Object.assign(S, { group: null, sheet: {}, parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, views: null, folders: null, view: '', area: store(`veriment_area_${bridge.pid()}`) || '', progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); if (P) P.reset(); S.open.clear(); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAWN(); if (S.mode !== 'design') go('design'); first = true; load(true); } },
     };
   }
 

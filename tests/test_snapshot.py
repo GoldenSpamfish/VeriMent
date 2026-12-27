@@ -32,3 +32,14 @@ def test_a_small_project_becomes_a_page(tmp_path, monkeypatch):
     (tmp_path / "mine" / "keep.txt").write_text("x")
     with pytest.raises(FileExistsError):
         snapshot.export(p, tmp_path / "mine", lite=True, say=lambda *_: None)
+
+
+def test_a_copy_to_try_can_be_changed(tmp_path: Path) -> None:
+    from env_core.project_git import bootstrap_new_project
+
+    bootstrap_new_project(tmp_path / "p", name="Slider", init_git=False)
+    snapshot.export(tmp_path / "p", tmp_path / "page", lite=True, tryout=True, say=lambda *_: None)
+    page = (tmp_path / "page/index.html").read_text(encoding="utf-8")
+    assert (tmp_path / "page/assets/tryout.js").is_file() and page.index("assets/tryout.js") < page.index("__VERIMENT_SNAPSHOT__")
+    snapshot.export(tmp_path / "p", tmp_path / "plain", lite=True, say=lambda *_: None)
+    assert "assets/tryout.js" not in (tmp_path / "plain/index.html").read_text(encoding="utf-8")
