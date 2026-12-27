@@ -126,6 +126,19 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
         got[P + u] = ask.raw(P + u).decode()
     for f in (f for r in json.loads(got[P + "/make"]).get("parts") or [] for f in r.get("files") or [] if f.endswith(".svg")):
         got[f"{P}/make_file/{f}"] = ask.raw(f"{P}/make_file/{f}").decode()
+    make = json.loads(got[P + "/make"])
+    ship = [f for r in make.get("parts") or [] if r["kind"] in ("cnc", "sheet") for f in r.get("files") or [] if not f.endswith(".svg")] + [make[k] for k in ("wire_pdf", "wire_csv") if make.get(k)]
+    ship += [f for b in make.get("boards") or [] for f in b.get("files") or [] if f.endswith((".zip", ".csv"))]
+    make["shipped"] = []
+    for f in ship:  # real files for the page's buttons, as long as they're small
+        data = ask.raw(f"{P}/make_file/{quote(f)}")
+        if len(data) < 400_000:
+            to = out / "make" / f
+            to.parent.mkdir(parents=True, exist_ok=True)
+            to.write_bytes(data)
+            make["shipped"].append(f)
+    make["buying"] = {**make.get("buying", {}), "prefer": []}  # the shops somebody likes are theirs
+    got[P + "/make"] = json.dumps(make)
     for u in ("/tree", "/checks", "/wiring"):
         got[f"{P}{u}?model="] = ask.raw(f"{P}{u}?model={mid}").decode()
     if mid:
