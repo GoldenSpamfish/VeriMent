@@ -75,7 +75,7 @@ def load_material_spec(material: str | Dict[str, Any]) -> Dict[str, Any]:
 # ==============================================================================
 
 _CONTAINER_CCX_PY = r'''
-import json, math, os, re, subprocess, sys
+import json, math, os, re, shutil, subprocess, sys
 from pathlib import Path
 import numpy as np
 import gmsh
@@ -89,7 +89,7 @@ stl_path = str(work_dir / "part.stl")
 mesh_size = float(cfg.get("mesh_size_mm", 5.0))
 elem_order = int(cfg.get("element_order", 2))  # 2 = C3D10 (quadratic tet, no shear locking!)
 n_modes = int(cfg.get("n_modes", 6))
-n_threads = max(1, int(cfg.get("n_threads", 4)))
+n_threads = int(cfg.get("n_threads") or 0) or min(16, os.cpu_count() or 1)  # 0: every core
 mat = cfg["material"]
 
 # ------------------------------------------------------------------
@@ -321,7 +321,7 @@ NFIXED, 1, 3, 0.0
 *CLOAD
 {chr(10).join(cload_lines)}
 *NODE FILE
-U
+U, RF
 *EL FILE
 S
 *END STEP
@@ -362,21 +362,70 @@ def _deck_has_constraints(inp_path: Path) -> bool:
     return False
 
 
-def run_ccx(job_name: str):
+def _pardiso() -> bool:
+    """Is the CalculiX with PARDISO here (scripts/build_fast_ccx.sh), and does it start?"""
+    try:
+        return "Version" in subprocess.run(["ccx-pardiso", "-v"], capture_output=True, text=True, timeout=20).stdout
+    except Exception:
+        return False
+
+
+HAVE_PARDISO = _pardiso()
+
+
+def run_ccx(job_name: str, fast: bool = HAVE_PARDISO):
     env = os.environ.copy()
-    thr_s = str(max(1, n_threads))
+    thr_s = str(max(1, min(n_threads, os.cpu_count() or 1)))
     env["OMP_NUM_THREADS"] = thr_s
     env["CCX_NPROC_STIFFNESS"] = thr_s
-    # One thread here, always. With more, CalculiX 2.21 gives a wrong stress in about 1 run of 100, and nothing says so:
-    # 11 of 600 identical runs were wrong on 4 cores (18,000 MPa, or 57 for 59), and 0 of 900 with one thread
-    env["CCX_NPROC_EQUATION_SOLVER"] = "1"
-    p = subprocess.run(["ccx", "-i", job_name], cwd=str(work_dir), env=env, capture_output=True, text=True)
+    # PARDISO solves on every core. The ordinary `ccx` solves with SPOOLES, and on one core only: with more it gives a
+    # wrong stress in about 1 run of 100 (11 of 600 identical runs on 4 cores, up to 54,000 MPa for 59), and says nothing
+    env["CCX_NPROC_EQUATION_SOLVER"] = thr_s if fast else "1"
+    exe = "ccx-pardiso" if fast else "ccx"
+    p = subprocess.run([exe, "-i", job_name], cwd=str(work_dir), env=env, capture_output=True, text=True)
     if p.returncode != 0:
-        raise RuntimeError(f"ccx -i {job_name} failed (RC={p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
+        if fast and shutil.which("ccx"):
+            return run_ccx(job_name, False)
+        raise RuntimeError(f"{exe} -i {job_name} failed (RC={p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
+    used[job_name] = "PARDISO, " + thr_s + (" cores" if thr_s != "1" else " core") if fast else "SPOOLES, 1 core"
     return p.stdout
 
+
+def force_balance(frd_path: Path):
+    """The worst leftover force at any free node, as a share of the whole load. In a right answer the stresses around
+    each node add up to the load on it, so this is close to zero whatever the shape. None if there's nothing to compare."""
+    total = sum(float(np.linalg.norm(v)) for v in nodal_loads.values())
+    if total <= 0 or not frd_path.exists():
+        return None
+    left = np.zeros((n_nodes, 3))
+    for nid, v in nodal_loads.items():
+        left[nid - 1] -= v
+    seen = False; on = False
+    with open(frd_path, errors="ignore") as fh:
+        for ln in fh:
+            if ln.startswith(" -4"):
+                on = ln.split()[1] == "FORC"; seen = seen or on
+            elif ln.startswith(" -3"):
+                on = False
+            elif on and ln.startswith(" -1"):
+                left[int(ln[3:13]) - 1] += [float(ln[13:25]), float(ln[25:37]), float(ln[37:49])]
+    if not seen:
+        return None
+    left[np.asarray(fixed_idx, dtype=int)] = 0.0
+    worst = float(np.abs(left).max())
+    return worst / total if np.isfinite(worst) else float("inf")
+
+
+used = {}
+balance = None
 if cload_lines:
     run_ccx("job_static")
+    balance = force_balance(work_dir / "job_static.frd")
+    if balance is not None and balance > 1e-3:  # a fault in the solver, not in the part. Try once more, the slow way
+        run_ccx("job_static", False)
+        balance = force_balance(work_dir / "job_static.frd")
+        if balance > 1e-3:
+            raise RuntimeError(f"The forces don't balance: {balance:.2%} of the load is unaccounted for at one point, so this stress can't be trusted")
 if n_modes > 0:
     run_ccx("job_modal")
 
@@ -504,6 +553,8 @@ summary = {
     "hotspots": hotspots,
     "modes": modes,
     "first_mode_hz": modes[0]["freq_hz"] if modes else None,
+    "equation_solver": used.get("job_static") or used.get("job_modal"),
+    "force_balance": balance,
 }
 (out_dir / "ccx_summary.json").write_text(json.dumps(summary, indent=2))
 print("CCX_OK", summary["n_elements"], summary["u_max_mm"], summary["vm_p99_MPa"], summary["first_mode_hz"])
@@ -679,7 +730,8 @@ def _method(summary: Dict[str, Any], mat: Dict[str, Any], size_mm: float, arrows
     """How this run was solved, for the panel beside the result."""
     kind = {"C3D10": "ten-node tets", "C3D4": "four-node tets"}.get(str(summary.get("element_type")), str(summary.get("element_type")))
     return {
-        "solver": "CalculiX",
+        "solver": "CalculiX" + (f" ({summary['equation_solver']})" if summary.get("equation_solver") else ""),
+        **({"checked": f"Forces balance at every point, to {max(float(summary['force_balance']) * 100, 0.001):.2g}% of the load"} if summary.get("force_balance") is not None else {}),
         "analysis": "Static structural, linear" + (", and natural frequencies" if summary.get("modes") else ""),
         "mesh": f"{int(summary['n_elements']):,} {kind} from Gmsh, up to {size_mm:g} mm, same size target everywhere",
         "loads": ", ".join(a["label"] for a in arrows) or "None drawn",
@@ -725,7 +777,7 @@ def run_calculix_fea(
     mesh_size_mm: float = 5.0,
     element_order: int = 2,
     n_modes: int = 6,
-    n_threads: int = 4,
+    n_threads: int = 0,
     min_safety_factor: float = 2.0,
     max_deflection_mm: float = 1.5,
     min_first_mode_hz: float = 100.0,
@@ -843,8 +895,8 @@ rm -rf "$WORK"
             timeout=timeout,
             container_name=f"veriment_ccx_{os.getpid()}",
             env_vars={
-                "OMP_NUM_THREADS": str(max(1, int(n_threads))),
-                "CCX_NPROC_STIFFNESS": str(max(1, int(n_threads))),
+                "OMP_NUM_THREADS": str(max(1, int(n_threads) or min(16, os.cpu_count() or 1))),
+                "CCX_NPROC_STIFFNESS": str(max(1, int(n_threads) or min(16, os.cpu_count() or 1))),
             },
         )
         if proc.returncode != 0:
@@ -1121,7 +1173,7 @@ def run_calculix_fea_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         mesh_size_mm=float(ccx_cfg.get("mesh_size_mm", 5.0)),
         element_order=int(ccx_cfg.get("element_order", 2)),
         n_modes=int(ccx_cfg.get("n_modes", 6)),
-        n_threads=int(ccx_cfg.get("n_threads", 4)),
+        n_threads=int(ccx_cfg.get("n_threads", 0)),
         min_safety_factor=float(ccx_cfg.get("min_safety_factor", 2.0)),
         max_deflection_mm=float(ccx_cfg.get("max_deflection_mm", 1.5)),
         min_first_mode_hz=float(ccx_cfg.get("min_first_mode_hz", 100.0)),

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sets up a Claude cloud session (or any Ubuntu 24.04 machine) for VeriMent: CAD, stress, circuits, boards and the workbench. No desktop app.
-#   bash scripts/setup_cloud.sh          # about two minutes, 3 GB
+#   bash scripts/setup_cloud.sh          # about three minutes, 3 GB
 #   bash scripts/setup_cloud.sh --cfd    # also OpenFOAM for airflow
 # Safe to run again: it skips what is already there.
 set -uo pipefail
@@ -45,6 +45,8 @@ airflow() { # OpenFOAM from conda-forge, on its own so it can't disturb anything
   "$OPT/mamba/bin/micromamba" create -y -q -r "$OPT/mamba" -p "$OPT/foam" -c conda-forge --override-channels openfoam
 }
 
+fast_ccx() { VERIMENT_OPT="$OPT" bash "$REPO/scripts/build_fast_ccx.sh"; } # stress on every core. Optional: without it, stress runs on one
+
 try() { # name, function
   local t=$SECONDS
   if "$2" >"$LOG/$2.log" 2>&1; then say "  ready    $1 ($((SECONDS - t)) s)"; else say "  MISSING  $1"; tail -4 "$LOG/$2.log" | sed 's/^/           /'; return 1; fi
@@ -57,6 +59,7 @@ try "VeriMent, mesher and checks" python_side & B=$!
 C=""; if (( CFD )); then try "Airflow (OpenFOAM)" airflow & C=$!; fi
 wait "$A" || bad=1; wait "$B" || bad=1
 [[ -z "$C" ]] || wait "$C" || bad=1
+try "Faster stress solver (optional)" fast_ccx || say "           Stress still works, on one core."
 
 # The solver scripts expect their files at /workspace. Making that name needs root once, so it's done here
 [[ -e /workspace && ! -L /workspace ]] || $SUDO ln -sfn "$OPT/job" /workspace

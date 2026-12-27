@@ -591,7 +591,7 @@ def evaluate_materials_analytical(
 def _build_generic_calculix_script() -> str:
     """Generic container-side Gmsh C3D10 + CalculiX 2.21 *TRANSFORM, TYPE=C propeller FEA runner."""
     return r'''
-import json, math, os, re, subprocess, sys
+import json, math, os, re, shutil, subprocess, sys
 from pathlib import Path
 import numpy as np
 import gmsh
@@ -708,8 +708,9 @@ for mid, m in cfg["materials"].items():
     ccx_env = os.environ.copy()
     ccx_env["OMP_NUM_THREADS"] = ccx_thr
     ccx_env["CCX_NPROC_STIFFNESS"] = ccx_thr
-    ccx_env["CCX_NPROC_EQUATION_SOLVER"] = "1"  # more threads sometimes give a wrong stress. See calculix_fea.py
-    subprocess.run(["ccx", "-i", "job"], cwd=work_dir, env=ccx_env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    fast = shutil.which("ccx-pardiso") is not None and "Version" in subprocess.run(["ccx-pardiso", "-v"], capture_output=True, text=True).stdout
+    ccx_env["CCX_NPROC_EQUATION_SOLVER"] = ccx_thr if fast else "1"  # SPOOLES on more threads sometimes gives a wrong stress. See calculix_fea.py
+    subprocess.run(["ccx-pardiso" if fast else "ccx", "-i", "job"], cwd=work_dir, env=ccx_env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     results[mid] = {"solved": True}
 (out_dir / "prop_ccx_results.json").write_text(json.dumps({"n_nodes": n_nodes, "n_tets": len(tets), "materials": results}, indent=2))
 '''

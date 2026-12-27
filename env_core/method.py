@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import numpy as np
 
-FIELDS = ("solver", "analysis", "mesh", "loads", "held", "assumes", "accuracy")
+FIELDS = ("solver", "analysis", "mesh", "loads", "held", "assumes", "checked", "accuracy")
 MISSING = "This view shows solved numbers but not how. Add method: (solver, analysis, mesh, loads, held, assumes)"
 
 
