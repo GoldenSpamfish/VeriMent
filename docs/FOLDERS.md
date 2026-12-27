@@ -79,7 +79,7 @@ Ask what question it answers.
 
 Add one when a part of the project has several tabs that people open together, such as a gripper. One or two tabs don't need a folder. Seven folders is about the most that stays easy to read.
 
-- **In the workbench:** press the open folder's name. There you can rename it, change its color and symbol, move it, and move its tabs. Dragging a tab onto a folder works too.
+- **In the workbench:** press the open folder's name. There you can rename it, change its color and symbol, move it, and move its tabs. Dragging a tab onto a folder works too. A folder you are done with can be hidden there. It comes back when there is something to do in it, or from +.
 - **Agents:** `env-folders new`, `move`, `rename`, `color`, `symbol` and `shift`.
 
 Both change the same file, `folders.yaml` in the project.

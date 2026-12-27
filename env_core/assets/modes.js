@@ -2111,6 +2111,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         menu.replaceChildren(f); x.focus();
       };
       const gone = store(`veriment_closed_${bridge.pid()}`) || [];
+      for (const f of ((S.folders || {}).folders || []).filter((x) => hiddenNow().includes(x.id))) opt(f.name, 'Show this hidden folder again', () => { shut(); hide(f, false); });
       for (const v of (S.views || []).filter((q) => gone.includes(q.id))) opt(v.title, 'Open this closed tab again', () => { store(`veriment_closed_${bridge.pid()}`, gone.filter((g) => g !== v.id)); shut(); go(`view:${v.tab}`); });
       // First what this project is missing, then the general kinds
       if (S.wiring && S.wiring.harnesses.length && !(S.views || []).some((v) => v.tab === 'wiring')) opt('Wiring diagram', `Draw the ${S.wiring.harnesses.length} harnesses`, ask('Wiring diagram', 'Anything it should leave out or stress?', 'Make it a diagram with tab: wiring.'));
@@ -2155,6 +2156,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       sub.dataset.folder = f.dataset.folder; sub.style.setProperty('--fc', f.style.getPropertyValue('--fc')); sub.append(...t); sub.hidden = false; line();
     };
     { let w = 0; const ro = new ResizeObserver(() => { const n = nav.parentElement.clientWidth * 1e4 + [...nav.parentElement.children].reduce((a, x) => a + (x === nav ? 0 : x.offsetWidth), 0); if (n !== w) { w = n; room(); mark(); } line(); }); ro.observe(nav.previousElementSibling); ro.observe(nav.parentElement); for (const x of nav.parentElement.parentElement.querySelectorAll('select,.r')) ro.observe(x); }
+    /** Folders this person put away. One comes back by itself while the next step is in it, and from + at any time. */
+    const hiddenNow = () => store(`veriment_hidden_${bridge.pid()}`) || [];
+    const hide = (f, on) => { store(`veriment_hidden_${bridge.pid()}`, on ? [...new Set([...hiddenNow(), f.id])] : hiddenNow().filter((x) => x !== f.id)); if (!on) { tabs(); if (f.tabs[0]) go(f.tabs[0]); return; } closeFolder(); if (folderOf(S.mode) === f.id) { const to = S.folders.folders.find((x) => x.id === S.folders.at && x.id !== f.id && x.tabs.length); go(to ? to.tabs[0] : f.id === 'design' ? 'goals' : 'design'); } tabs(); bridge.toast(`${f.name} is hidden. + brings it back.`); };
     /** What a folder is for and what is left. Edit lets the person change it. */
     function openFolder(id, h) {
       const was = popFor === id && pop; const keep = was ? pop.scrollTop : 0; closeFolder(); const f = S.folders.folders.find((x) => x.id === id); if (!f) return; popFor = id;
@@ -2164,6 +2168,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         pop.append(el('b', '', f.name)); if (f.for) pop.append(el('div', 'fdFor', f.for));
         if (f.steps.length) { const u = el('ul', 'fdSteps'); for (const s of f.steps) { const li = el('li', s.ok ? 'ok' : ''); const m = el('i'); m.innerHTML = s.ok ? TICK : ''; const t = el('div', '', s.text); if (s.left) t.append(el('div', 'mdNote', s.left)); li.append(m, t); u.append(li); } pop.append(u); }
         for (const t of f.tabs.filter((x) => x.startsWith('view:'))) { const it = el('div', 'mbItem'); const b = btn(nameOf(t), () => { closeFolder(); go(t); }, ''); const x = btn('×', () => { closeFolder(); closeTab(t); }, 'mbPin'); x.title = 'Close this tab. + brings it back'; x.setAttribute('aria-label', x.title); it.append(b, x); pop.append(it); }
+        { const n = S.folders.next; if (!(n && n.who !== 'done' && f.tabs.includes(n.go))) { const b = btn('Hide it from the bar', () => hide(f, true)); b.title = 'It comes back when there is something to do in it'; b.style.marginRight = '6px'; pop.append(b); } }
         if (!snap) pop.append(btn('Edit folder', () => { editing = true; again(); }));
       } else {
         const n = el('input'); n.value = f.name; n.maxLength = 32; n.setAttribute('aria-label', 'Name'); n.onchange = () => { if (n.value.trim() && n.value.trim() !== f.name) editFolder('rename', { id, name: n.value }); };
@@ -2194,6 +2199,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (!S.folders) return; const pins = store(`veriment_pins_${bridge.pid()}`) || []; const at = folderOf(S.mode);
       const list = S.folders.folders.map((f) => ({ ...f, show: f.tabs.filter((t) => can.has(t)) })).filter((f) => f.show.length || (f.own && !S.area));
       const lost = [...can.keys()].filter((k) => !list.some((f) => f.show.includes(k))); if (lost.length && list.length) list[list.length - 1].show.push(...lost); // never lose a tab
+      const needs = S.folders.next && S.folders.next.who !== 'done' ? S.folders.next.go : ''; const put = hiddenNow(); if (put.length) { const keep = list.filter((f) => !put.includes(f.id) || f.id === at || f.show.includes(needs)); if (keep.length) list.splice(0, list.length, ...keep); }
       const key = JSON.stringify([list, S.folders.at, [...news], pins, at]);
       if (key !== nav.dataset.key) {
         const redo = popFor; nav.dataset.key = key; closeFolder();
