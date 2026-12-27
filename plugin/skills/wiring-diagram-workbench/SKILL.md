@@ -2,7 +2,7 @@
 name: wiring-diagram-workbench
 description: >-
   MANDATORY whenever creating, updating, or reviewing a system wiring diagram,
-  electrical interconnection diagram, or harness build guide in any VeriMent
+  electrical interconnection diagram, or harness build guide in any Veriment
   hardware project. Standard: HyDraw CAD 3-Pane Industrial Wiring Workbench —
   calm dark docked CAD shell (#232323 top bar, #1E1E1E left Harness Tree + Wire
   Key, #1E1E1E right Properties inspector with zoomed vector connector pinout
@@ -15,7 +15,7 @@ description: >-
   0-error wiring_lint.py gate, and headless Edge visual QA.
 ---
 
-# VeriMent Industrial Wire Harness Workbench Standard
+# Veriment Industrial Wire Harness Workbench Standard
 
 ## Start here: the workbench draws the diagram
 
@@ -36,7 +36,7 @@ description: >-
 
 **The rest of this skill is only for a standalone bench document**, when someone asks for one to print or send. Don't make one for the Wiring tab.
 
-Use this skill whenever designing, documenting, or updating system or subsystem electrical wiring diagrams in any VeriMent hardware project.
+Use this skill whenever designing, documenting, or updating system or subsystem electrical wiring diagrams in any Veriment hardware project.
 
 > **Reference Aesthetic:** **HyDraw CAD 2026 / EPLAN / Altium Harness** — calm docked dark CAD chrome framing an airy, surgical pure-white schematic canvas. **Do what's needed with the least.** Zero bright-orange cartoon headers, zero noisy black/white zebra-striped bundles, zero colored banner boxes stamped on top of PCBs, zero status dots (`●`), and zero AI prose essays.
 

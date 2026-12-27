@@ -1,4 +1,4 @@
-"""VeriMent Review Summary MCP App Server (pure-stdlib JSON-RPC over stdio).
+"""Veriment Review Summary MCP App Server (pure-stdlib JSON-RPC over stdio).
 
 Serves:
   - Interactive MCP App UI resource (`ui://veriment/review-summary.html`, `text/html;profile=mcp-app`)
@@ -49,8 +49,8 @@ def _sanitize_review_id(raw_id: Optional[str], fallback_title: str = "review") -
 
 def _format_cli_text_summary(payload: Dict[str, Any], html_out: Optional[str] = None) -> str:
     if payload.get("empty"):
-        return str(payload.get("message") or "No VeriMent review loaded yet.")
-    lines: List[str] = [f"{payload.get('title', 'VeriMent Design Review')}"]
+        return str(payload.get("message") or "No Veriment review loaded yet.")
+    lines: List[str] = [f"{payload.get('title', 'Veriment Design Review')}"]
     if payload.get("subtitle"):
         lines.append(f"  {payload['subtitle']}")
     kpis = payload.get("kpis") or []
@@ -72,7 +72,7 @@ def _format_cli_text_summary(payload: Dict[str, Any], html_out: Optional[str] = 
 
 
 class ReviewMCPServer:
-    """Testable in-memory + persistent JSON-RPC 2.0 MCP server for VeriMent Review Apps."""
+    """Testable in-memory + persistent JSON-RPC 2.0 MCP server for Veriment Review Apps."""
 
     def __init__(self, data_dir: str | Path, *, live_dir: Optional[str | Path] = None) -> None:
         self.data_dir = Path(data_dir).expanduser().resolve()
@@ -150,7 +150,7 @@ class ReviewMCPServer:
                 empty_sc = {
                     "empty": True,
                     "review_id": None,
-                    "message": "No VeriMent review loaded yet. Ask your agent to open a design review or postmortem.",
+                    "message": "No Veriment review loaded yet. Ask your agent to open a design review or postmortem.",
                 }
                 return {
                     "content": [{"type": "text", "text": empty_sc["message"]}],
@@ -194,7 +194,7 @@ class ReviewMCPServer:
         # Keep open_review_summary structuredContent strictly compact (< 30 KB; well under 1 MiB trajectory cap).
         compact_sc: Dict[str, Any] = {
             "review_id": rid,
-            "title": prepared.get("title", "VeriMent Review"),
+            "title": prepared.get("title", "Veriment Review"),
             "subtitle": prepared.get("subtitle", ""),
             "kpis": (prepared.get("kpis") or [])[:8],
             "slide_count": len(prepared.get("slides") or []),
@@ -217,7 +217,7 @@ class ReviewMCPServer:
             empty_payload = {
                 "empty": True,
                 "review_id": None,
-                "message": "No VeriMent review loaded yet. Ask your agent to open a design review or postmortem.",
+                "message": "No Veriment review loaded yet. Ask your agent to open a design review or postmortem.",
             }
             return {
                 "content": [{"type": "text", "text": empty_payload["message"]}],
@@ -378,17 +378,17 @@ class ReviewMCPServer:
             },
             {
                 "name": "open_review_summary",
-                "title": "VeriMent Review",
+                "title": "Veriment Review",
                 "description": (
-                    "Render an interactive VeriMent design review or Gate-1 critic postmortem inline "
+                    "Render an interactive Veriment design review or Gate-1 critic postmortem inline "
                     "with zoomable CAD/FEA visuals, failure breakdown cards, and in-page decision submission. "
                     "All inputs are optional; empty `{}` opens the most recent review."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "spec_path": {"type": "string", "description": "Path to a VeriMent review JSON spec file."},
-                        "payload": {"type": "object", "description": "Inline VeriMent review payload dictionary."},
+                        "spec_path": {"type": "string", "description": "Path to a Veriment review JSON spec file."},
+                        "payload": {"type": "object", "description": "Inline Veriment review payload dictionary."},
                         "review_id": {"type": "string", "description": "Existing saved review_id (or 'latest')."},
                         "html_out": {"type": "string", "description": "Optional path to also write a standalone offline HTML copy."},
                     },
@@ -403,16 +403,16 @@ class ReviewMCPServer:
             },
             {
                 "name": "open_review_pane",
-                "title": "VeriMent Review",
+                "title": "Veriment Review",
                 "description": (
-                    "Open the interactive VeriMent design review or Gate-1 critic postmortem in the side pane. "
+                    "Open the interactive Veriment design review or Gate-1 critic postmortem in the side pane. "
                     "All inputs are optional; empty `{}` opens the most recent review."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "spec_path": {"type": "string", "description": "Path to a VeriMent review JSON spec file."},
-                        "payload": {"type": "object", "description": "Inline VeriMent review payload dictionary."},
+                        "spec_path": {"type": "string", "description": "Path to a Veriment review JSON spec file."},
+                        "payload": {"type": "object", "description": "Inline Veriment review payload dictionary."},
                         "review_id": {"type": "string", "description": "Existing saved review_id (or 'latest')."},
                         "html_out": {"type": "string", "description": "Optional path to also write a standalone offline HTML copy."},
                     },
@@ -427,7 +427,7 @@ class ReviewMCPServer:
                         "entrypoints": [
                             {
                                 "type": "aux_pane",
-                                "title": "VeriMent Review",
+                                "title": "Veriment Review",
                                 "hideFloatingComposer": True,
                             }
                         ]
@@ -437,7 +437,7 @@ class ReviewMCPServer:
             {
                 "name": "get_review_payload",
                 "title": "Get Review Payload",
-                "description": "App-only tool that returns the full VeriMent review payload and saved draft/submission state.",
+                "description": "App-only tool that returns the full Veriment review payload and saved draft/submission state.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -607,8 +607,8 @@ class ReviewMCPServer:
                     "resources": [
                         {
                             "uri": UI_RESOURCE_URI,
-                            "name": "VeriMent Review Summary",
-                            "description": "Self-contained interactive VeriMent hardware design review & decision submission UI.",
+                            "name": "Veriment Review Summary",
+                            "description": "Self-contained interactive Veriment hardware design review & decision submission UI.",
                             "mimeType": UI_MIME_TYPE,
                             "_meta": {"ui": {"prefersBorder": False}},
                         }
@@ -670,7 +670,7 @@ def run_stdio_server(data_dir: str | Path, *, live_dir: Optional[str | Path] = N
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="VeriMent Review Summary MCP App server (stdio).")
+    ap = argparse.ArgumentParser(description="Veriment Review Summary MCP App server (stdio).")
     ap.add_argument(
         "--data-dir",
         default=str(Path.home() / ".veriment" / "review_mcp_data"),

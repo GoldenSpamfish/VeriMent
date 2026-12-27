@@ -1,4 +1,4 @@
-"""Tests for VeriMent's Pluggable CAD Adapters (`cad_adapters/`), Generic Firmware/MCU
+"""Tests for Veriment's Pluggable CAD Adapters (`cad_adapters/`), Generic Firmware/MCU
 Emulation Scaffolding (`emulation/`), and Project-Local Domain/Solver Plugin Extensibility.
 """
 
@@ -41,7 +41,7 @@ DRONE_YAML = ENV_ROOT / "examples" / "autonomous_drone.yaml"
 
 
 def test_cad_adapters_registry_and_single_repo_solidcraft_shim(tmp_path: Path) -> None:
-    """Verify both `solidcraft` and `step_stl` adapters register, auto-detect, and `antigravity_cad` resolves inside VeriMent."""
+    """Verify both `solidcraft` and `step_stl` adapters register, auto-detect, and `antigravity_cad` resolves inside Veriment."""
     assert "solidcraft" in CAD_ADAPTERS
     assert "step_stl" in CAD_ADAPTERS
     listed = {a["adapter_id"]: a for a in list_cad_adapters()}
@@ -125,7 +125,7 @@ def test_dataflash_bin_roundtrip(tmp_path: Path) -> None:
     bin_p = tmp_path / "emul.bin"
     log_p = tmp_path / "emul.log"
     with ArduPilotLogWriter(bin_p, log_p) as lw:
-        lw.write("MSG", 0, "VeriMent generic emulation test")
+        lw.write("MSG", 0, "Veriment generic emulation test")
         lw.write("ATT", 100_000, 0.0, 1.2, 0.0, -2.5, 0.0, 45.0, 0.0, 0.0, 3)
         lw.write("RCOU", 100_000, 1520, 1520, 1520, 1520, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500)
 
@@ -165,7 +165,7 @@ def test_virtual_mcu_emulation_homing_pid_and_runaway_watchdog(tmp_path: Path) -
 
 
 def test_project_local_domain_blueprint_and_solver_plugin(tmp_path: Path) -> None:
-    """Verify ANY external project can attach its own custom domain YAML & solver plugin without editing VeriMent."""
+    """Verify ANY external project can attach its own custom domain YAML & solver plugin without editing Veriment."""
     (tmp_path / "domains").mkdir()
     (tmp_path / "sim").mkdir()
     (tmp_path / "domains" / "custom_rover.yaml").write_text(

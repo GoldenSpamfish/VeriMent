@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds CalculiX with Intel's PARDISO solver as `ccx-pardiso`, so stress runs can use every core. About a minute.
 #   bash scripts/build_fast_ccx.sh
-# Ubuntu's own `ccx` has only the SPOOLES solver, which sometimes gives a wrong stress on several cores, so VeriMent runs it on one.
+# Ubuntu's own `ccx` has only the SPOOLES solver, which sometimes gives a wrong stress on several cores, so Veriment runs it on one.
 # It's built on each computer, not handed out: CalculiX is GPL and Intel's library has its own license, so the pair can't be shared as one program.
 set -euo pipefail
 OPT="${VERIMENT_OPT:-/opt/veriment}"; PY="${VERIMENT_PYTHON:-$OPT/venv/bin/python}"; OUT="$OPT/ccx-pardiso"; V=2.21

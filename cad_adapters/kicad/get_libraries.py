@@ -170,7 +170,7 @@ def fetch(into: Optional[Path] = None, again: bool = False) -> Path:
                     shutil.copytree(got / "template", into / "template", dirs_exist_ok=True)
                 old = (into / "VERSION").is_file()
                 (into / "VERSION").write_text(ver + "\n", encoding="utf-8")
-                for name in ("symbols", "footprints", "used") if old else ():  # what an earlier VeriMent unpacked here
+                for name in ("symbols", "footprints", "used") if old else ():  # what an earlier Veriment unpacked here
                     if (into / name).is_dir():
                         (into / name).rename(Path(tmp) / f"old_{name}")
                 return into

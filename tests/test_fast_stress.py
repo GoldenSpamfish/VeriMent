@@ -11,6 +11,11 @@ trimesh = pytest.importorskip("trimesh")
 needs_ccx = pytest.mark.skipif(not shutil.which("ccx"), reason="CalculiX isn't on this machine")
 
 
+@pytest.fixture(autouse=True)
+def _here(monkeypatch) -> None:
+    monkeypatch.setenv("VERIMENT_LOCAL_SOLVERS", "1")  # solve on this machine, not in the Docker image
+
+
 def beam(out: Path):
     out.mkdir(exist_ok=True)
     m = trimesh.creation.box(extents=[100.0, 20.0, 10.0])

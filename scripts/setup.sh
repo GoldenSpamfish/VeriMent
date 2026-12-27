@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# VeriMent One-Command Collaborator Setup (macOS / Linux / WSL2)
+# Veriment One-Command Collaborator Setup (macOS / Linux / WSL2)
 # Usage:
-#   ./scripts/setup.sh                   # Install .venv + VeriMent + probe backends
+#   ./scripts/setup.sh                   # Install .venv + Veriment + probe backends
 #   ./scripts/setup.sh --install-plugin  # Also install/update the Antigravity user plugin
 set -euo pipefail
 
@@ -20,14 +20,14 @@ for arg in "$@"; do
 done
 
 echo ""
-echo "=== VeriMent Setup ($REPO_ROOT) ==="
+echo "=== Veriment Setup ($REPO_ROOT) ==="
 
 if command -v uv >/dev/null 2>&1; then
-  echo "[1/3] Creating .venv & installing VeriMent (.[$EXTRAS]) via uv..."
+  echo "[1/3] Creating .venv & installing Veriment (.[$EXTRAS]) via uv..."
   [[ -d .venv ]] || uv venv .venv
   uv pip install --python .venv/bin/python -e ".[$EXTRAS]"
 else
-  echo "[1/3] Creating .venv & installing VeriMent (.[$EXTRAS]) via python3/pip..."
+  echo "[1/3] Creating .venv & installing Veriment (.[$EXTRAS]) via python3/pip..."
   [[ -d .venv ]] || python3 -m venv .venv
   .venv/bin/python -m pip install --upgrade pip
   .venv/bin/python -m pip install -e ".[$EXTRAS]"

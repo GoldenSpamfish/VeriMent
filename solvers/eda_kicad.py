@@ -794,7 +794,7 @@ def _needs_newer_kicad(kicad_cli: Optional[Path], files: List[Path]) -> str:
 
 
 def _check_without_kicad(sch: Optional[Path], pcb: Optional[Path], out_dir: Path, slug: str) -> tuple:
-    """`({"erc": (report file, errors), "drc": ...}, why not)` from VeriMent's own reading of the files."""
+    """`({"erc": (report file, errors), "drc": ...}, why not)` from Veriment's own reading of the files."""
     from cad_adapters.kicad import board_check
 
     got = {}
@@ -855,10 +855,10 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         has_pcb = bool(pcb_path and pcb_path.exists())
         too_new = _needs_newer_kicad(kicad_cli, [p for p in (sch_path, pcb_path) if p and p.exists()])
         if (has_sch or has_pcb) and (too_new or not kicad_cli):
-            # No KiCad that can open these files: check them with VeriMent's own DRC and ERC, and use KiCad's saved report as well when it is newer than the files
+            # No KiCad that can open these files: check them with Veriment's own DRC and ERC, and use KiCad's saved report as well when it is newer than the files
             own, why = _check_without_kicad(sch_path if has_sch else None, pcb_path if has_pcb else None, out_dir, slug)
             if why:
-                cannot_open.append(Culprit(bname, f"{too_new or 'KiCad is not installed.'} VeriMent couldn't read the files either: {why}", Status.UNVERIFIED))
+                cannot_open.append(Culprit(bname, f"{too_new or 'KiCad is not installed.'} Veriment couldn't read the files either: {why}", Status.UNVERIFIED))
             else:
                 built_in = True
                 fresh = lambda rep, src: bool(rep and rep.exists() and src and src.stat().st_mtime - rep.stat().st_mtime <= 5.0)  # noqa: E731
@@ -1065,9 +1065,9 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         if built_in and not by_kicad:
             if st == Status.PASS:
                 st = Status.WARN
-            culprits.append(Culprit("KiCad", "Checked by VeriMent, not by KiCad itself. Run KiCad's own check once before you order the board.", Status.WARN))
+            culprits.append(Culprit("KiCad", "Checked by Veriment, not by KiCad itself. Run KiCad's own check once before you order the board.", Status.WARN))
         culprits = cannot_open + culprits
-        mode_note = "LIVE kicad-cli" if (any_live_erc or any_live_drc) else "VeriMent's own check" if built_in and not by_kicad else "KiCad's saved report, checked again by VeriMent" if built_in else "ingested report"
+        mode_note = "LIVE kicad-cli" if (any_live_erc or any_live_drc) else "Veriment's own check" if built_in and not by_kicad else "KiCad's saved report, checked again by Veriment" if built_in else "ingested report"
         title_sfx = boards[0].get("pcb_name", elec.get("pcb_name", "Custom PCB")) if len(all_board_srcs) == 1 else f"{len(all_board_srcs)} Boards"
         cards.append(
             GradeCard(
@@ -1088,7 +1088,7 @@ def run_eda_kicad_spice(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 confidence_note=(
                     f"Executed live via kicad-cli across {len(all_board_srcs)} board(s) with --schematic-parity & --severity-exclusions."
                     if (any_live_erc or any_live_drc)
-                    else "Measured from the KiCad files by VeriMent. Not looked at: silkscreen, solder mask slivers, thermal spokes, length tuning."
+                    else "Measured from the KiCad files by Veriment. Not looked at: silkscreen, solder mask slivers, thermal spokes, length tuning."
                     if built_in
                     else "Ingested pre-generated JSON report (no live .kicad_sch/.kicad_pcb executed)."
                 ),

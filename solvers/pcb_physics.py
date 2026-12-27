@@ -2438,7 +2438,7 @@ def plot_pcb_power_thermal_dashboard(
     board_name: str = "PCB Power & Thermal",
     all_ir: Sequence[DCIRResult] = (),
 ) -> Path:
-    """Render VeriMent Minimal Dark-Orange 4-panel DC IR / Current Crowding / 2.5D Thermal / Margin report."""
+    """Render Veriment Minimal Dark-Orange 4-panel DC IR / Current Crowding / 2.5D Thermal / Margin report."""
     out_p = Path(out_png)
     out_p.parent.mkdir(parents=True, exist_ok=True)
 
@@ -2537,7 +2537,7 @@ def plot_pcb_power_thermal_dashboard(
 
 
 # ==============================================================================
-# 8. VeriMent Registry Solver (`elec.pcb_power_thermal`)
+# 8. Veriment Registry Solver (`elec.pcb_power_thermal`)
 # ==============================================================================
 
 @REGISTRY.register(
@@ -2746,7 +2746,7 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     *([{"label": "Worst voltage drop", "value": round(max(r.v_drop_mv for r in ir_list), 1), "unit": "mV"}] if ir_list else []),
                 ],
                 method={
-                    "solver": "VeriMent board solver",
+                    "solver": "Veriment board solver",
                     "analysis": "Steady heat flow in every copper layer, with trace losses" if ir_list else "Steady heat flow in every copper layer",
                     "mesh": f"{len(th_res.xs)} by {len(th_res.ys)} squares on {max(1, len(th_res.t_maps_by_layer or {}))} layers, {abs(float(th_res.xs[1] - th_res.xs[0])):.2f} mm",
                     "loads": f"{th_res.total_power_w:.2f} W from parts and traces",

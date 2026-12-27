@@ -1,6 +1,6 @@
 """Browser-Exact SVG Wiring Geometry, Obstruction & Clickability Linter (`wiring_lint`).
 
-VeriMent's automated Gate-1 QA check for Mode-B (Bundled Pin-Mapped All-CAD) and Mode-A
+Veriment's automated Gate-1 QA check for Mode-B (Bundled Pin-Mapped All-CAD) and Mode-A
 HTML wiring workbenches. Injects a tiny non-destructive DOM measurement probe into a
 temporary copy of any self-contained wiring HTML file, renders each sheet in headless
 Microsoft Edge or Chrome/Chromium (`--dump-dom`), extracts EXACT browser-rendered
@@ -616,7 +616,7 @@ def lint_workbench_html(
     svg_id: str = "diagram-svg",
     browser_path: str | None = None,
 ) -> dict[str, Any]:
-    """Audit all sheets of a VeriMent wiring HTML workbench using headless browser getBBox()."""
+    """Audit all sheets of a Veriment wiring HTML workbench using headless browser getBBox()."""
     html_p = Path(html_path).resolve()
     if not html_p.exists():
         raise FileNotFoundError(f"Wiring HTML not found: {html_p}")
@@ -659,8 +659,8 @@ def lint_workbench_html(
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="VeriMent browser-exact SVG wiring obstruction & overlap linter")
-    ap.add_argument("html", help="Path to self-contained VeriMent wiring workbench HTML")
+    ap = argparse.ArgumentParser(description="Veriment browser-exact SVG wiring obstruction & overlap linter")
+    ap.add_argument("html", help="Path to self-contained Veriment wiring workbench HTML")
     ap.add_argument("--sheets", default="#s0,#s1,#s2,#s3,#s4", help="Comma-separated sheet URL hashes")
     ap.add_argument("--svg-id", default="diagram-svg", help="ID of the rendered <svg> stage")
     ap.add_argument("--json", action="store_true", help="Emit full machine-readable JSON report")

@@ -2,7 +2,7 @@
 
 A tool is a shape and a few facts. The shape is a list of cylinders in the screw's frame: z runs out of the screw head
 in mm, x points along the handle. The sizes are typical ones. Change them to match what you own, or add tools, in
-`tools.yaml` in the project or in your VeriMent home folder (the project wins):
+`tools.yaml` in the project or in your Veriment home folder (the project wins):
 
     tools:
       my_drill:
@@ -171,7 +171,7 @@ def load(root: Path, home: Optional[Path] = None) -> Dict[str, Any]:
 
 
 def keep_kit(home: Path, d: Mapping[str, Any]) -> None:
-    """Save which tools someone has, which they like to use, and a drill setup of their own. This is personal, so it is kept in their VeriMent home, for every project."""
+    """Save which tools someone has, which they like to use, and a drill setup of their own. This is personal, so it is kept in their Veriment home, for every project."""
     p = Path(home) / "tools.yaml"
     bad: List[str] = []
     old = _read(p, bad)
@@ -209,7 +209,7 @@ def keep_kit(home: Path, d: Mapping[str, Any]) -> None:
                 old[k] = [q for q in old[k] if q != gone]
     p.parent.mkdir(parents=True, exist_ok=True)
     q = p.with_suffix(".tmp")
-    q.write_text("# Your tools, for every project. The format is at the top of env_core/tools.py in VeriMent.\n" + yaml.safe_dump(old, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    q.write_text("# Your tools, for every project. The format is at the top of env_core/tools.py in Veriment.\n" + yaml.safe_dump(old, sort_keys=False, allow_unicode=True), encoding="utf-8")
     q.replace(p)
 
 

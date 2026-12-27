@@ -1,4 +1,4 @@
-"""Comprehensive unit tests for VeriMent v0.9.0 Promotion Queue items:
+"""Comprehensive unit tests for Veriment v0.9.0 Promotion Queue items:
   1. `env-reqs` Windows port-collision guard (`bind_requirements_server`).
   2. Klipper & multi-MCU `compatibility_db.yaml` additions (`btt_skr_pico`, `btt_octopus_pro_h723` ADC,
      `ads1220_load_cell`, `usb_camera_uvc` Klipper support, `secondary_controllers`).

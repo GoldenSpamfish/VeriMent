@@ -28,7 +28,7 @@ flowchart TB
         CC["Claude Code<br/>CLAUDE.md + .claude/skills/"]
     end
 
-    subgraph Core["VeriMent Core (Domain-Agnostic)"]
+    subgraph Core["Veriment Core (Domain-Agnostic)"]
         IR["DesignIR (system.yaml)<br/>+ env-reqs Studio + requirements.lock.json"]
         SOL["Multi-Physics Solvers<br/>Thin-Wall · Retention · Tolerance · KiCad/EMI · Thermal · FEA · CFD · Stress"]
         CAD["CAD Platform Adapters (cad_adapters/)<br/>solidcraft (bundled) | step_stl (universal) | + custom"]
@@ -53,14 +53,14 @@ flowchart TB
 ### Windows (PowerShell)
 ```powershell
 git clone https://github.com/GoldenSpamfish/VeriMent.git
-cd VeriMent
+cd Veriment
 .\scripts\setup.ps1 -InstallPlugin -WithDev   # Add -WithPhysics for MuJoCo stroke checks
 ```
 
 ### macOS / Linux / WSL2
 ```bash
 git clone https://github.com/GoldenSpamfish/VeriMent.git
-cd VeriMent
+cd Veriment
 ./scripts/setup.sh --install-plugin
 source .venv/bin/activate
 ```
@@ -137,7 +137,7 @@ docker build -f solvers/wsl_templates/Dockerfile.ardupilot --build-arg VEHICLE=C
 
 ### Run them on another computer
 
-Any machine you can reach over SSH with a key, and that has Docker, can run these solvers. VeriMent isn't needed there.
+Any machine you can reach over SSH with a key, and that has Docker, can run these solvers. Veriment isn't needed there.
 
 See **[Running bigger simulations](docs/COMPUTE.md)** for when you need this and the steps.
 
@@ -159,4 +159,4 @@ pytest -v tests/test_environment_suite.py tests/test_anti_reward_hacking.py test
 
 ## License
 
-[MIT](LICENSE). Bundled code from others keeps its own license, next to it in `env_core/assets/`. The solvers and CAD programs VeriMent calls (CalculiX, OpenFOAM, ngspice, KiCad, SolidCraft) are separate programs with their own licenses.
+[MIT](LICENSE). Bundled code from others keeps its own license, next to it in `env_core/assets/`. The solvers and CAD programs Veriment calls (CalculiX, OpenFOAM, ngspice, KiCad, SolidCraft) are separate programs with their own licenses.

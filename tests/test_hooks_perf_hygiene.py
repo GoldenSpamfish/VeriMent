@@ -41,7 +41,7 @@ def _make_hardware_project(tmp_path: Path, *, with_git: bool = False) -> Path:
     if with_git:
         subprocess.run(["git", "init", "-b", "main"], cwd=str(proj), check=True, capture_output=True)
         subprocess.run(["git", "config", "user.email", "test@veriment.local"], cwd=str(proj), check=True, capture_output=True)
-        subprocess.run(["git", "config", "user.name", "VeriMent Test"], cwd=str(proj), check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Veriment Test"], cwd=str(proj), check=True, capture_output=True)
         subprocess.run(["git", "add", "."], cwd=str(proj), check=True, capture_output=True)
         subprocess.run(["git", "commit", "-m", "initial"], cwd=str(proj), check=True, capture_output=True)
     return proj
@@ -732,7 +732,7 @@ def test_hygiene_audit_clean_repo_passes_and_real_repo_checks(tmp_path: Path) ->
     rep_clean = hygiene.run_hygiene_audit(clean)
     assert rep_clean["status"] == "PASS", json.dumps(rep_clean, indent=2)
 
-    # Real VeriMent repo: verify bundle size < 1 MiB, skill parity PASS, and 0 Python syntax errors
+    # Real Veriment repo: verify bundle size < 1 MiB, skill parity PASS, and 0 Python syntax errors
     rep_real = hygiene.run_hygiene_audit(REPO_ROOT)
     assert rep_real["checks_by_id"]["bundled_html_js_budgets"]["status"] == "PASS"
     assert rep_real["checks_by_id"]["skill_rule_parity"]["status"] == "PASS"

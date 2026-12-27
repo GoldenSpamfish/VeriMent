@@ -34,7 +34,7 @@ def made(tmp_path_factory):
 @parts
 def test_a_board_from_nothing(made) -> None:
     out, got = made
-    assert got["made_with"] == "VeriMent" and got["component_count"] == 14
+    assert got["made_with"] == "Veriment" and got["component_count"] == 14
     assert (got["erc_errors"], got["drc_errors"], got["unconnected_items"], got["parity_errors"], got["vias_in_pads"]) == (0, 0, 0, 0, 0)
     names = zipfile.ZipFile(got["exports"]["gerbers_zip"]).namelist()
     assert {"fan_switch-F_Cu.gtl", "fan_switch-Edge_Cuts.gm1", "fan_switch-PTH.drl", "fan_switch-NPTH.drl"} <= set(names)

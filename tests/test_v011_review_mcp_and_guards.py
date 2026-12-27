@@ -1,11 +1,11 @@
-"""Regression tests for VeriMent v0.11.0 Review MCP App and Rev-7 engineering guardrails.
+"""Regression tests for Veriment v0.11.0 Review MCP App and Rev-7 engineering guardrails.
 
 Covers:
   1. SAE AS568 O-ring table lookup & gland validator (`env_core.cots_standards`).
   2. Integrity audit AS568 gland check, builder-script mtime staleness, and BOM provenance (`solvers.integrity_audit`).
   3. Tightened FDM flat-ceiling & steep-overhang gates (`solvers.thin_wall_audit`, `cad_adapters.solidcraft.engine.dfm_lint`).
   4. Harness CAD route minimum length, regulator OCP margin, and sequential-homing stall check (`solvers.harness_power`).
-  5. VeriMent Review MCP App server (`env_core.review_mcp_server`, `env_core.review_widget`) protocol,
+  5. Veriment Review MCP App server (`env_core.review_mcp_server`, `env_core.review_widget`) protocol,
      zero-CDN CSP compliance, < 30 KB structuredContent cap, draft/submission persistence,
      standalone HTML fallback, row-gradient auto-crop, and real stdio subprocess JSON-RPC round-trip.
 """

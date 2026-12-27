@@ -183,7 +183,7 @@ def _read_small_json_cached(path: Path, st: Optional[os.stat_result] = None) -> 
 
 
 def resolve_veriment_home() -> Path:
-    """Resolve user VeriMent config home (`VERIMENT_HOME` env var, defaulting to `~/.veriment/`)."""
+    """Resolve user Veriment config home (`VERIMENT_HOME` env var, defaulting to `~/.veriment/`)."""
     override = os.environ.get("VERIMENT_HOME", "").strip()
     if override:
         return Path(override).expanduser().resolve()
@@ -426,7 +426,7 @@ def unregister_project(project_id: str) -> bool:
 
 
 def resolve_live_dir(explicit: Optional[str | Path] = None) -> Path:
-    """Resolve the shared VeriMent live-viewer directory across CLI, solvers, and MCP server."""
+    """Resolve the shared Veriment live-viewer directory across CLI, solvers, and MCP server."""
     if explicit is not None and str(explicit).strip():
         p = Path(explicit).expanduser().resolve()
     elif os.environ.get("VERIMENT_LIVE_DIR", "").strip():
@@ -1454,7 +1454,7 @@ class LiveSessionHub:
         return {
             "seq": 0,
             "updated_at_utc": _utc_now_iso(),
-            "session_title": "VeriMent Live Workbench",
+            "session_title": "Veriment Live Workbench",
             "project": "",
             "status": "idle",
             "active_slide_id": None,

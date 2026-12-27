@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Starts the VeriMent / SolidCraft Onshape-style background save-watcher for any SolidCraft CAD folder.
+    Starts the Veriment / SolidCraft Onshape-style background save-watcher for any SolidCraft CAD folder.
 .EXAMPLE
     .\scripts\watch_cad.ps1 -Path "..\MyProject\cad"
     .\scripts\watch_cad.ps1 -Path "..\MyProject\cad" -Background
@@ -29,7 +29,7 @@ if ($Background) {
     $LogFile = Join-Path (Resolve-Path $Path) ".sc_history\watcher.log"
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogFile) | Out-Null
     $proc = Start-Process -FilePath $Python -ArgumentList $ArgsList -WindowStyle Hidden -RedirectStandardOutput $LogFile -RedirectStandardError ($LogFile + ".err") -PassThru
-    Write-Host "[VeriMent / SolidCraft] Background save-watcher started (PID $($proc.Id)) on $Path"
+    Write-Host "[Veriment / SolidCraft] Background save-watcher started (PID $($proc.Id)) on $Path"
     Write-Host "  Log : $LogFile"
     Write-Host "  Stop: Stop-Process -Id $($proc.Id)"
 } else {

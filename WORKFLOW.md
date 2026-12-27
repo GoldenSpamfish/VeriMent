@@ -1,6 +1,6 @@
 # Agentic Hardware Engineering Workflow
 
-How to go from a rough concept to verified, build-ready hardware using **Antigravity** or **Claude Code** + **VeriMent**.
+How to go from a rough concept to verified, build-ready hardware using **Antigravity** or **Claude Code** + **Veriment**.
 
 > For deep engineering design principles, load-path rules, and hard-won mechanical/electrical/thermal/firmware failure-mode checklists, see **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)**.
 
@@ -63,7 +63,7 @@ env-grade system.yaml --force --live-cad --open
 Run separate chats for **Mechanical**, **Electrical**, and **Software** inside the same project folder:
 - Every chat reads `PROJECT_STATE.md` first and updates only its subsystem's frozen interfaces when something changes.
 - Use `env-grade system.yaml --discipline <scope>` so each chat writes its own `subsystem_<scope>.html` without overwriting `readiness_dossier.html` or tripping on another subsystem's unfinished work.
-- Never edit VeriMent core solvers ad-hoc from a project chat — put project-specific physics in `<project>/sim/*.py` (`project.solver_plugins`) and append reusable solver needs to `PROMOTION_QUEUE.md`.
+- Never edit Veriment core solvers ad-hoc from a project chat — put project-specific physics in `<project>/sim/*.py` (`project.solver_plugins`) and append reusable solver needs to `PROMOTION_QUEUE.md`.
 
 ## Mandatory Visual Walkthrough (`.md` Artifact) & Skim-First Reporting
 After **every** CAD/hardware design iteration, blockout, or verification/simulation pass, always create (or update) a user-facing Markdown walkthrough artifact containing:

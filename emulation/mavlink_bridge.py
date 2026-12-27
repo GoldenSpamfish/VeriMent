@@ -1,6 +1,6 @@
 """Zero-Dependency Pure-Python MAVLink v2 Bridge for ArduPilot & PX4 SITL / HITL.
 
-Provides bidirectional MAVLink v2 communication between VeriMent harnesses/cockpits (or
+Provides bidirectional MAVLink v2 communication between Veriment harnesses/cockpits (or
 automated regression scripts) and compiled ArduPilot / PX4 SITL/HITL over UDP or TCP
 without requiring `pymavlink` or `MAVProxy`.
 

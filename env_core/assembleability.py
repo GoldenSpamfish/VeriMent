@@ -1250,7 +1250,7 @@ def _evaluate_single_tool(
 
 
 def load_owned_tools_from_profile() -> Optional[List[str]]:
-    """Optional hook reading user's owned workshop tools from VeriMent profile (`env-profile`) if present."""
+    """Optional hook reading user's owned workshop tools from Veriment profile (`env-profile`) if present."""
     import os
     from pathlib import Path
 
@@ -1292,7 +1292,7 @@ def audit_fastener_assembleability(
       - ``"industrial"``: all tools including industrial 90° electric clutch nutrunners
 
     When ``owned_tools`` is provided (e.g. from the user's workshop inventory / ``env-profile``),
-    VeriMent evaluates both what works with owned tools AND surfaces concrete **"Buy Tool vs. Redesign"**
+    Veriment evaluates both what works with owned tools AND surfaces concrete **"Buy Tool vs. Redesign"**
     recommendations whenever buying an inexpensive tool closes a blocked joint or eliminates high friction.
     """
     tier_key = str(shop_tier or "maker").strip().lower()

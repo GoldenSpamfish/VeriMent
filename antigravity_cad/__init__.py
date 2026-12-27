@@ -1,6 +1,6 @@
 """Backward-compatibility package shim for `antigravity_cad`.
 
-All SolidCraft B-Rep verification engines now live inside VeriMent at
+All SolidCraft B-Rep verification engines now live inside Veriment at
 `cad_adapters/solidcraft/engine/` so collaborators get the entire hardware
 design & verification workflow in ONE repository. This thin shim keeps legacy
 `import antigravity_cad.*` and `python -m antigravity_cad.*` invocations

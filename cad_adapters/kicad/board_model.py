@@ -511,7 +511,7 @@ def _room(b: Sequence[float], d: Sequence[float], plug: float, wire: float, p: A
 
 
 def heat(pcb: Path, say: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """Board temperatures from VeriMent's heat solver, when the project says what gets warm."""
+    """Board temperatures from Veriment's heat solver, when the project says what gets warm."""
     if not say["power_w"] or say["air_c"] is None:
         return None
     try:

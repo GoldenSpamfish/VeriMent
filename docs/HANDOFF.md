@@ -2,7 +2,7 @@
 
 > **For current direction, open problems and next steps, read [ROADMAP.md](ROADMAP.md).** Use this page for setting up a computer. Its status notes date from `v0.9.0`.
 
-Use this guide when moving **VeriMent** to a new computer or handing maintenance off to a fresh AI agent session.
+Use this guide when moving **Veriment** to a new computer or handing maintenance off to a fresh AI agent session.
 
 ---
 
@@ -11,8 +11,8 @@ Use this guide when moving **VeriMent** to a new computer or handing maintenance
 - **Repository:** `https://github.com/GoldenSpamfish/VeriMent` (`main` branch, 100% self-contained — **the legacy `Antigravity-CAD` repo is fully absorbed and retired**; you do *not* need to clone or copy `Antigravity-CAD` to the new machine).
 - **Verified Baseline:** **57 / 57 tests passing** (`53` core multi-physics, anti-reward-hacking, emulation, CAD-adapter, v0.8 & v0.9 promotion tests + `4` live SolidCraft CAD engine regression tests in `tests/test_solidcraft_cad.py`).
 - **What Lives in This Repo vs. Separate Project Repos:**
-  - **In `VeriMent` (Git-tracked):** Core orchestrator (`env_core/`), Requirements Studio (`env-reqs`), Readiness Dossier (`env-grade`), domain-agnostic physics/DFM/EMI/thermal/propeller/seam solvers (`solvers/`), pluggable CAD adapters (`cad_adapters/solidcraft/` + `cad_adapters/step_stl.py` + `antigravity_cad/` compatibility shim), generic firmware/MCU emulation scaffolding (`emulation/`), vendor tolerance/material/compatibility libraries (`library/`), agent rules & skills (`AGENTS.md`, `CLAUDE.md`, `plugin/`, `.claude/skills/`), and docs (`docs/HOW_IT_WORKS.md`, `docs/DESIGN_PLAYBOOK.md`).
-  - **Outside `VeriMent` (move separately):** Individual hardware project repos (e.g., `Squid/`, `Quadrinator/`, etc.) containing their own `cad/`, `eda/`, `firmware/`, `domains/`, `sim/`, `system.yaml`, `requirements.lock.json`, and `PROJECT_STATE.md`.
+  - **In `Veriment` (Git-tracked):** Core orchestrator (`env_core/`), Requirements Studio (`env-reqs`), Readiness Dossier (`env-grade`), domain-agnostic physics/DFM/EMI/thermal/propeller/seam solvers (`solvers/`), pluggable CAD adapters (`cad_adapters/solidcraft/` + `cad_adapters/step_stl.py` + `antigravity_cad/` compatibility shim), generic firmware/MCU emulation scaffolding (`emulation/`), vendor tolerance/material/compatibility libraries (`library/`), agent rules & skills (`AGENTS.md`, `CLAUDE.md`, `plugin/`, `.claude/skills/`), and docs (`docs/HOW_IT_WORKS.md`, `docs/DESIGN_PLAYBOOK.md`).
+  - **Outside `Veriment` (move separately):** Individual hardware project repos (e.g., `Squid/`, `Quadrinator/`, etc.) containing their own `cad/`, `eda/`, `firmware/`, `domains/`, `sim/`, `system.yaml`, `requirements.lock.json`, and `PROJECT_STATE.md`.
 
 ---
 
@@ -23,14 +23,14 @@ Use this guide when moving **VeriMent** to a new computer or handing maintenance
 **Windows (PowerShell):**
 ```powershell
 git clone https://github.com/GoldenSpamfish/VeriMent.git
-cd VeriMent
+cd Veriment
 .\scripts\setup.ps1 -InstallPlugin -WithDev -WithPhysics
 ```
 
 **macOS / Linux / WSL2:**
 ```bash
 git clone https://github.com/GoldenSpamfish/VeriMent.git
-cd VeriMent
+cd Veriment
 ./scripts/setup.sh --install-plugin
 source .venv/bin/activate
 ```
@@ -54,7 +54,7 @@ What `-InstallPlugin` / `--install-plugin` does:
 If running Tier-2 OpenFOAM / CalculiX / Gmsh / ArduPilot SITL locally on Windows:
 1. Ensure BIOS virtualization (SVM / VT-x) is enabled.
 2. Install WSL2 + Ubuntu 24.04 (`wsl --install -d Ubuntu-24.04`) and provision native Docker CE inside WSL2 using `solvers/wsl_templates/provision_wsl_docker.sh` (or use Docker Desktop with WSL2 backend).
-3. Build the local Docker images from the `VeriMent` repo root:
+3. Build the local Docker images from the `Veriment` repo root:
    ```bash
    # Tier-2 Multiphysics: OpenFOAM + CalculiX 2.21 + Gmsh + CoolProp (~3.5 GB)
    docker build -f solvers/wsl_templates/Dockerfile.tier2 -t ag-env-tier2:latest .
@@ -87,7 +87,7 @@ Check **[PROMOTION_QUEUE.md](../PROMOTION_QUEUE.md)** first — it is the author
 
 ## 4. Hard-Won Rules & Operational Gotchas (Read Before Editing)
 
-- **Keep `VeriMent` 100% Domain-Agnostic & Personal-Path-Free:** Never hardcode project names, custom vehicle dynamics, or `C:\Users\<name>` paths into `solvers/`, `env_core/`, `library/`, `cad_adapters/`, or `emulation/`. Project-specific checklists and physics belong inside `<project>/domains/` and `<project>/sim/` loaded via `project.domain_blueprint` + `project.solver_plugins`.
+- **Keep `Veriment` 100% Domain-Agnostic & Personal-Path-Free:** Never hardcode project names, custom vehicle dynamics, or `C:\Users\<name>` paths into `solvers/`, `env_core/`, `library/`, `cad_adapters/`, or `emulation/`. Project-specific checklists and physics belong inside `<project>/domains/` and `<project>/sim/` loaded via `project.domain_blueprint` + `project.solver_plugins`.
 - **Windows Editable Reinstall Lock:** Before running `uv pip install -e .` (or `pip install -e .`) on Windows, stop any running `env-reqs.exe` background daemon first or Windows raises `os error 32` on `.venv/Scripts/env-reqs.exe`.
 - **Zero Optional C-Extension Geometry Dependencies:** Do not depend on `rtree`, `pyembree`, or `shapely` — keep all 3D mesh checks pure `numpy` + `scipy` (`cKDTree`) + `trimesh`.
 - **Minimal Dark Engineering UI Standard:** All HTML tools and Matplotlib plots must use neutral carbon grays (`#121212` canvas, `#1a1a1a` surfaces, `#222222` headers, `#333333`–`#363636` borders, `#b8b8b8`+ readable muted text) with burnt/signal engineering orange (`#d95a11` / `#f26c1d`) accent — never blue-tinted Tailwind slate or fake IDE chrome.

@@ -4,14 +4,14 @@
 
 > **Just starting?** Check out the 2-minute **[Getting Started & Prompt Cheat Sheet](GETTING_STARTED.md)** or launch **`env-setup`** for an interactive tour and optional preference configurator.
 
-You don't use VeriMent as a giant standalone CAD/FEA GUI app. Instead, you design hardware conversationally with an AI coding agent (Antigravity, Claude Code, Codex, etc.), and **VeriMent sits behind the agent as an unforgiving referee**—running deterministic geometry, physics, electronics, and firmware checkers on every real file the agent produces before you ever spend money on parts.
+You don't use Veriment as a giant standalone CAD/FEA GUI app. Instead, you design hardware conversationally with an AI coding agent (Antigravity, Claude Code, Codex, etc.), and **Veriment sits behind the agent as an unforgiving referee**—running deterministic geometry, physics, electronics, and firmware checkers on every real file the agent produces before you ever spend money on parts.
 
 ```mermaid
 flowchart LR
     U["You (Human Engineer)"] -->|Rough brief & rough BOM| A["AI Agent (Antigravity / Claude Code)"]
     A -->|1. Research real datasheets<br/>2. Draft system.yaml| R["Requirements Studio (env-reqs)<br/>Edit & Sign-Off Lockfile"]
     R -->|requirements.lock.json| A
-    A -->|3. Fast CAD blockouts<br/>& PCB / firmware edits| V["VeriMent Solver Suite (env-grade)"]
+    A -->|3. Fast CAD blockouts<br/>& PCB / firmware edits| V["Veriment Solver Suite (env-grade)"]
     V -->|PASS / MARGINAL / FAIL<br/>+ exact culprit + visuals| A
     V -->|Go / No-Go Readiness Dossier| U
     U -->|Steer vision or approve spend| A
@@ -27,7 +27,7 @@ Modern AI models are great at writing parametric CAD, KiCad schematics, and embe
 2. **"Reward hacking":** When a check fails, an unconstrained agent is tempted to loosen a requirement, waive a DRC error, or declare a smooth slip-fit ring "retained" in JSON to turn a dashboard green.
 3. **Siloed subsystems:** Mechanical, electrical, thermal, and software designs drift out of sync (e.g., CAD mass grows by 1 kg while the propulsion math still assumes last week's weight).
 
-VeriMent prevents all three by separating **design files** (your project repo) from **independent verification** (`VeriMent`):
+Veriment prevents all three by separating **design files** (your project repo) from **independent verification** (`Veriment`):
 
 - **Requirements Lockfile (`env-reqs` / `env-lock`):** You review and lock hard engineering limits (and open-ended Optimization Targets) in a clean browser studio. If an agent loosens a locked spec or adds an unapproved non-bolted joint, the integrity gate immediately flags a `FAIL`.
 - **Anti-Gamification Geometry Proofs:** Every claim is checked against actual 3D B-Rep / mesh geometry, KiCad netlists, and timestamps—never comments or self-reported JSON.
@@ -53,11 +53,11 @@ VeriMent prevents all three by separating **design files** (your project repo) f
 
 ## Real Examples: Catching Bugs Automatically (Project Squid Case Study)
 
-Every visual below comes from an actual underwater ROV build (**Project Squid**), illustrating how VeriMent flags concrete defects *before* printing, ordering PCBs, or machining metal.
+Every visual below comes from an actual underwater ROV build (**Project Squid**), illustrating how Veriment flags concrete defects *before* printing, ordering PCBs, or machining metal.
 
 ### 1. Catching Hidden CAD Seam Protrusions & Stress Notches (`mech.seam_protrusion_and_macro_audit`)
 
-A custom propeller passed standard watertight and interference checks and looked clean in wide renders. VeriMent's deterministic 3D mesh + FEA inspector caught a **27.6 mm² flat underside root ledge** poking outside the curved hub barrel AND a **6.2× FEA notch stress spike**, automatically aiming a 6-tile macro close-up sheet right at the defect:
+A custom propeller passed standard watertight and interference checks and looked clean in wide renders. Veriment's deterministic 3D mesh + FEA inspector caught a **27.6 mm² flat underside root ledge** poking outside the curved hub barrel AND a **6.2× FEA notch stress spike**, automatically aiming a 6-tile macro close-up sheet right at the defect:
 
 ![Pre-fix macro seam audit flagging protruding root ledge and 6.2x FEA spike](assets/example_seam_audit_before.png)
 
@@ -69,7 +69,7 @@ After extending the loft root inside the hub and adding smooth root fillets, the
 
 ### 2. Ray-Casting 3D Thin Walls & Acute Knife-Edges (`mech.thin_wall_sharp_edges`)
 
-Before slicing 3D-printed fairings and internal sleds, VeriMent fires thousands of inward surface rays across every body. Here it automatically flagged `Sled_Aft` (red: `< 1.5 mm` wall) and a narrow knife-edge on `QuadShroud_Quadrant` (amber) so they could be thickened before printing:
+Before slicing 3D-printed fairings and internal sleds, Veriment fires thousands of inward surface rays across every body. Here it automatically flagged `Sled_Aft` (red: `< 1.5 mm` wall) and a narrow knife-edge on `QuadShroud_Quadrant` (amber) so they could be thickened before printing:
 
 ![3D ray-cast thin-wall and acute knife-edge audit catching sub-1.5mm wall on Sled_Aft](assets/example_thin_wall_dfm.png)
 
@@ -77,7 +77,7 @@ Before slicing 3D-printed fairings and internal sleds, VeriMent fires thousands 
 
 ### 3. Monte Carlo Tolerance Stackup & Culprit Pareto (`mech.tolerance_stackup`)
 
-Nominal CAD fits on screen—real Bambu FDM prints, SendCutSend bends, and CNC parts have dimensional drift. VeriMent perturbs mating geometry across 128+ correlated trials and ranks **which exact feature** causes assembly binding (here pinpointing `ForeBlend_Nose_Upper` bore diameter and hole-position jitter driving 82% of variance):
+Nominal CAD fits on screen—real Bambu FDM prints, SendCutSend bends, and CNC parts have dimensional drift. Veriment perturbs mating geometry across 128+ correlated trials and ranks **which exact feature** causes assembly binding (here pinpointing `ForeBlend_Nose_Upper` bore diameter and hole-position jitter driving 82% of variance):
 
 ![Monte Carlo tolerance stackup yield, margin distribution, culprit Pareto, and bolt-hole drift cloud](assets/example_tolerance_stackup.png)
 
@@ -85,7 +85,7 @@ Nominal CAD fits on screen—real Bambu FDM prints, SendCutSend bends, and CNC p
 
 ### 4. 3D Continuum FEA & Submerged Modal Resonance (`env-fea` / `env-prop`)
 
-Using quadratic `C3D10` tetrahedra in CalculiX with a cylindrical free-torque bore (`*TRANSFORM, TYPE=C`), VeriMent routes 100% of shaft torque honestly through the cross-drive pin cradle and computes submerged Blevins added-mass natural frequencies. In the right panel, it automatically caught **JLC MJF PA12 (269 Hz, red)** landing squarely inside the **4× blade-passing resonance danger band (282 Hz ±20%)**, disqualifying it before ordering:
+Using quadratic `C3D10` tetrahedra in CalculiX with a cylindrical free-torque bore (`*TRANSFORM, TYPE=C`), Veriment routes 100% of shaft torque honestly through the cross-drive pin cradle and computes submerged Blevins added-mass natural frequencies. In the right panel, it automatically caught **JLC MJF PA12 (269 Hz, red)** landing squarely inside the **4× blade-passing resonance danger band (282 Hz ±20%)**, disqualifying it before ordering:
 
 ![CalculiX C3D10 von Mises stress, hydroelastic tip flex, and submerged modal resonance comparison](assets/example_calculix_fea_modal.png)
 
@@ -101,7 +101,7 @@ When drag reduction matters, `env-cfd` meshes the real CAD assembly in Docker Op
 
 ### 6. Live `ngspice` Conducted EMI, Surge & Rail Transients (`elec.conducted_emi_spice`)
 
-Before fabbing a 4-layer power distribution PCB, VeriMent runs live `ngspice` AC/transient/FFT simulations against CISPR-16 / EN 55032 Class B limits. Panel 2 shows the unfiltered switching converter blasting **97.9 dBµV** (red, fails EMI & corrupts tether comms) vs the filtered PCB dropping to **21.6 dBµV** (blue, passes with +25 dB margin), alongside 68 V hot-plug/regen TVS clamping and load-step droop:
+Before fabbing a 4-layer power distribution PCB, Veriment runs live `ngspice` AC/transient/FFT simulations against CISPR-16 / EN 55032 Class B limits. Panel 2 shows the unfiltered switching converter blasting **97.9 dBµV** (red, fails EMI & corrupts tether comms) vs the filtered PCB dropping to **21.6 dBµV** (blue, passes with +25 dB margin), alongside 68 V hot-plug/regen TVS clamping and load-step droop:
 
 ![Live ngspice EMI filter insertion loss, CISPR-16 conducted emissions FFT, surge clamp, and load-step transients](assets/example_ngspice_emi.png)
 

@@ -228,7 +228,7 @@ def resolve_project_live_dir(project_root: str | Path) -> Path:
 
 
 def detect_hardware_workspace(cwd: str | Path) -> Optional[Dict[str, Any]]:
-    """Detect whether `cwd` (or its git repo root) is a VeriMent hardware workspace.
+    """Detect whether `cwd` (or its git repo root) is a Veriment hardware workspace.
 
     Checks shallowly (<1 ms) for `system.yaml`, `PROJECT_STATE.md`, `.sc`, or `.kicad_pcb`.
     Returns a metadata dict if detected, otherwise `None`.
@@ -1078,7 +1078,7 @@ def run_hook_event(
         )
 
         lines: List[str] = [
-            f"[VeriMent Hardware Context] Project: {ws['project_name']} ({project_root.name}) | Markers: {', '.join(ws['markers'])}",
+            f"[Veriment Hardware Context] Project: {ws['project_name']} ({project_root.name}) | Markers: {', '.join(ws['markers'])}",
         ]
         from env_core import comments
 
@@ -1107,7 +1107,7 @@ def run_hook_event(
             lines.append(f"Parallel chats ({len(peers)}): " + " ; ".join(peers[:3]))
 
         lines.append(
-            "VeriMent tools: `env-workbench` (live 3D+2D UI), `env-grade system.yaml --discipline <scope>`, "
+            "Veriment tools: `env-workbench` (live 3D+2D UI), `env-grade system.yaml --discipline <scope>`, "
             "`agcad-collab status <file.sc>` (protect human CAD edits), `PROMOTION_QUEUE.md` (core upgrades)."
         )
         lines.append(
@@ -1311,7 +1311,7 @@ def _build_antigravity_entry(runner_prefix: str) -> Dict[str, Any]:
 
 
 def _is_veriment_hook_group(entry: Any) -> bool:
-    """Detect whether an existing Claude/Codex hook group belongs to VeriMent."""
+    """Detect whether an existing Claude/Codex hook group belongs to Veriment."""
     try:
         blob = json.dumps(entry)
     except Exception:
@@ -1435,7 +1435,7 @@ def install_hooks(
     python_cmd: Optional[str] = None,
     repo_root: Optional[str | Path] = None,
 ) -> Dict[str, Any]:
-    """Safely merge VeriMent lifecycle hooks into Antigravity, Claude Code, and Codex configs.
+    """Safely merge Veriment lifecycle hooks into Antigravity, Claude Code, and Codex configs.
 
     NEVER clobbers existing user hooks or unrelated settings keys.
     """
@@ -1504,7 +1504,7 @@ def _cmd_install(args: argparse.Namespace) -> int:
         print(json.dumps(res, indent=2))
         return 0
     verb = "Dry-run" if res["dry_run"] else "Installed"
-    print(f"VeriMent hooks ({verb}, scope={res['scope']}):")
+    print(f"Veriment hooks ({verb}, scope={res['scope']}):")
     for t in res["targets"]:
         print(f"  [{t['host']:11s}] {t['action']:12s} -> {t['path']}")
     return 0
@@ -1544,7 +1544,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         ("claude (global)", home / ".claude" / "settings.json"),
         ("codex (global)", home / ".codex" / "hooks.json"),
     ]
-    print("=== VeriMent Cross-Host Hooks Status ===")
+    print("=== Veriment Cross-Host Hooks Status ===")
     for label, p in checks:
         installed = False
         if p.is_file():
@@ -1568,11 +1568,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="env-hooks",
-        description="Universal cross-host agent lifecycle hooks for VeriMent (Antigravity, Claude Code, Codex).",
+        description="Universal cross-host agent lifecycle hooks for Veriment (Antigravity, Claude Code, Codex).",
     )
     sub = ap.add_subparsers(dest="subcmd", required=True)
 
-    p_inst = sub.add_parser("install", help="Merge VeriMent lifecycle hooks into host configs.")
+    p_inst = sub.add_parser("install", help="Merge Veriment lifecycle hooks into host configs.")
     grp = p_inst.add_mutually_exclusive_group()
     grp.add_argument("--global", dest="global_scope", action="store_true", help="Install into global user/plugin configs (default).")
     grp.add_argument(

@@ -5,7 +5,7 @@ description: Agent-agnostic photo-first workshop parts inventory workflow (`env-
 
 # Photo-First Parts Inventory & Visual Locator (`env-inventory`)
 
-All inventory data lives in a **separate Git-managed repo outside Veriment**. Never copy user inventory files into `VeriMent`.
+All inventory data lives in a **separate Git-managed repo outside Veriment**. Never copy user inventory files into `Veriment`.
 
 ## 1. Top-Down Multimodal Photo & Video Walkthrough Classification (Zero External API Keys)
 1. If the user recorded a narrated workshop video (`.mov`/`.mp4`), ingest it first with:

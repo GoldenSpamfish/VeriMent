@@ -1,4 +1,4 @@
-"""Unit tests for VeriMent's browser-exact SVG wiring obstruction linter (`wiring_lint`)."""
+"""Unit tests for Veriment's browser-exact SVG wiring obstruction linter (`wiring_lint`)."""
 
 from __future__ import annotations
 

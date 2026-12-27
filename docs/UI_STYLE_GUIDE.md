@@ -1,4 +1,4 @@
-# VeriMent UI & Visual Design Standard
+# Veriment UI & Visual Design Standard
 
 > **Core Ethos:** *"Do what's needed with the least."* Every visual element, readout, and sentence must earn its pixels. Treat every tool, manual, plot, and schematic like real desktop/bench hardware engineering software—never like an AI-generated web SaaS dashboard.
 

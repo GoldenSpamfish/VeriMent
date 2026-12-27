@@ -3,12 +3,12 @@ name: veriment-design-playbook
 description: >-
   Comprehensive hardware engineering design philosophy, priority ladder, architectural
   decision guide, and hard-won failure-mode playbook for going from concept to build-ready
-  verified hardware using VeriMent. Load this skill whenever starting a new hardware project,
+  verified hardware using Veriment. Load this skill whenever starting a new hardware project,
   planning mechanical/electrical/firmware architecture, making design trade-offs, or reviewing
   a design before Gate-1 CDR / hardware spend.
 ---
 
-# VeriMent Hardware Engineering Design Playbook
+# Veriment Hardware Engineering Design Playbook
 
 Use this playbook to think like a seasoned multidisciplinary hardware lead from **Turn 1** — avoiding the multi-iteration traps that slow down mechanical, electrical, thermal, and firmware projects.
 
@@ -46,7 +46,7 @@ Always lock **global constraints and interfaces** before detailing local geometr
 
 ### Mechanical & Manufacturing
 - **Tube/Collar Clamps:** An unbroken `360°` rigid cylinder cannot clamp, and a 2-piece clamshell whose halves touch at `0.00 mm` bottoms out before compressing! Always model either a `0.5–0.8 mm` (`>= 0.20 mm` min) open preload seam across the entire split plane (+ explicit `clamp_fasteners` and optional EPDM liner `μ ≈ 0.45`) OR a 1-piece collar with a full radial relief slit kerf.
-- **No Unbacked `declared_joints`:** Smooth slip-fit rings, blind nose/aft caps, and `> 50 g` adhesive mounts fail VeriMent's 6-direction B-Rep escape & mass-cap proofs. Design positive shoulders, captive nuts, or bolts from day 1.
+- **No Unbacked `declared_joints`:** Smooth slip-fit rings, blind nose/aft caps, and `> 50 g` adhesive mounts fail Veriment's 6-direction B-Rep escape & mass-cap proofs. Design positive shoulders, captive nuts, or bolts from day 1.
 - **Kinematic Alignment:** Never mate two tight round dowel holes across printed/sheet-metal parts — use **1 round datum bore + 1 perpendicular slot** (`slot_half_xy_mm`) so manufacturing tolerances never jam assembly.
 - **FDM Printability & Strength:** Flat bed datum (`<= 45°` on precision functional mating surfaces), walls `>= 1.5–2.0 mm`, avoid `< 38°` knife-edges, **NEVER put fillets on buildplate-touching edges (ALWAYS use a crisp `0.4–0.6 mm` 45° chamfer!)**, respect Z-layer interlayer peel weakness (`~50–70%` of XY strength), and respect real HDT (`PLA-CF <= 60°C`, `PETG <= 69°C`, `ASA <= 95°C`). **Skeletonization Exception (`Onshape Lighten` Style):** On dual-nozzle/supported printers (e.g. Bambu H2D), ignore the overhang checker for weight-reduction skeletonization pockets — offset the real outer face edge inward (`>= 4–6 mm`), divide with an isogrid or full-chord Warren-truss bars (`>= 3–4 mm` ribs, low triangle density), cut-extrude the pocket spaces between the bars inside the offset edge, then fillet all sharp pocket corners (`R2.5–4.5 mm`), fillet blind pocket inner floors (`R1.5 mm`), and chamfer outer pocket rims (`0.5 mm`).
 - **1:1 Vendor-Datasheet BOM-to-CAD Reference Parity & Supplier Consolidation (MANDATORY Before Hardware Spend):** Consolidate COTS carts to minimal suppliers (ideally **McMaster-Carr + Amazon + 1 consolidated specialty vendor**) and programmatically cross-check EVERY purchased SKU's real manufacturer datasheet against `cad/parts/00_ref_*.sc` & mating parts BEFORE ordering! Explicitly verify: exact PSU case dimensions & max bottom screw penetration (e.g. Mean Well Case 292 vs 207A, max `3.0 mm`), POM nut bolt circles (`Ø16 mm` vs `Ø18 mm`), shaft collar widths (`16×8 mm`), standard off-the-shelf dowel pin lengths (`Ø5×6 mm`), small fan screw diameters (`2510 = Ø2.8 mm / M2.5`, NOT M3!), exact SSR mounting pitch (prefer genuine UL/CE Omron SSRs bolted directly to aluminum decks over fictional custom heatsinks), and exact fastener/insert totals counted directly from CAD.

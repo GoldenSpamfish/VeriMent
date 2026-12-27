@@ -1,4 +1,4 @@
-"""Synchronize canonical VeriMent agent skills from `plugin/skills/` to `.claude/skills/` (and optional Antigravity plugin).
+"""Synchronize canonical Veriment agent skills from `plugin/skills/` to `.claude/skills/` (and optional Antigravity plugin).
 
 Usage:
     python scripts/sync_skills.py                  # Mirror plugin/skills -> .claude/skills

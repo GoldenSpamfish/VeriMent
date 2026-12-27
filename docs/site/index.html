@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VeriMent: design the whole machine, then go make it</title>
+<title>Veriment: design the whole machine, then go make it</title>
 <meta name="description" content="Gives your AI agent the tools for real hardware: CAD, circuit boards, wiring, simulation, and the files your shop needs. Free and open source.">
 <link rel="icon" href="docs_assets/veriment_logo.svg">
 <style>
@@ -28,8 +28,8 @@ footer{padding:56px 0 64px}footer p{font-size:15.5px}
 </style>
 </head>
 <body>
-<div class="dark"><header><div class="w"><b><img src="docs_assets/veriment_logo.svg" alt="">VeriMent <i class="tag">Alpha</i></b><a class="o" href="#live">Workbench</a><a class="o" href="#projects">Projects</a><a href="#start">Set up</a><a href="https://github.com/GoldenSpamfish/VeriMent/issues/new/choose">Feedback</a><a class="o" href="https://github.com/GoldenSpamfish/VeriMent">GitHub</a></div></header>
-<div class="hero"><div class="w"><div class="txt"><h1>Design the whole machine. Then go make it.</h1><p>VeriMent gives your AI agent the tools for real hardware: CAD, circuit boards, wiring, simulation, and the files your shop needs at the end. It’s free and open source.</p><div class="go"><a class="btn main" href="#start">Set it up</a><a class="btn" href="#live">Play with it first</a></div></div>
+<div class="dark"><header><div class="w"><b><img src="docs_assets/veriment_logo.svg" alt="">Veriment <i class="tag">Alpha</i></b><a class="o" href="#live">Workbench</a><a class="o" href="#projects">Projects</a><a href="#start">Set up</a><a href="https://github.com/GoldenSpamfish/VeriMent/issues/new/choose">Feedback</a><a class="o" href="https://github.com/GoldenSpamfish/VeriMent">GitHub</a></div></header>
+<div class="hero"><div class="w"><div class="txt"><h1>Design the whole machine. Then go make it.</h1><p>Veriment gives your AI agent the tools for real hardware: CAD, circuit boards, wiring, simulation, and the files your shop needs at the end. It’s free and open source.</p><div class="go"><a class="btn main" href="#start">Set it up</a><a class="btn" href="#live">Play with it first</a></div></div>
 <div class="trio"><img class="s" src="img/squid.webp" alt="Squid, an underwater vehicle with four thrusters"><img class="q" src="img/quadrinator.webp" alt="Quadrinator, a 3D printer with four print heads"><img class="m" src="img/autoscope.webp" alt="AutoScope, a microscope with motorized controls"></div></div></div></div>
 <main>
 <section class="with"><div class="w"><h2>Keep the tools you already use.</h2>
@@ -38,7 +38,7 @@ footer{padding:56px 0 64px}footer p{font-size:15.5px}
 <div class="row"><h3>Solvers and machines</h3><ul class="chips"><li><img src="docs_assets/brands/calculix.svg" alt="">CalculiX</li><li><img src="docs_assets/brands/openfoam.svg" alt="">OpenFOAM</li><li>ngspice</li><li><img src="docs_assets/brands/mujoco.png" alt="">MuJoCo</li><li><img src="docs_assets/brands/bambulab.svg" alt="">Bambu Lab</li><li><img src="docs_assets/brands/sendcutsend.png" alt="">SendCutSend</li><li><img src="docs_assets/brands/jlcpcb.png" alt="">JLCPCB</li></ul></div>
 <p>SolidCraft and KiCad files work directly. Other CAD comes in as STEP and goes back out as STEP. I’ve used Claude the most. Gemini and GPT are set up too, but barely tested, so tell me how it goes.</p></div></section>
 
-<section class="live" id="live"><div class="w"><h2>Here’s the real workbench. Click anything.</h2><p>It’s showing one corner of a four-head 3D printer I’m designing. You and your AI look at the same thing, and you can leave it comments on the parts.</p><div class="acts" id="acts" role="group" aria-label="Things to try"></div><p id="cap" aria-live="polite"></p><div class="frame"><iframe id="f" loading="lazy" src="demo/index.html" title="The VeriMent workbench showing the Quadrinator 3D printer"></iframe></div></div></section>
+<section class="live" id="live"><div class="w"><h2>Here’s the real workbench. Click anything.</h2><p>It’s showing one corner of a four-head 3D printer I’m designing. You and your AI look at the same thing, and you can leave it comments on the parts.</p><div class="acts" id="acts" role="group" aria-label="Things to try"></div><p id="cap" aria-live="polite"></p><div class="frame"><iframe id="f" loading="lazy" src="demo/index.html" title="The Veriment workbench showing the Quadrinator 3D printer"></iframe></div></div></section>
 
 <section class="band dark r"><div class="w"><div class="txt"><h2>Will it hold?</h2><p>Stress and vibration, solved on your CAD with CalculiX. There’s a hand calculation next to the answer, so you can tell when something’s off.</p></div><div class="pic"><img loading="lazy" src="img/stress.webp" alt="Stress colors on a printer frame"></div></div></section>
 <section class="band"><div class="w"><div class="txt"><h2>Where does the air go?</h2><p>Or the water. OpenFOAM handles cooling ducts, hulls and propellers. Big runs can go to a faster computer if you have one.</p></div><div class="pic"><img loading="lazy" src="img/flow.webp" alt="Water flowing past an underwater vehicle"></div></div></section>
@@ -81,7 +81,7 @@ let turn=0;const LIST=[
 LIST.forEach(([t,s,run],i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-pressed',i===0);b.textContent=t;if(!i)cap.textContent=s;b.onclick=()=>{turn++;cap.textContent=s;[...acts.children].forEach(x=>x.setAttribute('aria-pressed',x===b));run(turn);acts.scrollTo({left:b.offsetLeft-acts.clientWidth/2+b.offsetWidth/2,behavior:'smooth'})};acts.append(b)});
 
 const q=document.getElementById('q'),$=i=>document.getElementById(i),got=n=>[...q.querySelectorAll(`[name=${n}]:checked`)].map(x=>x.value),list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
-const AI={claude:['Claude','You need a GitHub account and a paid Claude plan. It runs in your browser, so there’s nothing to install.'],gpt:['GPT, in Codex','In Codex cloud, pick VeriMent and set the setup script to: bash scripts/setup_cloud.sh && env-pcb-libraries. This route is new, so expect a bump or two.'],gemini:['Gemini, in Antigravity','Runs on your own computer. Open an empty folder in Antigravity and paste this.']};
+const AI={claude:['Claude','You need a GitHub account and a paid Claude plan. It runs in your browser, so there’s nothing to install.'],gpt:['GPT, in Codex','In Codex cloud, pick Veriment and set the setup script to: bash scripts/setup_cloud.sh && env-pcb-libraries. This route is new, so expect a bump or two.'],gemini:['Gemini, in Antigravity','Runs on your own computer. Open an empty folder in Antigravity and paste this.']};
 function write(){const ai=got('ai')[0],bg=got('bg'),cad=got('cad'),shop=got('shop'),what=$('what').value.trim();const L=[];
 L.push(ai==='gemini'?'Clone https://github.com/GoldenSpamfish/VeriMent and run its setup script for this computer (scripts/setup.ps1 on Windows, scripts/setup.sh on Mac or Linux). Tell me what works.':ai==='gpt'?'Run python scripts/check_setup.py and tell me what works.':'Run bash scripts/setup_cloud.sh and tell me what works.');
 if(bg.length)L.push(bg.includes('hobby')&&bg.length===1?'I do this as a hobby, so explain things as you go.':`My background is ${list(bg.filter(x=>x!=='hobby'))}. Explain the parts outside that in plain words.`);

@@ -279,7 +279,7 @@ def _parse_bounds4(txt: str) -> Tuple[Tuple[float, float], Tuple[float, float]]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="VeriMent 3D Camera Line-of-Sight & FOV Occlusion Raycast Gate (`env-camera-fov`)")
+    ap = argparse.ArgumentParser(description="Veriment 3D Camera Line-of-Sight & FOV Occlusion Raycast Gate (`env-camera-fov`)")
     ap.add_argument("--mesh", type=Path, required=True, help="Assembly occluder mesh (.stl/.obj/.ply) or SolidCraft .sc file")
     ap.add_argument("--origin", type=str, required=True, help="Camera optical origin 'x,y,z' in mm")
     ap.add_argument("--aim-dir", type=str, default=None, help="Explicit forward vector 'dx,dy,dz' (overrides --yaw-deg/--pitch-deg)")

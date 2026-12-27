@@ -2002,7 +2002,7 @@ def render_cnc_dfm_sheet(
     highlights: List[Dict[str, Any]],
     out_png: Path,
 ) -> None:
-    """Render a VeriMent minimal dark-orange 10-gate CNC DFM pre-flight engineering sheet."""
+    """Render a Veriment minimal dark-orange 10-gate CNC DFM pre-flight engineering sheet."""
     BG = "#121212"
     PANEL = "#1a1a1a"
     BORDER = "#333333"
@@ -2150,7 +2150,7 @@ def render_cnc_dfm_sheet(
 # =============================================================================
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="VeriMent 10-Gate CNC Mill DFM Auditor (Analytical STEP B-Rep + Mesh).")
+    ap = argparse.ArgumentParser(description="Veriment 10-Gate CNC Mill DFM Auditor (Analytical STEP B-Rep + Mesh).")
     ap.add_argument("--step", type=Path, default=None, help="Input 3D CNC STEP file (.step/.stp)")
     ap.add_argument("--sc", type=Path, default=None, help="Optional SolidCraft .sc file (auto-exports STEP + STL)")
     ap.add_argument("--stl", type=Path, default=None, help="Optional companion STL mesh for high-res raycast/wall checks")

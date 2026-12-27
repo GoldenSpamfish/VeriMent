@@ -1,4 +1,4 @@
-"""Regression tests for VeriMent Live 3D+2D Workbench (`env_core.live_viewer`, `review_mcp_server`)
+"""Regression tests for Veriment Live 3D+2D Workbench (`env_core.live_viewer`, `review_mcp_server`)
 and Tool-Aware Assembleability / Wire-Routing / Torque Checker (`env_core.assembleability`).
 """
 

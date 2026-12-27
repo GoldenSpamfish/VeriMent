@@ -1,6 +1,6 @@
 """CAD studio cutout extraction and sub-pixel connector pin detection for All-CAD Wiring Diagrams.
 
-Supports VeriMent's Mode B ("Pin-Mapped All-CAD Real-Hardware Visual Style")
+Supports Veriment's Mode B ("Pin-Mapped All-CAD Real-Hardware Visual Style")
 in the `wiring-diagram-workbench` skill:
   1. `strip_studio_gradient`: Removes SolidCraft's vertical gray-white-gray studio
      gradient via row-wise perimeter-median BFS floodfill while keeping interior

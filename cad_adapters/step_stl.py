@@ -1,6 +1,6 @@
 """Universal Kernel-Agnostic STEP / STL / 3MF / OBJ CAD Adapter (`step_stl`).
 
-Enables VeriMent to verify designs authored in **any** CAD platform (Fusion 360, FreeCAD,
+Enables Veriment to verify designs authored in **any** CAD platform (Fusion 360, FreeCAD,
 Onshape, SolidWorks, OpenSCAD, build123d, Rhino) via standard geometry exports:
   - `.stl` / `.3mf` / `.obj` loaded directly via `trimesh` (zero external CAD binaries!)
   - `.step` / `.stp` supported via OCCT/Gmsh tessellation when `ag-env-tier2:latest` is available

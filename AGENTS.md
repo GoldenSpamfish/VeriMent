@@ -1,15 +1,15 @@
 # Veriment — Agentic Hardware Engineering Standard
 
-Applies whenever working in a mechanical, electrical, robotics, CAD, PCB, UAV/ROV, 3D printer, CNC, or embedded hardware project powered by **Veriment** (any project containing `system.yaml`, or inside the `VeriMent` repo itself).
+Applies whenever working in a mechanical, electrical, robotics, CAD, PCB, UAV/ROV, 3D printer, CNC, or embedded hardware project powered by **Veriment** (any project containing `system.yaml`, or inside the `Veriment` repo itself).
 
-> **Quickstart & Deep Playbook:** New users can run `env-setup` (or read **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**). Read **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** before starting a new hardware project or major redesign. Before changing VeriMent itself, read **[docs/ROADMAP.md](docs/ROADMAP.md)**.
+> **Quickstart & Deep Playbook:** New users can run `env-setup` (or read **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**). Read **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** before starting a new hardware project or major redesign. Before changing Veriment itself, read **[docs/ROADMAP.md](docs/ROADMAP.md)**.
 
 ---
 
-## 1. Core CLI & Verification Platform (`VeriMent`)
-All reusable multi-domain solvers, CAD platform adapters (`cad_adapters/`), generic firmware/MCU emulation scaffolding (`emulation/`), process tolerance models (Bambu Lab FDM, SendCutSend laser/bend, CNC ISO 2768-m), composable domain checklists (`domains/general.yaml` + modules), and interactive tools live in **one repo (`VeriMent`)**.
+## 1. Core CLI & Verification Platform (`Veriment`)
+All reusable multi-domain solvers, CAD platform adapters (`cad_adapters/`), generic firmware/MCU emulation scaffolding (`emulation/`), process tolerance models (Bambu Lab FDM, SendCutSend laser/bend, CNC ISO 2768-m), composable domain checklists (`domains/general.yaml` + modules), and interactive tools live in **one repo (`Veriment`)**.
 
-Run CLIs from VeriMent's virtual environment (or PATH once activated via `scripts/setup.ps1` / `scripts/setup.sh`):
+Run CLIs from Veriment's virtual environment (or PATH once activated via `scripts/setup.ps1` / `scripts/setup.sh`):
 - **Unified Multi-Project Workbench & Hooks (`v0.12.0`):** `env-workbench [--remote]` (one page across all projects with five modes, `Design | Wiring | Checks | Build | Changes`, zero API keys), `env-hooks install --global` (Antigravity + Claude Code + Codex lifecycle hooks), `env-bench`, `env-hygiene`
 - **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment.
 - **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.
@@ -41,20 +41,20 @@ Keep the current phase obvious and minimize wait times during creative alignment
 ## 3. Clean Separation: Core Repo vs. Project Repos
 - **Project Repos (`<MyProject>/`):**
   - Own design files (`cad/`, `eda/`, `firmware/`, `sim/`), `system.yaml`, `requirements.lock.json`, `PROJECT_STATE.md`, generated dossiers (`reports/env_dossier/`), and bench logs.
-  - Plug in domain-specific physics, vehicle dynamics, custom domain checklists, or custom SITL/cockpits via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml` — keep `VeriMent` domain-agnostic!
+  - Plug in domain-specific physics, vehicle dynamics, custom domain checklists, or custom SITL/cockpits via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml` — keep `Veriment` domain-agnostic!
   - **Parallel Subsystem Chats & Multi-Agent CAD/FEA Orchestration:**
     - Read `PROJECT_STATE.md` at session start, update it on interface changes, and run `env-grade system.yaml --discipline <scope>` so parallel chats write scoped `subsystem_<scope>.html` reports without clobbering `readiness_dossier.html`.
     - Before fanning out parallel mechanical/CAD agents, lock a shared **`interfaces.yaml`** (`templates/interfaces.template.yaml`, validated via `env_core.multi_agent_icd.validate_icd`) defining world datum, per-agent file/body ownership (single fastener owner per bolted seam), bolt patterns, and `Ref_KeepOut_*.sc` boundary envelopes.
     - Sibling CAD agents run **concurrently** in isolated owned `.sc`/script files, export/link only frozen `Ref_KeepOut_*.sc` volumes, and run **pairwise boundary interference smoke-tests** (`env_core.multi_agent_icd.run_pairwise_boundary_suite`, <= 40 bodies per pair, `skip_within="occurrence"`) before assembling. Never allow sibling subagents to mutate another agent's owned files; escalate boundary clashes to the coordinator via **`send_message` Interface Change Requests (ICRs)**. Whenever shared geometry or datum scripts change, rebuild every downstream assembly atomically in the same edit cycle (audited by `scripts/build_*.py` mtime freshness).
     - **Continuum Solver Hygiene:** Serialize heavyweight Docker continuum solvers (`calculix_fea`, `openfoam_drag`, `analysis_situs_cnc`) cleanly rather than storming threads (`OMP_NUM_THREADS=4` default; named containers with pre-launch `docker rm -f` cleanup).
-  - **Do NOT hack `VeriMent` solvers ad-hoc from inside a project chat.** Append reusable solver needs or newly discovered failure modes to `PROMOTION_QUEUE.md` tagged `[DRAFT / UNTESTED]` (or `[BLOCKED / AWAITING HARDWARE]`); once verified in the project or on hardware, upgrade the entry to `[READY / TESTED]` with **Source** and **Test Evidence** so the automated promotion evaluator can review and implement it.
+  - **Do NOT hack `Veriment` solvers ad-hoc from inside a project chat.** Append reusable solver needs or newly discovered failure modes to `PROMOTION_QUEUE.md` tagged `[DRAFT / UNTESTED]` (or `[BLOCKED / AWAITING HARDWARE]`); once verified in the project or on hardware, upgrade the entry to `[READY / TESTED]` with **Source** and **Test Evidence** so the automated promotion evaluator can review and implement it.
 - **CAD Platform Adapters (`cad_adapters/`):**
   - Default bundled platforms: `solidcraft` (`.sc` full B-Rep suite + skills) and `step_stl` (universal Fusion 360 / FreeCAD / Onshape / SolidWorks / build123d exports). See `cad_adapters/CONTRIBUTING.md` to add new CAD platforms.
   - When authoring SolidCraft `.sc` CAD, load the `solidcraft-cad-engineering` and `solidcraft-bottom-up` skills first (check `agcad-collab status` before editing human-touched `.sc` files!).
 - **Firmware & Hardware Emulation (`emulation/` + Personal Stacks):**
   - Core scaffolding (`ArduPilot`, `PX4`, `VirtualMCUBus`) stays domain-agnostic; users install specialized autopilot/printer stacks into their personal workspace via `env-profile add-stack <ardupilot|px4|klipper|ros2>` rather than forcing them on every user.
 - **Standalone Personal Workspace & Parts Inventory (`inventory_core/`, `inventory_adapters/`):**
-  - User profile (`profile.yaml`), personal `software_stacks/`, and workshop photo inventory (`inventory/`) live outside `VeriMent`. Load `user-profile-and-onboarding` and `inventory-intake-and-locator` skills whenever consulting user preferences or shop stock.
+  - User profile (`profile.yaml`), personal `software_stacks/`, and workshop photo inventory (`inventory/`) live outside `Veriment`. Load `user-profile-and-onboarding` and `inventory-intake-and-locator` skills whenever consulting user preferences or shop stock.
 
 ---
 

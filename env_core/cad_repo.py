@@ -37,7 +37,7 @@ from env_core import cad_context, cad_model, sc_git_filter
 
 FILTER = "veriment-cad"
 RULE = f"*.sc   binary diff=solidcraft filter={FILTER}"
-HOOK_MARK = "# VeriMent: checks CAD files before a commit"
+HOOK_MARK = "# Veriment: checks CAD files before a commit"
 LETTERS = "ABCDEFGHJKLMNPRTUVWY"  # ASME Y14.35 leaves out I, O, Q, S, X and Z, which look like numbers or marks
 SKIP = {".git", ".sc_backups", ".sc_history", "node_modules", ".venv", "_live", "__pycache__"}
 
@@ -142,7 +142,7 @@ def install_filter() -> bool:
 def _hook() -> str:
     q = lambda p: "'" + Path(p).as_posix().replace("'", "'\\''") + "'"  # noqa: E731
     exe, me = q(sys.executable), Path(__file__).resolve()
-    return (f"#!/bin/sh\n{HOOK_MARK}. Skip it once with: git commit --no-verify\n[ -x {exe} ] && [ -f {q(me)} ] || exit 0  # VeriMent has moved or gone\n"
+    return (f"#!/bin/sh\n{HOOK_MARK}. Skip it once with: git commit --no-verify\n[ -x {exe} ] && [ -f {q(me)} ] || exit 0  # Veriment has moved or gone\n"
             f"PYTHONPATH={q(me.parent.parent)} exec {exe} -m env_core.cad_repo --project \"$(git rev-parse --show-toplevel)\" check-commit\n")
 
 

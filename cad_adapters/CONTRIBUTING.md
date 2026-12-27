@@ -1,6 +1,6 @@
-# Contributing a New CAD Platform Adapter to VeriMent
+# Contributing a New CAD Platform Adapter to Veriment
 
-VeriMent decouples its multi-domain verification core (thin-wall audit, CNC machinability, CalculiX FEA, OpenFOAM CFD, Monte Carlo tolerance stackup, 6-DOF retention B-Rep proofs, electronics, thermal, firmware emulation) from any single CAD tool via the `CADAdapter` interface in [base.py](base.py).
+Veriment decouples its multi-domain verification core (thin-wall audit, CNC machinability, CalculiX FEA, OpenFOAM CFD, Monte Carlo tolerance stackup, 6-DOF retention B-Rep proofs, electronics, thermal, firmware emulation) from any single CAD tool via the `CADAdapter` interface in [base.py](base.py).
 
 ## Built-In Adapters
 | Adapter ID | Platform | Capabilities |
@@ -52,5 +52,5 @@ class FreeCADAdapter(CADAdapter):
         ...
 ```
 
-3. Import your adapter in `cad_adapters/__init__.py` (or test it immediately in any project without editing VeriMent by setting `mechanical.cad_adapter: "scripts/my_cad_adapter.py"` in `system.yaml`).
+3. Import your adapter in `cad_adapters/__init__.py` (or test it immediately in any project without editing Veriment by setting `mechanical.cad_adapter: "scripts/my_cad_adapter.py"` in `system.yaml`).
 4. Add unit tests in `tests/` verifying `discover_bodies`, `export_meshes`, and `run_cad_checks`.

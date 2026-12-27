@@ -1,4 +1,4 @@
-"""Comprehensive Unit & Regression Tests for VeriMent 10-Gate CNC Mill DFM Auditor (`agcad-cnc`).
+"""Comprehensive Unit & Regression Tests for Veriment 10-Gate CNC Mill DFM Auditor (`agcad-cnc`).
 
 Covers:
   - Material catalog lookup & material-specific limits (6061-T6 vs 304 SS vs Delrin)
@@ -97,7 +97,7 @@ def test_cnc_dfm_cli_and_solver_on_real_step_if_present(tmp_path: Path) -> None:
     assert rc == 0, f"Expected ORDER-READY: YES on cleaned 6061-T6 saddle STEP!"
     assert out_json.exists() and out_png.exists()
 
-    # Verify native STEP integration inside VeriMent `run_cnc_machinability_solver` (no Docker needed!)
+    # Verify native STEP integration inside Veriment `run_cnc_machinability_solver` (no Docker needed!)
     d = DesignIR(
         project_id="test_step_cnc",
         name="Test STEP CNC",

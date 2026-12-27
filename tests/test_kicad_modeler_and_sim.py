@@ -1582,7 +1582,7 @@ def test_crosstalk_only_2l_analog_mode_pass_and_fail(tmp_path: Path):
 
 
 def test_r3_veriment_parity_via_barrel_and_multiboard_omission(tmp_path: Path):
-    """Verify R3 VeriMent fixes: pi*(d+t) via barrel ampacity, warning-only parity, and multi-board omission warnings."""
+    """Verify R3 Veriment fixes: pi*(d+t) via barrel ampacity, warning-only parity, and multi-board omission warnings."""
     import json
     from env_core.schema import DesignIR, Status
     from solvers.integrity_audit import run_artifact_provenance_audit

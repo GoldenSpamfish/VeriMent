@@ -1,4 +1,4 @@
-"""Comprehensive tests for VeriMent v0.12.0 Stateless Multi-Project Workbench Backend.
+"""Comprehensive tests for Veriment v0.12.0 Stateless Multi-Project Workbench Backend.
 
 Covers:
   1. Git-common-dir shared live directory across real Git worktrees + non-git fallback.
@@ -134,7 +134,7 @@ def test_resolve_project_live_dir_git_worktree_and_nongit(tmp_path: Path) -> Non
     main_repo.mkdir()
     _run_git(main_repo, "init", "-b", "main")
     _run_git(main_repo, "config", "user.email", "test@veriment.local")
-    _run_git(main_repo, "config", "user.name", "VeriMent Test")
+    _run_git(main_repo, "config", "user.name", "Veriment Test")
     (main_repo / "README.md").write_text("# Rover\n", encoding="utf-8")
     _run_git(main_repo, "add", "README.md")
     _run_git(main_repo, "commit", "-m", "initial")

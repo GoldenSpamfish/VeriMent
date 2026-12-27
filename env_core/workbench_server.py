@@ -254,7 +254,7 @@ def _render_token_prompt_html(preserve_params: List[Tuple[str, str]], invalid: b
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="referrer" content="no-referrer" />
-<title>VeriMent Workbench — Access Token</title>
+<title>Veriment Workbench — Access Token</title>
 <style>
   *{{box-sizing:border-box}}
   body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#141414;color:#e5e7eb;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}}
@@ -270,7 +270,7 @@ def _render_token_prompt_html(preserve_params: List[Tuple[str, str]], invalid: b
 </head>
 <body>
   <form class="box" method="GET" action="/">
-    <h1>VeriMent Workbench</h1>
+    <h1>Veriment Workbench</h1>
     <p>Enter the remote access token printed by the server.</p>
     {err_html}
     {hidden_inputs}
@@ -564,7 +564,7 @@ def append_promotion_queue_item(
             lines = orig.splitlines()
         else:
             lines = [
-                "# VeriMent Promotion Queue",
+                "# Veriment Promotion Queue",
                 "",
                 "## Open Items",
                 "",
@@ -1448,7 +1448,7 @@ def create_workbench_handler(
                         prompt_bytes,
                         "text/html; charset=utf-8",
                         extra_headers={
-                            "WWW-Authenticate": 'Bearer realm="VeriMent Workbench"',
+                            "WWW-Authenticate": 'Bearer realm="Veriment Workbench"',
                             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
                         },
                     )
@@ -1456,7 +1456,7 @@ def create_workbench_handler(
                 self._send_json(
                     401,
                     {"error": "Unauthorized: valid bearer token required"},
-                    extra_headers={"WWW-Authenticate": 'Bearer realm="VeriMent Workbench"'},
+                    extra_headers={"WWW-Authenticate": 'Bearer realm="Veriment Workbench"'},
                 )
                 return
 
@@ -2083,7 +2083,7 @@ def create_workbench_handler(
                 self._send_json(
                     401,
                     {"error": "Unauthorized: valid bearer token required"},
-                    extra_headers={"WWW-Authenticate": 'Bearer realm="VeriMent Workbench"'},
+                    extra_headers={"WWW-Authenticate": 'Bearer realm="Veriment Workbench"'},
                 )
                 return
 
@@ -2676,7 +2676,7 @@ def start_workbench_server(
         int(port),
         handler_cls,
         auto_port=auto_port,
-        label="VeriMent Workbench",
+        label="Veriment Workbench",
     )
     server_meta["port"] = bound_port
 
@@ -2842,7 +2842,7 @@ def ensure_workbench_running(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="VeriMent Stateless Multi-Project Workbench Server")
+    parser = argparse.ArgumentParser(description="Veriment Stateless Multi-Project Workbench Server")
     parser.add_argument("project", nargs="?", help="Project folder to add to the list and open")
     parser.add_argument("--port", type=int, default=DEFAULT_WORKBENCH_PORT, help="Listen port (default: 8765)")
     parser.add_argument("--remote", action="store_true", help="Bind 0.0.0.0 / Tailscale with mandatory bearer token")
@@ -2870,7 +2870,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         write_lock=True,
         verbose=args.verbose,
     )
-    print(f"\n=== VeriMent Multi-Project Workbench v{WORKBENCH_VERSION} ===")
+    print(f"\n=== Veriment Multi-Project Workbench v{WORKBENCH_VERSION} ===")
     print(f"  Bind : {handle.bind_host}:{handle.port}")
     print(f"  URL  : {handle.url}{'' if handle.token_required else first}")
     if handle.token_required:
@@ -2881,7 +2881,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         handle.httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\nStopping VeriMent Workbench.")
+        print("\nStopping Veriment Workbench.")
     finally:
         handle.stop()
     return 0

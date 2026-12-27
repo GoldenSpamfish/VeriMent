@@ -39,7 +39,7 @@ def _add_on(ap: argparse.ArgumentParser) -> None:
 
 def cmd_backends(argv: list[str] | None = None) -> int:
     probes = probe_backends()
-    print("\n=== VeriMent Execution Backends ===")
+    print("\n=== Veriment Execution Backends ===")
     for _, b in probes.items():
         tag = "[READY]" if b.available else "[  -  ]"
         print(f"  {tag} {b.name:28s} | {b.detail}")
@@ -404,7 +404,7 @@ def cmd_reqs(argv: list[str] | None = None) -> int:
     )
     sep = "&" if "?" in handle.url else "?"
     target_url = f"{handle.url}{sep}project={entry['id']}&tab=specs&sub=reqs"
-    print(f"VeriMent Workbench (Requirements & Lock) -> {target_url}")
+    print(f"Veriment Workbench (Requirements & Lock) -> {target_url}")
     if not args.no_browser:
         webbrowser.open(target_url)
     try:
@@ -498,7 +498,7 @@ def cmd_prop(argv: list[str] | None = None) -> int:
     res = run_propeller_study(prop_cfg, out_dir, project_root=project_root)
     ops = res["operating_points"]
     mat = res["material_matrix"]
-    print(f"\n=== VeriMent Propeller / Rotor Lab ({res['medium']['name']} | Ø{res['rotor']['diameter_mm']:.0f}mm {res['rotor']['n_blades']}B) ===")
+    print(f"\n=== Veriment Propeller / Rotor Lab ({res['medium']['name']} | Ø{res['rotor']['diameter_mm']:.0f}mm {res['rotor']['n_blades']}B) ===")
     print(f"  Continuous Bollard : T={ops['bollard_continuous']['T_total_N']:.1f} N | Q={ops['bollard_continuous']['Q_Nm']:.3f} Nm | P={ops['bollard_continuous']['P_shaft_W']:.0f} W | FM={ops['bollard_continuous']['FM']:.3f}")
     print(f"  Cruise ({ops['cruise_continuous']['v_inf_mps']:.1f} m/s)  : T={ops['cruise_continuous']['T_total_N']:.1f} N | η₀={100*ops['cruise_continuous']['eta_0']:.1f}% | J={ops['cruise_continuous']['J']:.3f}")
     print(f"  Peak ({ops['bollard_peak']['rpm']:.0f} RPM)    : T={ops['bollard_peak']['T_total_N']:.1f} N | Q={ops['bollard_peak']['Q_Nm']:.3f} Nm | CavMargin={ops['bollard_peak']['min_cav_margin']}")
