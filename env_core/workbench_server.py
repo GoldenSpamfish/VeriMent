@@ -39,7 +39,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import assembly, blockouts, buying, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, folders, goals, harnesses, machines, make, motion, part_edit, parts_info, sync, views, waits, workbench_modes
+from env_core import assembly, blockouts, bugs, buying, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, folders, goals, harnesses, machines, make, motion, part_edit, parts_info, sync, views, waits, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -97,6 +97,7 @@ ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "views.js": (ASSETS_DIR / "views.js", "application/javascript; charset=utf-8"),
     "modes.js": (ASSETS_DIR / "modes.js", "application/javascript; charset=utf-8"),
     "plan.js": (ASSETS_DIR / "plan.js", "application/javascript; charset=utf-8"),
+    "bugs.js": (ASSETS_DIR / "bugs.js", "application/javascript; charset=utf-8"),
     "art.js": (ASSETS_DIR / "art.js", "application/javascript; charset=utf-8"),
     "tools3d.js": (ASSETS_DIR / "tools3d.js", "application/javascript; charset=utf-8"),
     "inspect.js": (ASSETS_DIR / "inspect.js", "application/javascript; charset=utf-8"),
@@ -2419,6 +2420,20 @@ def create_workbench_handler(
                     except machines.MachineError as exc:
                         self._send_json(400, {"error": str(exc)})
                     return
+                # POST /api/project/<id>/bugs: something in Veriment is wrong. It goes to the person's AI, or back as a link to GitHub's form
+                if parts[1] == "bugs" and len(parts) == 2:
+                    try:
+                        errs = body.get("errors") if isinstance(body.get("errors"), list) else []
+                        b = bugs.new(str(body.get("what") or ""), str(body.get("should") or ""), str(body.get("tab") or ""), str(body.get("browser") or ""), errs, [pid, root.name, str(entry.get("name") or "")])
+                        out = {"number": b["number"], "url": bugs.url(b)}
+                        if body.get("to") == "ai":
+                            out["comment"] = comments.create(live_dir, text=bugs.ask(b))["number"]
+                    except (ValueError, OSError) as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200, out, extra_headers=cookie_hdrs)
+                    return
+
                 # POST /api/project/<id>/sync: check out, check in, release, take over or update. Poll /edit/<job> for the result
                 if parts[1] == "sync" and len(parts) == 2:
                     jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))

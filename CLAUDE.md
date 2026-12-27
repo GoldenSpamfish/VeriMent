@@ -103,6 +103,9 @@ env-backends                                        # Inspect local backends & C
 - `solvers/` — Reusable physics & anti-gamification solvers (`thin_wall_audit`, `retention_joint_proof`, `analysis_situs_cnc`, `tolerance_sim`, `eda_kicad`, `harness_power`, `thermal_enclosure`, `pressure_hull`, `software_stack_audit`, `integrity_audit`, `stress_holdout`, `calculix_fea`, `openfoam_drag`).
 - **Project-specific domains & dynamics belong inside each project** (`<project>/domains/*.yaml` + `<project>/sim/*.py`, wired via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml`) — NEVER hardcode vehicle-specific code into `Veriment` core. Log reusable needs in `PROMOTION_QUEUE.md` as `[DRAFT / UNTESTED]` and promote to `[READY / TESTED]` with **Source** & **Test Evidence** once tested.
 
+## Veriment itself is wrong
+When you or the person notice a bug in Veriment, follow `docs/FIXING_BUGS.md`: `env-bug new`, `env-bug start N`, a test that shows it, the fix, then a pull request after the person says yes. Never edit the copy the project is using, and never merge.
+
 ## Testing Changes Inside Veriment
 ```bash
 pytest -v tests/test_environment_suite.py tests/test_anti_reward_hacking.py tests/test_thin_wall_audit.py tests/test_emi_and_cnc.py tests/test_retention_joint_proof.py tests/test_emulation_and_cad_adapters.py

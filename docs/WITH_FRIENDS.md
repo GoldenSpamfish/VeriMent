@@ -62,9 +62,12 @@ Run `env-cad setup` in a new project and commit what it changes. SolidCraft file
 
 ## Tell us what broke
 
-Veriment is an alpha. [Send feedback](https://github.com/GoldenSpamfish/VeriMent/issues/new/choose), or ask Claude: **"Write this up as a Veriment issue, without anything private."**
+Veriment is an alpha, and anything odd is worth reporting.
 
-To fix something yourself, fork Veriment on GitHub, start the session on your fork, and ask: **"Fix this, run the tests, and open a pull request to GoldenSpamfish/VeriMent."** Each pull request is tested automatically.
+- **In the workbench:** press the speech bubble at the top right and say what's wrong. Choose **Have my AI fix it** or **Report it on GitHub**.
+- **In the chat:** say **"That looks like a Veriment bug, fix it."**
+
+Your AI makes the bug happen again with a made-up example, fixes it in a separate copy, and shows you. After you say yes it opens a pull request, which the maintainer checks and merges. The rules are in [Fixing bugs](FIXING_BUGS.md). In the cloud, Claude needs your own fork of Veriment to do this. Without one, send the report.
 
 ## Good to know
 
