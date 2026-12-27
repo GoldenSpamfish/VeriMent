@@ -27,7 +27,7 @@ A requirement that is only met on paper isn't met yet. An estimate becomes a res
 
 ## Requirements
 
-- **Goes in:** The goal in one sentence, the requirements, open questions, and what was learned from data sheets.
+- **Goes in:** The goal in one sentence, the requirements, open questions, what was learned from data sheets, and the record of what changed since.
 - **Doesn't:** How it works. A motor or a material is a design choice, unless the person insists on it.
 - **Files:** `system.yaml`, `requirements/`
 - **The person decides:** Every number is the person's to agree to, and only they lock them.
@@ -79,8 +79,8 @@ Ask what question it answers.
 
 Add one when a part of the project has several tabs that people open together, such as a gripper. One or two tabs don't need a folder. Seven folders is about the most that stays easy to read.
 
-- **In the workbench:** press the open folder's name. There you can rename it, change its color, move it, and move its tabs. Dragging a tab onto a folder works too.
-- **Agents:** `env-folders new`, `move`, `rename`, `color` and `shift`.
+- **In the workbench:** press the open folder's name. There you can rename it, change its color and symbol, move it, and move its tabs. Dragging a tab onto a folder works too.
+- **Agents:** `env-folders new`, `move`, `rename`, `color`, `symbol` and `shift`.
 
 Both change the same file, `folders.yaml` in the project.
 

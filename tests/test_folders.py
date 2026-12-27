@@ -233,3 +233,18 @@ def test_no_tab_is_ever_lost(project):
 
 def test_the_guide_matches_the_code():
     assert (Path(folders.__file__).parents[1] / "docs/FOLDERS.md").read_text(encoding="utf-8") == folders.guide()
+
+
+def test_symbols(project):
+    d = folders.load(project)
+    assert [f["symbol"] for f in d["folders"]] == ["list", "shapes", "cube", "gauge", "wrench"]
+    folders.change(project, "new", name="Gripper")
+    folders.change(project, "symbol", id="gripper", symbol="gear")
+    folders.change(project, "symbol", id="design", symbol="chip")
+    now = {f["id"]: f["symbol"] for f in folders.load(project)["folders"]}
+    assert (now["gripper"], now["design"], now["build"]) == ("gear", "chip", "wrench")
+    with pytest.raises(ValueError):
+        folders.change(project, "symbol", id="design", symbol="skull")
+    drawn = (Path(folders.__file__).parent / "assets/modes.js").read_text(encoding="utf-8")
+    assert all(f"      {s}: '" in drawn or f" {s}: '" in drawn for s in folders.SYMBOLS)
+    assert "changes" in d["folders"][0]["tabs"]

@@ -28,35 +28,36 @@ from env_core import blockouts, goals
 
 FILE = "folders.yaml"
 COLORS = ("violet", "amber", "blue", "teal", "green", "rose", "gray")
+SYMBOLS = ("list", "shapes", "cube", "gauge", "wrench", "folder", "chip", "bolt", "drop", "flame", "gear", "star")  # drawn in assets/modes.js
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 # `ask`: what only the person decides here. `agent`: how the agent works in this folder.
 BASE: List[Dict[str, Any]] = [
-    {"id": "requirements", "name": "Requirements", "color": "violet", "tabs": ["goals"], "files": ["system.yaml", "requirements/"],
+    {"id": "requirements", "name": "Requirements", "symbol": "list", "color": "violet", "tabs": ["goals", "changes"], "files": ["system.yaml", "requirements/"],
      "for": "What it has to do.",
-     "holds": "The goal in one sentence, the requirements, open questions, and what was learned from data sheets.",
+     "holds": "The goal in one sentence, the requirements, open questions, what was learned from data sheets, and the record of what changed since.",
      "not": "How it works. A motor or a material is a design choice, unless the person insists on it.",
      "ask": "Every number is the person's to agree to, and only they lock them.",
      "agent": "Start here. Talk the idea through first: say it back in your own words, ask what it is for and what would make it a failure, and say what looks hard. Then ask up to three questions at a time with env-goals ask, and say what each answer changes. Add each one with env-goals add, in words if it isn't a number, and name the check that will settle it. One the person didn't give is a guess and stays marked as one. Five to ten requirements are plenty to begin with."},
-    {"id": "blockout", "name": "Blockout", "color": "amber", "tabs": ["blockouts"], "files": ["blockouts/"],
+    {"id": "blockout", "name": "Blockout", "symbol": "shapes", "color": "amber", "tabs": ["blockouts"], "files": ["blockouts/"],
      "for": "Rough options, side by side.",
      "holds": "Two to four different ways to do it, each with rough CAD and an estimate for every requirement.",
      "not": "Fillets, screws, wiring or finished parts. Two sizes of the same idea are one option.",
      "ask": "The person picks. An agent recommends one and says why.",
      "agent": "Start each with env-blockout new. Use boxes at the real outer size of the real parts, and say where each number comes from. Write unknown when you don't know. Keep dropped options, with the reason. If none meets a requirement, go back and say so. Don't bend the requirement."},
-    {"id": "design", "name": "Design", "color": "blue", "tabs": ["design", "wiring"], "files": ["cad/", "eda/", "harness/", "firmware/", "parts.yaml", "interfaces.yaml"],
+    {"id": "design", "name": "Design", "symbol": "cube", "color": "blue", "tabs": ["design", "wiring"], "files": ["cad/", "eda/", "harness/", "firmware/", "parts.yaml", "interfaces.yaml"],
      "for": "The real thing: CAD, boards and wiring.",
      "holds": "The 3D model, circuit boards, wiring, fluid and signal diagrams, materials and firmware.",
      "not": "Results. Anything that answers whether it works goes in Analysis.",
      "ask": "The person decides on anything that changes the picked layout, its cost or its looks.",
      "agent": "Build what was picked. Put the main assembly in system.yaml so it opens in 3D. Settle where parts meet before you detail them."},
-    {"id": "analysis", "name": "Analysis", "color": "teal", "tabs": ["checks"], "files": ["sim/", "fea/", "cfd/", "reports/", "views/"],
+    {"id": "analysis", "name": "Analysis", "symbol": "gauge", "color": "teal", "tabs": ["checks"], "files": ["sim/", "fea/", "cfd/", "reports/", "views/"],
      "for": "Does it work, and how do we know?",
      "holds": "Checks, simulations, calculators, charts and test results.",
      "not": "Inputs somebody edits by hand. Those belong with the design.",
      "ask": "The person decides whether a result is good enough and what to test for real.",
      "agent": "Each view answers one question and leads with the answer. Say how it was solved and check it by hand. Record each result with env-reqs --record. When something fails, change the design and check again. If you have tried and it still can't be met, don't loosen the requirement: propose a change with env-goals propose, saying what you tried and what keeping it would take, and carry on with what doesn't depend on it."},
-    {"id": "build", "name": "Build", "color": "green", "tabs": ["build", "make"], "files": ["assembly.yaml", "buying.yaml", "make/"],
+    {"id": "build", "name": "Build", "symbol": "wrench", "color": "green", "tabs": ["build", "make"], "files": ["assembly.yaml", "buying.yaml", "make/"],
      "for": "Making it, step by step.",
      "holds": "Assembly steps, shop drawings, cut files, Gerbers and the shopping list.",
      "not": "Design changes. Make those in Design, then write the files again.",
@@ -92,7 +93,8 @@ def layout(root: Path) -> List[Dict[str, Any]]:
         seen.add(fid)
         b = base.get(fid, {})
         color = str(f.get("color") or b.get("color") or "gray")
-        out.append({**b, "id": fid, "name": str(f.get("name") or b.get("name") or fid.replace("-", " ").capitalize())[:32], "color": color if color in COLORS else "gray", "for": str(f.get("for") or b.get("for") or ""), "files": _names(f.get("files")) or b.get("files", []), "tabs": _names(f.get("tabs")), "own": fid not in FIXED})
+        symbol = str(f.get("symbol") or b.get("symbol") or "folder")
+        out.append({**b, "id": fid, "name": str(f.get("name") or b.get("name") or fid.replace("-", " ").capitalize())[:32], "color": color if color in COLORS else "gray", "symbol": symbol if symbol in SYMBOLS else "folder", "for": str(f.get("for") or b.get("for") or ""), "files": _names(f.get("files")) or b.get("files", []), "tabs": _names(f.get("tabs")), "own": fid not in FIXED})
     for i, b in enumerate(BASE):  # one the file leaves out goes back where it belongs
         if b["id"] not in seen:
             after = [x["id"] for x in BASE[:i]]
@@ -128,7 +130,7 @@ def place(root: Path, found: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]
         f = known.get(want) or next((x for x in out if x["name"].lower() == want.replace("-", " ")), None)
         if f is None:
             label = str(v.get("folder") or v.get("group") or want)
-            f = {"id": want or "other", "name": label[:32], "color": "gray", "for": "", "files": [], "tabs": [], "own": True}
+            f = {"id": want or "other", "name": label[:32], "color": "gray", "symbol": "folder", "for": "", "files": [], "tabs": [], "own": True}
             known[f["id"]] = f
             out.append(f)
         f["tabs"].append(t)
@@ -251,7 +253,7 @@ def load(root: Path, found: Optional[Sequence[Mapping[str, Any]]] = None) -> Dic
     order = [f for f in out if f["steps"]]
     begun = max([i for i, f in enumerate(order) if any(s["ok"] for s in f["steps"])] or [0])  # the furthest one with something in it
     at = order[begun + 1 if order[begun]["done"] and begun + 1 < len(order) else begun]["id"]
-    d = {"folders": out, "at": at, "colors": list(COLORS)}
+    d = {"folders": out, "at": at, "colors": list(COLORS), "symbols": list(SYMBOLS)}
     return {**d, "next": following(d, goals.load(root), blockouts.load(root))}
 
 
@@ -261,6 +263,8 @@ def _save(root: Path, fs: Sequence[Mapping[str, Any]]) -> None:
     for f in fs:
         b = base.get(f["id"], {})
         r = {"id": f["id"], "name": f["name"], "color": f["color"]}
+        if f["symbol"] != b.get("symbol", "folder"):
+            r["symbol"] = f["symbol"]
         for k in ("for", "files"):
             if f.get(k) and f.get(k) != b.get(k):
                 r[k] = f[k]
@@ -272,7 +276,7 @@ def _save(root: Path, fs: Sequence[Mapping[str, Any]]) -> None:
 
 
 def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
-    """One change: new, rename, color, about, move (a tab), shift (a folder left or right) or remove."""
+    """One change: new, rename, color, symbol, about, move (a tab), shift (a folder left or right) or remove."""
     from env_core import views
 
     root = Path(root).resolve()
@@ -290,7 +294,7 @@ def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
         color = a.get("color") or next((c for c in ("rose", "gray", *COLORS) if c not in {x["color"] for x in fs}), "gray")
         if color not in COLORS:
             raise ValueError(f"Use one of {', '.join(COLORS)}")
-        f = {"id": nid, "name": name, "color": color, "for": str(a.get("text") or ""), "files": _names(a.get("files")), "tabs": [], "own": True}
+        f = {"id": nid, "name": name, "color": color, "symbol": a.get("symbol") if a.get("symbol") in SYMBOLS else "folder", "for": str(a.get("text") or ""), "files": _names(a.get("files")), "tabs": [], "own": True}
         fs.append(f)
     elif op == "move":
         tab = str(a.get("tab") or "")
@@ -313,6 +317,10 @@ def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
         if a.get("color") not in COLORS:
             raise ValueError(f"Use one of {', '.join(COLORS)}")
         f["color"] = a["color"]
+    elif op == "symbol":
+        if a.get("symbol") not in SYMBOLS:
+            raise ValueError(f"Use one of {', '.join(SYMBOLS)}")
+        f["symbol"] = a["symbol"]
     elif op == "about":
         f["for"] = " ".join(str(a.get("text") or "").split())[:200]
     elif op == "shift":
@@ -380,7 +388,7 @@ def guide() -> str:
         out += [f"## {f['name']}", "", f"- **Goes in:** {f['holds']}", f"- **Doesn't:** {f['not']}", f"- **Files:** {', '.join('`' + x + '`' for x in f['files'])}", f"- **The person decides:** {f['ask']}", f"- **Agents:** {f['agent']}", ""]
     out += ["## Where a new tab goes", "", "Ask what question it answers.", "", "1. What should it do? **Requirements**", "2. Which way should we do it? **Blockout**", "3. What is it? **Design**", "4. Does it work? **Analysis**", "5. How do we make it? **Build**", "",
             "## Your own folders", "", "Add one when a part of the project has several tabs that people open together, such as a gripper. One or two tabs don't need a folder. Seven folders is about the most that stays easy to read.", "",
-            "- **In the workbench:** press the open folder's name. There you can rename it, change its color, move it, and move its tabs. Dragging a tab onto a folder works too.", "- **Agents:** `env-folders new`, `move`, `rename`, `color` and `shift`.", "", "Both change the same file, `folders.yaml` in the project.", "",
+            "- **In the workbench:** press the open folder's name. There you can rename it, change its color and symbol, move it, and move its tabs. Dragging a tab onto a folder works too.", "- **Agents:** `env-folders new`, `move`, `rename`, `color`, `symbol` and `shift`.", "", "Both change the same file, `folders.yaml` in the project.", "",
             "Color says which folder something is in and nothing else. Red and yellow still mean failed and warning.", "", "<!-- Written by `env-folders guide`. Change env_core/folders.py, then write it again. -->", ""]
     return "\n".join(out)
 
@@ -405,6 +413,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     c = sub.add_parser("color")
     c.add_argument("id")
     c.add_argument("color", choices=COLORS)
+    c = sub.add_parser("symbol")
+    c.add_argument("id")
+    c.add_argument("symbol", choices=SYMBOLS)
     s = sub.add_parser("shift", help="Move a folder left or right on the bar")
     s.add_argument("id")
     s.add_argument("way", choices=("left", "right"))
