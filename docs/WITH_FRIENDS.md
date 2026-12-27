@@ -10,7 +10,7 @@ No CAD software, no installs on your computer.
 ## Set it up
 
 1. Go to [claude.ai/code](https://claude.ai/code), connect GitHub, and pick `GoldenSpamfish/VeriMent`. Make an empty GitHub repository for your own project and add it to the same session. Without one, your work is gone when the session's files are.
-2. Send: **"Run bash scripts/setup_cloud.sh and tell me what works."** It takes about two minutes. It makes a part, bends it, runs a circuit and opens the workbench, so you see each tool work.
+2. Send: **"Run bash scripts/setup_cloud.sh and tell me what works."** It takes about three minutes. It makes a part, bends it, runs a circuit and opens the workbench, so you see each tool work.
 3. Say what you want to build, or attach STEP files.
 
 A private project repository also needs the Claude GitHub App installed on it.
