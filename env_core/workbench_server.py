@@ -39,7 +39,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import assembly, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, harnesses, machines, make, motion, part_edit, parts_info, sync, views, waits, workbench_modes
+from env_core import assembly, buying, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, harnesses, machines, make, motion, part_edit, parts_info, sync, views, waits, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -2409,6 +2409,14 @@ def create_workbench_handler(
                         self._send_json(409, {"error": "The files are being written already"})
                         return
                     try:
+                        if "prefer" in body:  # the shops you like, kept in your own workshop profile
+                            buying.prefer([str(s) for s in body.get("prefer") or []][:20])
+                            self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                            return
+                        if body.get("one"):  # a single part in a single format
+                            q = body["one"]
+                            self._send_json(200, {"file": make.one(root, str(q.get("file")), str(q.get("body")), str(q.get("format")))}, extra_headers=cookie_hdrs)
+                            return
                         with waits.on(live_dir, "make", kind="make", size=1, what=str(root)):
                             make.build(root, sets=max(1, min(999, int(body.get("sets") or 1))), formats=[str(f) for f in body.get("formats") or ["step"]])
                         self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)

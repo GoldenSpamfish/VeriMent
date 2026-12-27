@@ -41,6 +41,7 @@ import zipfile
 import yaml
 
 KINDS = {"print": "3D print", "cnc": "Machine", "sheet": "Sheet", "cut": "Cut to length", "other": "Other", "undecided": "Not decided yet", "boards": "Circuit boards", "wires": "Wires", "buy": "Buy"}
+_WORDS = {"step": "STEP", "stl": "STL", "3mf": "3MF", "obj": "OBJ", "iges": "IGES", "glb": "GLB", "3dm": "3DM", "usdz": "USDZ"}
 FORMATS = ("step", "stl", "3mf", "obj", "iges", "glb", "3dm", "usdz")
 _KIND = (("print", r"print|fdm|fff|sla|sls|mjf"), ("cnc", r"cnc|mill|lathe|turn|machin"), ("sheet", r"sheet|laser|water ?jet|plasma|bend|bent"), ("cut", r"\bcut\b|saw|extru|tube|stock"), ("buy", r"bought|buy|cots|purchas|off.the.shelf"))
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -363,7 +364,17 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
         tell("Wires")
         d["wire_files"] = wire_files(d["wires"], folder("wires"))
     buy = [r for r in d["parts"] if r["kind"] == "buy"]
-    if "buy" in want and buy:
+    from env_core import buying
+
+    bom = buying.rows(root, sets) if "buy" in want else []
+    if bom:  # the project's own BOM knows the real part numbers
+        with open(out / "shopping_list.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["Part", "Part number", "Quantity", "Shop", "Link", "Link checked", "To sort out"])
+            for b in bom:
+                q = next((q for q in b["links"] if q["checked"]), {})
+                w.writerow([b["part"], b["sku"], b["qty"], q.get("shop") or b["shop"], q.get("url", ""), q.get("checked", ""), b["wrong"]])
+    elif "buy" in want and buy:
         with open(out / "shopping_list.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["Part", "Quantity", "In your inventory", "Where"])
@@ -375,6 +386,13 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
         w.writerow(["Part", "Quantity", "How", "Material", "Files", "To sort out"])
         for r in d["parts"]:
             w.writerow([r["body"], r["qty"], KINDS[r["kind"]], r["material"], " ".join(r.get("files") or []), "; ".join(r.get("problems") or [])])
+    was = last(root) if out == root / "make" and only else {}  # writing some of it keeps what's known about the rest
+    old_parts = {(r["file"], r["body"]): r for r in was.get("parts") or []}
+    for r in d["parts"]:
+        if r["kind"] not in want:
+            r.update({k: v for k, v in old_parts.get((r["file"], r["body"]), {}).items() if k in ("files", "problems", "size_mm", "thickness_mm", "tool", "have")})
+    for b in d["boards"] if "boards" not in want else []:
+        b.update({k: v for o in was.get("boards") or [] if o["file"] == b["file"] for k, v in o.items() if k in ("files", "problems")})
     slim = json.loads(json.dumps(d, default=str))
     (out / "make.json").write_text(json.dumps(slim, indent=1) + "\n", encoding="utf-8")
     d["out"] = str(out)
@@ -537,6 +555,8 @@ def last(root: Path) -> Dict[str, Any]:
 
 def ask(root: Path) -> Dict[str, Any]:
     """For the Make tab: what there is to make, with the files already written for it."""
+    from env_core import buying
+
     d, was = plan(root), last(root)
     rows = {(r["file"], r["body"]): r for r in was.get("parts") or []}
     for r in d["parts"]:
@@ -544,7 +564,29 @@ def ask(root: Path) -> Dict[str, Any]:
         r.pop("say", None)
     for b, o in ((b, o) for b in d["boards"] for o in was.get("boards") or [] if o["file"] == b["file"]):
         b.update({k: o.get(k) for k in ("files", "problems")})
-    return {**d, "kinds": KINDS, "formats": FORMATS, "written": bool(was), "old": was.get("old") or [], "wrote_sets": was.get("sets", 1), "machines": [m["name"] for m in machines()]}
+    return {**d, "kinds": KINDS, "formats": FORMATS, "written": bool(was), "old": was.get("old") or [], "wrote_sets": was.get("sets", 1), "machines": [m["name"] for m in machines()], "format_names": _WORDS, "buying": buying.ask(root), **{k: f for k, f in (("wire_pdf", "wires/harness_drawings.pdf"), ("wire_csv", "wires/wire_cut_list.csv")) if (root / "make" / f).is_file()}}
+
+
+def one(root: Path, file: str, body: str, fmt: str) -> str:
+    """One part in one format, written into `make/` when somebody asks for it. The path inside that folder comes back."""
+    root = Path(root).resolve()
+    if fmt not in FORMATS:
+        raise ValueError(f"Unknown format {fmt}")
+    r = next((r for r in plan(root)["parts"] if r["file"] == file and r["body"] == body and r["kind"] != "buy"), None)
+    if not r:
+        raise ValueError("That part isn't in the design any more")
+    from cad_adapters.solidcraft.engine.sc_client import SolidCraftSession
+
+    to = root / "make" / r["kind"]
+    to.mkdir(parents=True, exist_ok=True)
+    (to / ".made-by-veriment").touch()
+    out = to / f"{_name(body)}.{fmt}"
+    s = SolidCraftSession(root / file)
+    try:
+        s.call_command("file.export", {"path": str(out), "bodies": [body]})
+    finally:
+        s.close()
+    return out.relative_to(root / "make").as_posix()
 
 
 def pack(out: Path) -> Path:

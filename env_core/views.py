@@ -8,6 +8,7 @@ model. When boxes and lines can't show it, a `page` view brings its own HTML, wh
     area: Propulsion            # the line of work, so people can show only theirs
     kind: diagram               # or page
     tab: fluid                  # optional. Views with the same tab share it. "wiring" is the built-in Wiring tab
+    group: Electrical           # optional. The menu it sits in on the tab bar: Electrical, Analysis, Diagrams or your own word
     order: 20                   # optional. Lower comes first
     summary: One sentence that says what this shows.
     nodes:
@@ -108,7 +109,7 @@ def _values(root: Path, vid: str) -> Dict[str, Any]:
 def read(root: Path, path: Path) -> Dict[str, Any]:
     """One view, checked. Problems are listed for the page to show, and what is usable is still drawn."""
     vid = path.stem
-    out: Dict[str, Any] = {"id": vid, "title": vid.replace("-", " ").capitalize(), "area": WHOLE, "kind": "diagram", "tab": vid, "order": 50, "summary": "", "nodes": [], "links": [], "problems": []}
+    out: Dict[str, Any] = {"id": vid, "title": vid.replace("-", " ").capitalize(), "area": WHOLE, "kind": "diagram", "tab": vid, "group": "", "order": 50, "summary": "", "nodes": [], "links": [], "problems": []}
     bad = out["problems"].append
     try:
         raw = path.read_bytes()
@@ -121,7 +122,7 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
         d = {}
     if not ID.fullmatch(vid):
         bad(f"{path.name}: use lower-case letters, digits and hyphens in the file name")
-    for k in ("title", "area", "summary", "source"):
+    for k in ("title", "area", "group", "summary", "source"):
         if _text(d.get(k)):
             out[k] = _text(d[k])
     if isinstance(d.get("order"), (int, float)) and not isinstance(d.get("order"), bool):
