@@ -24,7 +24,7 @@ from urllib.parse import quote
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
-SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "wait.js", "labels.js", "board.js", "diff3d.js", "dimensions.js", "modes.js", "motion.js", "inspect.js", "build3d.js", "art.js", "tools3d.js", "guide_markdown.js")
+SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "wait.js", "labels.js", "board.js", "diff3d.js", "dimensions.js", "modes.js", "motion.js", "inspect.js", "build3d.js", "play.js", "art.js", "tools3d.js", "guide_markdown.js")
 SHIM = """<script>
 /* A copy without a server: answers the workbench's questions from saved files. */
 {
@@ -36,6 +36,7 @@ let t=0;
 const notice=()=>{const n=document.getElementById('snapNote');if(!n)return;n.style.opacity=1;n.textContent='This is a copy to look at. Saving needs the real workbench.';clearTimeout(t);t=setTimeout(()=>{n.style.opacity=0;},6000);};
 const ticks={};
 /* Count a large download as it comes in, so the page can say how long is left. */
+let small=null; // the short answers, kept together in one file
 const SIZE=__SIZES__;const loads=window.__VERIMENT_LOADS__={};
 const counted=async(f,u)=>{
   const r=await real(f);if(!(SIZE[f]>300000)||!r.body||!r.ok)return r;
@@ -54,11 +55,13 @@ window.fetch=async(u,o={})=>{
   if(u.endsWith('/progress'))return reply({progress:ticks[u.split('/')[3]]||{}});
   const bare=u.split('?')[0];const MODEL=MODELS[decodeURIComponent(bare.split('/')[3]||'')]||'';
   const f=u.includes('/cad_diff')?FILES[u]:FILES[u]||FILES[bare+'?model='+MODEL]||FILES[bare+'?model=']||FILES[bare];
+  if(f&&f[0]==='#'){small=small||real('data/small.json').then((r)=>r.json());const s=(await small)[f.slice(1)];return new Response(s,{headers:{'Content-Type':'application/json'}});}
   return f?counted(f,u):reply({error:u.includes('/cad_diff')?'This pair isn’t in the copy. The live workbench can compare any two.':'not in this copy'},404);
 };
 }
 </script>"""
 NOTE = '<div id="snapNote" role="status" style="position:fixed;right:12px;bottom:46px;z-index:9;max-width:min(420px,60vw);background:var(--glass);color:var(--ink2);border:1px solid var(--line);border-radius:8px;padding:5px 12px;font:13px/1.4 system-ui,sans-serif;pointer-events:none;transition:opacity .6s">__TEXT__</div><script>setTimeout(()=>{document.getElementById("snapNote").style.opacity=0},12000)</script>'
+SMALL = 400_000  # bytes
 LEAK = re.compile(r"(?:/home/|/root/|/Users/|[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/))[^\s\"'<>:]*")
 
 
@@ -83,7 +86,7 @@ class _Ask:
             time.sleep(1.0)
 
 
-def export(project: Path | Sequence[Path], out: Path, *, lite: bool = False, versions: int = 12, note: str = "A copy to look at. Nothing here changes the project.", say: Any = print) -> Dict[str, Any]:
+def export(project: Path | Sequence[Path], out: Path, *, lite: bool = False, versions: int = 12, note: str = "A copy to look at. Nothing here changes the project.", say: Any = print, few: bool = False) -> Dict[str, Any]:
     """Write the folder. Returns the file count and size."""
     from env_core.live_viewer import register_project
     from env_core.workbench_server import start_workbench_server
@@ -94,12 +97,12 @@ def export(project: Path | Sequence[Path], out: Path, *, lite: bool = False, ver
         raise RuntimeError("The same project is in the list twice")
     h = start_workbench_server(port=18700 + os.getpid() % 200, write_lock=False, background=True)
     try:
-        return _export(_Ask(h.port), list(zip(every, ids)), Path(out).resolve(), lite, versions, note, say)
+        return _export(_Ask(h.port), list(zip(every, ids)), Path(out).resolve(), lite, versions, note, say, few)
     finally:
         h.stop()
 
 
-def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bool, versions: int, note: str, say: Any) -> Dict[str, Any]:
+def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bool, versions: int, note: str, say: Any, few: bool = False) -> Dict[str, Any]:
     if out.exists():
         if any(out.iterdir()) and not (out / "assets" / "modes.js").is_file():
             raise FileExistsError(f"{out} already has other files in it")
@@ -122,8 +125,15 @@ def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bo
     old = "`/api/project/${U(pid)}/doc_image/${q.map("
     if old not in page:
         raise RuntimeError("workbench.html changed how it finds guide pictures. Update snapshot.py")
+    if few:
+        small = {}
+        for u, n in files.items():
+            if (out / n).stat().st_size < SMALL:
+                small[n], files[u] = (out / n).read_text(encoding="utf-8"), "#" + n
+                (out / n).unlink()
+        (out / "data" / "small.json").write_text(json.dumps(small, separators=(",", ":")), encoding="utf-8")
     shim = SHIM
-    for k, v in (("__FILES__", files), ("__MODEL__", models), ("__SIZES__", {n: (out / n).stat().st_size for n in files.values()})):
+    for k, v in (("__FILES__", files), ("__MODEL__", models), ("__SIZES__", {n: (out / n).stat().st_size for n in files.values() if n[0] != "#"})):
         shim = shim.replace(k, json.dumps(v))
     page = page.replace(old, "`img/${q.slice(-1).map(" if len(projects) == 1 else "`img/${pid.replace(/[^A-Za-z0-9_-]+/g,'-')}/${q.slice(-1).map(").replace("<head>", "<head>" + shim, 1)
     at = page.rindex("</body>")
@@ -205,6 +215,8 @@ def _one(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, ve
             b = json.loads(ask.raw(P + v["board_url"]))
             b.pop("step_url", None)
             got[P + v["board_url"]] = json.dumps(b, separators=(",", ":"))
+        if v.get("play_url"):
+            got[P + v["play_url"]] = ask.raw(P + v["play_url"]).decode()
         if v.get("page_url"):
             pages[f"view-{v['id']}.html"] = v["page_url"]
     for u in {} if lite else {u for t in got.values() for u in re.findall(r'"(/api/project/[^"]+/raw_html/[^"]+)"', t)}:
@@ -247,11 +259,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("project", nargs="*", default=["."], help="one project folder, or several for one page")
     ap.add_argument("--out", default="workbench-page")
     ap.add_argument("--lite", action="store_true", help="leave out the long reports and the other tool styles")
+    ap.add_argument("--few-files", action="store_true", help="keep the short answers in one file, for places that take files one by one")
     ap.add_argument("--versions", type=int, default=12, help="how many CAD versions can be compared (default 12)")
     ap.add_argument("--note", default="A copy to look at. Nothing here changes the project.")
     a = ap.parse_args(argv)
     try:
-        r = export([Path(p) for p in a.project], Path(a.out), lite=a.lite, versions=a.versions, note=a.note)
+        r = export([Path(p) for p in a.project], Path(a.out), lite=a.lite, versions=a.versions, note=a.note, few=a.few_files)
     except (RuntimeError, OSError, TimeoutError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

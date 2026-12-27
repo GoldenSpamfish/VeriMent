@@ -18,9 +18,10 @@ Every requirement goes in `system.yaml`, and every result in `evidence.yaml`. Fo
 
 ## In a Claude cloud session
 - If Veriment's tools are missing, run `bash scripts/setup_cloud.sh` (`--cfd` adds airflow). It needs no display and tests each tool. Report what works in plain words.
-- The user can't open a server that runs in the cloud. To show the workbench, run `env-snapshot PROJECT --out DIR` and publish that folder as a private page. Refresh it after changes.
+- The user can't open a server that runs in the cloud. To show the workbench, run `env-snapshot PROJECT --few-files --out DIR` and publish that folder as a private page. Refresh it after changes.
 - Veriment puts every project in its own Git repository at once. Commit each finished step there ("Git from the start" in `AGENTS.md`). A cloud session is temporary, so tell the user when a project has no GitHub remote yet. See `docs/WITH_FRIENDS.md`.
-- Several projects that belong together go in one page: `env-snapshot Drone Cell --out DIR`. The menu switches between them.
+- Several projects that belong together go in one page: `env-snapshot Drone Cell --few-files --out DIR`. The menu switches between them.
+- A page can only send the user's words to this chat if it may comment. After you publish it, declare `comments: {}` for it (`declare_capabilities`), then watch it. Without that, "Send to Claude" only copies.
 
 ## CAD files and Git
 - Rename or move a part with `env-cad move OLD NEW`, never with `mv` or `git mv`: assemblies link parts by path. `env-cad status` lists broken links, `env-cad fix-links` repairs them.
@@ -40,7 +41,7 @@ Bought parts: the project's BOM (`bom:` in parts.yaml) plus `buying.yaml` for li
 ## Working in the Workbench
 - **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment. A comment can be about a check, build or wiring finding instead of a part; it then carries the finding's text.
 - **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.
-- **Views and tabs:** when a project needs to see something the workbench doesn't show, add a view with `env-view new` (format: `env_core/views.py`). Prefer `kind: diagram`, which is data the workbench draws. Use `kind: page` for calculators and charts, with the ready-made colors and controls. Solvers write numbers with `write_values`, so old ones get flagged. Set `area` to your line of work. Never publish a standalone HTML page where a view would do.
+- **Views and tabs:** when a project needs to see something the workbench doesn't show, add a view with `env-view new` (format: `env_core/views.py`). Prefer `kind: diagram`, which is data the workbench draws. Use `kind: play` to show a machine doing its job (`env_core/play.py`). Use `kind: page` for calculators and charts, with the ready-made colors and controls. Solvers write numbers with `write_values`, so old ones get flagged. Set `area` to your line of work. Never publish a standalone HTML page where a view would do.
 - **Materials and subassemblies:** keep `parts.yaml` up to date (format: `env_core/parts_info.py`) when you add or change a part.
 - **Shared projects:** before changing a `.sc` file, run `env-sync status`. If someone else has it checked out, stop and tell the user. Otherwise run `env-sync checkout <file>`. Check in (`env-sync checkin`, which commits and pushes) and take over (`--take-over`) only when the user asks.
 - **Motion:** if a mechanism moves and the assembly has no SolidCraft joint for it, describe the axis under `motion.axes` in `system.yaml` (format at the top of `env_core/motion.py`), so the user can move it in the workbench and SolidCraft can find what it hits. List cables, belts and tubes under `motion.flexible`; they are not checked, so say so.

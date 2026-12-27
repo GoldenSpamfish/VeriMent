@@ -99,6 +99,7 @@ ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "art.js": (ASSETS_DIR / "art.js", "application/javascript; charset=utf-8"),
     "tools3d.js": (ASSETS_DIR / "tools3d.js", "application/javascript; charset=utf-8"),
     "inspect.js": (ASSETS_DIR / "inspect.js", "application/javascript; charset=utf-8"),
+    "play.js": (ASSETS_DIR / "play.js", "application/javascript; charset=utf-8"),
     "build3d.js": (ASSETS_DIR / "build3d.js", "application/javascript; charset=utf-8"),
     "motion.js": (ASSETS_DIR / "motion.js", "application/javascript; charset=utf-8"),
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
@@ -1793,6 +1794,8 @@ def create_workbench_handler(
                             v["page_url"] = f"/api/project/{pid}/view_page/{v['id']}"
                         if v.get("kind") == "board" and v.get("board"):
                             v["board_url"] = f"/board/{v['id']}"
+                        if v.get("play"):
+                            v["play_url"] = f"/view_play/{v['id']}"
                         for im in (v.get("images") or {}).values():
                             im["url"] = f"/api/project/{pid}/view_image/{im['file']}" if im["file"] else ""
                     self._send_json(200, {"views": found}, extra_headers=cookie_hdrs)
@@ -1825,6 +1828,14 @@ def create_workbench_handler(
                         self._send_json(404, {"error": "No such picture"})
                         return
                     self._stream_file_with_etag(pic, views.PICTURES[pic.suffix.lower()], extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "view_play" and len(parts) == 3:
+                    v = next((q for q in views.load(root) if q["id"] == parts[2] and q.get("play")), None)
+                    if v is None:
+                        self._send_json(404, {"error": "No such run"})
+                    else:
+                        self._stream_file_with_etag(root / views.DIR / v["play"], "application/json; charset=utf-8", extra_headers=cookie_hdrs)
                     return
 
                 if sub == "view_page" and len(parts) == 3:

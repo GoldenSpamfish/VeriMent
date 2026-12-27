@@ -120,3 +120,12 @@ def test_several_projects_in_one_page(tmp_path):
     assert len(set(files.values())) == len(files)
     with pytest.raises(RuntimeError, match="twice"):
         snapshot.export([a, a], tmp_path / "page2", say=lambda *_: None)
+
+
+def test_a_page_in_few_files(tmp_path):
+    a = _make(tmp_path / "drone")
+    r = snapshot.export(a, tmp_path / "page", lite=True, say=lambda *_: None, few=True)
+    page = (tmp_path / "page" / "index.html").read_text(encoding="utf-8")
+    files = json.loads(page.split("const FILES=")[1].split(";const MODELS")[0])
+    small = json.loads((tmp_path / "page" / "data" / "small.json").read_text(encoding="utf-8"))
+    assert r["files"] < 25 and all(n[1:] in small if n[0] == "#" else (tmp_path / "page" / n).is_file() for n in files.values())

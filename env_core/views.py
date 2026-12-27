@@ -17,6 +17,7 @@ model. When boxes and lines can't show it, a `page` view brings its own HTML, wh
       - {id: L1, from: tank, to: valve, label: Feed line, colors: [BLU], note: 3/8 in tube, parts: [Tube_Feed]}
     # kind: board shows a KiCad board (layers, parts in 3D, schematic, heat): see cad_adapters/kicad/board_model.py
     board: eda/spine/spine.kicad_pcb
+    # kind: play plays a recorded run of the machine on the 3D model: see env_core/play.py
     # kind: harness draws a real wiring drawing: board pictures, wires landing on pins, and bundles by type
     images: {board: {file: img/board.webp, pins: {CAN_1: [0.05, 0.42]}}}    # PORT_pin, as fractions of the picture
     harnesses:
@@ -60,7 +61,7 @@ import yaml
 from env_core import connectors, method as how
 
 DIR = "views"
-KINDS = ("diagram", "harness", "page", "board")
+KINDS = ("diagram", "harness", "page", "board", "play")
 BUNDLES = ("braid", "ribbon", "twisted", "shielded", "mains", "heatshrink", "flex", "hose", "plain")
 PICTURES = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg"}
 SYMBOLS = ("board", "supply", "motor", "sensor", "switch", "heater", "fan", "camera", "tank", "valve", "regulator", "relief", "check", "filter", "pump", "nozzle", "connector")
@@ -189,6 +190,25 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
                 stamp.update(f.read_bytes() if f.is_file() else b"-")
     elif out["kind"] == "harness":
         _harness(root, d, out, items)
+    elif out["kind"] == "play":
+        from env_core import play
+
+        run = _inside(root / DIR, _text(d.get("play")) or f"{vid}.play.json")
+        if run is None or run.suffix != ".json":
+            bad("The run is missing. `play:` is a file in the views folder, written with env_core.play")
+        else:
+            got, wrong = play.read(run)
+            if wrong:
+                bad(wrong)
+            else:
+                out.update(play=run.name, layout="card", speed=d["speed"] if type(d.get("speed")) is int else 10)
+                cam = d.get("camera") if isinstance(d.get("camera"), dict) else {}
+                if all(isinstance(cam.get(k), list) and len(cam[k]) == 3 and all(type(x) in (int, float) for x in cam[k]) for k in ("from", "at")):
+                    out["camera"] = {k: cam[k] for k in ("from", "at")}
+                old = [r for r, sha in (got.get("made_from") or {}).items() if (f := _inside(root, str(r))) is None or _sha(f) != sha]
+                if old:
+                    bad(f"This run is out of date: {', '.join(old)} changed since it was made")
+            stamp.update(run.read_bytes())
     else:
         page = _inside(root / DIR, _text(d.get("page")) or f"{vid}.html")
         if page is None or page.suffix.lower() not in (".html", ".htm"):

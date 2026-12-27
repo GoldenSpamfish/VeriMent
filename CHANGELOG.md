@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **Git from the start.** Every project is in Git from the first time Veriment sees its `system.yaml`, with small CAD files and a first version saved. Projects that share an `interfaces.yaml` get one repository. Nothing is pushed. `env-init --no-git` still opts out.
+- **Animations.** `kind: play` in a view plays a recorded run of a machine on its real CAD parts, with steps to jump to. A script records it with `env_core/play.py`.
 - **Several projects in one page.** `env-snapshot Drone Cell --out page` puts them in the menu at the top.
 - **Checks shows your requirements.** Every requirement is in the tab with its target, what will settle it, and what has shown it so far: met, not met, fine on paper, not checked or not decided. An estimate never counts as met.
 - **Requirements can be words,** such as "ASA" or "no soldering". `env-reqs PROJECT --import FILE` reads a whole requirements document.

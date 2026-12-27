@@ -234,6 +234,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     let home = null; // the view before we moved the camera
     const isLight = () => { const m = getComputedStyle(bridge.host).backgroundColor.match(/\d+/g); return !!m && +m[0] > 128; };
     let DF = null; // two versions of the CAD over each other
+    let PY = null; // plays a recorded run
     let B3 = null; let INS = null; // the build player, and the cut and measure tools
     let turn = 0; // stops a slow answer from overwriting a newer view
 
@@ -1868,6 +1869,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     /** Nothing picked: light what this tab is about, and fade the rest of the machine. */
     function rest() {
       const v = current();
+      if (v && v.kind === 'play') { show(null); return; }
       if (v && v.kind === 'page') { if (painted && frameEl) { show([...painted.keys()], 'show', false); marks = new Map(painted); repaint(); } else show(null); return; }
       const list = v ? partsIn(v) : [];
       show(S.mode === 'wiring' ? [...new Set([...list, ...((S.wiring && S.wiring.wires) || []).map((w) => w.body)])] : list, 'show', false);
@@ -1916,7 +1918,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     /** Put this tab's diagram or page in the main area, or clear it. The 3D view moves to the corner. */
     function stage() {
       const cur = V() ? current() : null;
-      const v = cur && cur.kind === 'page' && cur.layout === 'card' ? null : cur;
+      const v = cur && (cur.kind === 'play' || (cur.kind === 'page' && cur.layout === 'card')) ? null : cur;
       const was = shell.className;
       const has3d = v && (S.mode === 'wiring' ? S.wiring && S.wiring.wires.length : 0 || partsIn(v).length || S.lit === v.id);
       shell.classList.toggle('hasView', !!v);
@@ -1927,6 +1929,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const key = cur ? `${bridge.pid()}/${cur.id}/${cur.stamp}` : '';
       if (key !== viewBox.dataset.key) {
         viewBox.dataset.key = key; if (pcb) { pcb.stop(); pcb = null; } D = null; frameEl = null; painted = null; viewBox.replaceChildren();
+        if (cur && cur.kind === 'play') openRun(cur); else if (PY) PY.close();
         if (cur && cur.kind === 'page' && cur.page_url) {
           frameEl = el('iframe'); frameEl.title = cur.title; frameEl.setAttribute('sandbox', 'allow-scripts'); frameEl.src = cur.page_url; frameEl.onload = () => { themePage(); sendModel(); }; if (v) viewBox.append(frameEl);
           which(v);
@@ -1976,9 +1979,27 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       return out;
     }
 
+    /** A recorded run, played on the model (assets/play.js). */
+    let run = null;
+    async function openRun(v) {
+      if (!PY || !v.play_url) return; const key = viewBox.dataset.key; PY.close(); run = null;
+      let d; try { d = await bridge.api(v.play_url); } catch (e) { d = null; }
+      if (viewBox.dataset.key !== key) return;
+      if (!d || !d.tracks) { bridge.toast('The run could not be read'); return; }
+      run = d; shell.classList.add('playing'); PY.open(d, v.speed); drawView(); only = null; const c = v.camera; const vp = bridge.vp();
+      if (c && vp) { vp._camAnim = null; vp.camera.position.fromArray(c.from); vp.controls.target.fromArray(c.at); vp.controls.update(); bridge.synced(); } else frame(PY.parts());
+    }
+    function drawRun(v) {
+      const at = body.scrollTop; const b = el('div', 'mdBox'); b.append(el('h1', '', v.title)); if (v.summary) b.append(el('div', 'mdNote', v.summary)); for (const x of v.problems) b.append(el('div', 'dmWarn', x));
+      if (run) run.steps.forEach((s, i) => { const r = el('button', `mdStepRow${PY.step === i ? ' on' : ''}`); r.append(el('i', '', String(i + 1)), el('span', '', s.say), el('i', '', window.__VERIMENT_PLAY__.clock(s.t))); r.onclick = () => { PY.jump(i); PY.start(); }; b.append(r); });
+      else if (v.play_url) b.append(el('div', 'mdNote', 'Reading the run'));
+      body.replaceChildren(b); body.scrollTop = at;
+    }
+
     function drawView(kind) {
       stage();
       const v = current();
+      if (v && v.kind === 'play') { drawRun(v); return; }
       if (v && frameEl && v.layout === 'card') { if (frameEl.parentNode !== body) body.replaceChildren(...v.problems.map((x) => el('div', 'dmBad', x)), frameEl); return; }
       if (!v) { body.replaceChildren(el('div', 'mdBox mdNote', 'This view is gone, or belongs to another line of work.')); return; }
       if (v.kind === 'board') { const at = body.scrollTop; const same = body.dataset.pcb === S.openItem; body.dataset.pcb = S.openItem || ''; body.replaceChildren(...v.problems.map((x) => el('div', 'dmBad', x)), ...(pcb ? pcb.panel(v.title) : [])); body.scrollTop = same ? at : 0; return; }
@@ -2019,7 +2040,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     /** Everything that can be new: views, solved results and check outcomes. */
     function things() {
       const out = [];
-      for (const v of S.views || []) out.push({ sort: 'view', key: `view:${v.id}`, stamp: v.stamp, title: v.title, area: v.area, what: v.kind === 'page' ? 'Page' : v.kind === 'board' ? 'Board' : 'Diagram', tab: v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`, open: () => { S.view = v.id; go(v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`); } });
+      for (const v of S.views || []) out.push({ sort: 'view', key: `view:${v.id}`, stamp: v.stamp, title: v.title, area: v.area, what: v.kind === 'page' ? 'Page' : v.kind === 'play' ? 'Animation' : v.kind === 'board' ? 'Board' : 'Diagram', tab: v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`, open: () => { S.view = v.id; go(v.tab === 'wiring' ? 'wiring' : `view:${v.tab}`); } });
       for (const k of (S.checks && S.checks.checks) || []) out.push({ sort: 'check', key: `check:${k.check_id}`, stamp: `${k.status}/${k.findings.length}/${hash(k.summary || '')}`, title: plainCheck(k), area: checkArea(k), what: `Check ${(WORD[k.status] || k.status).toLowerCase()}`, tone: TONE[k.status], open: () => { S.openItem = k.check_id; if (S.mode === 'checks') { drawChecks(); showCheck(); } else go('checks'); } });
       bridge.scenes().forEach((x, i) => { if (!isModel(x) && !/replay|assembleab/i.test(x.kind || '')) out.push({ sort: 'result', key: `result:${x.scene_id}`, stamp: String(x.updated_ts || x.updated_at_utc || ''), title: x.label || x.scene_id, area: x.area || (/pcb/i.test(x.kind || x.scene_id) ? 'Electrical' : /fea/i.test(x.kind || x.scene_id) ? 'Mechanical' : WHOLE), what: 'Solved result', open: () => { go('checks'); loadNote.hidden = false; bridge.openScene(i); } }); });
       return out;
@@ -2090,6 +2111,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       });
       opt('Diagram', 'Fluids, signals, air, anything with lines', ask('New diagram', 'For example: the cooling loop, from the pump to the cold plates', 'Make it kind: diagram, with real part names so it lights up in 3D.'));
       opt('Calculator or chart', 'Sliders and results, tied to the 3D model', ask('New calculator or chart', 'For example: belt tension against tooth load', 'Make it kind: page with layout: card, and use window.veriment to light parts in 3D. If it needs real solving, write a solver that calls write_values.'));
+      opt('Animation', 'The machine doing its job, on the 3D model', ask('New animation', 'For example: the arm picks a part and puts it in the box', 'Make it kind: play, recorded with env_core/play.py.'));
       opt('Something else', 'Describe it to your AI', ask('New view', 'What do you need to see?', 'Pick the kind that fits.'));
       addEventListener('pointerdown', away, true); const b0 = menu.querySelector('button'); if (b0) b0.focus();
     }
@@ -2191,6 +2213,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     nav.nextElementSibling.prepend(areaB);
     const swap = btn('Larger 3D', () => { const on = shell.classList.toggle('swap'); swap.textContent = on ? 'Back to diagram' : 'Larger 3D'; requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) { vp.resize(); if (only) frame([...only]); else roomy(vp, true); } if (D && !on) D.fit(); }); }, 'fl'); swap.id = 'vwSwap';
     bridge.bar.prepend(swap);
+    if (window.__VERIMENT_PLAY__) PY = window.__VERIMENT_PLAY__.init({ vp: hook, host: bridge.host }, { step: () => { const v = current(); if (v && v.kind === 'play') drawRun(v); } });
     if (window.__VERIMENT_BUILD3D__) B3 = window.__VERIMENT_BUILD3D__.init({ vp: hook, host: bridge.host }, { step: (i) => { S.screw = ''; S.picked = ''; toStep(i); }, moving: (v) => { S.moving = v; if (S.mode === 'build' && S.step >= 0 && S.asm && S.asm.steps) lightStep(); } });
     if (window.__VERIMENT_DIFF3D__) DF = window.__VERIMENT_DIFF3D__.init({ vp: hook });
     if (window.__VERIMENT_INSPECT__) {
@@ -2226,6 +2249,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (!same) {
         turn++;
         expR.value = 0; { const vp = bridge.vp(); if (vp && vp.explodeFrac) vp.setExplode(0); }
+        if (PY) { PY.close(); run = null; shell.classList.remove('playing'); delete viewBox.dataset.key; }
         if (motion) motion.home(); // checks, wires and steps are about the drawn pose
         show(null);
         shell.classList.remove('tall');
@@ -2307,10 +2331,10 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       mode: () => S.mode,
       picked: (p) => pick(p),
       /** The 3D view finished drawing a scene. */
-      drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); if (INS) INS.reset(); if (S.asm && S.mode !== 'checks') { if (S.mode === 'build') loadPlan(); else S.asm = null; } load(true); if (S.mode === 'checks') drawChecks(); if ((S.mode === 'wiring' || (S.mode || '').startsWith('view:')) && !S.openItem) rest(); if (motion) motion.drawn(); },
+      drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); if (INS) INS.reset(); if (S.asm && S.mode !== 'checks') { if (S.mode === 'build') loadPlan(); else S.asm = null; } load(true); if (S.mode === 'checks') drawChecks(); if ((S.mode === 'wiring' || (S.mode || '').startsWith('view:')) && !S.openItem) rest(); if (motion) motion.drawn(); if (PY && run) { const v = current(); if (v && v.kind === 'play') PY.open(run, v.speed); } },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body
-      project: () => { Object.assign(S, { group: null, sheet: {}, parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, views: null, view: '', area: store(`veriment_area_${bridge.pid()}`) || '', progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); count(); sync(); S.open.clear(); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAWN(); first = true; load(true); } },
+      project: () => { Object.assign(S, { group: null, sheet: {}, parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, views: null, view: '', area: store(`veriment_area_${bridge.pid()}`) || '', progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); if (PY) { PY.close(); run = null; shell.classList.remove('playing'); } count(); sync(); S.open.clear(); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAWN(); first = true; load(true); } },
     };
   }
 
