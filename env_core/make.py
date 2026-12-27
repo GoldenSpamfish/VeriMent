@@ -1,0 +1,588 @@
+"""Everything a project needs to be made, in one folder (`env-make`).
+
+    env-make PROJECT                    # into PROJECT/make
+    env-make PROJECT --sets 4           # four of it
+    env-make PROJECT --only cnc wires   # some of it
+    env-make PROJECT --formats step stl 3mf iges
+    env-make PROJECT --list             # what there is, without writing files
+
+`parts.yaml` says how each part is made (`process`) and from what. It can also hold what a shop has to know:
+
+    materials:
+      - {material: 6061-T6, process: CNC, tolerance: ISO 2768-mK, finish: Clear anodize, parts: [Bracket_*],
+         fits: {8.0: H7}, threads: {2.5: M3}, notes: [Deburr inside the bore]}
+      - {material: 2020 extrusion, process: Cut, stock_mm: 1000, parts: [Rail_*]}
+
+`copies: 4` at the top of that file says the machine has four of this assembly. Boards and wires are counted for the whole machine.
+
+| process | what comes out |
+| 3D print | 3MF, sliced for your Bambu printer if Bambu Studio is here (`agcad-bambu` sends it), and STEP |
+| CNC, Lathe | STEP and a drawing with sizes, holes and tolerances |
+| Sheet metal, Laser, Waterjet | STEP, a drawing, and a flat DXF where the part has one bend or none |
+| Cut | a cut list, packed onto stock lengths, and STEP |
+| Bought | a shopping list, checked against your inventory |
+
+Boards come with Gerbers, drill files, placement and parts lists, and wires with a drawing for each harness and a cut list.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from fnmatch import fnmatchcase
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+import zipfile
+
+import yaml
+
+KINDS = {"print": "3D print", "cnc": "Machine", "sheet": "Sheet", "cut": "Cut to length", "other": "Other", "undecided": "Not decided yet", "boards": "Circuit boards", "wires": "Wires", "buy": "Buy"}
+FORMATS = ("step", "stl", "3mf", "obj", "iges", "glb", "3dm", "usdz")
+_KIND = (("print", r"print|fdm|fff|sla|sls|mjf"), ("cnc", r"cnc|mill|lathe|turn|machin"), ("sheet", r"sheet|laser|water ?jet|plasma|bend|bent"), ("cut", r"\bcut\b|saw|extru|tube|stock"), ("buy", r"bought|buy|cots|purchas|off.the.shelf"))
+_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def kind_of(process: str, material: str = "") -> str:
+    text = (process or ("bought" if re.search(r"bought|cots", material, re.I) else "")).lower()
+    return next((k for k, pat in _KIND if re.search(pat, text)), "other" if text else "undecided")
+
+
+_HARDWARE = re.compile(r"(^|_)(bolt|screw|nut|washer|insert|bearing|dowel|pin|shcs|bhcs|fhcs|rivet|clip|magnet)s?(_|\d|$)|^M\d+(x|_|$)", re.I)
+
+
+def _name(x: str) -> str:
+    return _SAFE.sub("_", x).strip("_") or "part"
+
+
+def _rules(root: Path) -> List[Tuple[Dict[str, Any], List[str]]]:
+    try:
+        d = yaml.safe_load((root / "parts.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return []
+    return [(m, [str(p) for p in m.get("parts") or []]) for m in d.get("materials") or [] if isinstance(m, dict)]
+
+
+def _copies(root: Path) -> int:
+    """How many of this assembly the whole machine has: `copies` in parts.yaml, for CAD that shows one of several alike."""
+    try:
+        return max(1, int((yaml.safe_load((root / "parts.yaml").read_text(encoding="utf-8")) or {}).get("copies") or 1))
+    except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
+        return 1
+
+
+def machines() -> List[Dict[str, Any]]:
+    """The tools in your workshop profile (`env-setup`), with the size they take."""
+    from env_core import user_profile
+
+    try:
+        have = ((user_profile.load_profile().get("manufacturing") or {}).get("in_house_equipment")) or []
+    except (OSError, ValueError):
+        return []
+    known = {m["id"]: m for c in user_profile.EQUIPMENT_CATEGORIES for m in c["machines"]}
+    out = []
+    for e in have:
+        e = {"id": e} if isinstance(e, str) else dict(e)
+        m = {**known.get(str(e.get("id")), {}), **{k: v for k, v in e.items() if v}}
+        size = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", str(m.get("envelope_mm") or ""))[:3]]
+        out.append({"name": str(m.get("name") or m.get("id") or ""), "kind": str(m.get("kind") or ""), "size": size if len(size) == 3 else []})
+    return out
+
+
+def _fits(size: Sequence[float], tools: Sequence[Mapping[str, Any]], word: str) -> Tuple[str, bool]:
+    """The first tool of this kind that takes the part, and whether any tool of the kind is known."""
+    mine = [t for t in tools if word in t["kind"]]
+    ok = next((t["name"] for t in mine if not t["size"] or all(a <= b for a, b in zip(sorted(size), sorted(t["size"])))), "")
+    return ok, bool(mine)
+
+
+def assembly(root: Path) -> Optional[Path]:
+    """The project's main CAD file: the one its build plan names, the one `parts.yaml` describes best, or the first the workbench shows."""
+    from env_core import assembly as builds, cad_model, workbench_modes
+
+    named = str(builds.read(root)[0].get("model") or "").replace("\\", "/")
+    files = [m["path"] for m in cad_model.find_models(root) if str(m["path"]).endswith(".sc")]
+    if named and (own := next((f for f in files if f.as_posix().endswith(named)), None)):
+        return own
+    pats = [x for _, p in _rules(root) for x in p]
+    best, most = files[0] if files else None, 0
+    for f in files if pats else []:
+        try:
+            n = sum(any(fnmatchcase(t["name"], x) for x in pats) for t in workbench_modes.product_tree(root, f))
+        except (OSError, ValueError, KeyError, RuntimeError):
+            continue
+        if n > most:
+            best, most = f, n
+    return best
+
+
+_LONG = (3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 90, 100)
+
+
+def screws(root: Path) -> Dict[str, str]:
+    """Body name to what to order, such as `M3 × 10 cap screw`, measured by the Build tab. Empty until the workbench has drawn the model."""
+    from env_core import assembly as builds
+    from env_core.live_viewer import resolve_project_live_dir
+
+    try:
+        r = builds.Project(root, resolve_project_live_dir(root)).result()
+    except (LookupError, OSError, ValueError, KeyError, AttributeError):
+        return {}
+    out = {}
+    for q in (x for st in r.get("steps") or [] for x in st.get("screws") or []):
+        if q.get("size") and q.get("length"):
+            under = q["length"] - (0 if q.get("headless") or q.get("style") in ("flat", "countersunk") else q.get("tall") or 0)
+            word = {"cap": "socket head cap screw", "button": "button head screw", "flat": "countersunk screw"}.get(q.get("style"), "screw")
+            out[q["body"]] = f"{q['size']} × {min(_LONG, key=lambda v: abs(v - under))} {word}"
+    return out
+
+
+def plan(root: Path, model: Optional[Path] = None, sets: int = 1) -> Dict[str, Any]:
+    """What there is to make and buy. Reads files only, so it's quick."""
+    from env_core import cad_context, harnesses, parts_info, views, workbench_modes
+
+    root = Path(root).resolve()
+    model = model or assembly(root)
+    rows: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    if model:
+        copies = _copies(root)
+        sized = screws(root)
+        tree = workbench_modes.product_tree(root, model)
+        parts_info.describe(root, tree, {})
+        rules = _rules(root)
+        for t in tree:
+            say = next((m for m, pats in rules if any(fnmatchcase(t["name"], x) for x in pats)), {})
+            whole = kind_of(t.get("process") or "", t.get("material") or "") == "buy"  # a bought unit is one thing, however many bodies it has
+            for b in [(t["bodies"] or [t["name"]])[0]] if whole else t["bodies"] or [t["name"]]:
+                if harnesses.is_wire(b):
+                    continue  # wires have their own drawings
+                at = cad_context.find_part(root, model, b) or {}
+                src = Path(at["file"]) if at.get("file") else model
+                key = (str(src), str(at.get("body") or b))
+                hard = not whole and not t.get("process") and (b in sized or bool(_HARDWARE.search(b)) or bool(re.search(r"hardware|fastener", t["name"], re.I)))
+                if whole:
+                    key = (str(src), t["name"]) if src == model else (str(src), re.sub(r"^(\d+_)?(ref_)?", "", src.stem).replace("_", " "))
+                if hard:
+                    key = ("hardware", sized.get(b) or re.sub(r"[_ ]*\(?\d*\)?$", "", b).replace("_", " "))
+                r = rows.setdefault(key, {"file": src.relative_to(root).as_posix() if src.is_relative_to(root) else src.name, "body": key[1], "used_as": [], "bodies": [], "qty": 0,
+                                          "material": t.get("material") or "", "process": t.get("process") or "", "kind": kind_of(t.get("process") or "", t.get("material") or ""), "say": {k: v for k, v in say.items() if k != "parts"}})  # fmt: skip
+                if hard:
+                    r["kind"] = "buy"
+                r["qty"] += sets * copies
+                r["used_as"].append(t["name"])
+                r["bodies"] += t["bodies"] if whole else [b]
+    parts = sorted(rows.values(), key=lambda r: (list(KINDS).index(r["kind"]), r["body"]))
+    boards = []
+    for pcb in sorted(root.glob("eda/*/*.kicad_pcb")) + sorted(root.glob("electronics/*/*.kicad_pcb")):
+        boards.append({"file": pcb.relative_to(root).as_posix(), "name": pcb.stem.replace("_", " "), "qty": sets})
+    wires = []
+    for f in sorted((root / views.DIR).glob("*.yaml")):
+        try:
+            v = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        for h in (v.get("harnesses") or []) if isinstance(v, dict) and v.get("kind") == "harness" else []:
+            wires.append({k: h.get(k) for k in ("id", "label", "gauge", "length", "colors", "ends", "protection", "pins", "note")} | {"qty": sets})
+    return {"model": model.relative_to(root).as_posix() if model else "", "sets": sets, "parts": parts, "boards": boards, "wires": wires, "sized": bool(model and sized)}
+
+
+# --- Cut lists ------------------------------------------------------------------------------
+
+
+def nest(lengths: Sequence[Tuple[float, str]], stock: float, kerf: float = 3.0) -> List[List[Tuple[float, str]]]:
+    """Longest first, each onto the first bar it fits."""
+    bars: List[List[Tuple[float, str]]] = []
+    for length, name in sorted(lengths, reverse=True):
+        if length > stock:
+            raise ValueError(f"{name} is {length:g} mm, longer than the {stock:g} mm stock")
+        for bar in bars:
+            if sum(x + kerf for x, _ in bar) + length <= stock:
+                bar.append((length, name))
+                break
+        else:
+            bars.append([(length, name)])
+    return bars
+
+
+# --- Wires ----------------------------------------------------------------------------------
+
+_INK = {"RED": "#d23b3b", "BLK": "#222222", "WHT": "#bdbdbd", "GRN": "#2f9e58", "BLU": "#2f6fd6", "YLW": "#d8ae00", "ORG": "#ee7a1c", "VIO": "#7d4cc9", "BRN": "#7a5230", "GRY": "#808080", "PNK": "#e38bb0", "PE": "#2f9e58"}
+
+
+def _mm(text: Any) -> Optional[float]:
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(mm|cm|m|in)?\b", str(text or ""))
+    return float(m[1].replace(",", ".")) * {"cm": 10, "m": 1000, "in": 25.4}.get(m[2] or "mm", 1) if m else None
+
+
+def wire_files(wires: Sequence[Mapping[str, Any]], out: Path) -> Dict[str, Any]:
+    """A page for each harness with every wire from pin to pin, and one list of every wire to cut."""
+    import textwrap
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from matplotlib.backends.backend_pdf import PdfPages
+    import matplotlib.pyplot as plt
+
+    out.mkdir(parents=True, exist_ok=True)
+    rows, bare = [], []
+    with PdfPages(out / "harness_drawings.pdf") as pdf:
+        for h in wires:
+            pins = h.get("pins") or []
+            ends = [str(x) for x in (h.get("ends") or ["", ""])] + ["", ""]
+            each = re.sub(r"^\s*\d+\s*[x×]\s*", "", str(h.get("gauge") or ""))
+            if not pins:
+                bare.append(h["id"])
+            for i, p in enumerate(pins or [{"color": c, "a": "", "b": ""} for c in h.get("colors") or []]):
+                rows.append([h["id"], i + 1, each, p.get("color", ""), _mm(h.get("length")) or "", p.get("a", ""), p.get("b", ""), h.get("qty", 1)])
+            for start in range(0, max(1, len(pins)), 24):
+                some = pins[start : start + 24]
+                fig = plt.figure(figsize=(11.69, 8.27))
+                ax = fig.add_axes((0, 0, 1, 1))
+                ax.set(xlim=(0, 297), ylim=(0, 210))
+                ax.axis("off")
+                ax.add_patch(plt.Rectangle((10, 10), 277, 190, fill=False, lw=1))
+                ax.text(16, 189, h["id"], size=17, weight="bold", va="center")
+                ax.text(16, 181, "\n".join(textwrap.wrap(str(h.get("label") or ""), 120)[:2]), size=9, va="top")
+                for x, word, val in ((16, "Wire", h.get("gauge")), (90, "Cut length", h.get("length")), (150, "Make", h.get("qty", 1)), (180, "Protection", "\n".join(textwrap.wrap(str(h.get("protection") or "None"), 62)[:3]))):
+                    ax.text(x, 169, word, size=7, color="#666")
+                    ax.text(x, 164.5, str(val or "Not given"), size=9, va="top")
+                gap = min(9.0, 108 / max(1, len(some)))
+                top = 140
+                for k, p in enumerate(some):
+                    y, ink = top - k * gap, _INK.get(str(p.get("color")), "#555555")
+                    ax.plot([92, 205], [y, y], color=ink, lw=2.4, solid_capstyle="butt")
+                    ax.text(148.5, y + 1, f"{p.get('color', '')}", size=7, ha="center", va="bottom")
+                    ax.text(88, y, str(p.get("a", "")), size=8, ha="right", va="center")
+                    ax.text(209, y, str(p.get("b", "")), size=8, va="center")
+                low = top - max(0, len(some) - 1) * gap - 5
+                for x in (22, 205):
+                    ax.add_patch(plt.Rectangle((x, low), 70, top - low + 5, fill=False, lw=0.8, color="#444"))
+                for x, word, val in ((22, "End A", ends[0]), (205, "End B", ends[1])):
+                    ax.text(x, top + 7, word, size=9, weight="bold")
+                    ax.text(x, low - 3, "\n".join(textwrap.wrap(val, 46)[:4]), size=7, va="top")
+                if not pins:
+                    ax.text(148.5, 130, "This harness has no pin list yet. Add `pins` to it in the wiring view.", ha="center", size=9, color="#a33")
+                if h.get("note"):
+                    ax.text(16, 22, "\n".join(textwrap.wrap(str(h["note"]), 190)[:3]), size=6.5, va="center")
+                pdf.savefig(fig)
+                plt.close(fig)
+    with open(out / "wire_cut_list.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["Harness", "Wire", "Gauge", "Color", "Cut length mm", "From", "To", "Quantity"])
+        w.writerows(rows)
+    return {"harnesses": len(wires), "wires": len(rows), "without_pins": bare}
+
+
+# --- Everything -----------------------------------------------------------------------------
+
+
+def _stock(name: str) -> List[Dict[str, Any]]:
+    """What your inventory has that matches a bought part's name."""
+    from env_core import user_profile
+
+    try:
+        inv = user_profile.load_profile().get("inventory") or {}
+        if not inv.get("enabled") or not inv.get("path"):
+            return []
+        from inventory_core.store import InventoryStore
+
+        words = [w for w in re.split(r"[^a-z0-9]+", name.lower()) if len(w) > 2 and w not in ("ref", "q1", "the")]
+        store = InventoryStore(inv["path"])
+        hits = [i for i in store.search_items(words[0])] if words else []
+        return [{"name": i.name, "quantity": i.quantity, "where": store.format_location_path(i.location_id)} for i in hits if all(w in f"{i.name} {' '.join(i.tags)} {i.mpn}".lower() for w in words)][:3]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), formats: Sequence[str] = ("step",), sets: int = 1, model: Optional[Path] = None, tell=lambda _t: None) -> Dict[str, Any]:
+    """Write the folder. A part that can't be written is listed with the reason, never left out quietly."""
+    root = Path(root).resolve()
+    out = Path(out).resolve() if out else root / "make"
+    if bad := [f for f in formats if f not in FORMATS]:
+        raise ValueError(f"Unknown format {', '.join(bad)}. Choose from {', '.join(FORMATS)}")
+    want = set(only or KINDS)
+    d = plan(root, model, sets)
+    out.mkdir(parents=True, exist_ok=True)
+    for old in ("print", "cnc", "sheet", "cut", "other", "undecided", "boards", "wires"):
+        if old in want and (out / old / ".made-by-veriment").is_file():
+            shutil.rmtree(out / old)  # so a part that's gone doesn't stay in the folder
+
+    def folder(kind: str) -> Path:
+        (out / kind).mkdir(exist_ok=True)
+        (out / kind / ".made-by-veriment").touch()
+        return out / kind
+
+    tools = machines()
+    cuts: Dict[Tuple[str, float], List[Tuple[float, str]]] = {}
+    todo = sorted((r for r in d["parts"] if r["kind"] in want and r["kind"] != "buy"), key=lambda r: r["file"])
+    open_: Dict[str, Any] = {}
+
+    def cad(file: str) -> Any:  # one CAD session per file, since opening a large one takes seconds
+        if file not in open_:
+            for old in open_.values():
+                old.close()
+            open_.clear()
+            open_[file] = SolidCraftSession(root / file)
+        return open_[file]
+
+    from cad_adapters.solidcraft.engine.sc_client import SolidCraftSession
+
+    for n, r in enumerate(todo):
+        tell(f"{n + 1} of {len(todo)}: {r['body']}")
+        r["files"], r["problems"] = [], []
+        try:
+            _part(cad(r["file"]), r, folder(r["kind"]), formats, tools, cuts)
+        except Exception as exc:  # noqa: BLE001 - one bad part mustn't lose the rest, and it's reported
+            r["problems"].append(str(exc).splitlines()[0][:240] if str(exc) else type(exc).__name__)
+    for old in open_.values():
+        old.close()
+    if cuts:
+        _cut_list(cuts, folder("cut"), d)
+    if "boards" in want:
+        from cad_adapters.kicad import board_check, fab
+
+        for b in d["boards"]:
+            tell(f"Board: {b['name']}")
+            pcb, b["problems"] = root / b["file"], []
+            to = folder("boards") / _name(pcb.stem)
+            try:
+                fab.export(pcb, to)
+                for f in pcb.parent.glob("*_bom.csv"):
+                    shutil.copy(f, to / f.name)
+                from cad_adapters.kicad import board_step
+
+                board_step.write(pcb, to / f"{_name(pcb.stem)}.step")
+            except Exception as exc:  # noqa: BLE001
+                b["problems"].append(str(exc).splitlines()[0][:240])
+            b["files"] = sorted(p.relative_to(out).as_posix() for p in to.glob("*") if p.is_file())
+    if "wires" in want and d["wires"]:
+        tell("Wires")
+        d["wire_files"] = wire_files(d["wires"], folder("wires"))
+    buy = [r for r in d["parts"] if r["kind"] == "buy"]
+    if "buy" in want and buy:
+        with open(out / "shopping_list.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["Part", "Quantity", "In your inventory", "Where"])
+            for r in buy:
+                r["have"] = _stock(r["used_as"][0])
+                w.writerow([r["body"], r["qty"], "; ".join(f"{h['name']} ({h['quantity'] if h['quantity'] is not None else 'amount not known'})" for h in r["have"]), "; ".join(h["where"] for h in r["have"])])
+    with open(out / "parts.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["Part", "Quantity", "How", "Material", "Files", "To sort out"])
+        for r in d["parts"]:
+            w.writerow([r["body"], r["qty"], KINDS[r["kind"]], r["material"], " ".join(r.get("files") or []), "; ".join(r.get("problems") or [])])
+    slim = json.loads(json.dumps(d, default=str))
+    (out / "make.json").write_text(json.dumps(slim, indent=1) + "\n", encoding="utf-8")
+    d["out"] = str(out)
+    return d
+
+
+def _part(s: Any, r: Dict[str, Any], to: Path, formats: Sequence[str], tools: Sequence[Mapping[str, Any]], cuts: Dict[Tuple[str, float], List[Tuple[float, str]]]) -> None:
+    from env_core import drawings
+
+    name, kind, say = _name(r["body"]), r["kind"], dict(r["say"])
+    step = to / f"{name}.step"
+    s.call_command("file.export", {"path": str(step), "bodies": [r["body"]]})
+    for f in dict.fromkeys([*formats, *(["3mf"] if kind == "print" else [])]):
+        if f != "step":
+            s.call_command("file.export", {"path": str(to / f"{name}.{f}"), "bodies": [r["body"]]})
+    size, volume = _size(step)
+    r["size_mm"], r["volume_cm3"] = [round(x, 1) for x in size], round(volume / 1000, 2)
+    if kind in ("cnc", "sheet"):
+        got = drawings.draw(s, step, to / name, title=r["body"].replace("_", " "), number=Path(r["file"]).stem, body=r["body"], say={**say, "material": r["material"], "process": r["process"]}, qty=r["qty"])
+        r["problems"] += [f"Drawing: {m}" for m in got["missed"]]
+    if kind == "sheet":
+        try:
+            r["problems"] += _flat(step, to / f"{name}_flat.dxf", r, min(size))
+        except Exception as exc:  # noqa: BLE001
+            r["problems"].append(f"No flat DXF: {str(exc).splitlines()[0][:160]}")
+    if kind == "cut":
+        cuts.setdefault((r["material"] or "Stock", float(say.get("stock_mm") or 0)), []).extend([(round(max(size), 1), r["body"])] * r["qty"])
+    word = {"print": "printer", "cnc": "cnc"}.get(kind)
+    if word:
+        r["tool"], known = _fits(size, tools, word)
+        if known and not r["tool"]:
+            r["problems"].append(f"Too big for the {'printers' if kind == 'print' else 'mills'} in your workshop: {' × '.join(f'{x:.0f}' for x in size)} mm")
+    r["files"] = sorted(p.relative_to(to.parent).as_posix() for p in to.glob(f"{name}*") if p.stem in (name, f"{name}_flat"))
+
+
+def _size(step: Path) -> Tuple[List[float], float]:
+    import gmsh
+
+    gmsh.initialize(interruptible=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.occ.importShapes(str(step))
+        gmsh.model.occ.synchronize()
+        solids = gmsh.model.getEntities(3)
+        if not solids:
+            raise ValueError("the part isn't a closed solid")
+        x = gmsh.model.getBoundingBox(-1, -1)
+        return [x[k + 3] - x[k] for k in range(3)], sum(gmsh.model.occ.getMass(3, t) for _, t in solids)
+    finally:
+        gmsh.finalize()
+
+
+def _flat(step: Path, dxf: Path, r: Dict[str, Any], _thin: float) -> List[str]:
+    from cad_adapters.solidcraft.engine import sheetmetal_dfm as sm
+
+    thick = _thickness(step)
+    r["thickness_mm"] = round(thick, 2)
+    if _plate(step, thick, dxf):
+        return []
+    alloy = re.match(r"\s*(\d{3,4})\b", r["material"] or "")
+    known = {"5052": "5052 Aluminum", "304": "304 Stainless Steel", "316": "316 Stainless Steel", "4130": "4130 Chromoly"}
+    sm.audit_sendcutsend_sheetmetal(step, known.get(alloy[1], r["material"]) if alloy else r["material"] or "5052 Aluminum", thick / 25.4, export_dxf_path=dxf)
+    return [] if dxf.is_file() else ["No flat DXF, because it has more than one bend. Send the STEP file, which bending shops take, or unfold it in CAD"]
+
+
+def _plate(step: Path, thick: float, dxf: Path) -> bool:
+    """A part with no bends: its largest face is what gets cut. False when it isn't one."""
+    import gmsh
+
+    gmsh.initialize(interruptible=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.occ.importShapes(str(step))
+        gmsh.model.occ.synchronize()
+        solids = gmsh.model.getEntities(3)
+        area, face = max((gmsh.model.occ.getMass(2, t), t) for _, t in gmsh.model.getEntities(2) if gmsh.model.getType(2, t) == "Plane")
+        if len(solids) != 1 or abs(gmsh.model.occ.getMass(3, solids[0][1]) - area * thick) > 0.004 * area * thick:
+            return False
+        lo, hi = gmsh.model.getParametrizationBounds(2, face)
+        n, o = gmsh.model.getNormal(face, [(a + b) / 2 for a, b in zip(lo, hi)]), gmsh.model.getValue(2, face, [0, 0])
+        x = [a - b for a, b in zip(gmsh.model.getValue(2, face, [1, 0]), o)]
+        k = sum(q * q for q in x) ** 0.5
+        x = [q / k for q in x]
+        y = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]]
+        flat = lambda p: (sum(a * (b - c) for a, b, c in zip(x, p, o)), sum(a * (b - c) for a, b, c in zip(y, p, o)))  # noqa: E731
+        out = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
+        for _, e in gmsh.model.getBoundary([(2, face)], oriented=False):
+            (a,), (b,) = gmsh.model.getParametrizationBounds(1, e)
+            kind = gmsh.model.getType(1, e)
+            at = lambda t: flat(gmsh.model.getValue(1, e, [t]))  # noqa: B023, E731 - used right here
+            if kind == "Circle" and abs(b - a) > 6.2831:
+                (x1, y1), (x2, y2) = at(a), at((a + b) / 2)
+                out += ["0", "CIRCLE", "8", "CUT", "10", f"{(x1 + x2) / 2:.5f}", "20", f"{(y1 + y2) / 2:.5f}", "40", f"{((x1 - x2) ** 2 + (y1 - y2) ** 2) ** 0.5 / 2:.5f}"]
+                continue
+            steps = 1 if kind == "Line" else max(8, int(gmsh.model.occ.getMass(1, e) / 0.25))  # a curve as short lines, within a few microns
+            pts = [at(a + (b - a) * i / steps) for i in range(steps + 1)]
+            for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+                out += ["0", "LINE", "8", "CUT", "10", f"{x1:.5f}", "20", f"{y1:.5f}", "11", f"{x2:.5f}", "21", f"{y2:.5f}"]
+        dxf.write_text("\n".join([*out, "0", "ENDSEC", "0", "EOF"]) + "\n", encoding="ascii")
+        return True
+    finally:
+        gmsh.finalize()
+
+
+def _thickness(step: Path) -> float:
+    """Sheet thickness: twice the volume over the area of its two faces, nearly exact for sheet."""
+    import gmsh
+
+    gmsh.initialize(interruptible=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.occ.importShapes(str(step))
+        gmsh.model.occ.synchronize()
+        v = sum(gmsh.model.occ.getMass(3, t) for _, t in gmsh.model.getEntities(3))
+        flat = sorted((gmsh.model.occ.getMass(2, t), t) for _, t in gmsh.model.getEntities(2) if gmsh.model.getType(2, t) == "Plane")
+        t = flat[-1][1]
+        box = gmsh.model.getParametrizationBounds(2, t)
+        mid = [(a + b) / 2 for a, b in zip(*box)]
+        n, p = gmsh.model.getNormal(t, mid), gmsh.model.getValue(2, t, mid)
+        away = [abs(sum((q - w) * m for q, w, m in zip(gmsh.model.getValue(2, u, [(a + b) / 2 for a, b in zip(*gmsh.model.getParametrizationBounds(2, u))]), p, n))) for _, u in flat[:-1] if abs(abs(sum(a * b for a, b in zip(gmsh.model.getNormal(u, mid), n))) - 1) < 1e-6]
+        guess = 2 * v / sum(gmsh.model.occ.getMass(2, t) for _, t in gmsh.model.getEntities(2))
+        near = [a for a in away if a > 0.2 and abs(a - guess) < 0.35 * guess]
+        return min(near, key=lambda a: abs(a - guess)) if near else guess
+    finally:
+        gmsh.finalize()
+
+
+def _cut_list(cuts: Mapping[Tuple[str, float], List[Tuple[float, str]]], to: Path, d: Dict[str, Any]) -> None:
+    rows, plan_ = [], []
+    for (stock, length), items in sorted(cuts.items()):
+        for size, name in sorted(set(items), reverse=True):
+            rows.append([stock, name, size, items.count((size, name))])
+        if length:
+            for i, bar in enumerate(nest(items, length)):
+                left = length - sum(x + 3 for x, _ in bar)
+                plan_.append([stock, i + 1, " + ".join(f"{x:g} ({n})" for x, n in bar), round(max(0, left), 1)])
+    with open(to / "cut_list.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["Stock", "Part", "Length mm", "Quantity"])
+        w.writerows(rows)
+        if plan_:
+            w.writerow([])
+            w.writerow(["Stock", "Bar", "Cuts, 3 mm between them", "Left over mm"])
+            w.writerows(plan_)
+    d["bars"] = len(plan_)
+
+
+def last(root: Path) -> Dict[str, Any]:
+    """What the last run wrote, with whether the CAD or the parts list has changed since."""
+    f = Path(root) / "make" / "make.json"
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        t = f.stat().st_mtime
+        files = {r["file"] for r in d["parts"] if r["file"] != "hardware"} | {b["file"] for b in d["boards"]} | {"parts.yaml"}
+        d["old"] = sorted(x for x in files if (Path(root) / x).is_file() and (Path(root) / x).stat().st_mtime > t)
+        return d
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def ask(root: Path) -> Dict[str, Any]:
+    """For the Make tab: what there is to make, with the files already written for it."""
+    d, was = plan(root), last(root)
+    rows = {(r["file"], r["body"]): r for r in was.get("parts") or []}
+    for r in d["parts"]:
+        r.update({k: v for k, v in rows.get((r["file"], r["body"]), {}).items() if k in ("files", "problems", "size_mm", "thickness_mm", "tool", "have")})
+        r.pop("say", None)
+    for b, o in ((b, o) for b in d["boards"] for o in was.get("boards") or [] if o["file"] == b["file"]):
+        b.update({k: o.get(k) for k in ("files", "problems")})
+    return {**d, "kinds": KINDS, "formats": FORMATS, "written": bool(was), "old": was.get("old") or [], "wrote_sets": was.get("sets", 1), "machines": [m["name"] for m in machines()]}
+
+
+def pack(out: Path) -> Path:
+    """The folder as one zip."""
+    to = out.with_suffix(".zip")
+    with zipfile.ZipFile(to, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(out.rglob("*")):
+            if f.is_file() and not f.name.startswith("."):
+                z.write(f, f"{out.name}/{f.relative_to(out).as_posix()}")
+    return to
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="env-make", description="Everything a project needs to be made: CAD files, drawings, cut lists, boards, wires and a shopping list.")
+    ap.add_argument("project")
+    ap.add_argument("--out", help="folder to write (default: PROJECT/make)")
+    ap.add_argument("--sets", type=int, default=1, help="how many of the whole thing")
+    ap.add_argument("--only", nargs="*", default=[], choices=list(KINDS), help="only these")
+    ap.add_argument("--formats", nargs="*", default=["step"], help=f"CAD formats for every part: {', '.join(FORMATS)}")
+    ap.add_argument("--list", action="store_true", help="show what there is, and write nothing")
+    ap.add_argument("--zip", action="store_true", help="also put it in one zip")
+    a = ap.parse_args(argv)
+    try:
+        d = plan(Path(a.project), sets=a.sets) if a.list else build(Path(a.project), a.out, only=a.only, formats=a.formats, sets=a.sets, tell=lambda t: print(t, file=sys.stderr))
+    except (ValueError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    for k, word in KINDS.items():
+        rows = d["boards"] if k == "boards" else d["wires"] if k == "wires" else [r for r in d["parts"] if r["kind"] == k]
+        if rows and (not a.only or k in a.only):
+            print(f"{word}: {len(rows)}" + ("" if k in ("boards", "wires") else f" kinds, {sum(r['qty'] for r in rows)} pieces"))
+            for r in rows:
+                for q in r.get("problems") or []:
+                    print(f"  {r.get('body') or r.get('name')}: {q}")
+    if not a.list:
+        print(f"In {pack(Path(d['out'])) if a.zip else d['out']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

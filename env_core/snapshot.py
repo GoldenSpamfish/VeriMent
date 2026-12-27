@@ -122,8 +122,10 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
                 time.sleep(1.0)
         got[f"{P}/model/{mid}"] = ask.raw(f"{P}/model/{mid}").decode()
         got[f"{P}/model/{mid}/scene"] = ask.raw(f"{P}/model/{mid}/scene").decode()
-    for u in ("/overview", "/specs", "/build", "/edits", "/comments", "/heartbeat", "/sync", "/changes", "/views", "/cad_tree"):
+    for u in ("/overview", "/specs", "/build", "/edits", "/comments", "/heartbeat", "/sync", "/changes", "/views", "/cad_tree", "/make"):
         got[P + u] = ask.raw(P + u).decode()
+    for f in (f for r in json.loads(got[P + "/make"]).get("parts") or [] for f in r.get("files") or [] if f.endswith(".svg")):
+        got[f"{P}/make_file/{f}"] = ask.raw(f"{P}/make_file/{f}").decode()
     for u in ("/tree", "/checks", "/wiring"):
         got[f"{P}{u}?model="] = ask.raw(f"{P}{u}?model={mid}").decode()
     if mid:

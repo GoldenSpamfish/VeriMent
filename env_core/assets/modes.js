@@ -1,7 +1,7 @@
 /* The workbench layout: one product tree, one 3D view, one selection, and five modes that change what sits beside them. */
 (function () {
   'use strict';
-  const MODES = [['design', 'Design'], ['wiring', 'Wiring'], ['checks', 'Checks'], ['build', 'Build'], ['changes', 'Changes']];
+  const MODES = [['design', 'Design'], ['wiring', 'Wiring'], ['checks', 'Checks'], ['build', 'Build'], ['make', 'Make'], ['changes', 'Changes']];
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (text, fn, cls) => { const b = el('button', cls || 'bt', text); b.onclick = fn; return b; };
   const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
@@ -101,6 +101,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .modes .mdBox{border-bottom:0;padding:14px 16px}.modes .mdItem{border-bottom:0;padding:9px 16px}.modes .mdMore{padding:4px 16px 14px;border-bottom:0}.modes .mdSec{padding:12px 16px 4px}details.mdFold2>summary{border-bottom:0;border-top:1px solid var(--line);padding:12px 16px}.modes .mdItem .mdNote{font-size:13px}.modes .mdLen{height:3px;margin-top:6px}
 .mdBand{padding:14px 16px;background:var(--raise)}.mdBand.ok{background:var(--okbg)}.mdBand.bad{background:var(--badbg)}.mdBand>div{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.mdBand>div:nth-child(odd):not(:first-child){margin-top:10px}.mdBand b{font-size:19px;letter-spacing:-.01em}.mdBand .mdNote{color:var(--ink2)}
 #mdSide iframe{width:100%;border:0;display:block;height:200px}#mdPlus{width:34px;height:32px;margin:auto 4px;border:0;border-radius:8px;background:none;font-size:20px;line-height:1;color:var(--ink2);flex-shrink:0}#mdPlus:hover,#mdPlus.on{background:var(--raise);color:var(--ink)}
+.mkRow{padding:7px 16px;border-radius:7px}.mkRow.on{background:var(--pick)}.mkHead{display:flex;width:100%;justify-content:space-between;gap:10px;text-align:left;border:0;background:none;padding:0;cursor:pointer}.mkDraw{border:0;background:none;padding:2px 0;color:var(--accent);cursor:pointer}.mkHead b{font-weight:500;overflow-wrap:anywhere}
 #mdMenu{position:fixed;z-index:80;width:310px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 64px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:6px}#mdMenu button.opt{display:block;width:100%;text-align:left;border:0;background:none;border-radius:8px;padding:8px 12px}#mdMenu button.opt:hover{background:var(--raise)}#mdMenu b{display:block;font-weight:600}#mdMenu form{padding:10px}#mdMenu textarea{width:100%;min-height:92px;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sunk);resize:vertical}
 .mdX{margin-left:7px;color:var(--ink3);font-size:15px;line-height:1;border-radius:4px;padding:1px 4px}.mdX:hover{background:var(--raise);color:var(--ink)}.modes .mb:not(.on) .mdX{display:none}
 #mdBack{display:none}.modes.page #mdBack{display:inline-flex}
@@ -893,6 +894,43 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const good = of('ok');
       if (good.length) { const box = el('div'); box.append(...good.flatMap(item)); host.append(folded(`${good.length} passed`, box, good.some((k) => k.check_id === S.openItem))); }
       if (showing && c.checks.length + c.never.length) body.append(folded('Checks', host));
+    }
+
+    /** Everything to make the project from: what each part needs, the files for it, and one button that writes them all. */
+    async function drawMake() {
+      const snap = !!window.__VERIMENT_SNAPSHOT__; const P = `/api/project/${encodeURIComponent(bridge.pid())}`;
+      if (!S.make || S.makeOf !== bridge.pid()) {
+        body.replaceChildren(el('div', 'mdBox mdNote', 'Counting parts…')); const pid = bridge.pid();
+        try { S.make = await bridge.api('/make'); S.makeOf = pid; } catch (_) { body.replaceChildren(el('div', 'mdBox mdNote', 'The parts list can’t be read.')); return; }
+        if (S.mode !== 'make' || pid !== bridge.pid()) return;
+      }
+      const d = S.make; const all = d.parts || []; const open = all.filter((r) => r.kind === 'undecided'); const trouble = [...all, ...d.boards].filter((r) => (r.problems || []).length);
+      body.replaceChildren(); const top = el('div', 'mdBox'); const made = all.filter((r) => !['buy', 'undecided'].includes(r.kind));
+      if (!all.length && !d.boards.length && !d.wires.length) { top.append(el('div', 'mdBig', 'Nothing to make yet'), el('div', 'mdNote', 'Parts, boards and wires show up here as the project grows.')); body.append(top); return; }
+      top.append(el('div', `mdBig ${open.length || trouble.length ? 'warn' : ''}`, `${plural(made.reduce((t, r) => t + r.qty, 0), 'piece')} to make`));
+      const say = [open.length ? `${plural(open.length, 'part')} with no process yet` : '', trouble.length ? `${plural(trouble.length, 'part')} to sort out` : '', d.old.length ? 'The files are older than the design' : ''].filter(Boolean); if (say.length) top.append(el('div', 'mdNote', `${say.join('. ')}.`));
+      if (!snap) {
+        const row = el('div', 'mdBtns'); const n = el('input', 'in'); n.type = 'number'; n.min = 1; n.max = 999; n.value = S.makeSets || 1; n.style.width = '70px'; n.setAttribute('aria-label', 'How many machines'); n.onchange = () => { S.makeSets = Math.max(1, +n.value || 1); };
+        const fm = el('select', 'in'); fm.setAttribute('aria-label', 'CAD formats'); for (const [v, t] of [['step', 'STEP'], ['step,stl,3mf', 'STEP, STL, 3MF'], [d.formats.join(','), 'Every format']]) { const o = el('option', '', t); o.value = v; fm.append(o); }
+        const go1 = btn(d.written ? 'Write the files again' : 'Write the files', async () => {
+          go1.disabled = true; go1.textContent = 'Writing'; const w = waiting('make', 'Writing every file'); top.append(w);
+          try { S.make = await bridge.api('/make', { sets: Math.max(1, +n.value || 1), formats: fm.value.split(',') }); bridge.toast('Ready to download'); } catch (e) { bridge.toast(e.message || 'The files could not be written.'); }
+          if (S.mode === 'make') drawMake();
+        }, 'bt pri');
+        row.style.alignItems = 'center'; row.append(el('span', 'mdNote', 'Machines'), n, fm); fm.style.flex = '1'; top.append(row); const r2 = el('div', 'mdBtns'); r2.append(go1); if (d.written) { const a = el('a', 'bt', 'Download all'); a.href = `${P}/make_zip`; a.download = ''; r2.append(a); } top.append(r2);
+      }
+      body.append(top);
+      const file = async (f, box) => { if (box.firstChild) { box.replaceChildren(); return; } try { const r = await fetch(`${P}/make_file/${f}`); if (!r.ok) throw 0; const im = el('img'); im.alt = 'Drawing of this part'; im.style.cssText = 'width:100%;background:#fff;border-radius:6px;margin-top:8px;cursor:zoom-in'; im.src = URL.createObjectURL(new Blob([await r.text()], { type: 'image/svg+xml' })); im.onclick = () => window.open(im.src); box.append(im); } catch (_) { box.append(el('div', 'mdNote', 'Write the files first.')); } };
+      const line = (r, name, sub) => { const b = el('div', 'mkRow'); const h = el('button', 'mkHead'); h.append(el('b', '', name), el('span', 'mdNote', `× ${r.qty}`)); b.append(h); if (sub) b.append(el('div', 'mdNote', sub)); for (const q of r.problems || []) b.append(el('div', 'mdSt warn', q)); return [b, h]; };
+      for (const [k, title] of Object.entries(d.kinds)) {
+        const box = el('div'); const rows = k === 'boards' ? d.boards : k === 'wires' ? d.wires : all.filter((r) => r.kind === k); if (!rows.length) continue;
+        for (const r of rows) {
+          const svg = (r.files || []).find((f) => f.endsWith('.svg') && k !== 'boards');
+          const sub = k === 'wires' ? [r.gauge, r.length].filter(Boolean).join(', ') : k === 'boards' ? (r.files ? 'Gerbers, drill, placement, parts list and STEP' : '') : [r.material !== 'Bought' && r.material, r.thickness_mm && `${r.thickness_mm} mm thick`, r.size_mm && !r.thickness_mm && `${r.size_mm.map((x) => Math.round(x)).join(' × ')} mm`, r.tool && `fits your ${r.tool}`, (r.have || []).length && `you have ${r.have.map((h) => `${h.quantity == null ? 'some' : h.quantity} in ${h.where}`).join(', ')}`].filter(Boolean).join(', ');
+          const [b, h] = line(r, k === 'wires' ? r.id : (r.body || r.name).replace(/_/g, ' '), sub); h.onclick = () => { if (r.bodies) show(r.bodies); for (const q of body.querySelectorAll('.mkRow.on')) q.classList.remove('on'); b.classList.add('on'); }; if (svg) { const pic = el('div'); b.append(btn('Drawing', () => file(svg, pic), 'mkDraw'), pic); } box.append(b);
+        }
+        body.append(folded(`${title} (${rows.length})`, box, ['cnc', 'sheet', 'undecided'].includes(k)));
+      }
     }
 
     function folded(title, inside, open) {
@@ -1884,7 +1922,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     const DRAW = {
       design: () => { body.replaceChildren(cardBox, ...(motion ? [motion.box] : []), dock, drawings); card(); drawDrawings(); },
-      wiring: () => { stage(); drawWiring(); }, checks: drawChecks, build: drawBuild, changes: drawChanges,
+      wiring: () => { stage(); drawWiring(); }, checks: drawChecks, build: drawBuild, make: drawMake, changes: drawChanges,
     };
     /** Draw the current tab. Project tabs aren't in the table above, because the project names them. */
     const DRAWN = () => { if (!inTab(S.mode).length) stage(); return (DRAW[S.mode] || drawView)(); };
@@ -2058,6 +2096,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (!same || page) { DRAWN(); if (lit) { if (D) D.pick(null); rest(); } if (mode === 'checks' && S.openItem) showCheck(); }
       bridge.docked(mode === 'design');
       if (!same) drawTree();
+      if (!same && mode === 'make') info(true);
       if (!same && mode === 'build' && S.asm && S.asm.steps) { info(true); if (!S.guideOn) play(S.step, false); }
       if (!same) endCompare();
       if (!same && mode === 'changes') { S.changes = null; S.tree = null; S.openItem = ''; drawChanges(); }

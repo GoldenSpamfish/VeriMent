@@ -39,7 +39,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import assembly, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, harnesses, machines, motion, part_edit, parts_info, sync, views, waits, workbench_modes
+from env_core import assembly, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, harnesses, machines, make, motion, part_edit, parts_info, sync, views, waits, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -136,6 +136,7 @@ _ALLOWED_PROMOTION_TAGS = {
 
 _PROMOTION_LOCK = threading.Lock()
 BOARD_LOCK = threading.Lock()
+MAKE_LOCK = threading.Lock()
 _INVENTORY_LOCK = threading.Lock()
 
 
@@ -1832,6 +1833,20 @@ def create_workbench_handler(
                     self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8", extra_headers={**(cookie_hdrs or {}), "Content-Security-Policy": views.PAGE_CSP})
                     return
 
+                if sub in ("make", "make_zip", "make_file"):
+                    if sub == "make" and len(parts) == 2:
+                        self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                        return
+                    folder = (root / "make").resolve()
+                    f = make.pack(folder) if sub == "make_zip" and folder.is_dir() else (folder / "/".join(parts[2:])).resolve()
+                    if not f.is_file() or not (f.is_relative_to(folder) or f == folder.with_suffix(".zip")):
+                        self._send_json(404, {"error": "No such file. Write the files first"})
+                        return
+                    kind = {".svg": "image/svg+xml", ".pdf": "application/pdf", ".zip": "application/zip"}.get(f.suffix, "application/octet-stream")
+                    # A drawing can hold a design's own text, so it opens with no way to run anything
+                    self._send_bytes(200, f.read_bytes(), kind, extra_headers={**(cookie_hdrs or {}), "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'", **({} if f.suffix in (".svg", ".pdf") else {"Content-Disposition": f'attachment; filename="{f.name}"'})})
+                    return
+
                 if sub == "assembly" and len(parts) == 2:
                     # The build plan checked against the model. The first time takes a while, so the page asks again
                     out = assembly.ask(root, live_dir, (qs.get("model") or [""])[0], (qs.get("style") or [""])[0], assembly.stamp(root, live_dir))
@@ -2389,6 +2404,20 @@ def create_workbench_handler(
                     return
 
                 # POST /api/project/<id>/assembly: change the build plan
+                if parts[1] == "make" and len(parts) == 2:
+                    if not MAKE_LOCK.acquire(blocking=False):
+                        self._send_json(409, {"error": "The files are being written already"})
+                        return
+                    try:
+                        with waits.on(live_dir, "make", kind="make", size=1, what=str(root)):
+                            make.build(root, sets=max(1, min(999, int(body.get("sets") or 1))), formats=[str(f) for f in body.get("formats") or ["step"]])
+                        self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                    except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                        self._send_json(400, {"error": str(exc)[:300]})
+                    finally:
+                        MAKE_LOCK.release()
+                    return
+
                 if parts[1] == "assembly" and len(parts) == 2:
                     try:
                         self._send_json(200, assembly.edit(root, live_dir, body), extra_headers=cookie_hdrs)

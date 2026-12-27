@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **MIT license.**
+- **Everything needed to make a project, in one go (`env-make`, and the Make tab):** STEP and other CAD formats, drawings with sizes, holes, fits and tolerances, flat DXFs, cut lists packed onto stock, Gerbers with parts lists, a drawing for each harness with a wire cut list, and a shopping list with real screw sizes. It counts repeats, checks parts against the machines in your workshop profile, and looks for bought parts in your inventory. Anything it can't write is listed with the reason.
 - **Stress results no longer change from run to run:** CalculiX 2.21 with several solver threads gave a wrong stress in about 1 run of 100, with the right deflection and no warning. The equation step now uses one thread: 900 identical runs, one answer. Rerun any earlier stress result you rely on.
 - **Docker without our image no longer breaks stress runs:** the solvers installed on the computer are used.
 - **Ready for testers:** feedback forms on GitHub, an alpha label and feedback link on the website, and automatic tests on every pull request, set up the way a new user is.
