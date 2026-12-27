@@ -11,14 +11,17 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import yaml
 
 ENV_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = ENV_ROOT / "templates"
 BIG = 95 * 1024**2
+PENDING = "veriment-first-version"  # in .git while the first version is being saved
 
 
 def _git(at: Path, *args: str, timeout: int = 60) -> Optional[str]:
@@ -45,10 +48,50 @@ def home_of(project_root: Path) -> Path:
     return root.parent if (root.parent / "interfaces.yaml").is_file() else root
 
 
-def start(project_root: Path, *, commit: bool = True) -> Dict[str, Any]:
+def first_version(at: Path) -> List[str]:
+    """Save everything as it is now. A large project can take a minute, so PENDING stays until this is done."""
+    notes = []
+    big = [f for f in (_git(at, "ls-files", "-o", "--exclude-standard", "-z") or "").split("\0") if f and not f.lower().endswith(".sc") and (at / f).is_file() and (at / f).stat().st_size > BIG]
+    if big:
+        with open(at / ".gitignore", "a", encoding="utf-8") as g:
+            g.write("\n# Too big for GitHub\n" + "".join(f"/{f}\n" for f in big))
+        notes.append(f"Left out because GitHub takes no file over 100 MB: {', '.join(big[:5])}")
+    who = [] if _git(at, "config", "user.email") else ["-c", "user.name=Veriment", "-c", "user.email=veriment@localhost"]
+    if _git(at, "add", "-A", timeout=900) is None or _git(at, *who, "commit", "-q", "-m", "Start the project", timeout=900) is None:
+        notes.append("Git is set up, but the first version couldn't be saved. Run git commit in the project to see why")
+    (at / ".git" / PENDING).unlink(missing_ok=True)
+    return notes
+
+
+def _in_background(at: Path) -> None:
+    """Finish the first version in a process of its own: an agent's hook is stopped after ten seconds."""
+    kw: Dict[str, Any] = {"creationflags": 0x00000200 | 0x08000000} if os.name == "nt" else {"start_new_session": True}
+    subprocess.Popen([sys.executable, "-m", "env_core.project_git", str(at)], cwd=str(ENV_ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
+
+
+def _resume(at: Path, later: bool) -> List[str]:
+    """Pick up a first version that was cut off, once it's clear nobody is still working on it."""
+    mark = at / ".git" / PENDING
+    try:
+        if time.time() - mark.stat().st_mtime < 1900:  # add and commit get 900 s each
+            return []
+        mark.touch()
+    except OSError:
+        return []
+    if _git(at, "rev-parse", "--verify", "-q", "HEAD"):  # somebody saved one since
+        mark.unlink(missing_ok=True)
+        return []
+    (at / ".git" / "index.lock").unlink(missing_ok=True)
+    if later:
+        _in_background(at)
+        return []
+    return first_version(at)
+
+
+def start(project_root: Path, *, commit: bool = True, later: bool = False) -> Dict[str, Any]:
     """Put a project in Git the first time Veriment sees it: repository, ignore rules, small CAD files, and a first version.
 
-    Safe to call every time. Does nothing when the project is in a repository already. Never pushes anything. To keep a
+    Safe to call every time. `later` saves the first version in the background. Does nothing when the project is in a repository already. Never pushes anything. To keep a
     project out of Git, write `git: false` under `project:` in its system.yaml (`env-init --no-git` does).
     """
     root = Path(project_root).resolve()
@@ -63,7 +106,7 @@ def start(project_root: Path, *, commit: bool = True) -> Dict[str, Any]:
         return out
     have = repo_of(root)
     if have:
-        return {**out, "repo": str(have)}
+        return {**out, "repo": str(have), "notes": _resume(have, later)}
     at = home_of(root)
     if at in (Path.home().resolve(), Path(at.anchor)):
         out["notes"].append("This folder is too wide to version. Give the project a folder of its own")
@@ -79,14 +122,11 @@ def start(project_root: Path, *, commit: bool = True) -> Dict[str, Any]:
     except (cad_repo.CadError, OSError, subprocess.SubprocessError) as exc:
         out["notes"].append(str(exc))
     if commit:
-        big = [f for f in (_git(at, "ls-files", "-o", "--exclude-standard", "-z") or "").split("\0") if f and not f.lower().endswith(".sc") and (at / f).is_file() and (at / f).stat().st_size > BIG]
-        if big:
-            with open(at / ".gitignore", "a", encoding="utf-8") as g:
-                g.write("\n# Too big for GitHub\n" + "".join(f"/{f}\n" for f in big))
-            out["notes"].append(f"Left out because GitHub takes no file over 100 MB: {', '.join(big[:5])}")
-        who = [] if _git(at, "config", "user.email") else ["-c", "user.name=Veriment", "-c", "user.email=veriment@localhost"]
-        if _git(at, "add", "-A", timeout=900) is None or _git(at, *who, "commit", "-q", "-m", "Start the project", timeout=900) is None:
-            out["notes"].append("Git is set up, but the first version couldn't be saved. Run git commit in the project to see why")
+        (at / ".git" / PENDING).write_text("", encoding="utf-8")
+        if later:
+            _in_background(at)
+        else:
+            out["notes"] += first_version(at)
     return out
 
 
@@ -227,3 +267,7 @@ def bootstrap_new_project(
         "project_state_path": str(ps_dst),
         "git": git_info,
     }
+
+
+if __name__ == "__main__":  # the background half of start()
+    first_version(Path(sys.argv[1]))

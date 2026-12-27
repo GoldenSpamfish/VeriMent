@@ -33,11 +33,11 @@
       btns.push(mk('Have my AI fix it', 'ai', 'bt pri'), mk('Report it on GitHub', 'github', 'bt'));
       const d = el('details'); d.append(el('summary', '', 'Also included'), el('pre', '', `${seen()}\nVeriment version, system and browser`));
       pop.append(el('b', '', 'Something’s wrong with Veriment?'), box('what', 'What happened?', 3), box('should', 'What should have happened? (optional)', 2), ...btns, err, d, el('div', 'bgN', 'GitHub is public. Nothing is sent there until you say so, and no project files are included.'));
-      document.body.append(pop); const r = b.getBoundingClientRect(); pop.style.top = `${r.bottom + 6}px`; pop.style.left = `${Math.max(8, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 8))}px`; b.setAttribute('aria-expanded', 'true'); pop.querySelector('textarea').focus();
+      document.body.append(pop); const r = (document.getElementById('mdMoreB') || b).getBoundingClientRect(); pop.style.top = `${r.bottom + 6}px`; pop.style.left = `${Math.max(8, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 8))}px`; b.setAttribute('aria-expanded', 'true'); pop.querySelector('textarea').focus();
     }
     b.onclick = () => (pop ? shut() : open());
     addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target) && !b.contains(e.target)) shut(); }, true);
-    addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.stopPropagation(); shut(); b.focus(); } }, true);
+    addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.stopPropagation(); shut(); (document.getElementById('mdMoreB') || b).focus(); } }, true);
     return b;
   }
   window.__VERIMENT_BUGS__ = { init };

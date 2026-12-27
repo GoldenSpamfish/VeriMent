@@ -2456,7 +2456,7 @@ def create_workbench_handler(
                     op, say = str(body.get("op") or ""), ""
                     try:
                         if parts[1] == "folders":
-                            d = folders.change(root, op, **{k: body[k] for k in ("id", "name", "color", "text", "tab", "at", "way") if k in body})
+                            d = folders.change(root, op, **{k: body[k] for k in ("id", "name", "color", "symbol", "text", "tab", "at", "way") if k in body})
                         elif parts[1] == "goals":
                             d = goals.change(root, op, said=True, relock=True, **{k: body[k] for k in ("id", "name", "sign", "value", "unit", "target", "why", "text", "yes") if k in body})
                             q = next((q for q in d["questions"] if q["id"] == str(body.get("id"))), None)
@@ -2489,6 +2489,11 @@ def create_workbench_handler(
                     try:
                         if "prefer" in body:  # the shops you like, kept in your own workshop profile
                             buying.prefer([str(s) for s in body.get("prefer") or []][:20])
+                            self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                            return
+                        if isinstance(body.get("price"), dict):  # what one piece costs, from the person
+                            q = body["price"]
+                            buying.set_price(root, str(q.get("key") or ""), q.get("each"), str(q.get("from") or ""))
                             self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
                             return
                         if body.get("one"):  # a single part in a single format

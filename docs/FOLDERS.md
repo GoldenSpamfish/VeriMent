@@ -27,7 +27,7 @@ A requirement that is only met on paper isn't met yet. An estimate becomes a res
 
 ## Requirements
 
-- **Goes in:** The goal in one sentence, the requirements, open questions, and what was learned from data sheets.
+- **Goes in:** The goal in one sentence, the requirements, open questions, what was learned from data sheets, and the record of what changed since.
 - **Doesn't:** How it works. A motor or a material is a design choice, unless the person insists on it.
 - **Files:** `system.yaml`, `requirements/`
 - **The person decides:** Every number is the person's to agree to, and only they lock them.
@@ -61,9 +61,9 @@ A requirement that is only met on paper isn't met yet. An estimate becomes a res
 
 - **Goes in:** Assembly steps, shop drawings, cut files, Gerbers and the shopping list.
 - **Doesn't:** Design changes. Make those in Design, then write the files again.
-- **Files:** `assembly.yaml`, `buying.yaml`, `make/`
+- **Files:** `assembly.yaml`, `buying.yaml`, `prices.yaml`, `make/`
 - **The person decides:** Only the person orders parts or releases a drawing.
-- **Agents:** Write the shop files from the CAD with env-make, never by hand. Open each buy link before you mark it checked.
+- **Agents:** Write the shop files from the CAD with env-make, never by hand. Open each buy link before you mark it checked. Costs are in the BOM tab. env-price lists the lines with no price, and a price needs a source, such as a quote.
 
 ## Where a new tab goes
 
@@ -79,8 +79,8 @@ Ask what question it answers.
 
 Add one when a part of the project has several tabs that people open together, such as a gripper. One or two tabs don't need a folder. Seven folders is about the most that stays easy to read.
 
-- **In the workbench:** press the open folder's name. There you can rename it, change its color, move it, and move its tabs. Dragging a tab onto a folder works too.
-- **Agents:** `env-folders new`, `move`, `rename`, `color` and `shift`.
+- **In the workbench:** press the open folder's name. There you can rename it, change its color and symbol, move it, and move its tabs. Dragging a tab onto a folder works too. A folder you are done with can be hidden there. It comes back when there is something to do in it, or from +.
+- **Agents:** `env-folders new`, `move`, `rename`, `color`, `symbol` and `shift`.
 
 Both change the same file, `folders.yaml` in the project.
 

@@ -26,7 +26,7 @@
   }
   function folders(b) {
     const F = S.folders.folders; const i = F.findIndex((f) => f.id === b.id); const f = F[i]; const base = ['requirements', 'blockout', 'design', 'analysis', 'build'];
-    if (b.op === 'new') { if (!String(b.name || '').trim()) bad('Give it a name'); let id = slug(b.name, '-'); while (F.some((x) => x.id === id)) id += '-2'; F.push({ id, name: b.name.trim().slice(0, 32), color: b.color || 'rose', for: b.text || '', files: [], tabs: [], own: true, steps: [], done: false }); } else if (b.op === 'rename') { if (!b.name.trim()) bad('Give it a name'); f.name = b.name.trim().slice(0, 32); } else if (b.op === 'about') f.for = b.text; else if (b.op === 'color') f.color = b.color;
+    if (b.op === 'new') { if (!String(b.name || '').trim()) bad('Give it a name'); let id = slug(b.name, '-'); while (F.some((x) => x.id === id)) id += '-2'; F.push({ id, name: b.name.trim().slice(0, 32), color: b.color || 'rose', symbol: 'folder', for: b.text || '', files: [], tabs: [], own: true, steps: [], done: false }); } else if (b.op === 'rename') { if (!b.name.trim()) bad('Give it a name'); f.name = b.name.trim().slice(0, 32); } else if (b.op === 'about') f.for = b.text; else if (b.op === 'color') f.color = b.color; else if (b.op === 'symbol') f.symbol = b.symbol;
     else if (b.op === 'move') { for (const x of F) x.tabs = x.tabs.filter((t) => t !== b.tab); f.tabs.splice(b.at == null ? f.tabs.length : b.at, 0, b.tab); } else if (b.op === 'shift') { const j = i + (b.way === 'left' ? -1 : 1); if (F[j]) [F[i], F[j]] = [F[j], F[i]]; } else if (b.op === 'remove') { if (base.includes(b.id)) bad('Every project has this folder'); if (f.tabs.length) bad('Move its tabs to another folder first'); F.splice(i, 1); }
     return look();
   }

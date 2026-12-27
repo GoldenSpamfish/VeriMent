@@ -4,7 +4,7 @@ Anyone who uses Veriment can fix it, with their own AI. You find something odd, 
 
 ## For people
 
-- **In the workbench:** press the speech bubble at the top right and say what's wrong. Then choose **Have my AI fix it** or **Report it on GitHub**.
+- **In the workbench:** press ⋯ at the top right, choose **Something's wrong?** and say what happened. Then choose **Have my AI fix it** or **Report it on GitHub**.
 - **In a chat:** say "that looks like a Veriment bug, fix it".
 
 **Your fix is yours.** It goes into the Veriment on your computer as soon as you say yes, without a GitHub account and without anybody merging it. Say "update Veriment" to get the newest version and keep your fixes, or "take that fix out" to undo one. In a cloud session, ask to push your `my-fixes` branch to your own fork, and start the next session from it. Otherwise the fix is gone with the session.

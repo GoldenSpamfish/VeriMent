@@ -12,19 +12,26 @@ Links sit beside it in `buying.yaml`, by part number, so a rewritten BOM keeps t
 
 `checked` is the day somebody opened that page and compared it with the BOM line: size, length, material, voltage. Never
 fill it in from memory or from a search result. A part with no checked link gets a search at the shops you prefer, and says so.
+
+What a line costs comes from the best source there is: a price somebody put in `prices.yaml` (a quote, an invoice), then a
+checked link's price and pack size, then the BOM's own total. Every cost says which one it is. `env-price` lists and sets them.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
+from datetime import date
 from pathlib import Path
 import re
+import sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 from urllib.parse import quote_plus, urlsplit
 
 import yaml
 
 FILE = "buying.yaml"
+PRICES = "prices.yaml"
 # id in your workshop profile -> name, and where a search goes
 SHOPS = {
     "mcmaster": ("McMaster-Carr", "https://www.mcmaster.com/{slug}/"),
@@ -44,6 +51,8 @@ _COLS = {
     "qty": ("req qty", "required", "qty", "quantity", "count"),
     "order": ("order qty", "packs"),
     "cost": ("ext usd", "total", "ext cost"),
+    "unit": ("unit usd", "unit price", "unit cost", "price"),
+    "ref": ("cad ref", "cad", "file"),
     "group": ("category", "group", "type"),
     "note": ("build notes", "notes", "note"),
 }
@@ -101,23 +110,115 @@ def key_of(sku: str, part: str) -> str:
     return m[0] if m else (sku.strip() or part.strip())
 
 
-def rows(root: Path, sets: int = 1) -> List[Dict[str, Any]]:
-    """The BOM's bought lines. Parts made from the project's own files (sheet metal, boards) are left out: they're made, not bought."""
-    f, book = bom_file(root), _book(root)
+def _made(root: Path, part: str, sku: str, group: str) -> bool:
+    """A BOM line for something made from the project's own files: sheet metal, machining, circuit boards."""
+    return bool(re.search(r"\.(step|stp|sc|kicad_pcb)\b", part, re.I) or (sku and "/" in sku and (root / sku).exists()) or re.search(r"custom (sheet|cnc|pcb)", group, re.I))
+
+
+def _lines(root: Path) -> List[Dict[str, str]]:
+    f = bom_file(root)
     if not f:
         return []
-    out = []
     with open(f, newline="", encoding="utf-8-sig") as fh:
         it = csv.reader(fh)
         c = _columns(next(it, []))
-        for line in it:
-            get = lambda k: line[c[k]].strip() if k in c and c[k] < len(line) else ""  # noqa: B023, E731 - used right here
-            part, sku = get("part"), get("sku")
-            if not part or not get("qty") or re.search(r"\.(step|stp|sc|kicad_pcb)\b", part, re.I) or (sku and (root / sku).exists() and "/" in sku) or re.search(r"custom (sheet|cnc|pcb)", get("group"), re.I):
-                continue
-            key, wrong = key_of(sku, part), (book.get("wrong") or {})
-            out.append({"part": part, "sku": sku, "key": key, "shop": get("shop"), "group": get("group"), "qty": round((_num(get("qty")) or 1) * sets), "order": round((_num(get("order")) or 0) * sets) or None,
-                        "cost": _num(get("cost")), "note": get("note")[:300], "links": _links(book, key), "wrong": str(wrong.get(key) or "")[:200]})  # fmt: skip
+        return [{k: (line[c[k]].strip() if k in c and c[k] < len(line) else "") for k in _COLS} for line in it]
+
+
+def made_lines(root: Path) -> List[Dict[str, Any]]:
+    """The BOM's lines for made parts. `refs` are the file names they mention, to find the part they belong to."""
+    out = []
+    for q in _lines(root):
+        if q["part"] and q["qty"] and _made(root, q["part"], q["sku"], q["group"]):
+            refs = [m.lower() for m in re.findall(r"([\w-]+)\.(?:step|stp|sc|kicad_pcb)\b", f"{q['part']} {q['ref']}", re.I)] + [Path(q["sku"]).name.lower()] * ("/" in q["sku"])
+            cost = _num(q["cost"])
+            if cost is None and _num(q["unit"]) is not None:
+                cost = _num(q["unit"]) * (_num(q["qty"]) or 1)
+            out.append({"part": q["part"], "shop": q["shop"], "group": q["group"], "qty": round(_num(q["qty"]) or 1), "cost": cost, "refs": refs, "note": q["note"][:300]})
+    return out
+
+
+def prices(root: Path) -> Dict[str, Dict[str, Any]]:
+    """Prices somebody entered, for one piece, by part number, CAD file name, board name or wire."""
+    try:
+        d = yaml.safe_load((Path(root) / PRICES).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return {}
+    ok = lambda v: isinstance(v, dict) and isinstance(v.get("each"), (int, float)) and not isinstance(v.get("each"), bool) and 0 <= v["each"] < 1e7  # noqa: E731
+    return {str(k): {"each": float(v["each"]), "from": str(v.get("from") or "")[:120], "on": str(v.get("on") or "")[:10]} for k, v in d.items() if ok(v)} if isinstance(d, dict) else {}
+
+
+def set_price(root: Path, key: str, each: Any, source: str = "") -> None:
+    """Write one price, or take it out with None."""
+    key = str(key or "").strip()[:160]
+    if not key:
+        raise ValueError("Say which part")
+    now: Dict[str, Any] = prices(root)
+    if each in (None, ""):
+        now.pop(key, None)
+    else:
+        try:
+            v = float(each)
+        except (TypeError, ValueError):
+            raise ValueError("A price is a number") from None
+        if not 0 <= v < 1e7:
+            raise ValueError("A price is a number from 0 up")
+        now[key] = {"each": round(v, 4), "from": " ".join(str(source or "").split())[:120], "on": date.today().isoformat()}
+    head = "# What one piece costs, where somebody has a quote or an invoice. Change it in the workbench's BOM, or with env-price\n"
+    (Path(root) / PRICES).write_text(head + (yaml.safe_dump({k: {a: b for a, b in v.items() if b != ""} for k, v in now.items()}, sort_keys=False, allow_unicode=True, width=9999) if now else ""), encoding="utf-8")
+
+
+def cost_of(book: Mapping[str, Any], key: str, bom: Optional[float], links: Sequence[Mapping[str, Any]] = ()) -> Optional[Dict[str, Any]]:
+    """Where a line's cost comes from. `price` is for `pack` pieces; `total` is for the quantity one machine needs."""
+    if key in book:
+        return {"by": "set", "price": book[key]["each"], "pack": 1, "from": book[key]["from"], "on": book[key]["on"]}
+    q = next((q for q in links if q["checked"] and q["price"] is not None), None)
+    if q:
+        return {"by": "shop", "price": q["price"], "pack": q["pack"] or 1, "from": q["shop"], "on": q["checked"]}
+    return {"by": "bom", "total": bom} if bom is not None else None
+
+
+def add_costs(root: Path, d: Dict[str, Any], bought: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Put a cost on every line of the parts list. Returns the BOM's made lines that no CAD part or board claims."""
+    book, left = prices(root), made_lines(root)
+    for r in [*d.get("boards", []), *d.get("parts", [])]:
+        stem = Path(r["file"]).stem.lower()
+        r["key"] = r["file"] if r["file"] != "hardware" else str(r.get("body") or r.get("name") or "")
+        hit = next((m for m in left if stem in m["refs"]), None) if r.get("kind") != "buy" else None  # a stand-in shape for something bought
+        if hit:
+            left.remove(hit)
+        r["cost"] = cost_of(book, r["key"], hit and hit["cost"])
+        if hit and r["cost"] and r["cost"]["by"] == "bom":
+            r["cost"]["from"] = hit["shop"]
+        if not r["cost"] and r.get("kind") == "print" and r.get("material"):  # the spools are on the list themselves
+            word = re.compile(rf"\b{re.escape(str(r['material']))}\b", re.I)
+            if any(re.search("filament|spool", b["part"] + b["sku"], re.I) and word.search(b["part"] + " " + b["sku"]) for b in bought):
+                r["cost"] = {"by": "spool"}
+    for w in d.get("wires", []):
+        w["key"] = str(w["id"])
+        w["cost"] = cost_of(book, w["key"], None)
+    out = []
+    for m in left:
+        kind = "boards" if re.search("pcb", m["group"], re.I) else "cnc" if re.search("cnc", m["group"], re.I) else "sheet" if re.search("sheet", m["group"], re.I) else "other"
+        out.append({**{k: v for k, v in m.items() if k != "refs"}, "kind": kind, "key": m["part"], "cost": cost_of(book, m["part"], m["cost"]) and {"from": m["shop"], **(cost_of(book, m["part"], m["cost"]) or {})}})
+    return out
+
+
+def rows(root: Path, sets: int = 1) -> List[Dict[str, Any]]:
+    """The BOM's bought lines. Parts made from the project's own files (sheet metal, boards) are left out: they're made, not bought."""
+    book, set_ = _book(root), prices(root)
+    out = []
+    for q in _lines(root):
+        part, sku = q["part"], q["sku"]
+        if not part or not q["qty"] or _made(root, part, sku, q["group"]):
+            continue
+        key, wrong, links = key_of(sku, part), (book.get("wrong") or {}), []
+        links = _links(book, key)
+        bom = _num(q["cost"])
+        if bom is None and _num(q["unit"]) is not None:
+            bom = _num(q["unit"]) * (_num(q["order"]) or _num(q["qty"]) or 1)
+        out.append({"part": part, "sku": sku, "key": key, "shop": q["shop"], "group": q["group"], "qty": round((_num(q["qty"]) or 1) * sets), "order": round((_num(q["order"]) or 0) * sets) or None,
+                    "cost": cost_of(set_, key, bom, links), "note": q["note"][:300], "links": links, "wrong": str(wrong.get(key) or "")[:200]})  # fmt: skip
     return out
 
 
@@ -160,3 +261,45 @@ def ask(root: Path, sets: int = 1) -> Dict[str, Any]:
         r["search"] = {k: search(k, words(r)) for k in SHOPS}
     return {"rows": got, "bom": f.relative_to(root).as_posix() if f else "", "shops": [{"id": k, "name": n} for k, (n, _) in SHOPS.items()], "prefer": preferred(),
             "checked": sum(any(q["checked"] for q in r["links"]) for r in got)}  # fmt: skip
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    from env_core import make
+
+    ap = argparse.ArgumentParser(prog="env-price", description="What the parts list costs, and which lines have no price yet.")
+    ap.add_argument("--project", default=".")
+    ap.add_argument("key", nargs="?", help="a part number, CAD file, board file or wire, as the list prints it")
+    ap.add_argument("each", nargs="?", help="what one piece costs. Leave it out to see the list")
+    ap.add_argument("--from", dest="source", default="", help='where the price comes from: "SendCutSend quote 1182"')
+    a = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    root = Path(a.project).resolve()
+    try:
+        if a.key and a.each is not None:
+            if not a.source.strip():
+                raise ValueError("Say where the price comes from with --from. Never guess one")
+            set_price(root, a.key, a.each, a.source)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    d = make.ask(root)
+    every = [*d["parts"], *d["boards"], *d["wires"], *d["buying"]["rows"], *d["only_bom"]]
+    total = sum(line_total(r) or 0 for r in every)
+    none = [r for r in every if not r.get("cost") and not (r.get("kind") == "buy" and d["buying"]["rows"])]
+    print(f"About ${total:,.2f} for one machine. {len(none)} lines have no price{':' if none else '.'}")
+    for r in none:
+        print(f"  {r['key']}")
+    return 0
+
+
+def line_total(r: Mapping[str, Any]) -> Optional[float]:
+    """What a line costs for one machine. Whole packs, because that's how shops sell them."""
+    c = r.get("cost") or {}
+    if "price" in c:
+        return -(-int(r["qty"]) // c["pack"]) * c["price"]
+    return c.get("total")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -53,3 +53,11 @@ def test_report_pictures_come_with_the_page(tmp_path: Path) -> None:
         assert f'src="{same}"' in out
     page.write_text("<p>No pictures</p>", encoding="utf-8")
     assert _html_with_pictures(page, root) is None
+
+
+def test_the_loading_cover_goes_away_for_a_model_that_is_already_up():
+    """Going back to a loaded model skips the load, so it has to take the cover away itself."""
+    page = (CORE / "workbench.html").read_text(encoding="utf-8")
+    assert "MD&&MD.there();return qaR();" in page
+    assert "if(s3Id&&!vpB)MD.drawn();" in page  # it can finish loading before the rest of the workbench is ready
+    assert "there: () => { loadNote.hidden = true; }" in (CORE / "assets" / "modes.js").read_text(encoding="utf-8")

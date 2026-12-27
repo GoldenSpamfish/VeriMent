@@ -1,8 +1,8 @@
 /* The workbench layout: one product tree, one 3D view, one selection, and five modes that change what sits beside them. */
 (function () {
   'use strict';
-  const PLAN = [['goals', 'Requirements'], ['blockouts', 'Blockouts']];
-  const MODES = [['design', '3D model'], ['wiring', 'Wiring'], ['checks', 'Checks'], ['build', 'Assembly'], ['make', 'Shop files'], ['changes', 'Changes']];
+  const PLAN = [['goals', 'Goals'], ['blockouts', 'Blockouts']];
+  const MODES = [['design', '3D model'], ['wiring', 'Wiring'], ['checks', 'Checks'], ['build', 'Assembly'], ['make', 'BOM'], ['changes', 'Changes']];
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (text, fn, cls) => { const b = el('button', cls || 'bt', text); b.onclick = fn; return b; };
   const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
@@ -82,7 +82,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .modes #mdSide .bt{height:auto;min-height:32px;padding:6px 12px;white-space:normal;text-align:left;line-height:1.35}
 .mdStep:not(.cur){-webkit-mask-image:linear-gradient(#000 62%,transparent);mask-image:linear-gradient(#000 62%,transparent)}
 .mdTag{font-size:12px;font-weight:600;color:var(--link);margin-left:7px}.mdLinks .mdTag{margin-left:0;flex-shrink:0}.modes #mTb{overflow-x:auto;scrollbar-width:none}.modes .mb{flex-shrink:0;white-space:nowrap}.modes #mTb select{height:32px;max-width:150px;margin:auto 6px;border:1px solid transparent;border-radius:7px;background:none;color:var(--ink2);font-weight:500}.modes #mTb select.on{color:var(--ink);background:var(--pick)}
-@media(min-width:861px){#shell.modes #topbar>.tbs{min-width:max-content}#shell.modes #mTb{flex:0 1 auto;min-width:0}}#mdArea{height:32px;max-width:170px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:0 8px;font-size:13px}#mdArea.on{border-color:var(--accent);background:var(--pick)}#mdArea[hidden]{display:none}
+.mdCount:empty{display:none}@media(min-width:861px){#shell.modes #topbar>.tbs{min-width:max-content}#shell.modes #topbar>.tbs:first-child{flex:0 0 auto;margin-right:14px}#shell.modes #mTb{flex:0 1 auto;min-width:0}}#mdArea{height:32px;max-width:170px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:0 8px;font-size:13px}#mdArea.on{border-color:var(--accent);background:var(--pick)}#mdArea[hidden]{display:none}
 .mdArea{margin:12px 0 2px;font-size:13px;color:var(--ink3)}
 .mdGrip{position:absolute;z-index:3;touch-action:none}.mdGrip.right{right:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.left{left:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.low{left:12px;right:12px;bottom:0;height:9px;cursor:ns-resize}.mdGrip::after{content:'';position:absolute;border-radius:2px;background:transparent;transition:background .12s}.mdGrip.right::after,.mdGrip.left::after{top:calc(50% - 18px);height:36px;width:3px;left:3px}.mdGrip.low::after{left:calc(50% - 18px);width:36px;height:3px;top:3px}.mdGrip:hover::after,.mdGrip:focus-visible::after,.mdGrip.on::after{background:var(--accent)}.mdGrip:focus-visible{outline:none}@media(max-width:860px){.mdGrip{display:none}.modes #mdTree,.modes #mdSide{max-width:none}}
 .modes #mdTree{container-type:inline-size}@container (max-width:262px){.mdMat{display:none}}.mdGroup.on{background:var(--pick)}
@@ -101,19 +101,19 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .mdEye{--e:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8'%3E%3Cpath d='M2 12c5-9 15-9 20 0-5 9-15 9-20 0z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E")}.mdRow.off .mdEye{--e:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M3 10c5 6 13 6 18 0M6 14l-2 3M12 15v3M18 14l2 3'/%3E%3C/svg%3E")}
 .modes .mdBox{border-bottom:0;padding:14px 16px}.modes .mdItem{border-bottom:0;padding:9px 16px}.modes .mdMore{padding:4px 16px 14px;border-bottom:0}.modes .mdSec{padding:12px 16px 4px}details.mdFold2>summary{border-bottom:0;border-top:1px solid var(--line);padding:12px 16px}.modes .mdItem .mdNote{font-size:13px}.modes .mdLen{height:3px;margin-top:6px}
 .mdBand{padding:14px 16px;background:var(--raise)}.mdBand.ok{background:var(--okbg)}.mdBand.bad{background:var(--badbg)}.mdBand>div{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.mdBand>div:nth-child(odd):not(:first-child){margin-top:10px}.mdBand b{font-size:19px;letter-spacing:-.01em}.mdBand .mdNote{color:var(--ink2)}
-#mdSide iframe{width:100%;border:0;display:block;height:200px}#mdPlus{width:34px;height:32px;margin:auto 4px;border:0;border-radius:8px;background:none;font-size:20px;line-height:1;color:var(--ink2);flex-shrink:0}#mdPlus:hover,#mdPlus.on{background:var(--raise);color:var(--ink)}
+#mdSide iframe{width:100%;border:0;display:block;height:200px}#mdPlus{width:34px;height:32px;margin:auto 8px;padding:0;display:grid;place-items:center;border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:8px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--link);flex-shrink:0;cursor:pointer}#mdPlus svg{display:block}#mdPlus:hover,#mdPlus.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .modes.making #mdSide{width:min(680px,58vw)}.modes.making #mdBody,.modes.making #mdSide{overflow-x:hidden}
 .mkTop{padding:16px 18px 10px;display:grid;gap:14px}.mkSum{display:flex;flex-wrap:wrap;gap:6px 26px}.mkSum b{display:block;font-size:22px;line-height:1.15;font-weight:600;font-variant-numeric:tabular-nums}.mkGo{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.mkGo input{width:64px}.mkGo select{flex:1 1 130px;min-width:0}.mkGo a{text-decoration:none}
 .mkBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.mkBar input{flex:1 1 130px;min-width:0}.mkChips{display:flex;flex-wrap:wrap;gap:4px}.mkChip{border:1px solid transparent;background:none;color:var(--ink2);border-radius:7px;padding:5px 9px;cursor:pointer}.mkChip:hover{background:var(--raise)}.mkChip[aria-pressed=true]{background:var(--pick);color:var(--ink);font-weight:600}
-.mkTable{padding-bottom:20px}.mkRow{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 40px minmax(84px,.8fr);gap:12px;align-items:baseline;padding:7px 18px;cursor:pointer;border-top:1px solid var(--line)}.mkRow>span{min-width:0;overflow-wrap:anywhere}.mkRow:hover{background:var(--raise)}.mkRow.on{background:var(--pick)}.mkCols{cursor:default;border:0;color:var(--ink3);font-size:12.5px;padding-bottom:4px}.mkCols:hover{background:none}.mkName b{font-weight:500}.mkSpec{color:var(--ink2)}.mkQty,.mkCols span:nth-child(3){text-align:right;font-variant-numeric:tabular-nums}.mkWarn{display:inline-grid;place-items:center;width:15px;height:15px;margin-left:6px;border-radius:50%;background:var(--warn);color:var(--panel);font:700 11px/1 inherit;font-style:normal;font-size:11px}
+.mkTable{padding-bottom:20px}.mkRow{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 40px 74px minmax(84px,.8fr);gap:12px;align-items:baseline;padding:7px 18px;cursor:pointer;border-top:1px solid var(--line)}.mkRow>span{min-width:0;overflow-wrap:anywhere}.mkRow:hover{background:var(--raise)}.mkRow.on{background:var(--pick)}.mkCols{cursor:default;border:0;color:var(--ink3);font-size:12.5px;padding-bottom:4px}.mkCols:hover{background:none}.mkName b{font-weight:500}.mkSpec{color:var(--ink2)}.mkUsd.soft{color:var(--ink3)}.mkSort{border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer}.mkSort:hover,.mkSort[aria-pressed=true]{color:var(--ink)}.mkSum .mkCost{flex:1 0 100%}.mkCost b{font-size:28px!important}.mkMany{display:flex;align-items:center;gap:8px;margin-left:auto}.mkMany input{width:64px}.mkFold{border:1px solid var(--line);border-radius:9px;padding:9px 12px}.mkFold summary{cursor:pointer;font-weight:600}.mkFold .mkGo{margin-top:10px}.mkPrice{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}.mkPrice .mkSet{margin:0}.mkPrice form{display:flex;flex-wrap:wrap;gap:6px;width:100%}.mkPrice input{flex:1 1 90px;min-width:0}.mkQty,.mkUsd,.mkCols span:nth-child(3),.mkCols span:nth-child(4){text-align:right;font-variant-numeric:tabular-nums}.mkWarn{display:inline-grid;place-items:center;width:15px;height:15px;margin-left:6px;border-radius:50%;background:var(--warn);color:var(--panel);font:700 11px/1 inherit;font-style:normal;font-size:11px}
 .mkSec{display:flex;align-items:baseline;gap:8px;padding:18px 18px 6px}.mkSet{margin-left:auto;border:0;background:none;color:var(--accent);cursor:pointer;padding:0}.mkShops{display:grid;gap:8px;justify-items:start;margin:4px 18px 12px;padding:14px;border-radius:10px;background:var(--raise)}
 .mkMore{padding:4px 18px 16px;background:var(--pick);display:grid;gap:10px}.mkFiles{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mkF{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;padding:5px 10px;cursor:pointer;text-decoration:none}.mkF:hover{border-color:var(--accent)}.mkF:not(.got):is(button){color:var(--ink2)}.mkF.busy{opacity:.55}.mkBuy{color:var(--accent);font-weight:500;text-decoration:none}.mkBuy:hover,.mkSearch:hover{text-decoration:underline}.mkSearch{color:var(--ink2);text-decoration:none}
 .mkLink{display:flex;justify-content:space-between;gap:14px}.mkLink>:last-child{text-align:right;flex:none}.mkPin{display:grid;grid-template-columns:44px minmax(0,1fr) minmax(0,1fr);gap:10px;overflow-wrap:anywhere}.mkPic{display:block;background:#fff;border-radius:8px;overflow:hidden}.mkPic img{display:block;width:100%}.mkAsk{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:14px 18px}
-@media(max-width:860px){.modes.making #mdSide{width:auto}.mkRow{grid-template-columns:minmax(0,1fr) 34px minmax(84px,auto)}.mkSpec,.mkCols span:nth-child(2){display:none}}
+@media(max-width:860px){.modes.making #mdSide{width:auto}.mkRow{grid-template-columns:minmax(0,1fr) 30px 68px 84px;gap:8px}.mkSpec,.mkCols span:nth-child(2){display:none}}
 :root{--f-violet:light-dark(#7a4fd0,#a98bf0);--f-amber:light-dark(#b3700c,#dba04a);--f-blue:light-dark(#1f66d6,#5c9bf5);--f-teal:light-dark(#0c7f86,#46b8bd);--f-green:light-dark(#3a7d2c,#79bb64);--f-rose:light-dark(#b83a72,#e083ab);--f-gray:light-dark(#666c76,#9aa0a9)}
 .modes #mTb{gap:3px;align-items:center}.fd{display:flex;align-items:center;flex-shrink:0;border-radius:9px;height:36px}.fd.open{background:color-mix(in srgb,var(--fc) 11%,transparent);padding-right:3px}.fd.over{outline:2px solid var(--fc);outline-offset:-2px}.modes #mTb.drag .fd{outline:1px dashed var(--line);outline-offset:-1px}
-.fdB{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 11px;border:0;background:none;color:var(--ink2);font:inherit;font-weight:500;border-radius:9px;cursor:pointer;white-space:nowrap}.fdB:hover{background:color-mix(in srgb,var(--fc) 12%,transparent);color:var(--ink)}.fd.open .fdB{color:var(--ink);font-weight:600}.fdI{width:16px;height:16px;fill:color-mix(in srgb,var(--fc) 24%,transparent);stroke:var(--fc);stroke-width:1.4}.fd.open .fdI{fill:var(--fc)}
-.modes #mTb.tight .fd:not(.open) .fdB{padding:0 9px}.modes #mTb.tight .fd:not(.open) .fdB>span:not(.mdTag),.modes #mTb.tight .fdOk{display:none}.modes #mTb.tighter{gap:0}.modes #mTb.tighter .fd:not(.open) .fdB{padding:0 6px}.modes #mTb.tighter .fd .mb{padding:0 7px}.modes #mTb.tighter>.mb{padding:0 8px}.fdOk{line-height:0;color:var(--fc)}.fdOk svg{width:13px;height:13px}.fdV{width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.6}.modes .fd .mb{height:30px;padding:0 11px;border-radius:7px;border-bottom:0;font-size:13.5px}.modes .fd .mb.on{background:var(--panel);box-shadow:0 0 0 1px color-mix(in srgb,var(--fc) 45%,transparent)}.modes .fd .mb[hidden]{display:none}.modes .fd .mb.on::after{display:none}
+.fdB{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 11px;border:0;background:none;color:var(--ink2);font:inherit;font-weight:500;border-radius:9px;cursor:pointer;white-space:nowrap}.fdB:hover{background:color-mix(in srgb,var(--fc) 12%,transparent);color:var(--ink)}.fd.open .fdB{color:var(--ink);font-weight:600}.fdI{width:17px;height:17px;flex-shrink:0;fill:none;stroke:var(--fc);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}.fdI .f{fill:color-mix(in srgb,var(--fc) 22%,var(--panel))}.fdSyms{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:0 0 12px}.fdSyms button{height:34px;display:grid;place-items:center;border:1px solid transparent;border-radius:8px;background:none;cursor:pointer;padding:0}.fdSyms button:hover{background:var(--sunk)}.fdSyms button[aria-pressed=true]{border-color:var(--fc);background:color-mix(in srgb,var(--fc) 12%,transparent)}.fd.open .fdI .f{fill:color-mix(in srgb,var(--fc) 45%,var(--panel))}
+#mdSub{display:flex;align-items:center;gap:2px;height:38px;flex-shrink:0;padding:0 12px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--fc) 9%,var(--panel))}#mdSub[hidden]{display:none}.modes #mdSub .mb{height:30px;padding:0 12px;border-radius:7px;border-bottom:0;font-size:13.5px}.modes #mdSub .mb[hidden],.modes #mdSub .mb::after{display:none}.modes #mdSub .mb.on{background:var(--panel);box-shadow:0 0 0 1px color-mix(in srgb,var(--fc) 45%,transparent)}#mdMore{position:fixed;z-index:80;width:236px;background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:0 10px 34px rgba(0,0,0,.2);padding:6px;display:grid;gap:2px}#mdMore[hidden]{display:none}#mdMore>button.bt{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:36px;padding:0 10px;border:0;border-radius:7px;font-size:14px;font-weight:400;color:var(--ink)}#mdMore>button.bt[hidden],#mdMore>button.bt.hi{display:none}#mdMore>button.bt:hover{background:var(--sunk)}#mdMore #mdArea{width:100%;max-width:none;height:36px;margin-bottom:4px;font-size:14px}#mdMoreB.on{color:var(--link);border-color:var(--accent)}#mdMoreB svg{flex-shrink:0}.fdOk{line-height:0;color:var(--fc)}.fdOk svg{width:13px;height:13px}.fdV{width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.6}.modes .fd .mb{height:30px;padding:0 11px;border-radius:7px;border-bottom:0;font-size:13.5px}.modes .fd .mb.on{background:var(--panel);box-shadow:0 0 0 1px color-mix(in srgb,var(--fc) 45%,transparent)}.modes .fd .mb[hidden]{display:none}.modes .fd .mb.on::after{display:none}
 #mdBar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:26;background:var(--panel);border:1px solid var(--line);border-radius:13px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:8px;width:min(420px,calc(100% - 20px));font-size:14px}#mdBar[hidden]{display:none}#mdBar.back{width:auto;padding:4px;white-space:nowrap}.mdBarH{display:flex;align-items:center;gap:8px;padding:0 2px 6px 8px}.mdBarH b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.mdBarX{border:0;background:none;color:var(--ink3);font-size:20px;width:40px;height:32px;cursor:pointer}.mdBarA{display:grid;grid-template-columns:repeat(4,auto);gap:6px}#mdBar button:not(.mdBarX){min-height:40px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;font:inherit;font-size:13px;padding:0 8px;cursor:pointer;white-space:nowrap;text-align:center;justify-content:center}#mdBar.back button:not(.mdBarX){border-color:transparent;padding:0 14px}.mdRow.thru .mdName{opacity:.6}@media(max-width:860px){.modes.hasBar #mdNext,.modes.info #mdNext,.modes.treeOpen #mdNext{display:none}}#mdNext{position:fixed;left:14px;bottom:14px;z-index:30;display:flex;align-items:center;gap:12px;max-width:min(460px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:0 6px 24px rgba(0,0,0,.16);padding:8px 6px 8px 14px;font-size:14px}#mdNext[hidden]{display:none}#mdNext b{display:block;font-size:12px;font-weight:600;color:var(--ink3)}#mdNext.you b{color:var(--link)}#mdNext.done b{color:var(--ok)}#mdNext .bt{flex-shrink:0;min-height:32px}.mdNextX{border:0;background:none;color:var(--ink3);width:26px;height:30px;font-size:17px;cursor:pointer;margin-left:-8px;border-radius:6px}.mdNextX:hover{color:var(--ink)}.mbPop.fdPop{width:320px;padding:14px 16px;border-top:3px solid var(--fc);font-size:14px;color:var(--ink)}.fdFor{color:var(--ink2);margin-top:2px}.fdSteps{list-style:none;margin:12px 0;padding:0}.fdSteps li{display:flex;gap:9px;padding:4px 0}.fdSteps i{flex:none;width:16px;height:16px;margin-top:2px;border:1.5px solid var(--ink3);border-radius:50%;line-height:0}.fdSteps .ok i{border-color:var(--fc);color:var(--fc)}.fdSteps .ok i svg{width:13px;height:13px}.fdSteps .ok{color:var(--ink2)}.fdPop .mbItem{margin:0 -10px}.fdPop input,.fdPop textarea,.fdPop select{font:inherit;color:var(--ink);background:var(--sunk);border:1px solid var(--line);border-radius:7px;padding:6px 9px;width:100%;margin-bottom:8px;resize:vertical}
 .fdCols{display:flex;gap:8px;margin:4px 0 12px}.fdCols button{width:26px;height:26px;border-radius:50%;border:2px solid var(--panel);cursor:pointer;padding:0}.fdCols button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}.fdMove{display:grid;grid-template-columns:minmax(0,1fr) auto 124px;gap:8px;align-items:center;padding:3px 0}.fdMove select{margin:0}.fdRow{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.modes.planning #scB,.modes.planning #pane3d .ftr,.modes.planning #mdPill,.modes.planning #mdInfoV,.modes.planning #mdTree,.modes.planning #hoverChip{display:none!important}
 .mbG{display:inline-flex;align-items:center;gap:6px}.mbG::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.7}.mbPop{position:fixed;z-index:80;min-width:220px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 64px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:6px}.mbPop[hidden]{display:none}.mbItem{display:flex;align-items:center;border-radius:8px}.mbItem:hover{background:var(--raise)}.mbItem.on{background:var(--pick)}.mbItem>button{border:0;background:none;color:var(--ink);cursor:pointer;padding:9px 12px;text-align:left;border-radius:8px}.mbItem>button:first-child{flex:1;min-width:0}.mbPin{color:var(--ink3)!important;padding:8px!important;line-height:0}.mbPin[aria-pressed=true]{color:var(--accent)!important}.mbPin svg{width:15px;height:15px}
@@ -996,6 +996,12 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       for (const b of d.boards) rows.push({ id: b.file, kind: 'boards', name: b.name[0].toUpperCase() + b.name.slice(1), qty: b.qty, spec: 'Circuit board', r: b });
       for (const w of d.wires) rows.push({ id: `wire|${w.id}`, kind: 'wires', name: w.id, qty: w.qty, spec: [w.gauge, w.length].filter(Boolean).join(', '), r: w });
       [...buy.rows].map((b, i) => [b, i]).sort((x, y) => y[0].links.some((q) => q.checked) - x[0].links.some((q) => q.checked) || x[1] - y[1]).forEach(([b, i]) => rows.push({ id: `buy|${i}`, kind: 'buy', name: b.part, qty: b.qty, spec: b.sku, b }));
+      for (const o of d.only_bom || []) rows.push({ id: `bom|${o.key}`, kind: o.kind, name: o.part, qty: o.qty, spec: 'Only in the BOM', r: { ...o, problems: [] }, only: true });
+      /** What a line costs for this many machines. Shops sell whole packs, so those round up. */
+      const sets = () => Math.max(1, S.makeSets || 1); const costOf = (x) => (x.b || x.r).cost || null;
+      const money = (v) => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; const total = (x) => { const c = costOf(x); return !c ? null : c.price != null ? Math.ceil((x.qty * sets()) / c.pack) * c.price : c.total != null ? c.total * sets() : null; };
+      const day = (t) => new Date(`${t}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+      const whence = (c) => (!c ? 'No price yet' : c.by === 'spool' ? 'Counted in the filament on this list' : c.by === 'shop' ? `${money(c.price)}${c.pack > 1 ? ` for ${c.pack}` : ' each'} at ${c.from}, checked ${day(c.on)}` : c.by === 'set' ? `${money(c.price)} each${c.from ? `, ${c.from}` : ''}${c.on ? `, ${day(c.on)}` : ''}` : `From the BOM${c.from ? `, ${c.from}` : ''}. Nobody has checked it`);
       body.replaceChildren();
       if (!rows.length) { const e = el('div', 'mdBox'); e.append(el('div', 'mdBig', 'Nothing to make yet'), el('div', 'mdNote', 'Parts, boards and wires show up here as the project grows.')); body.append(e); return; }
 
@@ -1016,25 +1022,31 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const best = (b) => { const ok = b.links.filter((q) => q.checked); return ok.find((q) => likes.some((s) => shopName(s) === q.shop)) || ok[0]; };
 
       // What the whole list needs
-      const top = el('div', 'mkTop'); const made = rows.filter((r) => !['buy', 'undecided'].includes(r.kind)); const cost = buy.rows.reduce((t, b) => t + (b.cost || 0), 0);
+      const top = el('div', 'mkTop'); const made = rows.filter((r) => !['buy', 'undecided'].includes(r.kind));
       const sum = el('div', 'mkSum'); const stat = (n, w) => { const x = el('div'); x.append(el('b', '', String(n)), el('span', 'mdNote', w)); sum.append(x); };
-      stat(made.reduce((t, r) => t + (['boards', 'wires'].includes(r.kind) ? 0 : r.qty), 0), 'parts to make'); if (d.boards.length) stat(d.boards.length, 'boards'); if (d.wires.length) stat(d.wires.length, 'harnesses'); const nb = rows.filter((r) => r.kind === 'buy').length; if (nb) stat(nb, 'things to buy'); if (cost) stat(`$${Math.round(cost).toLocaleString()}`, 'at the BOM’s prices');
-      top.append(sum);
+      stat(made.reduce((t, r) => t + (['boards', 'wires'].includes(r.kind) ? 0 : r.qty), 0), 'parts to make'); if (d.boards.length) stat(d.boards.length, 'boards'); if (d.wires.length) stat(d.wires.length, 'harnesses'); const nb = rows.filter((r) => r.kind === 'buy').length; if (nb) stat(nb, 'things to buy'); const all = el('div', 'mkCost'); const tot = el('b'); const from = el('span', 'mdNote'); all.append(tot, from); sum.prepend(all);
+      const add = () => {
+        const c = rows.map((x) => [x, costOf(x), total(x)]); const v = c.reduce((t, q) => t + (q[2] || 0), 0); const n = (by) => c.filter((q) => q[1] && q[1].by === by).length; const none = c.filter((q) => !q[1]); const w = none.filter((q) => q[0].kind === 'wires').length; all.hidden = !v; if (!v) return;
+        tot.textContent = `About $${Math.round(v).toLocaleString()}`; from.textContent = `${sets() === 1 ? 'for one machine' : `for ${sets()} machines`}. ${[n('shop') + n('set') && `${n('shop') + n('set')} checked prices`, n('bom') && `${n('bom')} from the BOM`, none.length - w && `${none.length - w} missing`, w && `${plural(w, 'harness', 'harnesses')} not priced`].filter(Boolean).join(', ')}`;
+      };
+      top.append(sum); const many = el('input', 'in'); Object.assign(many, { type: 'number', min: 1, max: 999, value: sets() }); many.setAttribute('aria-label', 'How many machines'); many.oninput = () => { S.makeSets = Math.max(1, Math.min(999, Math.round(+many.value) || 1)); add(); list(); }; add();
+      const how = el('label', 'mkMany'); how.append(el('span', 'mdNote', 'Machines'), many); sum.append(how);
       if (!snap) {
-        const row = el('div', 'mkGo'); const n = el('input', 'in'); n.type = 'number'; n.min = 1; n.max = 999; n.value = S.makeSets || 1; n.setAttribute('aria-label', 'How many machines'); n.onchange = () => { S.makeSets = Math.max(1, +n.value || 1); };
+        const row = el('div', 'mkGo');
         const fm = el('select', 'in'); fm.setAttribute('aria-label', 'CAD formats'); for (const [v, t] of [['step', 'STEP'], ['step,stl,3mf', 'STEP, STL and 3MF'], [d.formats.join(','), 'Every format']]) { const o = el('option', '', t); o.value = v; fm.append(o); }
         const go1 = btn(d.written ? 'Write everything again' : 'Write everything', async () => {
-          go1.disabled = true; go1.textContent = 'Writing'; const w = waiting('make', 'Writing every file'); top.append(w);
-          try { S.make = await bridge.api('/make', { sets: Math.max(1, +n.value || 1), formats: fm.value.split(',') }); bridge.toast('Ready to download'); } catch (e) { bridge.toast(e.message || 'The files could not be written.'); }
+          go1.disabled = true; go1.textContent = 'Writing'; const w = waiting('make', 'Writing every file'); row.after(w);
+          try { S.make = await bridge.api('/make', { sets: sets(), formats: fm.value.split(',') }); bridge.toast('Ready to download'); } catch (e) { bridge.toast(e.message || 'The files could not be written.'); }
           if (S.mode === 'make') drawMake();
         }, 'bt pri');
-        row.append(el('span', 'mdNote', 'Machines'), n, fm, go1); if (d.written) { const a = el('a', 'bt', 'Download all'); a.href = `${P}/make_zip`; a.download = ''; row.append(a); } top.append(row);
+        row.append(fm, go1); if (d.written) { const a = el('a', 'bt', 'Download all'); a.href = `${P}/make_zip`; a.download = ''; row.append(a); } const box = el('details', 'mkFold'); box.open = !!S.makeFold; box.ontoggle = () => { S.makeFold = box.open; }; box.append(el('summary', '', 'Shop files'), el('div', 'mdNote', 'CAD, drawings, Gerbers and cut lists for everything you make, in one download.'), row); top.append(box);
         if (d.old.length) top.append(el('div', 'mdSt warn', 'The design changed after these files were written.'));
       }
       const bar = el('div', 'mkBar'); const find = el('input', 'in'); find.type = 'search'; find.placeholder = 'Find a part'; find.setAttribute('aria-label', 'Find a part'); find.value = S.makeFind || '';
       const kinds = Object.entries(d.kinds).filter(([k]) => rows.some((r) => r.kind === k)); const chips = el('div', 'mkChips'); chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', 'Show only');
       for (const [k, t] of [['', 'All'], ...kinds]) { const b = btn(t, () => { S.makeKind = k; for (const x of chips.children) x.setAttribute('aria-pressed', x === b); list(); }, 'mkChip'); b.setAttribute('aria-pressed', (S.makeKind || '') === k); chips.append(b); }
-      bar.append(chips, find); top.append(bar); body.append(top);
+      const csv = btn('Download BOM', () => { const q = (t) => `"${String(t == null ? '' : t).replace(/"/g, '""').replace(/^([=+@-])/, "'$1")}"`; const out = [['Part', 'Spec', 'Kind', 'Qty', 'Cost USD', 'Price from'], ...rows.map((x) => [x.name, x.spec, d.kinds[x.kind], x.qty * sets(), total(x) == null ? '' : total(x).toFixed(2), whence(costOf(x))])].map((l) => l.map(q).join(',')).join('\r\n'); const a = el('a'); a.href = URL.createObjectURL(new Blob(['\ufeff', out], { type: 'text/csv' })); a.download = 'bom.csv'; document.body.append(a); a.click(); a.remove(); }, 'bt');
+      bar.append(chips, find); if (!snap) how.after(csv); top.append(bar); body.append(top);
       const table = el('div', 'mkTable'); table.setAttribute('role', 'table'); body.append(table);
 
       /** Which shops you like is yours, so it's asked once and kept in your own profile. */
@@ -1044,8 +1056,14 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         draw(); box.append(el('b', '', 'Where do you like to buy?'), el('div', 'mdNote', 'Pick them in order. Links go to these first.'), line);
         const ok = btn('Use these', async () => { if (snap) store('veriment_shops', pick); else { try { S.make = await bridge.api('/make', { prefer: pick }); } catch (e) { bridge.toast(e.message || 'That could not be saved.'); return; } } S.makeShops = false; S.makeAsked = true; drawMake(); }, 'bt pri'); box.append(ok); return box;
       };
+      /** Where the cost comes from, and a place to put a better one. */
+      const priced = (x) => {
+        const c = costOf(x); const box = el('div', 'mkPrice'); box.append(el('div', 'mdNote', whence(c))); if (snap) return box; const key = (x.b || x.r).key;
+        const put = async (each, from) => { try { S.make = await bridge.api('/make', { price: { key, each, from } }); drawMake(); } catch (e) { bridge.toast(e.message || 'That could not be saved.'); } };
+        const open = btn(c && c.by === 'set' ? 'Change price' : 'Set price', () => { const f = el('form'); const v = el('input', 'in'); Object.assign(v, { type: 'number', min: 0, step: 'any', placeholder: 'USD each', value: c && c.by === 'set' ? c.price : '' }); v.setAttribute('aria-label', 'Price for one, in USD'); const w = el('input', 'in'); w.placeholder = 'From, such as a quote'; w.value = (c && c.by === 'set' && c.from) || ''; w.setAttribute('aria-label', 'Where the price is from'); const ok = btn('Save', null, 'bt pri'); ok.type = 'submit'; f.append(v, w, ok); if (c && c.by === 'set') f.append(btn('Remove', () => put(null, ''), 'bt')); f.onsubmit = (e) => { e.preventDefault(); if (v.value !== '') put(+v.value, w.value); }; open.replaceWith(f); v.focus(); }, 'mkSet'); box.append(open); return box;
+      };
       const detail = (x) => {
-        const box = el('div', 'mkMore'); const r = x.r;
+        const box = el('div', 'mkMore'); const r = x.r; box.append(priced(x)); if (x.only) { if (r.note) box.append(el('div', 'mdNote', r.note)); return box; }
         if (x.b) {
           const b = x.b; const good = b.links.filter((q) => q.checked);
           if (b.wrong) box.append(el('div', 'mdSt warn', b.wrong));
@@ -1070,11 +1088,11 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       };
       const list = () => {
         const q = find.value.trim().toLowerCase(); S.makeFind = find.value; table.replaceChildren();
-        const head = el('div', 'mkRow mkCols'); head.setAttribute('role', 'row'); for (const t of ['Part', 'Spec', 'Qty', 'Get it']) { const c = el('span', '', t); c.setAttribute('role', 'columnheader'); head.append(c); } table.append(head); let n = 0;
-        for (const [k, title] of kinds) {
-          if (S.makeKind && S.makeKind !== k) continue;
-          const some = rows.filter((r) => r.kind === k && (!q || `${r.name} ${r.spec}`.toLowerCase().includes(q))); if (!some.length) continue; n += some.length;
-          const sec = el('div', 'mkSec'); sec.append(el('b', '', title), el('span', 'mdNote', String(some.length)));
+        const head = el('div', 'mkRow mkCols'); head.setAttribute('role', 'row'); for (const t of ['Part', 'Spec', 'Qty', 'Cost', 'Get it']) { const c = el('span', '', t); c.setAttribute('role', 'columnheader'); if (t === 'Cost') { const s = btn('Cost', () => { S.makeDear = !S.makeDear; list(); }, 'mkSort'); s.title = S.makeDear ? 'Back to the usual order' : 'Most expensive first'; s.setAttribute('aria-pressed', !!S.makeDear); if (S.makeDear) s.append(' ↓'); c.replaceChildren(s); } head.append(c); } table.append(head); let n = 0;
+        for (const [k, title] of S.makeDear ? [['', 'Most expensive first']] : kinds) {
+          if (k && S.makeKind && S.makeKind !== k) continue;
+          const some = rows.filter((r) => (k ? r.kind === k : !S.makeKind || r.kind === S.makeKind) && (!q || `${r.name} ${r.spec}`.toLowerCase().includes(q))); if (!some.length) continue; n += some.length; if (S.makeDear) some.sort((a, b) => (total(b) || 0) - (total(a) || 0));
+          const sec = el('div', 'mkSec'); const sub1 = some.reduce((t, x) => t + (total(x) || 0), 0); sec.append(el('b', '', title), el('span', 'mdNote', `${some.length}${sub1 ? `, $${Math.round(sub1).toLocaleString()}` : ''}`));
           if (k === 'buy' && buy.rows.length) { sec.append(btn(likes.length ? `${likes.slice(0, 2).map(shopName).join(', ')}${likes.length > 2 ? '…' : ''}` : 'Choose your shops', () => { S.makeShops = !S.makeShops; list(); }, 'mkSet')); }
           table.append(sec); if (k === 'buy' && buy.rows.length && S.makeShops) table.append(shops());
           for (const x of some) {
@@ -1082,13 +1100,13 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
             const name = el('span', 'mkName'); name.append(el('b', '', x.name)); if (warn) { const w = el('i', 'mkWarn', '!'); w.title = warn; name.append(w); }
             const get = el('span', 'mkGet');
             if (x.b) { const l = best(x.b); if (l) { const a = link(`${l.shop} ↗`, l.url, 'mkBuy'); a.title = l.title; get.append(a); } else { const s = likes[0] || (buy.shops.find((q1) => q1.name === x.b.shop) || {}).id; get.append(s ? link(`Search ${shopName(s)}`, x.b.search[s], 'mkSearch') : el('span', 'mdNote', x.b.shop)); } }
-            else if (x.kind === 'wires') get.append(el('span', 'mdNote', plural((x.r.pins || []).length || (x.r.colors || []).length, 'wire'))); else if (x.kind === 'boards') get.append(el('span', 'mdNote', x.r.files ? 'Gerbers' : '')); else if (x.kind === 'buy') get.append(el('span', 'mdNote', (x.r.have || []).length ? 'In stock' : '')); else get.append(el('span', 'mdNote', has(x.r, '.pdf') ? 'Drawing, CAD' : 'CAD'));
-            row.append(name, el('span', 'mkSpec', x.spec), el('span', 'mkQty', String(x.qty)), get);
+            else if (x.only) get.append(el('span', 'mdNote', x.r.shop)); else if (x.kind === 'wires') get.append(el('span', 'mdNote', plural((x.r.pins || []).length || (x.r.colors || []).length, 'wire'))); else if (x.kind === 'boards') get.append(el('span', 'mdNote', x.r.files ? 'Gerbers' : '')); else if (x.kind === 'buy') get.append(el('span', 'mdNote', (x.r.have || []).length ? 'In stock' : '')); else get.append(el('span', 'mdNote', has(x.r, '.pdf') ? 'Drawing, CAD' : 'CAD'));
+            row.append(name, el('span', 'mkSpec', x.spec), el('span', 'mkQty', String(x.qty * sets())), (() => { const c = costOf(x); const v = total(x); const m = el('span', `mkUsd${c && (c.by === 'shop' || c.by === 'set') ? '' : ' soft'}`, v != null ? money(v) : c && c.by === 'spool' ? 'Filament' : '–'); m.title = whence(c); return m; })(), get);
             const flip = () => { const was = S.makeOpen === x.id; S.makeOpen = was ? '' : x.id; for (const o of table.querySelectorAll('.mkRow.on')) o.classList.remove('on'); for (const o of table.querySelectorAll('.mkMore')) o.remove(); if (!was) { row.classList.add('on'); row.after(detail(x)); } if (x.r && x.r.bodies) show(was ? null : x.r.bodies); };
             row.onclick = flip; row.onkeydown = (e) => { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); flip(); } };
             table.append(row); if (S.makeOpen === x.id) { row.classList.add('on'); table.append(detail(x)); }
           }
-          if (k === 'buy' && buy.rows.length) { const left = buy.rows.filter((b) => !b.links.some((l) => l.checked)).length; if (left) { const f = el('div', 'mkAsk'); f.append(el('span', 'mdNote', `${left} of ${buy.rows.length} have no checked link yet.`)); if (!snap) f.append(btn('Ask the AI to find them', async (e) => { const b = e.currentTarget; b.disabled = true; try { await bridge.api('/comments', { text: `Find links for the ${left} bought parts with no checked link in ${buy.bom}. Prefer ${likes.length ? likes.map(shopName).join(', then ') : 'the supplier the BOM names'}. Open each product page and compare size, length, material and voltage with the BOM line before you write it to buying.yaml with today’s date. If a part number is wrong, say so and don’t guess.`, anchor: {}, picture: '' }); bridge.toast('Sent to the AI'); } catch (_) { b.disabled = false; } }, 'bt')); table.append(f); } }
+          if (k === 'buy' && buy.rows.length) { const left = buy.rows.filter((b) => !b.links.some((l) => l.checked)).length; if (left) { const f = el('div', 'mkAsk'); f.append(el('span', 'mdNote', `${left} of ${buy.rows.length} have no checked link yet.`)); if (!snap) f.append(btn('Ask the AI to find them', async (e) => { const b = e.currentTarget; b.disabled = true; try { await bridge.api('/comments', { text: `Find links for the ${left} bought parts with no checked link in ${buy.bom}. Prefer ${likes.length ? likes.map(shopName).join(', then ') : 'the supplier the BOM names'}. Open each product page and compare size, length, material and voltage with the BOM line before you write it to buying.yaml with the price, the pack size and today’s date. If a part number is wrong, say so and don’t guess.`, anchor: {}, picture: '' }); bridge.toast('Sent to the AI'); } catch (_) { b.disabled = false; } }, 'bt')); table.append(f); } }
         }
         if (!n) table.append(el('div', 'mdBox mdNote', 'No part matches that.'));
       };
@@ -1599,7 +1617,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     function count() {
       const n = S.sync && S.sync.shared ? S.sync.update.files.length : 0;
-      const b = nav.querySelector('[data-mode="changes"]');
+      const b = (nav.querySelector('[data-mode="changes"]') || sub.querySelector('[data-mode="changes"]'));
       let c = b && b.querySelector('.mdCount');
       if (!b) return;
       if (!c) { c = el('span', 'mdCount'); b.append(c); }
@@ -2113,7 +2131,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     nav = bridge.nav;
     const badge = nav.querySelector('#sfC');
-    const plus = btn('+', () => (menu ? shut() : openMenu()), ''); plus.id = 'mdPlus'; plus.title = 'New view'; plus.setAttribute('aria-label', 'New view');
+    const plus = btn('', () => (menu ? shut() : openMenu()), ''); plus.id = 'mdPlus'; plus.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'; plus.title = 'New view'; plus.setAttribute('aria-label', 'New view');
     let menu = null;
     const away = (e) => { if (menu && !menu.contains(e.target) && e.target !== plus) shut(); };
     function shut() { if (menu) menu.remove(); menu = null; plus.classList.remove('on'); removeEventListener('pointerdown', away, true); }
@@ -2132,6 +2150,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         menu.replaceChildren(f); x.focus();
       };
       const gone = store(`veriment_closed_${bridge.pid()}`) || [];
+      for (const f of ((S.folders || {}).folders || []).filter((x) => hiddenNow().includes(x.id))) opt(f.name, 'Show this hidden folder again', () => { shut(); hide(f, false); });
       for (const v of (S.views || []).filter((q) => gone.includes(q.id))) opt(v.title, 'Open this closed tab again', () => { store(`veriment_closed_${bridge.pid()}`, gone.filter((g) => g !== v.id)); shut(); go(`view:${v.tab}`); });
       // First what this project is missing, then the general kinds
       if (S.wiring && S.wiring.harnesses.length && !(S.views || []).some((v) => v.tab === 'wiring')) opt('Wiring diagram', `Draw the ${S.wiring.harnesses.length} harnesses`, ask('Wiring diagram', 'Anything it should leave out or stress?', 'Make it a diagram with tab: wiring.'));
@@ -2148,15 +2167,38 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       addEventListener('pointerdown', away, true); const b0 = menu.querySelector('button'); if (b0) b0.focus();
     }
     // --- Folders. The project's layout is in S.folders (env_core/folders.py)
-    const FOLDER = '<svg class="fdI" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.2c0-.8.6-1.4 1.4-1.4h3l1.5 1.7h5.7c.8 0 1.4.6 1.4 1.4v5.9c0 .8-.6 1.4-1.4 1.4H2.9c-.8 0-1.4-.6-1.4-1.4z"/></svg>'; const TICK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>';
+    /** One drawing per folder symbol; the names are in env_core/folders.py */
+    const SYM = {
+      list: '<path d="M1.8 4.2l1.2 1.2 2-2.4M1.8 11l1.2 1.2 2-2.4M7.5 4.4h6.7M7.5 11.2h6.7"/>',
+      shapes: '<rect class="f" x="1.8" y="6.6" width="7.4" height="7.4" rx="1"/><circle class="f" cx="10.4" cy="5.6" r="3.8"/>',
+      cube: '<path class="f" d="M8 1.6l5.6 3.1v6.6L8 14.4l-5.6-3.1V4.7z"/><path d="M2.4 4.7L8 7.9l5.6-3.2M8 7.9v6.5"/>',
+      gauge: '<path class="f" d="M3 12.9a6.3 6.3 0 1 1 10 0z"/><path d="M8 9.6l2.7-3.4"/>',
+      wrench: '<path class="f" d="M13.9 4.3l-2.3 2.2-2-.4-.4-2 2.2-2.3a3.9 3.9 0 0 0-5 5l-4.5 4.4a1.6 1.6 0 0 0 2.4 2.3l4.4-4.4a3.9 3.9 0 0 0 5.2-4.8z"/>',
+      folder: '<path class="f" d="M1.5 4.2c0-.8.6-1.4 1.4-1.4h3l1.5 1.7h5.7c.8 0 1.4.6 1.4 1.4v5.9c0 .8-.6 1.4-1.4 1.4H2.9c-.8 0-1.4-.6-1.4-1.4z"/>',
+      chip: '<rect class="f" x="4" y="4" width="8" height="8" rx="1"/><path d="M6.3 4V1.7M9.7 4V1.7M6.3 14.3V12M9.7 14.3V12M4 6.3H1.7M4 9.7H1.7M14.3 6.3H12M14.3 9.7H12"/>',
+      bolt: '<path class="f" d="M9 1.6L3.2 9H7.6L6.8 14.4 12.8 7H8.4z"/>', drop: '<path class="f" d="M8 1.7c2.6 3 4.4 5.2 4.4 7.9a4.4 4.4 0 0 1-8.8 0C3.6 6.9 5.4 4.7 8 1.7z"/>',
+      flame: '<path class="f" d="M8.4 1.6c.4 2.6 4.2 4.2 4.2 8a4.6 4.6 0 0 1-9.2 0c0-1.7.9-2.8 1.8-3.7.2 1.100.7 1.700 1.400 2C6.500 5.600 6.900 3.300 8.400 1.600z"/>',
+      gear: '<circle class="f" cx="8" cy="8" r="4.300"/><circle cx="8" cy="8" r="1.500"/><path d="M8 3.700V1.500M8 14.500v-2.200M3.700 8H1.500M14.500 8h-2.200M4.960 4.960L3.400 3.400M12.600 12.600l-1.560-1.560M4.960 11.040L3.400 12.600M12.600 3.400l-1.560 1.560"/>',
+      star: '<path class="f" d="M8 1.800l1.900 4 4.400.6-3.200 3 .8 4.400L8 11.700l-3.900 2.100.8-4.400-3.200-3 4.400-.6z"/>' };
+    const symbol = (k) => `<svg class="fdI" viewBox="0 0 16 16" aria-hidden="true">${SYM[k] || SYM.folder}</svg>`; const TICK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>';
     const folderOf = (k) => { const f = S.folders && S.folders.folders.find((x) => x.tabs.includes(k)); return f ? f.id : ''; };
     let popFor = ''; let pop = null; let editing = false; let P = null;
     function closeFolder() { if (pop) pop.remove(); pop = null; popFor = ''; }
     async function editFolder(op, a) { try { S.folders = await bridge.api('/folders', { op, ...a }); tabs(); } catch (e) { bridge.toast(String((e && e.message) || e).replace(/^Error:\s*/, '')); } }
     const nameOf = (k) => (([...PLAN, ...MODES].find((m) => m[0] === k) || [])[1]) || ((S.views || []).find((v) => `view:${v.tab}` === k) || {}).title || k;
-    /** When the bar is full, closed folders shrink to their icon. The open one keeps its tabs. */
-    const room = () => { nav.classList.remove('tight'); nav.classList.remove('tighter'); for (const c of ['tight', 'tighter']) if (innerWidth > 860 && nav.scrollWidth > nav.clientWidth + 1) nav.classList.add(c); };
-    { let w = 0; const ro = new ResizeObserver(() => { const n = nav.parentElement.clientWidth * 1e4 + [...nav.parentElement.children].reduce((a, x) => a + (x === nav ? 0 : x.offsetWidth), 0); if (n !== w) { w = n; room(); mark(); } }); ro.observe(nav.parentElement); for (const x of nav.parentElement.parentElement.querySelectorAll('select,.r')) ro.observe(x); }
+    /** Every folder keeps its name. When the open folder's tabs don't fit beside them, they get a row of their own. */
+    const sub = el('div'); sub.id = 'mdSub'; sub.hidden = true; nav.closest('#topbar').after(sub);
+    const line = () => { sub.style.paddingLeft = `${nav.offsetLeft}px`; };
+    const room = () => {
+      const f = nav.querySelector('.fd.open'); if (f && sub.childElementCount && sub.dataset.folder === f.dataset.folder) f.append(...sub.children); sub.replaceChildren(); sub.hidden = true;
+      if (!f || innerWidth <= 860 || nav.scrollWidth <= nav.clientWidth + 1) return;
+      const t = [...f.querySelectorAll('.mb')]; if (!t.some((b) => !b.hidden)) return;
+      sub.dataset.folder = f.dataset.folder; sub.style.setProperty('--fc', f.style.getPropertyValue('--fc')); sub.append(...t); sub.hidden = false; line();
+    };
+    { let w = 0; const ro = new ResizeObserver(() => { const n = nav.parentElement.clientWidth * 1e4 + [...nav.parentElement.children].reduce((a, x) => a + (x === nav ? 0 : x.offsetWidth), 0); if (n !== w) { w = n; room(); mark(); } line(); }); ro.observe(nav.previousElementSibling); ro.observe(nav.parentElement); for (const x of nav.parentElement.parentElement.querySelectorAll('select,.r')) ro.observe(x); }
+    /** Folders this person put away. One comes back by itself while the next step is in it, and from + at any time. */
+    const hiddenNow = () => store(`veriment_hidden_${bridge.pid()}`) || [];
+    const hide = (f, on) => { store(`veriment_hidden_${bridge.pid()}`, on ? [...new Set([...hiddenNow(), f.id])] : hiddenNow().filter((x) => x !== f.id)); if (!on) { tabs(); if (f.tabs[0]) go(f.tabs[0]); return; } closeFolder(); if (folderOf(S.mode) === f.id) { const to = S.folders.folders.find((x) => x.id === S.folders.at && x.id !== f.id && x.tabs.length); go(to ? to.tabs[0] : f.id === 'design' ? 'goals' : 'design'); } tabs(); bridge.toast(`${f.name} is hidden. + brings it back.`); };
     /** What a folder is for and what is left. Edit lets the person change it. */
     function openFolder(id, h) {
       const was = popFor === id && pop; const keep = was ? pop.scrollTop : 0; closeFolder(); const f = S.folders.folders.find((x) => x.id === id); if (!f) return; popFor = id;
@@ -2166,12 +2208,14 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         pop.append(el('b', '', f.name)); if (f.for) pop.append(el('div', 'fdFor', f.for));
         if (f.steps.length) { const u = el('ul', 'fdSteps'); for (const s of f.steps) { const li = el('li', s.ok ? 'ok' : ''); const m = el('i'); m.innerHTML = s.ok ? TICK : ''; const t = el('div', '', s.text); if (s.left) t.append(el('div', 'mdNote', s.left)); li.append(m, t); u.append(li); } pop.append(u); }
         for (const t of f.tabs.filter((x) => x.startsWith('view:'))) { const it = el('div', 'mbItem'); const b = btn(nameOf(t), () => { closeFolder(); go(t); }, ''); const x = btn('×', () => { closeFolder(); closeTab(t); }, 'mbPin'); x.title = 'Close this tab. + brings it back'; x.setAttribute('aria-label', x.title); it.append(b, x); pop.append(it); }
+        { const n = S.folders.next; if (!(n && n.who !== 'done' && f.tabs.includes(n.go))) { const b = btn('Hide it from the bar', () => hide(f, true)); b.title = 'It comes back when there is something to do in it'; b.style.marginRight = '6px'; pop.append(b); } }
         if (!snap) pop.append(btn('Edit folder', () => { editing = true; again(); }));
       } else {
         const n = el('input'); n.value = f.name; n.maxLength = 32; n.setAttribute('aria-label', 'Name'); n.onchange = () => { if (n.value.trim() && n.value.trim() !== f.name) editFolder('rename', { id, name: n.value }); };
         const w = el('textarea'); w.value = f.for || ''; w.rows = 2; w.placeholder = 'What goes in it'; w.setAttribute('aria-label', 'What goes in it'); w.onchange = () => editFolder('about', { id, text: w.value });
         const c = el('div', 'fdCols'); for (const k of S.folders.colors) { const b = btn('', () => editFolder('color', { id, color: k }), ''); b.style.background = `var(--f-${k})`; b.title = k; b.setAttribute('aria-label', `Color: ${k}`); b.setAttribute('aria-pressed', k === f.color); c.append(b); }
-        pop.append(n, w, c);
+        const y = el('div', 'fdSyms'); for (const k of S.folders.symbols || []) { const b = btn('', () => editFolder('symbol', { id, symbol: k }), ''); b.innerHTML = symbol(k); b.title = k; b.setAttribute('aria-label', `Symbol: ${k}`); b.setAttribute('aria-pressed', k === f.symbol); y.append(b); }
+        pop.append(n, w, c, y);
         const pins = store(`veriment_pins_${bridge.pid()}`) || [];
         for (const t of f.tabs) { const l = el('div', 'fdMove'); const m = el('select'); m.setAttribute('aria-label', `Folder for ${nameOf(t)}`); for (const g of S.folders.folders) m.append(new Option(g.name, g.id, false, g.id === id)); m.onchange = () => editFolder('move', { id: m.value, tab: t }); const on = pins.includes(t); const pn = btn(on ? 'Unpin' : 'Pin', () => { store(`veriment_pins_${bridge.pid()}`, on ? pins.filter((x) => x !== t) : [...pins, t]); tabs(); }, 'bt'); pn.title = 'A pinned tab stays on the bar when its folder is closed'; l.append(el('span', '', nameOf(t)), pn, m); pop.append(l); }
         const row = el('div', 'fdRow'); row.append(btn('Move left', () => editFolder('shift', { id, way: 'left' })), btn('Move right', () => editFolder('shift', { id, way: 'right' }))); if (f.own && !f.tabs.length) row.append(btn('Remove', () => { closeFolder(); editing = false; editFolder('remove', { id }); })); row.append(btn('Done', () => { editing = false; closeFolder(); }, 'bt pri')); pop.append(row);
@@ -2191,10 +2235,11 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const w = S.wiring;
       const wired = !w || w.harnesses.length || w.missing_table || mine.some((v) => v.tab === 'wiring') || bridge.canvases().some((c) => c.kind === 'wiring');
       const news = new Set(fresh().filter((n) => n.tab).map((n) => n.tab));
-      const can = new Map([...PLAN, ...MODES].filter(([k]) => k !== 'changes' && (k !== 'wiring' || wired))); for (const [k, l] of own) can.set(k, l);
+      const can = new Map([...PLAN, ...MODES].filter(([k]) => k !== 'wiring' || wired)); for (const [k, l] of own) can.set(k, l);
       if (!S.folders) return; const pins = store(`veriment_pins_${bridge.pid()}`) || []; const at = folderOf(S.mode);
       const list = S.folders.folders.map((f) => ({ ...f, show: f.tabs.filter((t) => can.has(t)) })).filter((f) => f.show.length || (f.own && !S.area));
       const lost = [...can.keys()].filter((k) => !list.some((f) => f.show.includes(k))); if (lost.length && list.length) list[list.length - 1].show.push(...lost); // never lose a tab
+      const needs = S.folders.next && S.folders.next.who !== 'done' ? S.folders.next.go : ''; const put = hiddenNow(); if (put.length) { const keep = list.filter((f) => !put.includes(f.id) || f.id === at || f.show.includes(needs)); if (keep.length) list.splice(0, list.length, ...keep); }
       const key = JSON.stringify([list, S.folders.at, [...news], pins, at]);
       if (key !== nav.dataset.key) {
         const redo = popFor; nav.dataset.key = key; closeFolder();
@@ -2206,21 +2251,21 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         const make = (f) => {
           const open = f.id === at; const n = el('div', `fd${open ? ' open' : ''}`); n.dataset.folder = f.id; n.style.setProperty('--fc', `var(--f-${f.color})`); const one = f.show.length === 1;
           const h = btn('', () => { if (folderOf(S.mode) === f.id || !f.show.length) { if (popFor === f.id) { editing = false; closeFolder(); } else { editing = !f.show.length && f.own; openFolder(f.id, h); } return; } const last = (store(`veriment_last_${bridge.pid()}`) || {})[f.id]; go(f.show.includes(last) ? last : f.show[0]); }, 'fdB');
-          h.innerHTML = FOLDER; h.append(el('span', '', f.name)); if (f.done) { const d = el('i', 'fdOk'); d.innerHTML = TICK; d.title = 'Done'; h.append(d); } if (f.show.includes('checks') && badge) h.append(badge); if (!open && f.show.some((t) => news.has(t))) h.append(el('span', 'mdTag', 'New'));
+          h.innerHTML = symbol(f.symbol); h.append(el('span', '', f.name)); if (f.done) { const d = el('i', 'fdOk'); d.innerHTML = TICK; d.title = 'Done'; h.append(d); } if (f.show.includes('checks') && badge) h.append(badge); if (!open && f.show.some((t) => news.has(t))) h.append(el('span', 'mdTag', 'New'));
           h.title = open ? `${f.name}: what goes here, and what is left` : `${f.name}${f.for ? `. ${f.for}` : ''}`; h.setAttribute('aria-label', `${f.name} folder${f.done ? ', done' : ''}`); if (open) { h.append(el('i', 'fdV')); h.setAttribute('aria-haspopup', 'dialog'); } h.setAttribute('aria-expanded', open);
           n.append(h, ...f.show.map((k) => { const b = tab(k, can.get(k), one); if (!open && !pins.includes(k)) b.hidden = true; return b; }));
           n.ondragover = (e) => { if ([...e.dataTransfer.types].includes('text/veriment-tab')) { e.preventDefault(); n.classList.add('over'); } }; n.ondragleave = (e) => { if (!n.contains(e.relatedTarget)) n.classList.remove('over'); };
           n.ondrop = (e) => { e.preventDefault(); n.classList.remove('over'); nav.classList.remove('drag'); const t = e.dataTransfer.getData('text/veriment-tab'); if (t && !f.tabs.includes(t)) editFolder('move', { id: f.id, tab: t }); };
           return n;
         };
-        nav.replaceChildren(...list.map(make), (() => { const b = btn('Changes', () => go('changes'), 'mb'); b.dataset.mode = 'changes'; if (news.has('changes')) b.append(el('span', 'mdTag', 'New')); return b; })(), plus); room(); mark();
+        sub.replaceChildren(); nav.replaceChildren(...list.map(make), plus); room(); mark();
         if (redo) { const h = nav.querySelector(`.fd[data-folder="${redo}"] .fdB`); if (h) openFolder(redo, h); }
       }
       const areas = [...new Set([...(S.views || []).map((v) => v.area), ...((S.checks && [...S.checks.checks, ...S.checks.never]) || []).map(checkArea)])].filter((a) => a !== WHOLE).sort();
       areaB.hidden = areas.length < 2 && !S.area;
       const want = JSON.stringify([areas, S.area]);
       if (areaB.dataset.key !== want) { areaB.dataset.key = want; areaB.replaceChildren(new Option('All work', ''), ...[...new Set([...areas, ...(S.area ? [S.area] : [])])].map((a) => new Option(a, a, false, a === S.area))); areaB.value = S.area; }
-      areaB.classList.toggle('on', !!S.area);
+      areaB.classList.toggle('on', !!S.area); moreNow();
     }
     nav.id = 'mTb';
     const treeB = btn('Parts', () => { treeB.classList.toggle('on', shell.classList.toggle('treeOpen')); drawTree(); aside(); }, 'fl'); treeB.id = 'mdTreeB';
@@ -2240,7 +2285,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const loadNote = el('div'); loadNote.id = 'mdLoad'; loadNote.setAttribute('role', 'status');
     if (window.VMWait) { window.VMWait.init((p) => bridge.api(p)); loadNote.append(window.VMWait.bar('model', 'Loading the 3D model', 'big')); } else loadNote.append(el('span', '', 'Loading the 3D model'), el('i'));
     bridge.host.append(loadNote);
-    setInterval(() => { const e = document.getElementById('e3d'); if (!loadNote.hidden && e && !e.classList.contains('hi')) loadNote.hidden = true; }, 500); // it says why there is no model
+    let there = 0; setInterval(() => { const e = document.getElementById('e3d'); if (loadNote.hidden) { there = 0; return; } there = bridge.up && bridge.up() ? there + 1 : 0; if ((e && !e.classList.contains('hi')) || there > 1) loadNote.hidden = true; }, 500); // a model that is up is never covered, and // it says why there is no model
     const back = btn('‹ Back to 3D', () => bridge.show3d()); back.id = 'mdBack';
     const themeB = btn('', () => { const r = document.documentElement; const dark = (r.dataset.theme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light')) === 'dark'; r.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('veriment_theme', r.dataset.theme); } catch (_) { /* private window */ } }, 'bt gh');
     themeB.title = 'Light or dark'; themeB.setAttribute('aria-label', 'Switch between light and dark'); themeB.id = 'mdTheme'; themeB.innerHTML = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg>';
@@ -2288,7 +2333,15 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const infoV = btn('Details', () => { info(!shell.classList.contains('info')); }, 'bt'); infoV.id = 'mdInfoV'; bridge.host.parentElement.append(infoV);
     const areaB = el('select'); areaB.id = 'mdArea'; areaB.hidden = true; areaB.setAttribute('aria-label', 'Show work from');
     areaB.onchange = () => { S.area = areaB.value; store(`veriment_area_${bridge.pid()}`, S.area); tabs(); if (S.mode.startsWith('view:') && !inTab(S.mode).length) go('design'); else { DRAWN(); if (S.mode === 'wiring' || S.mode.startsWith('view:')) rest(); } };
-    nav.nextElementSibling.prepend(areaB);
+    /** The buttons nobody needs all the time live in one menu, so the folders get the room. */
+    const more = el('div'); more.id = 'mdMore'; more.hidden = true; more.setAttribute('role', 'dialog'); more.setAttribute('aria-label', 'More');
+    const moreB = btn('', () => { more.hidden = !more.hidden; moreB.setAttribute('aria-expanded', !more.hidden); if (!more.hidden) { const r = moreB.getBoundingClientRect(); more.style.top = `${r.bottom + 6}px`; more.style.left = `${Math.max(8, Math.min(r.right - 236, innerWidth - 244))}px`; } }, 'bt gh'); moreB.id = 'mdMoreB'; moreB.setAttribute('aria-expanded', 'false');
+    const label = (b, t) => { if (b) { b.classList.remove('sq'); b.append(el('span', '', t)); more.append(b); } };
+    more.append(areaB); label(document.getElementById('bgB'), 'Something’s wrong?'); label(themeB, 'Light or dark'); label(document.getElementById('fsB'), 'Full screen');
+    more.addEventListener('click', (e) => { if (e.target.closest('button')) { more.hidden = true; moreB.setAttribute('aria-expanded', 'false'); } }); areaB.addEventListener('change', () => { more.hidden = true; });
+    addEventListener('pointerdown', (e) => { if (!more.hidden && !more.contains(e.target) && !moreB.contains(e.target)) more.hidden = true; }, true); addEventListener('keydown', (e) => { if (e.key === 'Escape' && !more.hidden) { more.hidden = true; moreB.focus(); } });
+    document.body.append(more); nav.nextElementSibling.append(moreB);
+    const moreNow = () => { moreB.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>'; if (S.area) moreB.append(el('span', '', S.area)); moreB.classList.toggle('on', !!S.area); moreB.title = S.area ? `Showing ${S.area} only` : 'More'; moreB.setAttribute('aria-label', moreB.title); }; moreNow();
     const swap = btn('Larger 3D', () => { const on = shell.classList.toggle('swap'); swap.textContent = on ? 'Back to diagram' : 'Larger 3D'; requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) { vp.resize(); if (only) frame([...only]); else roomy(vp, true); } if (D && !on) D.fit(); }); }, 'fl'); swap.id = 'vwSwap';
     bridge.bar.prepend(swap);
     if (window.__VERIMENT_PLAY__) PY = window.__VERIMENT_PLAY__.init({ vp: hook, host: bridge.host }, { step: () => { const v = current(); if (v && v.kind === 'play') drawRun(v); } });
@@ -2304,7 +2357,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     function mark() {
       const off = /^(inventory|profile)$/.test(bridge.tab());
-      for (const b of nav.querySelectorAll('[data-mode]')) { const on = !off && b.dataset.mode === S.mode; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+      for (const b of [...nav.querySelectorAll('[data-mode]'), ...sub.children]) { const on = !off && b.dataset.mode === S.mode; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
       const at = nav.querySelector('.fd.open') || nav.querySelector('.mb.on'); if (at) { const on = nav.querySelector('.mb.on:not([hidden])') || at; nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2; } // a narrow window scrolls the tabs
     }
 
@@ -2414,6 +2467,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       mode: () => S.mode,
       picked: (p) => pick(p),
       /** The 3D view finished drawing a scene. */
+      there: () => { loadNote.hidden = true; }, // asked for the model that is already up
       drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); if (INS) INS.reset(); if (S.asm && S.mode !== 'checks') { if (S.mode === 'build') loadPlan(); else S.asm = null; } load(true); if (S.mode === 'checks') drawChecks(); if ((S.mode === 'wiring' || (S.mode || '').startsWith('view:')) && !S.openItem) rest(); if (motion) motion.drawn(); if (PY && run) { const v = current(); if (v && v.kind === 'play') PY.open(run, v.speed); } },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body

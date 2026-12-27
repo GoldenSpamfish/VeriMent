@@ -1064,7 +1064,7 @@ def run_hook_event(
     from env_core import project_git
 
     # Before anything is stored beside it: with Git, that place is inside .git. Also catches a system.yaml an agent has just written
-    git_said = project_git.started_text(project_git.start(project_root)) if ev in ("session-start", "post-tool") else ""
+    git_said = project_git.started_text(project_git.start(project_root, later=True)) if ev in ("session-start", "post-tool") else ""
     live_dir = resolve_project_live_dir(project_root)
 
     # 1. SESSION-START

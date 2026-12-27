@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 import zipfile
 
 import pytest
@@ -59,6 +60,10 @@ def test_every_way_in(tmp_path, how):
         cmd_reqs([str(p), "--import", str(tmp_path / "r.csv")])
     elif how == "hook":
         assert "now in Git" in json.dumps(agent_hooks.run_hook_event("SessionStart", "claude", {"cwd": str(p), "session_id": "a"}))
+        for _ in range(100):  # saved in the background
+            if not (p / ".git" / pg.PENDING).exists():
+                break
+            time.sleep(0.2)
     else:
         cmd_init([str(p)])
     assert git(p, "log", "--format=%s") == "Start the project"
@@ -129,3 +134,30 @@ def test_a_page_in_few_files(tmp_path):
     files = json.loads(page.split("const FILES=")[1].split(";const MODELS")[0])
     small = json.loads((tmp_path / "page" / "data" / "small.json").read_text(encoding="utf-8"))
     assert r["files"] < 25 and all(n[1:] in small if n[0] == "#" else (tmp_path / "page" / n).is_file() for n in files.values())
+
+
+def test_the_first_version_survives_a_hook_that_is_cut_off(tmp_path, monkeypatch):
+    """Hooks get ten seconds and a big project needs more, so the first version is saved in a process of its own."""
+    (tmp_path / "system.yaml").write_text("project: {id: t, name: T}\n")
+    log = lambda: pg._git(tmp_path, "log", "--oneline")  # noqa: E731
+    r = pg.start(tmp_path, later=True)
+    assert r["started"]
+    for _ in range(100):
+        if log() and not (tmp_path / ".git" / pg.PENDING).exists():
+            break
+        time.sleep(0.2)
+    assert "Start the project" in log()
+    # Cut off halfway: the mark and Git's lock are still there, and nothing was saved
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "system.yaml").write_text("project: {id: o, name: O}\n")
+    pg.ensure_project_git(other)
+    if not (other / ".git").exists():
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+    mark = other / ".git" / pg.PENDING
+    mark.write_text("")
+    (other / ".git" / "index.lock").write_text("")
+    assert not pg.start(other)["started"] and mark.exists()  # it may still be running
+    os.utime(mark, (time.time() - 4000,) * 2)
+    pg.start(other)
+    assert not mark.exists() and "Start the project" in pg._git(other, "log", "--oneline")
