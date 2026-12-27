@@ -1061,6 +1061,10 @@ def run_hook_event(
         return {}
 
     project_root: Path = ws["project_root"]
+    from env_core import project_git
+
+    # Before anything is stored beside it: with Git, that place is inside .git. Also catches a system.yaml an agent has just written
+    git_said = project_git.started_text(project_git.start(project_root)) if ev in ("session-start", "post-tool") else ""
     live_dir = resolve_project_live_dir(project_root)
 
     # 1. SESSION-START
@@ -1100,6 +1104,8 @@ def run_hook_event(
         else:
             lines.append("Git: clean working tree (or non-git workspace).")
 
+        if git_said:
+            lines.append(git_said)
         lines.extend(_read_project_state_summary(project_root))
 
         handoff = _read_json_safe(live_dir / "handoff.json")

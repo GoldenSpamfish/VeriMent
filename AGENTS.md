@@ -38,6 +38,13 @@ Keep the current phase obvious and minimize wait times during creative alignment
 4. **Phase 4 — "Send It Off" to Scoped Verification Loops + Ever-Present Adversarial Critic:** Once a subsystem direction is approved, run cheap fast gates first (`env-grade --discipline <scope> --force`), then Tier-2 (`env-tolerance`, `env-fea`, `env-cfd`, `env-prop`, `env-sitl`). Engage the fresh, read-only **Independent Adversarial Hardware Critic** (`adversarial-hardware-critic` skill -> `reports/adversarial_critic_ledger.json`) **proactively mid-horizon** whenever assumption risk justifies it (zero rigid round caps), **in the background** whenever a design seems to require relaxing requirements (keep exploring non-relaxation fixes while the user weighs the choice!), and on first-ready handoff before Gate-2/Gate-3 spend (`0` Gate-1 `FAIL`, `0` open `CRITICAL` critic findings, reviewed **Declared Joints**).
 
 
+## Git from the start (every agent)
+- Every project is in Git from the first moment it has a `system.yaml`. The first Veriment command or hook that sees it starts the repository, keeps drawn CAD shapes out, and saves a first version. Never work on a project without it. If you see one, run any `env-` command on it.
+- Projects that share an `interfaces.yaml` one folder up get one repository together.
+- Commit when a step is finished and checked, before you start the next, and before you show a page. One change per commit, with a message a person would understand. Never leave a session with finished work uncommitted.
+- Don't delete an old design to replace it: change it and commit, or `env-cad move` it. The Changes tab compares versions.
+- Committing is local and needs no permission. Pushing does: ask the user, and never create or change a remote on your own. If there is no remote, say that the project exists only on this computer.
+
 ## Requirements: one list, in the project (every agent)
 `system.yaml` holds **every** requirement, and the Checks tab shows each one with what proves it. A requirements document, a chat or a plan is a copy. Do this in order:
 1. **Write them all down first,** before CAD, wiring or code. Include the ones that aren't numbers ("ASA", "no soldering"): give those a `target` in words. Mark each `fixed` (the user said so), `flexible` (your proposal, may move) or `open` (nobody has decided), and name the `check` that will settle it. Format: top of `env_core/requirement_checks.py`.

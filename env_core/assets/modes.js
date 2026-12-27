@@ -969,7 +969,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (!rows.length) { const e = el('div', 'mdBox'); e.append(el('div', 'mdBig', 'Nothing to make yet'), el('div', 'mdNote', 'Parts, boards and wires show up here as the project grows.')); body.append(e); return; }
 
       const has = (r, ext) => (r.files || []).find((f) => f.toLowerCase().endsWith(ext));
-      const href = (f) => (snap ? `make/${f}` : `${P}/make_file/${f}`); const shipped = new Set(d.shipped || []); const ready = (f) => f && (!snap || shipped.has(f));
+      const href = (f) => (snap ? `${d.shipped_in || 'make/'}${f}` : `${P}/make_file/${f}`); const shipped = new Set(d.shipped || []); const ready = (f) => f && (!snap || shipped.has(f));
       const save = (f) => { const a = el('a'); a.href = href(f); a.download = f.split('/').pop(); document.body.append(a); a.click(); a.remove(); };
       const link = (text, url, cls) => { const a = el('a', cls || '', text); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = (e) => e.stopPropagation(); return a; };
       /** One button for a file. What isn't written yet gets written when it's asked for. */

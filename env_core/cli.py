@@ -37,6 +37,14 @@ def _add_on(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--on", type=choose, metavar="MACHINE", help="Run heavy solvers on this machine (see `env-machines`), or `here`")
 
 
+def _in_git(root: Path) -> None:
+    from env_core import project_git
+
+    said = project_git.started_text(project_git.start(root))
+    if said:
+        print(said, file=sys.stderr)
+
+
 def cmd_backends(argv: list[str] | None = None) -> int:
     probes = probe_backends()
     print("\n=== Veriment Execution Backends ===")
@@ -77,6 +85,7 @@ def cmd_grade(argv: list[str] | None = None) -> int:
 
     load_all_solvers()
     design = DesignIR.load(args.manifest)
+    _in_git(design.project_root)
     REGISTRY.load_project_plugins(design)
     if args.live_cad:
         design.mechanical["run_live_cad"] = True
@@ -399,6 +408,7 @@ def cmd_reqs(argv: list[str] | None = None) -> int:
 
         root = Path(args.manifest).resolve()
         root = root if root.is_dir() else root.parent
+        _in_git(root)
         try:
             if args.table:
                 n = rc.write_table(root, rc.read_table(Path(args.table).read_text(encoding="utf-8")))
@@ -449,7 +459,7 @@ def cmd_init(argv: list[str] | None = None) -> int:
     ap.add_argument("directory", help="Target project directory to initialize")
     ap.add_argument("--name", help="Human-friendly project name (defaults to directory name)")
     ap.add_argument("--domain", default="general", help="Base domain blueprint (default: general)")
-    ap.add_argument("--no-git", action="store_true", help="Skip `git init -b main`")
+    ap.add_argument("--no-git", action="store_true", help="Keep this project out of Git. Remembered in system.yaml")
     args = ap.parse_args(argv)
 
     from env_core.project_git import bootstrap_new_project

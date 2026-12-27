@@ -1,6 +1,8 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Git from the start.** Every project is in Git from the first time Veriment sees its `system.yaml`, with small CAD files and a first version saved. Projects that share an `interfaces.yaml` get one repository. Nothing is pushed. `env-init --no-git` still opts out.
+- **Several projects in one page.** `env-snapshot Drone Cell --out page` puts them in the menu at the top.
 - **Checks shows your requirements.** Every requirement is in the tab with its target, what will settle it, and what has shown it so far: met, not met, fine on paper, not checked or not decided. An estimate never counts as met.
 - **Requirements can be words,** such as "ASA" or "no soldering". `env-reqs PROJECT --import FILE` reads a whole requirements document.
 - **Results are kept with their source** in `evidence.yaml` (`env-reqs --record`). If the file behind one changes, it is marked as old.

@@ -1647,13 +1647,6 @@ def launch_requirements_studio(
 ) -> None:
     """Launch the Unified Veriment Workbench focused on this project's Requirements & Lock tab."""
     mp = Path(manifest_path).resolve()
-    if "examples" not in mp.parent.parts:
-        try:
-            from env_core.project_git import ensure_project_git
-
-            ensure_project_git(mp.parent, init_if_missing=True)
-        except Exception:
-            pass
     from env_core.live_viewer import register_project
     from env_core.workbench_server import start_workbench_server
 

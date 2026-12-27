@@ -7,13 +7,92 @@ excluding transient CAD locks/history, STL/FEA/CFD caches, SITL EEPROM/logs, and
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
+
+import yaml
 
 ENV_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = ENV_ROOT / "templates"
+BIG = 95 * 1024**2
+
+
+def _git(at: Path, *args: str, timeout: int = 60) -> Optional[str]:
+    """What Git answered, or None if it couldn't."""
+    try:
+        r = subprocess.run(["git", "-C", str(at), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def repo_of(project_root: Path) -> Optional[Path]:
+    """The repository a project is in, its own or one around it. One that ignores the project doesn't count."""
+    root = Path(project_root).resolve()
+    top = _git(root, "rev-parse", "--show-toplevel")
+    if not top or (Path(top).resolve() != root and _git(root, "check-ignore", "-q", str(root)) is not None):
+        return None
+    return Path(top).resolve()
+
+
+def home_of(project_root: Path) -> Path:
+    """Where a new repository belongs. Projects that share an `interfaces.yaml` one folder up are versioned together."""
+    root = Path(project_root).resolve()
+    return root.parent if (root.parent / "interfaces.yaml").is_file() else root
+
+
+def start(project_root: Path, *, commit: bool = True) -> Dict[str, Any]:
+    """Put a project in Git the first time Veriment sees it: repository, ignore rules, small CAD files, and a first version.
+
+    Safe to call every time. Does nothing when the project is in a repository already. Never pushes anything. To keep a
+    project out of Git, write `git: false` under `project:` in its system.yaml (`env-init --no-git` does).
+    """
+    root = Path(project_root).resolve()
+    out: Dict[str, Any] = {"started": False, "repo": "", "notes": []}
+    if os.environ.get("VERIMENT_NO_GIT") or not (root / "system.yaml").is_file() or not shutil.which("git"):
+        return out
+    try:
+        p = (yaml.safe_load((root / "system.yaml").read_text(encoding="utf-8")) or {}).get("project")
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
+        return out
+    if isinstance(p, dict) and p.get("git") is False:
+        return out
+    have = repo_of(root)
+    if have:
+        return {**out, "repo": str(have)}
+    at = home_of(root)
+    if at in (Path.home().resolve(), Path(at.anchor)):
+        out["notes"].append("This folder is too wide to version. Give the project a folder of its own")
+        return out
+    done = ensure_project_git(at)
+    if not done["git_initialized"]:
+        return out
+    from env_core import cad_repo
+
+    out.update(started=True, repo=str(at))
+    try:
+        out["notes"] += [n for n in cad_repo.setup(at)["notes"] if "Commit this" not in n]  # before the first version, or the drawn shapes stay in the history
+    except (cad_repo.CadError, OSError, subprocess.SubprocessError) as exc:
+        out["notes"].append(str(exc))
+    if commit:
+        big = [f for f in (_git(at, "ls-files", "-o", "--exclude-standard", "-z") or "").split("\0") if f and not f.lower().endswith(".sc") and (at / f).is_file() and (at / f).stat().st_size > BIG]
+        if big:
+            with open(at / ".gitignore", "a", encoding="utf-8") as g:
+                g.write("\n# Too big for GitHub\n" + "".join(f"/{f}\n" for f in big))
+            out["notes"].append(f"Left out because GitHub takes no file over 100 MB: {', '.join(big[:5])}")
+        who = [] if _git(at, "config", "user.email") else ["-c", "user.name=Veriment", "-c", "user.email=veriment@localhost"]
+        if _git(at, "add", "-A", timeout=900) is None or _git(at, *who, "commit", "-q", "-m", "Start the project", timeout=900) is None:
+            out["notes"].append("Git is set up, but the first version couldn't be saved. Run git commit in the project to see why")
+    return out
+
+
+def started_text(r: Dict[str, Any]) -> str:
+    """One line for a person, or nothing."""
+    return " ".join([f"This project is now in Git ({r['repo']}). Nothing was sent anywhere."] * bool(r["started"]) + [f"{n}." for n in r["notes"]])
 
 
 def ensure_project_git(
@@ -29,7 +108,7 @@ def ensure_project_git(
         "git_initialized": False,
         "gitignore_created": False,
         "gitattributes_created": False,
-        "has_git": (root / ".git").exists(),
+        "has_git": repo_of(root) is not None,
     }
 
     gi_dst = root / ".gitignore"
@@ -44,7 +123,7 @@ def ensure_project_git(
         shutil.copy2(ga_src, ga_dst)
         result["gitattributes_created"] = True
 
-    if init_if_missing and not (root / ".git").exists():
+    if init_if_missing and not result["has_git"]:
         git_exe = shutil.which("git")
         if git_exe:
             proc = subprocess.run(
@@ -64,9 +143,10 @@ def ensure_project_git(
 def check_project_git_hygiene(project_root: Path) -> Dict[str, Any]:
     """Read-only check verifying whether a hardware project is Git-tracked with proper ignore/EOL rules."""
     root = Path(project_root).resolve()
-    has_git = (root / ".git").exists()
-    has_gi = (root / ".gitignore").exists()
-    has_ga = (root / ".gitattributes").exists()
+    top = repo_of(root)
+    has_git = top is not None
+    has_gi = any((p / ".gitignore").exists() for p in {root, top or root})
+    has_ga = any((p / ".gitattributes").exists() for p in {root, top or root})
     has_remote = False
     if has_git and shutil.which("git"):
         try:
@@ -130,7 +210,12 @@ def bootstrap_new_project(
         ps_txt = ps_src.read_text(encoding="utf-8").replace("<Project Name>", name)
         ps_dst.write_text(ps_txt, encoding="utf-8")
 
-    git_info = ensure_project_git(root, init_if_missing=init_git)
+    if not init_git:
+        txt = manifest.read_text(encoding="utf-8")
+        if not re.search(r"^  git\s*:", txt, re.M):  # remembered, or the next command would start it
+            manifest.write_text(re.sub(r"^project:[^\n]*\n", lambda m: m[0] + "  git: false\n", txt, count=1, flags=re.M), encoding="utf-8")
+    started = start(root) if init_git else {}
+    git_info = {**ensure_project_git(root, init_if_missing=False), "git_initialized": bool(started.get("started")), "notes": started.get("notes", [])}
     return {
         "project_root": str(root),
         "manifest_path": str(manifest),

@@ -20,6 +20,7 @@ flowchart LR
    ```bash
    env-init ../MyProject --name "My Hardware Project"
    ```
+   This starts Git too. A project made by hand gets it from the first `env-` command.
 2. Describe the concept (rough or specific) and share any core components / rough BOM.
 3. The agent **researches real datasheets first** (outer dimensions, mass, mounting holes, `VIN_MAX`, peak current, thermal limits, buses/pinouts) instead of estimating, models exact `Ref_*` reference envelopes, and logs verified specs in `PROJECT_STATE.md`.
 

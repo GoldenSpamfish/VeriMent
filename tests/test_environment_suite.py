@@ -259,8 +259,10 @@ def test_compliant_pad_preload_dual_bound_retention(tmp_path: Path) -> None:
     assert "Upper-bound" in res_hi["suggested_fix"]
 
 
-def test_project_git_bootstrap_and_hygiene_check(tmp_path: Path) -> None:
+def test_project_git_bootstrap_and_hygiene_check(tmp_path: Path, monkeypatch) -> None:
     """Verify `bootstrap_new_project` creates `.gitignore`, `.gitattributes`, `.git/`, and clears hygiene warning."""
+    monkeypatch.delenv("VERIMENT_NO_GIT")
+    monkeypatch.setenv("HOME", str(tmp_path))
     from env_core.project_git import bootstrap_new_project, check_project_git_hygiene
     from solvers.integrity_audit import run_artifact_provenance_audit
 

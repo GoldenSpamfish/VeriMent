@@ -19,7 +19,8 @@ Every requirement goes in `system.yaml`, and every result in `evidence.yaml`. Fo
 ## In a Claude cloud session
 - If Veriment's tools are missing, run `bash scripts/setup_cloud.sh` (`--cfd` adds airflow). It needs no display and tests each tool. Report what works in plain words.
 - The user can't open a server that runs in the cloud. To show the workbench, run `env-snapshot PROJECT --out DIR` and publish that folder as a private page. Refresh it after changes.
-- Keep the user's project in its own repository and commit there. See `docs/WITH_FRIENDS.md`.
+- Veriment puts every project in its own Git repository at once. Commit each finished step there ("Git from the start" in `AGENTS.md`). A cloud session is temporary, so tell the user when a project has no GitHub remote yet. See `docs/WITH_FRIENDS.md`.
+- Several projects that belong together go in one page: `env-snapshot Drone Cell --out DIR`. The menu switches between them.
 
 ## CAD files and Git
 - Rename or move a part with `env-cad move OLD NEW`, never with `mv` or `git mv`: assemblies link parts by path. `env-cad status` lists broken links, `env-cad fix-links` repairs them.

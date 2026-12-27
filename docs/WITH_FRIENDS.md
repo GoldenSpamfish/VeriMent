@@ -58,7 +58,7 @@ Before you pay for boards:
 
 ### Once per project
 
-Run `env-cad setup` in a new project and commit what it changes. SolidCraft files carry a drawn copy of the shape that is about four fifths of their size. This keeps it out of Git, so the project stays small and quick to clone.
+Nothing to do for a new project: Veriment starts Git with this in place. For an older one, run `env-cad setup` and commit what it changes. SolidCraft files carry a drawn copy of the shape that is about four fifths of their size. This keeps it out of Git, so the project stays small and quick to clone.
 
 ## Tell us what broke
 
