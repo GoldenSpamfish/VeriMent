@@ -639,7 +639,11 @@ def lint_workbench_html(
                 f"--user-data-dir={prof}", "--window-size=1920,1080",
                 "--virtual-time-budget=2500", "--dump-dom", url,
             ]
-            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45)
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45)
+            except subprocess.TimeoutExpired:  # a browser's first start can hang on a busy computer. Once more, with a new profile
+                again = [a if not a.startswith("--user-data-dir=") else f"--user-data-dir={prof}_again" for a in cmd]
+                res = subprocess.run(again, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
             m = re.search(r'<script id="__vm_lint_json" type="application/json">(.*?)</script>', res.stdout, re.S)
             if not m:
                 raise RuntimeError(f"Probe JSON not found in dumped DOM for {sh} (browser exit={res.returncode})")

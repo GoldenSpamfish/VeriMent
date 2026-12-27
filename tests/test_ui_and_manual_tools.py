@@ -137,3 +137,22 @@ def test_templates_follow_v4_visual_rules_and_wiring_lint_zero_errors() -> None:
 
     report = lint_workbench_html(wiring_tpl, sheets=["#s0"])
     assert report["total_errors"] == 0, f"wiring_lint errors on starter template: {report}"
+
+
+def test_a_browser_that_hangs_once_gets_a_second_try(monkeypatch):
+    import subprocess
+
+    from cad_adapters.solidcraft.engine import wiring_lint as w
+
+    tries = []
+
+    def run(cmd, **_k):
+        tries.append(next(a for a in cmd if a.startswith("--user-data-dir=")))
+        if len(tries) == 1:
+            raise subprocess.TimeoutExpired(cmd, 45)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(w.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="Probe JSON"):  # it got an answer, and an empty one is still reported
+        w.lint_workbench_html(Path(__file__).parents[1] / "templates" / "wiring_workbench.template.html", sheets=["#s0"], browser_path="browser")
+    assert len(tries) == 2 and tries[0] != tries[1]
