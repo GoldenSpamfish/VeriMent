@@ -4,6 +4,9 @@ A report is a small file in the user's Veriment folder. It holds what the person
 any error the workbench showed. It never holds project files, and folder names are taken out, because the place it may end up
 is public. Nothing is sent from here: the person sends it, or their agent opens a pull request after they said yes.
 
+A fix works for the person who made it straight away. `env-bug use` puts it into the Veriment they use, on a branch called
+`my-fixes`, and `env-bug update` brings in the newest Veriment and keeps their fixes. Nobody has to merge anything first.
+
 `env-bug start` gives an agent its own copy of Veriment to fix it in, so the one in use isn't changed. The rules for agents
 are in docs/FIXING_BUGS.md.
 """
@@ -25,6 +28,7 @@ from env_core.user_profile import GITHUB_REPO_URL
 
 REPO = Path(__file__).resolve().parents[1]
 GUIDE = "docs/FIXING_BUGS.md"
+MINE = "my-fixes"  # the branch of the Veriment in use, once it has a fix of its own
 _PATH = re.compile(r"(?:file://)?(?:/home/|/root\b|/Users/|/mnt/|/tmp/|/private/|/var/folders/|[A-Za-z]:(?:\\\\|\\|/))[^\s\"'<>|,;)]*")
 _SECRET = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|xox[abpr]-|AKIA)[A-Za-z0-9_-]{8,}")
 _KEYS = ("what", "should", "tab", "browser")
@@ -123,7 +127,7 @@ def ask(b: Mapping[str, Any]) -> str:
     """What the person's own agent is told."""
     return (f"Something in Veriment itself is wrong. Report {b['number']}:\n{text(b)}\n\n"
             f"Fix it by the rules in Veriment's {GUIDE} (env-bug guide prints them). Start with: env-bug start {b['number']}. "
-            "Show me the fix before anything goes to GitHub. It is public, so nothing from my project goes in.")
+            "Show me the fix. When I say yes, make it work here with env-bug use, and ask me separately about GitHub. It is public, so nothing from my project goes in.")
 
 
 def start(n: int, source: str = GITHUB_REPO_URL + ".git", into: Optional[Path] = None) -> Dict[str, str]:
@@ -146,6 +150,80 @@ def start(n: int, source: str = GITHUB_REPO_URL + ".git", into: Optional[Path] =
     return {"folder": str(to), "branch": branch, "new": "yes"}
 
 
+def _named(n: int) -> str:
+    b = next((x for x in _git("branch", "--list", "fix/*", "--format=%(refname:short)").stdout.split() if x.endswith(f"-{int(n)}")), "")
+    if not b:
+        raise ValueError(f"There is no fix for report {n} yet. Begin one with: env-bug start {n}")
+    return b
+
+
+def _ready() -> str:
+    """The branch in use, if nothing in it is half done."""
+    if _git("rev-parse", "--git-dir").returncode:
+        raise ValueError("This Veriment wasn't installed with git, so it can't take a fix. Install it with git clone")
+    if _git("status", "--porcelain", "-uno").stdout.strip():
+        raise ValueError("The Veriment in use has changes that aren't committed. Commit them or put them away first")
+    return _git("branch", "--show-current").stdout.strip()
+
+
+def _join(ref: str, say: str) -> None:
+    """Merge into the Veriment in use, or leave it exactly as it was."""
+    who = [] if _git("config", "user.email").stdout.strip() else ["-c", "user.name=Veriment", "-c", "user.email=veriment@localhost"]
+    r = _git(*who, "merge", "--no-ff", "--no-edit", "-m", say, ref)
+    if r.returncode:
+        files = _git("diff", "--name-only", "--diff-filter=U").stdout.split()
+        _git("merge", "--abort")
+        raise ValueError(f"It changes the same lines as something you have, in {', '.join(files) or 'some files'}. Nothing was changed. Ask your AI to combine them")
+
+
+def use(n: int) -> Dict[str, Any]:
+    """Put a fix into the Veriment this person uses. Nothing goes to GitHub."""
+    branch, was = _named(n), _ready()
+    at = next((l.split(" ", 1)[1] for w in _git("worktree", "list", "--porcelain").stdout.split("\n\n") if f"branch refs/heads/{branch}" in w for l in w.splitlines() if l.startswith("worktree ")), "")
+    if at and _git("status", "--porcelain", cwd=Path(at)).stdout.strip():
+        raise ValueError(f"The fix in {at} isn't committed yet")
+    if not _git("merge-base", "--is-ancestor", branch, "HEAD").returncode:
+        return {"branch": was, "new": False, "install": False}
+    if was != MINE:
+        r = _git("switch", MINE) if not _git("rev-parse", "--verify", "--quiet", f"refs/heads/{MINE}").returncode else _git("switch", "-c", MINE)
+        if r.returncode:
+            raise ValueError(f"Couldn't change to the {MINE} branch: {r.stderr.strip()[-300:]}")
+    old = _git("rev-parse", "HEAD").stdout.strip()
+    try:
+        _join(branch, f"Use my fix for report {int(n)}")
+    except ValueError:
+        if was and was != MINE:
+            _git("switch", was)
+        raise
+    return {"branch": MINE, "new": True, "install": bool(_git("diff", "--name-only", old, "HEAD", "--", "pyproject.toml").stdout.strip())}
+
+
+def undo(n: int) -> None:
+    """Take a fix back out of the Veriment in use. The fix itself stays on its own branch."""
+    _ready()
+    c = _git("log", "--merges", "--format=%H", f"--grep=^Use my fix for report {int(n)}$", "-1").stdout.strip()
+    if not c:
+        raise ValueError(f"The fix for report {n} isn't in use")
+    who = [] if _git("config", "user.email").stdout.strip() else ["-c", "user.name=Veriment", "-c", "user.email=veriment@localhost"]
+    if _git(*who, "revert", "--no-edit", "-m", "1", c).returncode:
+        _git("revert", "--abort")
+        raise ValueError("Something newer builds on that fix, so it can't simply be taken out. Nothing was changed")
+
+
+def update(source: str = GITHUB_REPO_URL + ".git") -> Dict[str, Any]:
+    """The newest Veriment, with this person's own fixes kept."""
+    was = _ready()
+    r = _git("fetch", "--quiet", source, "main")
+    if r.returncode:
+        raise ValueError(f"Couldn't get the newest Veriment: {r.stderr.strip()[-300:]}")
+    old = _git("rev-parse", "HEAD").stdout.strip()
+    if not _git("merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD").returncode:
+        return {"branch": was, "new": False, "install": False}
+    if _git("merge", "--ff-only", "--quiet", "FETCH_HEAD").returncode:
+        _join("FETCH_HEAD", "Newest Veriment, with my fixes")
+    return {"branch": was, "new": True, "install": bool(_git("diff", "--name-only", old, "HEAD", "--", "pyproject.toml").stdout.strip())}
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="env-bug", description="Something in Veriment is wrong: write it down, and get it fixed for everybody.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -154,8 +232,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--should", default="", help="what should have happened, and how you know")
     p.add_argument("--error", action="append", default=[], help="an error message. Repeat for more")
     sub.add_parser("list", help="Reports on this computer")
-    for name, about in (("show", "One report"), ("send", "A link to GitHub's form, filled in for the person to send"), ("start", "A separate copy of Veriment to fix it in")):
+    for name, about in (("show", "One report"), ("send", "A link to GitHub's form, filled in for the person to send"), ("start", "A separate copy of Veriment to fix it in"), ("use", "Put your fix into the Veriment you use. Nobody has to merge it"), ("undo", "Take your fix back out")):
         sub.add_parser(name, help=about).add_argument("number", type=int)
+    sub.add_parser("update", help="Get the newest Veriment and keep your own fixes")
     sub.add_parser("guide", help="The rules for fixing one")
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
@@ -172,9 +251,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"Give this link to the person. They read the form and send it themselves. It is public.\n{url(load(a.number))}")
         elif a.cmd == "guide":
             print((REPO / GUIDE).read_text(encoding="utf-8"))
+        elif a.cmd in ("use", "update"):
+            s = use(a.number) if a.cmd == "use" else update()
+            print(("Your fix is in use." if a.cmd == "use" else "You have the newest Veriment, with your own fixes kept.") if s["new"] else "Already in use." if a.cmd == "use" else "You already have the newest.")
+            if s["install"]:
+                print("Run pip install -e . in Veriment's folder, because its commands or packages changed.")
+            if s["new"]:
+                print("Restart the workbench to see it.")
+        elif a.cmd == "undo":
+            undo(a.number)
+            print("Taken out. The fix is still on its own branch. Restart the workbench.")
         else:
             s = start(a.number)
-            print(f"{'Made' if s['new'] else 'Already there'}: {s['folder']}  (branch {s['branch']})\nWork only in that folder, and run its tests from there: python -m pytest -q tests\nRules: env-bug guide")
+            print(f"{'Made' if s['new'] else 'Already there'}: {s['folder']}  (branch {s['branch']})\nWork only in that folder, and run its tests from there: python -m pytest -q tests\nWhen it works and the person says yes: env-bug use {a.number}\nRules: env-bug guide")
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

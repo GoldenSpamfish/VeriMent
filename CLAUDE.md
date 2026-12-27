@@ -104,7 +104,7 @@ env-backends                                        # Inspect local backends & C
 - **Project-specific domains & dynamics belong inside each project** (`<project>/domains/*.yaml` + `<project>/sim/*.py`, wired via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml`) — NEVER hardcode vehicle-specific code into `Veriment` core. Log reusable needs in `PROMOTION_QUEUE.md` as `[DRAFT / UNTESTED]` and promote to `[READY / TESTED]` with **Source** & **Test Evidence** once tested.
 
 ## Veriment itself is wrong
-When you or the person notice a bug in Veriment, follow `docs/FIXING_BUGS.md`: `env-bug new`, `env-bug start N`, a test that shows it, the fix, then a pull request after the person says yes. Never edit the copy the project is using, and never merge.
+When you or the person notice a bug in Veriment, follow `docs/FIXING_BUGS.md`: `env-bug new`, `env-bug start N`, a test that shows it, the fix, then `env-bug use N` after the person says yes, so it works for them right away. Ask separately before a pull request. Never edit the copy the project is using by hand, never merge a pull request, and update with `env-bug update`.
 
 ## Testing Changes Inside Veriment
 ```bash

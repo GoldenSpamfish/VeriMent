@@ -9,7 +9,7 @@
 .bgPop .bt{width:100%;justify-content:center;min-height:36px;margin-top:6px}.bgN{color:var(--ink3);font-size:13px;margin-top:10px}.bgPop details{margin-top:10px;font-size:13px;color:var(--ink2)}.bgPop summary{cursor:pointer}.bgPop pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:var(--ink3);margin:6px 0 0}.bgE{color:var(--bad);margin-top:8px}`;
 
   function init(bridge, tab) {
-    if (window.__VERIMENT_SNAPSHOT__) return null; // a copy has nobody to send it to
+    if (window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__) return null; // a copy has nobody to send it to
     const css = el('style'); css.textContent = CSS; document.head.append(css);
     const b = el('button', 'bt gh sq'); b.type = 'button'; b.id = 'bgB'; b.title = 'Something’s wrong with Veriment?'; b.setAttribute('aria-label', 'Report a problem with Veriment'); b.setAttribute('aria-expanded', 'false');
     b.innerHTML = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M2.5 3h11v8H8l-3 2.5V11H2.5z"/><path d="M8 5v2.6M8 9.2v.1"/></svg>';
@@ -23,7 +23,7 @@
       try {
         const r = await bridge.api('/bugs', { ...kept, to, tab: tab(), browser: (navigator.userAgent.match(/(Firefox|Edg|OPR|Chrome|Version)\/[\d]+/g) || ['']).pop().replace('Version', 'Safari').replace('Edg/', 'Edge/').replace('/', ' '), errors });
         if (to === 'github') { if (win) win.location = r.url; else { const a = el('a', '', 'Open the form'); a.href = r.url; a.target = '_blank'; a.rel = 'noopener'; err.replaceChildren('Your browser blocked the page. ', a); for (const x of btns) x.disabled = false; return; } }
-        kept.what = ''; kept.should = ''; shut(); bridge.toast(to === 'github' ? 'Check the form, then send it' : `Sent to your AI as comment #${r.comment}. You’ll see the fix before it goes out.`);
+        kept.what = ''; kept.should = ''; shut(); bridge.toast(to === 'github' ? 'Check the form, then send it' : `Sent to your AI as comment #${r.comment}. You’ll see the fix first.`);
       } catch (e) { if (win) win.close(); err.textContent = String((e && e.message) || e).replace(/^Error:\s*/, ''); for (const x of btns) x.disabled = false; }
     }
     function open() {

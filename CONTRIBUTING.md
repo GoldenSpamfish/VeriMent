@@ -2,7 +2,7 @@
 
 Veriment is in **Early Alpha**. It has one sole author so far and **one complete physical hardware build validated end-to-end (an automated motorized fluidic microscope stage)** — which means real-world testing, fab-house DFM diffs, and hardware bring-up reports from external builders are the single fastest way to make Veriment trustworthy across more processes and domains.
 
-**Found something weird?** Press the speech bubble in the workbench, or tell your AI "that looks like a Veriment bug, fix it". It fixes it in a separate copy and shows you before opening a pull request. The rules are in **[docs/FIXING_BUGS.md](docs/FIXING_BUGS.md)**.
+**Found something weird?** Press the speech bubble in the workbench, or tell your AI "that looks like a Veriment bug, fix it". It fixes it in a separate copy, the fix works for you right away, and it asks before offering it to everybody as a pull request. The rules are in **[docs/FIXING_BUGS.md](docs/FIXING_BUGS.md)**.
 
 **Quickest ways in:** [report a problem or idea](https://github.com/GoldenSpamfish/VeriMent/issues/new/choose), or fork the repository, make a branch, run `pytest`, and open a pull request to `main`. Pull requests are tested automatically.
 

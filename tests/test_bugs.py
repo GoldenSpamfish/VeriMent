@@ -66,8 +66,77 @@ def test_a_fix_starts_in_a_separate_copy(home, monkeypatch):
 
 def test_agents_are_told_the_rules():
     say = bugs.ask(bugs.new("Broken"))
-    assert "env-bug start 1" in say and "Show me the fix before anything goes to GitHub" in say
+    assert "env-bug start 1" in say and "env-bug use" in say and "ask me separately about GitHub" in say
     guide = (REPO / bugs.GUIDE).read_text(encoding="utf-8")
     assert "never merge" in guide and "clear yes" in guide
     for f in ("AGENTS.md", "CLAUDE.md", "plugin/rules/AGENTS.md"):
         assert "env-bug start N" in (REPO / f).read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def two(home, monkeypatch):
+    """The project's Veriment (`up`) and one person's copy of it (`mine`)."""
+    git = lambda *a, cwd: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    up, mine = home / "up", home / "mine"
+    up.mkdir()
+    git("init", "-q", "-b", "main", cwd=up)
+    (up / "a.txt").write_text("one\ntwo\nthree\nfour\nfive\n")
+    (up / "pyproject.toml").write_text("x")
+    git("add", ".", cwd=up), git("commit", "-qm", "one", cwd=up), git("clone", "-q", str(up), str(mine), cwd=home)
+    monkeypatch.setattr(bugs, "_git", lambda *a, cwd=mine: subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True))
+
+    def fix(what, old, new):
+        n = bugs.new(what)["number"]
+        d = Path(bugs.start(n, source=str(up), into=home / f"fix{n}")["folder"])
+        (d / "a.txt").write_text((d / "a.txt").read_text().replace(old, new))
+        return n, lambda: git("commit", "-qam", "fix", cwd=d)
+
+    def upstream(old, new):
+        (up / "a.txt").write_text((up / "a.txt").read_text().replace(old, new))
+        git("commit", "-qam", "newer", cwd=up)
+
+    return up, mine, fix, upstream, git
+
+
+def test_a_fix_works_without_anybody_merging_it(two):
+    up, mine, fix, upstream, git = two
+    read = lambda: (mine / "a.txt").read_text().split()
+    n, commit = fix("One is wrong", "one", "ONE")
+    with pytest.raises(ValueError, match="isn't committed"):
+        bugs.use(n)
+    commit()
+    assert bugs.use(n) == {"branch": bugs.MINE, "new": True, "install": False}
+    assert read() == ["ONE", "two", "three", "four", "five"] and not bugs.use(n)["new"]
+    assert git("rev-parse", "main", cwd=mine) == git("rev-parse", "origin/main", cwd=mine)  # their main is left alone
+    upstream("five", "FIVE")
+    assert bugs.update(str(up))["new"] and read() == ["ONE", "two", "three", "four", "FIVE"]  # newer, and the fix is still there
+    assert not bugs.update(str(up))["new"]
+    m, commit = fix("Three is wrong", "three", "THREE")
+    commit(), bugs.use(m), bugs.undo(n)
+    assert read() == ["one", "two", "THREE", "four", "FIVE"]
+    with pytest.raises(ValueError):
+        bugs.undo(99)
+
+
+def test_updating_after_the_fix_was_merged_for_everybody(two):
+    up, mine, fix, upstream, git = two
+    n, commit = fix("One is wrong", "one", "ONE")
+    commit(), bugs.use(n)
+    upstream("one", "ONE")  # the same change, as one new commit
+    upstream("five", "FIVE")
+    bugs.update(str(up))
+    assert (mine / "a.txt").read_text().split() == ["ONE", "two", "three", "four", "FIVE"]
+
+
+def test_a_clash_changes_nothing(two):
+    up, mine, fix, upstream, git = two
+    n, commit = fix("One is wrong", "one", "ONE")
+    commit(), bugs.use(n)
+    upstream("one", "uno")
+    was = git("rev-parse", "HEAD", cwd=mine)
+    with pytest.raises(ValueError, match="a.txt"):
+        bugs.update(str(up))
+    assert git("rev-parse", "HEAD", cwd=mine) == was and not git("status", "--porcelain", cwd=mine)
+    (mine / "a.txt").write_text("half done")
+    with pytest.raises(ValueError, match="aren't committed"):
+        bugs.update(str(up))
