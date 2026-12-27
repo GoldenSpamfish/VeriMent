@@ -434,7 +434,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         p.parent.mkdir(parents=True, exist_ok=True)
         head = yaml.safe_dump({"title": a.title, "area": a.area, "kind": a.kind, "summary": "Say in one sentence what this shows."}, sort_keys=False, allow_unicode=True)
-        p.write_text(head + STARTER[a.kind].replace("{vid}", a.id), encoding="utf-8")
+        p.write_text(head + STARTER.get(a.kind, "").replace("{vid}", a.id), encoding="utf-8")
         page = p.with_suffix(".html")
         if a.kind == "page" and not page.exists():
             page.write_text("<body><h1>Lead with the answer</h1><p>Then the controls. The workbench's colors and controls are already here.</p></body>\n", encoding="utf-8")
