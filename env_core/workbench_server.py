@@ -2447,10 +2447,13 @@ def create_workbench_handler(
                         if parts[1] == "folders":
                             d = folders.change(root, op, **{k: body[k] for k in ("id", "name", "color", "text", "tab", "at", "way") if k in body})
                         elif parts[1] == "goals":
-                            d = goals.change(root, op, said=True, **{k: body[k] for k in ("id", "name", "sign", "value", "unit", "target", "why", "text") if k in body})
+                            d = goals.change(root, op, said=True, relock=True, **{k: body[k] for k in ("id", "name", "sign", "value", "unit", "target", "why", "text", "yes") if k in body})
                             q = next((q for q in d["questions"] if q["id"] == str(body.get("id"))), None)
                             if op == "answer" and q and q["answer"]:
                                 say = f"Answer to your question {q['id']}, \"{q['ask']}\": {q['answer']}. Turn it into a requirement if it sets one."
+                            elif op == "decide":
+                                c = next(c for c in d["changes"] if c["id"] == str(body.get("id")))
+                                say = (f"Yes, change {c['name']} from {c['was']} to {c['becomes']}." if c["state"] == "changed" else f"No, keep {c['name']} at {c['was']}. Find another way to meet it.") + (f" {c['said']}" if c["said"] else "")
                             elif op == "lock":
                                 say = "I locked the requirements. The design is checked against them from here on."
                         else:

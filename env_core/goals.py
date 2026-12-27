@@ -12,11 +12,15 @@ requirement is met is in env_core/requirement_checks.py.
 Questions for the person live in `requirements/questions.yaml`. Ask there instead of guessing, and the workbench shows them:
 
     - {id: q1, ask: How heavy is the heaviest camera?, why: It sets the motor and the rail, options: [1 kg, 2 kg], answer: ''}
+
+When the design can't meet a requirement, the agent doesn't loosen it. It proposes a change with the reason, and the person
+says yes or no. Those live in `requirements/changes.yaml` and stay there as the record of what moved and why.
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import date
 import json
 from pathlib import Path
 import re
@@ -26,6 +30,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import yaml
 
 QUESTIONS = "requirements/questions.yaml"
+CHANGES = "requirements/changes.yaml"
 STARTER = "Short one-line description of what this machine does."
 SIGNS = {">=": "at least", "<=": "at most", "==": "exactly"}
 
@@ -70,6 +75,27 @@ def _save_questions(root: Path, qs: Sequence[Mapping[str, Any]]) -> None:
     p = root / QUESTIONS
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml.safe_dump([{k: v for k, v in q.items() if v not in ("", [])} for q in qs], sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
+
+
+def changes(root: Path) -> List[Dict[str, Any]]:
+    """Proposed changes to requirements, oldest first. `state` is waiting, changed or kept."""
+    try:
+        raw = yaml.safe_load((Path(root) / CHANGES).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return []
+    out = []
+    for i, c in enumerate(_rows(raw)):
+        if c.get("requirement") and c.get("to") not in (None, ""):
+            st = str(c.get("state") or "waiting")
+            out.append({"id": str(c.get("id") or f"c{i + 1}"), "requirement": str(c["requirement"]), "name": str(c.get("name") or c["requirement"]), "was": str(c.get("was") or ""), "to": c["to"], "becomes": str(c.get("becomes") or c["to"]),
+                        "because": str(c.get("because") or ""), "keep": str(c.get("keep") or ""), "state": st if st in ("waiting", "changed", "kept") else "waiting", "said": str(c.get("said") or ""), "on": str(c.get("on") or "")})
+    return out
+
+
+def _save_changes(root: Path, cs: Sequence[Mapping[str, Any]]) -> None:
+    p = root / CHANGES
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(yaml.safe_dump([{k: v for k, v in c.items() if v not in ("", None)} for c in cs], sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
 
 
 def _locked(root: Path) -> Dict[str, Any]:
@@ -117,7 +143,7 @@ def load(root: Path) -> Dict[str, Any]:
         if number(at) is not None:
             rules.append({"id": f["path"], "name": f["label"], "op": "<=" if f.get("direction") == "lower_is_stricter" else ">=", "value": number(at), "unit": f.get("unit") or "", "why": "", "agreed": src.get(f["path"]) == "user_primary", "built_in": True})
     push = [{"id": str(t.get("id") or _slug(t.get("name"))), "name": str(t.get("name") or t.get("id") or ""), "way": "lower" if str(t.get("direction")).startswith("min") else "higher", "value": number(t.get("reference")), "unit": str(t.get("unit") or ""), "agreed": str(t.get("source") or "user_primary") == "user_primary"} for t in _rows(req.get("optimization_targets"))]
-    return {"file": (root / "system.yaml").is_file(), "about": "" if about == STARTER else about, "rows": rows, "rules": rules, "push": push, "questions": questions(root), "lock": _locked(root)}
+    return {"file": (root / "system.yaml").is_file(), "about": "" if about == STARTER else about, "rows": rows, "rules": rules, "push": push, "questions": questions(root), "changes": changes(root), "lock": _locked(root)}
 
 
 def _about(root: Path, text: str) -> None:
@@ -143,7 +169,7 @@ def _about(root: Path, text: str) -> None:
 
 
 def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
-    """One change. `op` is about, add, set, agree, remove, ask, answer or lock. Returns the new state."""
+    """One change. `op` is about, add, set, agree, remove, ask, answer, propose, decide or lock. Returns the new state."""
     from env_core import reqs_studio, requirements_lock
     from env_core.schema import DesignIR
 
@@ -226,6 +252,34 @@ def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
             raise ValueError(f"There is no question {rid!r}")
         q["answer"] = str(a.get("text") or "").strip()
         _save_questions(root, qs)
+    elif op == "propose":
+        now = load(root)
+        r = next((r for r in now["rows"] + now["rules"] if r["id"] == rid), None)
+        if r is None:
+            raise ValueError(f"There is no requirement called {rid!r}")
+        because, keep = str(a.get("because") or "").strip(), str(a.get("keep") or "").strip()
+        if not because or not keep:
+            raise ValueError("Say why it has to change, and what it would take to keep it")
+        words = r["value"] is None and bool(r.get("target"))
+        to = " ".join(str(a.get("to") or "").split()) if words else _said_number(a.get("to"))
+        if to in ("", r.get("target") if words else r["value"]):
+            raise ValueError("That is what it says now")
+        cs = [c for c in changes(root) if not (c["requirement"] == rid and c["state"] == "waiting")]  # a new proposal replaces the one still waiting
+        used = {c["id"] for c in changes(root)}
+        cs.append({"id": next(f"c{i}" for i in range(1, 9999) if f"c{i}" not in used), "requirement": rid, "name": r["name"], "was": show(r), "to": to, "becomes": show({**r, "target": to} if words else {**r, "value": to}), "because": because, "keep": keep, "state": "waiting", "on": date.today().isoformat()})
+        _save_changes(root, cs)
+    elif op == "decide":
+        cs = changes(root)
+        c = next((x for x in cs if x["id"] == rid and x["state"] == "waiting"), None)
+        if c is None:
+            raise ValueError(f"Nothing is waiting under {rid!r}")
+        if a.get("yes"):
+            k = _locked(root)
+            change(root, "set", id=c["requirement"], said=True, **({"value": c["to"]} if number(c["to"]) is not None else {"target": c["to"]}))
+            if a.get("relock") and k["locked"] and not k["changed"]:  # the person just agreed to it, so it is still what they locked
+                requirements_lock.write_requirements_lock(DesignIR.load(mp))
+        c.update(state="changed" if a.get("yes") else "kept", said=str(a.get("text") or "").strip(), on=date.today().isoformat())
+        _save_changes(root, cs)
     elif op == "lock":
         requirements_lock.write_requirements_lock(DesignIR.load(mp))
     else:
@@ -240,14 +294,16 @@ def show(r: Mapping[str, Any]) -> str:
     return f"{SIGNS.get(r.get('op'), '')} {v:g} {r.get('unit') or ''}".strip() if v is not None else "no number yet"
 
 
-def _said_number(t: str) -> float:
+def _said_number(t: Any) -> float:
     try:
         return float(t)
-    except ValueError:
+    except (TypeError, ValueError):
         raise ValueError(f"{t!r} isn't a number. For a goal in words: env-goals add NAME is WORDS") from None
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    from env_core import folders
+
     ap = argparse.ArgumentParser(prog="env-goals", description="What the project has to do: goal, requirements and open questions.")
     ap.add_argument("--project", default=".", help="project folder (default: here)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -275,6 +331,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("question")
     p.add_argument("--why", default="", help="what the answer changes")
     p.add_argument("--option", action="append", default=[], help="a likely answer. Repeat it for more")
+    p = sub.add_parser("propose", help="The design can't meet one: put a change in front of the person")
+    p.add_argument("id")
+    p.add_argument("to", help="what it should say instead")
+    p.add_argument("--because", required=True, help="what was tried, and the result that shows it can't be met")
+    p.add_argument("--keep", required=True, help="what it would take to keep it: cost, weight, time, another layout")
+    p = sub.add_parser("decide", help="Record what the person said to a proposed change. Only with their own words")
+    p.add_argument("id")
+    p.add_argument("answer", choices=["yes", "no"])
+    p.add_argument("--they-said", required=True, metavar="WORDS", help="what the person wrote")
     a = ap.parse_args(argv)
     root = Path(a.project).resolve()
     try:
@@ -291,6 +356,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             s = change(root, "remove", id=a.id)
         elif a.cmd == "ask":
             s = change(root, "ask", ask=a.question, why=a.why, options=a.option)
+        elif a.cmd == "propose":
+            s = change(root, "propose", id=a.id, to=a.to, because=a.because, keep=a.keep)
+        elif a.cmd == "decide":
+            s = change(root, "decide", id=a.id, yes=a.answer == "yes", text=a.they_said)
         else:
             s = load(root)
     except ValueError as exc:
@@ -303,8 +372,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"  {t['id']:32} {t['name']}: the {t['way']} the better")
     for q in s["questions"]:
         print(f"  {q['id']}: {q['ask']} {'-> ' + q['answer'] if q['answer'] else '(waiting for the person)'}")
+    for c in s["changes"]:
+        print(f"  {c['id']}: {c['name']}, {c['was']} -> {c['becomes']} ({ {'waiting': 'waiting for the person', 'changed': 'changed', 'kept': 'kept as it was'}[c['state']]})")
     k = s["lock"]
     print("Not locked." if not k["locked"] else f"Changed since they were locked: {', '.join(k['changed'])}" if k["changed"] else f"Locked on {k['on']}.")
+    folders.print_next(root)
     return 0
 
 

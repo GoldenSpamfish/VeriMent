@@ -7,6 +7,8 @@
 - **An empty design no longer gets a CONDITIONAL_GO.** A missed fixed requirement is a NO_GO.
 - **Saving requirements keeps your comments** and any fields the editor doesn't know.
 - **Make is a parts list.** Every part, board, harness and bought part in one table, with its quantity, material and files. Click a part for its drawing (PDF) and every CAD format, written when you ask for it.
+- **Proposed changes to requirements (`env-goals propose`).** When the design can't meet one, the AI says what it tried and what keeping it would take, and you choose Change it or Keep it. The record stays in the project.
+- **The next step, and whose turn it is,** at the bottom left of the workbench and as the last line of the planning commands. Every agent file now tells the same story: talk, agree, compare, improve, revise, finish.
 - **Something's wrong with Veriment?** A speech bubble in the workbench, and `env-bug`. Your AI fixes it in a separate copy and shows you before opening a pull request, or you send a filled-in form to GitHub. Folder names, keys and the project's name are taken out. The rules are in `docs/FIXING_BUGS.md`.
 - **Folders on the top bar:** Requirements, Blockout, Design, Analysis and Build, in the order the work happens. Each has a color, says what goes in it and shows what's left. Only the open one shows its tabs. Add, rename, recolor and move them in the workbench or with `env-folders`; both change `folders.yaml`. The rules are in `docs/FOLDERS.md`, and agents get them when a session starts. A view's `folder:` replaces `group:`, which still works.
 - **Requirements tab (`env-goals`):** the goal, the numbers, and questions from the AI with likely answers as buttons. The AI's guesses stay marked until you agree.

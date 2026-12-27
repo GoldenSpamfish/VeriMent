@@ -31,6 +31,17 @@ Ask: **"Show me the workbench as a page."** Claude runs `env-snapshot` and gives
 
 For your own computer, see [Getting started](GETTING_STARTED.md).
 
+## How a project goes
+
+1. **Talk.** Describe your idea, however rough. Expect questions before any CAD.
+2. **Agree.** Change or accept the requirements your AI suggests, then lock them.
+3. **Compare.** Pick one of a few rough options, or say none is right.
+4. **Improve.** Your AI builds it, checks it and fixes it, round after round. Look often and say what you'd change.
+5. **Revise.** If a requirement can't be met, your AI proposes a change and says what keeping it would take. You decide.
+6. **Finish.** It's done when every folder on the top bar is ticked.
+
+The box at the bottom left of the workbench shows the next step and whose turn it is. More: [Folders](FOLDERS.md).
+
 ## Make a circuit board
 
 You don't need KiCad or any board experience. Say what the board does, what plugs into it, its size and its screw holes. For example: **"Make a 56 × 30 mm board that switches a 24 V fan from a 3.3 V signal, with four M3 holes."**

@@ -217,6 +217,8 @@ def new(root: Path, bid: str, title: str, idea: str = "", model: str = "") -> Pa
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    from env_core import folders
+
     ap = argparse.ArgumentParser(prog="env-blockout", description="Rough options, compared against the requirements.")
     ap.add_argument("--project", default=".", help="project folder (default: here)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -254,6 +256,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"    {r['name']}: {'no number yet' if s['value'] is None else format(s['value'], 'g') + ' ' + r['unit']}  ({goals.show(r)}){'' if s['ok'] is None else '  ok' if s['ok'] else '  MISSES IT'}")
         for x in b["problems"]:
             print(f"    problem: {x}")
+    folders.print_next(root)
     return 0
 
 

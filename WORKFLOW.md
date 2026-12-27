@@ -6,10 +6,11 @@ How to go from a rough concept to verified, build-ready hardware using **Antigra
 
 ```mermaid
 flowchart LR
-    R["Requirements<br/>what it has to do"] --> B["Blockout<br/>rough options, you pick"]
+    T["Talk<br/>what is it for"] --> R["Requirements<br/>what it has to do"] --> B["Blockout<br/>rough options, you pick"]
     B --> D["Design<br/>CAD, boards, wiring"]
     D --> A["Analysis<br/>does it work"]
-    A -->|"no"| D
+    A -->|"no, fix it"| D
+    A -->|"can't be met: the AI proposes, you decide"| R
     A -->|"yes"| M["Build<br/>steps and shop files"]
     B -->|"none fits"| R
 ```
@@ -19,6 +20,8 @@ flowchart LR
 These are the five folders on the workbench's top bar. What goes in each, when it is done and who decides what: **[docs/FOLDERS.md](docs/FOLDERS.md)**.
 
 ## Requirements
+Talk first. The AI says your idea back, asks what it's for and what would make it a failure, and says what looks hard. CAD comes later.
+
 1. Start a project, then describe it in the chat, as roughly as you like:
    ```bash
    env-init ../MyProject --name "My Hardware Project"
@@ -36,6 +39,8 @@ The picked option becomes real CAD, boards and wiring. Freeze where parts meet i
 
 ## Analysis
 Record each result as it comes in with `env-reqs . --record ID ...`. The Analysis folder then shows what is met, what is only fine on paper and what nobody has checked. `env-reqs . --check` prints the same list.
+
+When a requirement can't be met, the AI doesn't loosen it. It proposes a change (`env-goals propose`) with what it tried and what keeping it would take, and you choose **Change it** or **Keep it** in the Requirements tab. The project is finished when every folder is ticked.
 
 Once a part or subsystem direction is approved, dispatch fast scoped verification loops:
 ```bash

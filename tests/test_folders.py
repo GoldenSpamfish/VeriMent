@@ -79,6 +79,66 @@ def test_analysis_isnt_done_while_a_requirement_is_only_an_estimate(project):
     assert step()["ok"]
 
 
+def _next(project):
+    n = folders.load(project)["next"]
+    return n["who"], n["text"]
+
+
+def test_the_next_step_follows_the_work(project, capsys):
+    assert _next(project) == ("you", "Say what you're making")
+    goals.change(project, "about", text="A slider")
+    assert _next(project)[0] == "ai"
+    goals.change(project, "add", name="Noise", sign="<=", value=30, unit="dB")
+    goals.change(project, "ask", ask="Vertical?")
+    assert _next(project) == ("you", "Answer 1 question from your AI")
+    goals.change(project, "answer", id="q1", text="No")
+    assert _next(project) == ("you", "Check 1 requirement your AI suggested")
+    goals.change(project, "agree", id="noise")
+    assert _next(project)[1].startswith("Lock")
+    goals.change(project, "lock")
+    assert _next(project) == ("ai", "Rough out two to four options")
+    for i, n in (("belt", 26), ("screw", 41)):
+        p = blockouts.new(project, i, i)
+        p.write_text(p.read_text().replace("noise: unknown", f"noise: {n}").replace(f"model: blockouts/{i}.sc\n", ""))
+    assert _next(project) == ("you", "Pick a blockout")
+    blockouts.decide(project, "belt", "picked", "")
+    assert _next(project) == ("ai", "Build the picked option in CAD")
+    goals.main(["--project", str(project), "list"])
+    assert capsys.readouterr().out.splitlines()[-1] == "Next, your turn: Build the picked option in CAD."
+
+
+def test_an_agent_proposes_and_the_person_decides(project):
+    goals.change(project, "add", name="Noise", sign="<=", value=30, unit="dB", said=True)
+    goals.change(project, "add", name="Material", target="ASA", said=True)
+    goals.change(project, "lock")
+    for bad in ({"to": 35}, {"to": 30, "because": "x", "keep": "y"}, {"to": "loud", "because": "x", "keep": "y"}):
+        with pytest.raises(ValueError):
+            goals.change(project, "propose", id="noise", **bad)
+    goals.change(project, "propose", id="noise", to=33, because="a", keep="b")
+    s = goals.change(project, "propose", id="noise", to=35, because="Quietest motor is 34 dB", keep="A 90 USD motor")
+    assert [(c["was"], c["becomes"], c["state"]) for c in s["changes"]] == [("at most 30 dB", "at most 35 dB", "waiting")]  # the newer one replaced it
+    assert s["rows"][0]["value"] == 30 and not s["lock"]["changed"]  # nothing moved yet
+    assert _next(project) == ("you", "Your AI wants to change a requirement")
+    s = goals.change(project, "decide", id=s["changes"][0]["id"], yes=True, relock=True, text="Fine")
+    assert s["rows"][0]["value"] == 35 and s["lock"]["locked"] and not s["lock"]["changed"]
+    c = goals.change(project, "propose", id="material", to="PETG", because="Warps", keep="An enclosure")["changes"][-1]
+    s = goals.change(project, "decide", id=c["id"], yes=False)
+    assert s["rows"][1]["target"] == "ASA" and [c["state"] for c in s["changes"]] == ["changed", "kept"]
+    with pytest.raises(ValueError):
+        goals.change(project, "decide", id=c["id"], yes=True)
+    goals.change(project, "propose", id="material", to="PETG", because="Warps", keep="An enclosure")
+    s = goals.change(project, "decide", id="c3", yes=True)
+    assert s["lock"]["changed"] == ["material"]  # through an agent, the person still locks it again
+
+
+def test_every_agent_file_tells_the_same_story():
+    root = Path(folders.__file__).parents[1]
+    for f in ("AGENTS.md", "plugin/rules/AGENTS.md", "docs/FOLDERS.md", "WORKFLOW.md"):
+        t = (root / f).read_text(encoding="utf-8")
+        assert "4-Phase" not in t and "Blockout" in t, f
+        assert f == "docs/FOLDERS.md" or "env-goals propose" in t, f
+
+
 def test_questions(project):
     goals.change(project, "ask", ask="Vertical?", why="It needs a brake", options=["No", "Yes"])
     assert goals.load(project)["questions"][0]["options"] == ["No", "Yes"]

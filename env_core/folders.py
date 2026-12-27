@@ -37,7 +37,7 @@ BASE: List[Dict[str, Any]] = [
      "holds": "The goal in one sentence, the requirements, open questions, and what was learned from data sheets.",
      "not": "How it works. A motor or a material is a design choice, unless the person insists on it.",
      "ask": "Every number is the person's to agree to, and only they lock them.",
-     "agent": "Start here. Ask up to three questions at a time with env-goals ask, and say what each answer changes. Add each one with env-goals add, in words if it isn't a number, and name the check that will settle it. One the person didn't give is a guess and stays marked as one. Five to ten requirements are plenty to begin with."},
+     "agent": "Start here. Talk the idea through first: say it back in your own words, ask what it is for and what would make it a failure, and say what looks hard. Then ask up to three questions at a time with env-goals ask, and say what each answer changes. Add each one with env-goals add, in words if it isn't a number, and name the check that will settle it. One the person didn't give is a guess and stays marked as one. Five to ten requirements are plenty to begin with."},
     {"id": "blockout", "name": "Blockout", "color": "amber", "tabs": ["blockouts"], "files": ["blockouts/"],
      "for": "Rough options, side by side.",
      "holds": "Two to four different ways to do it, each with rough CAD and an estimate for every requirement.",
@@ -55,7 +55,7 @@ BASE: List[Dict[str, Any]] = [
      "holds": "Checks, simulations, calculators, charts and test results.",
      "not": "Inputs somebody edits by hand. Those belong with the design.",
      "ask": "The person decides whether a result is good enough and what to test for real.",
-     "agent": "Each view answers one question and leads with the answer. Say how it was solved and check it by hand. When something fails, fix the design. Don't touch the requirement."},
+     "agent": "Each view answers one question and leads with the answer. Say how it was solved and check it by hand. Record each result with env-reqs --record. When something fails, change the design and check again. If you have tried and it still can't be met, don't loosen the requirement: propose a change with env-goals propose, saying what you tried and what keeping it would take, and carry on with what doesn't depend on it."},
     {"id": "build", "name": "Build", "color": "green", "tabs": ["build", "make"], "files": ["assembly.yaml", "buying.yaml", "make/"],
      "for": "Making it, step by step.",
      "holds": "Assembly steps, shop drawings, cut files, Gerbers and the shopping list.",
@@ -195,6 +195,48 @@ def progress(root: Path) -> Dict[str, List[Dict[str, Any]]]:
     }
 
 
+def following(d: Mapping[str, Any], g: Mapping[str, Any], b: Mapping[str, Any]) -> Dict[str, str]:
+    """The one next step, and whose turn it is: `you` is the person, `ai` their agent, `done` nobody. `d` is what load() has."""
+    by = {f["id"]: f for f in d["folders"]}
+    ok = lambda fid: [s["ok"] for s in by[fid]["steps"]]
+    late = d["at"] in ("design", "analysis", "build")
+    turn = lambda who, text, go, ask="": {"who": who, "text": text, "go": go, "ask": ask}
+    wait = [c for c in g["changes"] if c["state"] == "waiting"]
+    if wait:
+        return turn("you", "Your AI wants to change a requirement" if len(wait) == 1 else f"Your AI wants to change {len(wait)} requirements", "goals")
+    n = sum(1 for q in g["questions"] if not q["answer"])
+    if n:
+        return turn("you", f"Answer {_n(n, 'question')} from your AI", "goals")
+    if not g["about"] and not late:
+        return turn("you", "Say what you're making", "goals")
+    if not g["rows"]:
+        return turn("ai", "Talk the idea through and agree on what it has to do", "goals", "Let's talk my idea through. Say it back to me, ask what you need to know, and suggest the first requirements with env-goals.")
+    if not all(ok("requirements")):
+        n = sum(1 for r in g["rows"] if not r["agreed"])
+        return turn("you", f"Check {_n(n, 'requirement')} your AI suggested" if n else "Lock the requirements when they're right", "goals")
+    if not late or b["options"]:
+        s = ok("blockout")
+        if not (s[0] and s[1]):
+            return turn("ai", "Rough out two to four options", "blockouts", "Make two to four blockouts that work in different ways, with rough CAD and an estimate for every requirement. Use env-blockout. Then recommend one and say why.")
+        if not s[2]:
+            return turn("you", "Pick a blockout", "blockouts")
+    if not ok("design")[0]:
+        return turn("ai", "Build the picked option in CAD", "design", "Build the blockout I picked as real CAD, and show me when the layout stands.")
+    c = by["analysis"]["steps"]
+    if not all(s["ok"] for s in c) or not ok("design")[1]:
+        left = "; ".join(s["left"] for s in [by["design"]["steps"][1], *c] if not s["ok"])
+        return turn("ai", "Improve the design until every requirement is met", "checks", f"Keep improving the design until every requirement is met and every check passes. Still open: {left}. If a requirement can't be met, propose a change with env-goals propose and I'll decide.")
+    if not all(ok("build")):
+        return turn("ai", "Write the assembly steps and shop files", "build", "The design is done. Write the assembly steps and the shop files.")
+    return turn("done", "Finished. Every requirement is met", "checks")
+
+
+def print_next(root: Path) -> None:
+    """The last line of the planning commands, so an agent sees the next step in a long chat too."""
+    n = load(root)["next"]
+    print({"you": f"Next, the person's turn: {n['text']}. Ask them, don't answer for them.", "ai": f"Next, your turn: {n['text']}.", "done": f"{n['text']}."}[n["who"]])
+
+
 def load(root: Path, found: Optional[Sequence[Mapping[str, Any]]] = None) -> Dict[str, Any]:
     """What the workbench's top bar shows. `at` is where the work is: the furthest folder that has begun, or the one after it once that is done."""
     from env_core import views
@@ -209,7 +251,8 @@ def load(root: Path, found: Optional[Sequence[Mapping[str, Any]]] = None) -> Dic
     order = [f for f in out if f["steps"]]
     begun = max([i for i, f in enumerate(order) if any(s["ok"] for s in f["steps"])] or [0])  # the furthest one with something in it
     at = order[begun + 1 if order[begun]["done"] and begun + 1 < len(order) else begun]["id"]
-    return {"folders": out, "at": at, "colors": list(COLORS)}
+    d = {"folders": out, "at": at, "colors": list(COLORS)}
+    return {**d, "next": following(d, goals.load(root), blockouts.load(root))}
 
 
 def _save(root: Path, fs: Sequence[Mapping[str, Any]]) -> None:
@@ -304,8 +347,25 @@ def brief(root: Path) -> List[str]:
         for x in d["folders"][: d["folders"].index(f)]:
             if x["steps"] and any(s["ok"] for s in x["steps"]) and not x["done"]:
                 out.append(f"Still open in {x['name']}: {left(x)}. Bring it up with the person before you build on it.")
+    n = d["next"]
+    out.append("Finished: every requirement is met." if n["who"] == "done" else f"Next, {'the person' if n['who'] == 'you' else 'you'}: {n['text']}.")
     out.append("If the person wants to work further on, do it, and say in one line what was skipped. Put each new view in a folder with env-view new --folder. All the rules: env-folders guide.")
     return out
+
+
+LOOP = """## How a project goes
+
+1. **Talk.** Describe the idea, however rough. The AI says it back, asks what it's for and what would make it a failure, and says what looks hard. No CAD yet.
+2. **Agree.** The talk turns into requirements. The AI suggests, you change or agree, and you lock them.
+3. **Compare.** The AI makes two to four blockouts that work in different ways. You pick one, or say none of them is right and go back to 1 or 2.
+4. **Improve.** The AI builds the picked one, checks it against every requirement, fixes what fails and checks again. You see it often and say what you'd change.
+5. **Revise.** Sometimes a requirement can't be met, or costs too much. The AI doesn't loosen it. It proposes a change, with what it tried, the result, and what it would take to keep it. You say **Change it** or **Keep it**. Then back to 4. Your own mind may change too, so edit a requirement whenever you like and lock it again.
+6. **Finish.** It's done when every folder is ticked: each requirement is shown to be met by the check it names, no check fails, and the build steps and shop files are written.
+
+The workbench always shows the one next step and whose turn it is. Agents see the same line from `env-folders`, `env-goals` and `env-blockout`.
+
+A requirement that is only met on paper isn't met yet. An estimate becomes a result when the named check was really done.
+""".splitlines() + [""]
 
 
 def guide() -> str:
@@ -315,7 +375,7 @@ def guide() -> str:
     done = {"requirements": "The person agreed to every one, no question is waiting, and the requirements are locked", "blockout": "At least two options have a number for every requirement, and the person picked one", "design": "The main assembly opens in 3D and its parts have materials", "analysis": "Every check has run, nothing failed, and every requirement is shown to be met", "build": "There are assembly steps and shop files"}
     for f in BASE:
         out.append(f"| **{f['name']}** ({f['color']}) | {f['for']} | {done[f['id']]} |")
-    out += ["", "You can go back, and you can skip ahead. The marks only show what's left.", ""]
+    out += ["", "You can go back, and you can skip ahead. The marks only show what's left.", "", *LOOP]
     for f in BASE:
         out += [f"## {f['name']}", "", f"- **Goes in:** {f['holds']}", f"- **Doesn't:** {f['not']}", f"- **Files:** {', '.join('`' + x + '`' for x in f['files'])}", f"- **The person decides:** {f['ask']}", f"- **Agents:** {f['agent']}", ""]
     out += ["## Where a new tab goes", "", "Ask what question it answers.", "", "1. What should it do? **Requirements**", "2. Which way should we do it? **Blockout**", "3. What is it? **Design**", "4. Does it work? **Analysis**", "5. How do we make it? **Build**", "",
@@ -365,6 +425,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"{'>' if f['id'] == d['at'] else ' '} {f['name']}  [{f['id']}, {f['color']}]  {', '.join(f['tabs'])}")
         for q in f["steps"]:
             print(f"      {'x' if q['ok'] else ' '} {q['text']}{': ' + q['left'] if q['left'] else ''}")
+    print_next(root)
     return 0
 
 
