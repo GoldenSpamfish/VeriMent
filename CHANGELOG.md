@@ -7,7 +7,8 @@
 - **Stress on every core.** `scripts/build_fast_ccx.sh` builds CalculiX with Intel's PARDISO solver, and cloud setup runs it. Same answers, and faster. Without it, stress still runs on one core.
 - **Stress results check themselves.** After each run the forces have to balance at every point. If they don't, it solves again the slow way, and stops if that fails too.
 - **MIT license.**
-- **New website**: one short page with the live workbench, what’s new, setup and example projects.
+- **New website**: one short page with the + button up front, a walkthrough beside the live workbench, what’s new, setup and example projects.
+- **Board view:** 3D comes first, and the layer button names the layer in front, in its own color.
 - **Changes opens on a version that changed a shape**, not one that only moved files.
 - **The name is Veriment.** Links to the repository still say VeriMent, because that's its address.
 - **Everything needed to make a project, in one go (`env-make`, and the Make tab):** STEP and other CAD formats, drawings with sizes, holes, fits and tolerances, flat DXFs, cut lists packed onto stock, Gerbers with parts lists, a drawing for each harness with a wire cut list, and a shopping list with real screw sizes. It counts repeats, checks parts against the machines in your workshop profile, and looks for bought parts in your inventory. Anything it can't write is listed with the reason.
