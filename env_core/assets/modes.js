@@ -2390,6 +2390,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       mode: () => S.mode,
       picked: (p) => pick(p),
       /** The 3D view finished drawing a scene. */
+      there: () => { loadNote.hidden = true; }, // asked for the model that is already up
       drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); if (INS) INS.reset(); if (S.asm && S.mode !== 'checks') { if (S.mode === 'build') loadPlan(); else S.asm = null; } load(true); if (S.mode === 'checks') drawChecks(); if ((S.mode === 'wiring' || (S.mode || '').startsWith('view:')) && !S.openItem) rest(); if (motion) motion.drawn(); },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body
