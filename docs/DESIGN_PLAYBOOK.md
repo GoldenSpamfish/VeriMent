@@ -26,7 +26,7 @@ Whenever a project begins with a concept or rough BOM:
 
 ### Phase 2 — Spec Capture & Human Sign-Off (`env-reqs`)
 1. Start from `domain: general` (`examples/general_starter.yaml`). Do **not** force a giant vehicle/machine template upfront — activate capability modules (`mechanical`, `electronics`, `thermal`, `software`, `emulation`, `motion`, `rocket`, or a project-local `project.domain_blueprint`) organically as subsystems take shape.
-2. Tag every user-stated requirement `user_primary` and every agent-proposed default `ai_inferred`. Separate **hard pass/fail limits** from **open-ended Optimization Targets** (metrics to push as far as possible with optional reference baselines).
+2. Put **every** requirement in `system.yaml`, words as well as numbers, each with the check that will settle it (`env-reqs . --import FILE` reads a document). Record results with `env-reqs . --record`. Tag every user-stated requirement `user_primary` and every agent-proposed default `ai_inferred`. Separate **hard pass/fail limits** from **open-ended Optimization Targets** (metrics to push as far as possible with optional reference baselines).
 3. The person reviews, answers questions, agrees and locks in the workbench's Requirements tab (`env-goals`, `requirements.lock.json`). `env-reqs system.yaml` still has control modes, nested requirements and declared joints.
 
 ### Phase 3 — Architecture, Load Paths & Serviceability BEFORE Detailing

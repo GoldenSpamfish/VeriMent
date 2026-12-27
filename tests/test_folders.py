@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from env_core import blockouts, folders, goals
+from env_core import blockouts, folders, goals, requirement_checks
 from env_core.project_git import bootstrap_new_project
 
 
@@ -48,6 +48,35 @@ def test_the_goal_keeps_the_rest_of_the_file(project):
     after = (project / "system.yaml").read_text()
     assert goals.load(project)["about"] == 'Moves a "2 kg" camera: quietly'
     assert [l for l in before.splitlines() if "description:" not in l] == [l for l in after.splitlines() if "description:" not in l]
+
+
+def test_requirements_in_words_and_undecided_ones(project):
+    goals.change(project, "add", name="Material", target="ASA", check="Inspection")
+    r = goals.change(project, "agree", id="material")["rows"][0]
+    assert (r["target"], r["value"], r["check"], r["agreed"]) == ("ASA", None, "Inspection", True)
+    goals.change(project, "lock")
+    assert goals.change(project, "set", id="material", target="PETG", said=True)["lock"]["changed"] == ["material"]
+    r = goals.change(project, "set", id="material", value=3, said=True)["rows"][0]
+    assert (r["target"], r["value"]) == ("", 3)
+    requirement_checks.write_table(project, requirement_checks.read_table("| ID | Requirement | Target | Status | Check |\n|-|-|-|-|-|\n| D9 | Remote ID | Built in or add-on | open | Decision |\n| D4 | Parts cost | 300 USD or less | fixed | Quotes |\n"))
+    by = {r["id"]: r for r in goals.load(project)["rows"]}
+    assert by["D4"]["value"] == 300 and by["D4"]["agreed"] and by["D9"]["open"] and not by["D9"]["agreed"]
+    with pytest.raises(ValueError):
+        goals.change(project, "agree", id="D9")
+    assert goals.change(project, "set", id="D9", target="Built in", said=True)["rows"][-2]["agreed"]
+    assert goals.main(["--project", str(project), "add", "Color", "is", "black"]) == 0
+    assert goals.main(["--project", str(project), "add", "Mass", "<=", "heavy"]) == 2
+    assert [r["id"] for r in blockouts.load(project)["rows"]] == ["material", "D4"]  # options are scored on numbers
+
+
+def test_analysis_isnt_done_while_a_requirement_is_only_an_estimate(project):
+    goals.change(project, "add", name="Travel", sign=">=", value=600, unit="mm", check="Tape measure", said=True)
+    step = lambda: next(f for f in folders.load(project)["folders"] if f["id"] == "analysis")["steps"][-1]
+    assert step()["left"] == "1 not checked"
+    requirement_checks.record(project, "travel", how="cad", result=620, says="Rail length")
+    assert step()["left"] == "1 only on paper"
+    requirement_checks.record(project, "travel", how="measurement", result=615, says="Tape measure", final=True)
+    assert step()["ok"]
 
 
 def test_questions(project):

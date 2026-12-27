@@ -6,6 +6,9 @@ Requirements tab and for agents. Every requirement says who it came from:
     source: user_primary     the person said it, or agreed to it
     source: ai_inferred      the agent's guess. It stays marked as a guess until the person agrees
 
+One that isn't a number has its goal in words (`target`). One with `status: open` hasn't been decided. What shows that a
+requirement is met is in env_core/requirement_checks.py.
+
 Questions for the person live in `requirements/questions.yaml`. Ask there instead of guessing, and the workbench shows them:
 
     - {id: q1, ask: How heavy is the heaviest camera?, why: It sets the motor and the rail, options: [1 kg, 2 kg], answer: ''}
@@ -83,8 +86,8 @@ def _locked(root: Path) -> Dict[str, Any]:
         return {"locked": False, "changed": [], "on": ""}
     except Exception:  # noqa: BLE001 - a settings file that can't be read is reported by the checks
         return {"locked": False, "changed": [], "on": ""}
-    was = {r.get("id"): (r.get("operator"), r.get("value")) for r in _rows(old.get("custom_requirements"))}
-    new = {r.get("id"): (r.get("operator"), r.get("value")) for r in _rows(now.get("custom_requirements"))}
+    was = {r.get("id"): (r.get("operator"), r.get("value"), r.get("target")) for r in _rows(old.get("custom_requirements"))}
+    new = {r.get("id"): (r.get("operator"), r.get("value"), r.get("target")) for r in _rows(now.get("custom_requirements"))}
     changed = sorted(str(k) for k in set(was) | set(new) if was.get(k) != new.get(k))
     a, b = old.get("requirements") or {}, now.get("requirements") or {}
     changed += sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
@@ -104,7 +107,7 @@ def load(root: Path) -> Dict[str, Any]:
     rows = []
     for r in _rows(req.get("custom_requirements")):
         op = str(r.get("operator") or ">=")
-        rows.append({"id": str(r.get("id") or _slug(r.get("name"))), "name": str(r.get("name") or r.get("id") or ""), "op": op if op in SIGNS else ">=", "value": number(r.get("value")), "unit": str(r.get("unit") or ""), "why": str(r.get("notes") or ""), "agreed": str(r.get("source") or "user_primary") == "user_primary", "built_in": False})
+        rows.append({"id": str(r.get("id") or _slug(r.get("name"))), "name": str(r.get("name") or r.get("id") or ""), "op": op if op in SIGNS else ">=", "value": number(r.get("value")), "unit": str(r.get("unit") or ""), "why": str(r.get("notes") or ""), "target": str(r.get("target") or ""), "check": str(r.get("check") or ""), "group": str(r.get("group") or ""), "open": str(r.get("status") or "").lower() == "open", "agreed": str(r.get("source") or "user_primary") == "user_primary" and str(r.get("status") or "").lower() != "open", "built_in": False})
     rules = []
     for f in FIELD_CATALOG:  # numbers Veriment's own checks use
         path = f["path"].split(".")
@@ -160,15 +163,16 @@ def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
     elif op == "add":
         name = str(a.get("name") or "").strip()
         v = number(a.get("value"))
-        if not name or v is None:
-            raise ValueError("A requirement needs a name and a number")
-        if str(a.get("sign") or ">=") not in SIGNS:
-            raise ValueError("Use >=, <= or ==")
+        words = " ".join(str(a.get("target") or "").split())
+        if not name or (v is None and not words):
+            raise ValueError("A requirement needs a name, and a number or a goal in words")
+        if not words and str(a.get("sign") or ">=") not in SIGNS:
+            raise ValueError("Use >=, <=, == or is")
         new, n = _slug(a.get("id") or name), 2
         base = new
         while any(str(r.get("id")) == new for r in rows):
             new, n = f"{base}_{n}", n + 1
-        rows.append({"id": new, "name": name, "operator": str(a.get("sign") or ">="), "value": v, "unit": str(a.get("unit") or ""), "group": "mission", "source": "user_primary" if a.get("said") else "ai_inferred", "notes": str(a.get("why") or "")})
+        rows.append({"id": new, "name": name, **({"target": words} if words else {"operator": str(a.get("sign") or ">="), "value": v, "unit": str(a.get("unit") or "")}), "status": "fixed" if a.get("said") else "flexible", "check": str(a.get("check") or ""), "group": "mission", "source": "user_primary" if a.get("said") else "ai_inferred", "notes": str(a.get("why") or "")})
         save(custom_requirements=rows)
     elif op in ("set", "agree", "remove"):
         built = next((r for r in load(root)["rules"] if r["id"] == rid), None)
@@ -191,10 +195,20 @@ def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
                 for k, to in (("value", "value"), ("name", "name"), ("unit", "unit"), ("why", "notes"), ("sign", "operator")):
                     if a.get(k) is not None:
                         row[to] = a[k]
-                if number(row.get("value")) is None or row.get("operator") not in SIGNS:
+                if str(a.get("target") or "").strip():
+                    row["target"] = " ".join(str(a["target"]).split())
+                    row.pop("value", None), row.pop("operator", None)
+                elif number(a.get("value")) is not None:
+                    row.pop("target", None)
+                    row.setdefault("operator", ">=")
+                if not row.get("target") and (number(row.get("value")) is None or row.get("operator") not in SIGNS):
                     raise ValueError("That isn't a number")
+            if op == "agree" and str(row.get("status") or "").lower() == "open":
+                raise ValueError("Nobody has decided this one yet. Set it first")
             if op == "agree" or a.get("said"):
                 row["source"] = "user_primary"
+                if row.get("status"):
+                    row["status"] = "fixed"
             elif op == "set":
                 row["source"] = "ai_inferred"  # a number the agent changed is a guess again
             save(custom_requirements=rows)
@@ -221,7 +235,16 @@ def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
 
 def show(r: Mapping[str, Any]) -> str:
     v = r.get("value")
+    if r.get("target"):
+        return str(r["target"])
     return f"{SIGNS.get(r.get('op'), '')} {v:g} {r.get('unit') or ''}".strip() if v is not None else "no number yet"
+
+
+def _said_number(t: str) -> float:
+    try:
+        return float(t)
+    except ValueError:
+        raise ValueError(f"{t!r} isn't a number. For a goal in words: env-goals add NAME is WORDS") from None
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -231,16 +254,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sub.add_parser("list", help="Goal, requirements, questions and the lock")
     p = sub.add_parser("about", help="Say in one sentence what it does")
     p.add_argument("text")
-    p = sub.add_parser("add", help='Add a requirement: env-goals add "Travel" ">=" 600 mm')
+    p = sub.add_parser("add", help='Add a requirement: env-goals add "Travel" ">=" 600 mm, or in words: env-goals add "Material" is "ASA"')
     p.add_argument("name")
-    p.add_argument("sign", choices=list(SIGNS))
-    p.add_argument("value", type=float)
+    p.add_argument("sign", choices=[*SIGNS, "is"])
+    p.add_argument("value")
     p.add_argument("unit", nargs="?", default="")
+    p.add_argument("--check", default="", help='what will show that it is met: "Scale", "Tap test", "Quotes"')
     p.add_argument("--why", default="", help="what it is for, or where the number comes from")
     p.add_argument("--said", action="store_true", help="the person said this number. Without it, it is marked as your guess")
-    p = sub.add_parser("set", help="Change a number")
+    p = sub.add_parser("set", help="Change a number, or the goal in words")
     p.add_argument("id")
-    p.add_argument("value", type=float)
+    p.add_argument("value")
     p.add_argument("--said", action="store_true", help="the person asked for this change")
     p = sub.add_parser("agree", help="Record that the person agreed to one. Only with their own words")
     p.add_argument("id")
@@ -257,9 +281,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if a.cmd == "about":
             s = change(root, "about", text=a.text)
         elif a.cmd == "add":
-            s = change(root, "add", name=a.name, sign=a.sign, value=a.value, unit=a.unit, why=a.why, said=a.said)
+            s = change(root, "add", name=a.name, why=a.why, check=a.check, said=a.said, **({"target": a.value} if a.sign == "is" else {"sign": a.sign, "value": _said_number(a.value), "unit": a.unit}))
         elif a.cmd == "set":
-            s = change(root, "set", id=a.id, value=a.value, said=a.said)
+            words = any(r["id"] == a.id and r["value"] is None for r in load(root)["rows"])
+            s = change(root, "set", id=a.id, said=a.said, **({"target": a.value} if words else {"value": _said_number(a.value)}))
         elif a.cmd == "agree":
             s = change(root, "agree", id=a.id)
         elif a.cmd == "remove":
@@ -273,7 +298,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     print(f"Goal: {s['about'] or 'not written yet'}")
     for r in s["rows"] + s["rules"]:
-        print(f"  {r['id']:32} {r['name']}: {show(r)}{'' if r['agreed'] else '   (your guess, not agreed)'}")
+        print(f"  {r['id']:32} {r['name']}: {show(r)}{'' if r['agreed'] else '   (nobody has decided)' if r.get('open') else '   (your guess, not agreed)'}")
     for t in s["push"]:
         print(f"  {t['id']:32} {t['name']}: the {t['way']} the better")
     for q in s["questions"]:

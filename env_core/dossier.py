@@ -363,40 +363,35 @@ def generate_dossier(
                 </section>"""
 
         if raw_cust:
+            from env_core.workbench_modes import requirements as _requirements
+
+            standing = {x["id"]: x for x in _requirements(design.project_root)["items"]}
             cust_rows = []
             for r in raw_cust:
                 if not isinstance(r, dict):
                     continue
                 rname = str(r.get("name", r.get("id", "Requirement")))
-                op = str(r.get("operator", ">="))
-                val_r = float(r.get("value", 0.0))
-                unit_r = str(r.get("unit", ""))
+                x = standing.get(str(r.get("id") or r.get("name")), {})
                 src_r = str(r.get("source", "user_primary")).lower()
                 src_badge = (
                     "<span class='mini-badge' style='color:#ffb880;border:1px solid #f26c1d;background:rgba(242,108,29,0.16)'>★ PRIMARY</span>"
                     if src_r == "user_primary"
                     else "<span class='mini-badge' style='color:#c8b282;border:1px dashed #8a7852;background:#242424'>AI-INFERRED</span>"
                 )
-                mkey = str(r.get("metric_key", ""))
-                cur_v = tel_nums.get(mkey) if mkey else None
-                notes = str(r.get("notes", ""))
-                cur_txt = f"{cur_v:g} {unit_r}".strip() if cur_v is not None else "Manual check"
-                if cur_v is not None:
-                    ok = (cur_v >= val_r) if op == ">=" else ((cur_v <= val_r) if op == "<=" else abs(cur_v - val_r) <= 1e-6)
-                    st_col, st_lbl = ("#22c55e", "PASS") if ok else ("#ef4444", "FAIL")
-                else:
-                    st_col, st_lbl = ("#ffaa66", "TRACKED")
+                notes = " ".join(s for s in (str(r.get("notes", "")), x.get("says", "")) if s)
+                st_lbl = x.get("word", "Not checked")
+                st_col = {"met": "#22c55e", "failed": "#ef4444", "failed_paper": "#ef4444", "open": "#ffaa66"}.get(x.get("state", ""), "#9a9a9a")
                 cust_rows.append(
                     f"<tr><td>{src_badge}</td><td><strong>{_esc(rname)}</strong><div style='color:#9a9a9a;font-size:11.5px'>{_esc(notes)}</div></td>"
-                    f"<td><code>{_esc(op)} {val_r:g} {_esc(unit_r)}</code></td>"
-                    f"<td><strong>{_esc(cur_txt)}</strong></td>"
+                    f"<td>{_esc(x.get('target', ''))}</td>"
+                    f"<td><strong>{_esc(x.get('result') or '')}</strong> {_esc(x.get('check', ''))}</td>"
                     f"<td><span class='mini-badge' style='color:{st_col}'>{st_lbl}</span></td></tr>"
                 )
             if cust_rows:
                 opt_html += f"""<section class="panel">
-                  <div class="panel-head"><h2>User-Defined Custom Hard Requirements</h2><span class="hint">Pinned in <code>requirements.lock.json</code> via <code>env-reqs.exe</code></span></div>
+                  <div class="panel-head"><h2>Requirements</h2><span class="hint">From <code>system.yaml</code>. What shows each one is in <code>evidence.yaml</code></span></div>
                   <table class="metrics-tbl">
-                    <thead><tr><th>Origin</th><th>Requirement &amp; Rationale</th><th>Limit</th><th>Measured / Sim</th><th>Status</th></tr></thead>
+                    <thead><tr><th>Origin</th><th>Requirement &amp; Rationale</th><th>Target</th><th>Result and check</th><th>Status</th></tr></thead>
                     <tbody>{''.join(cust_rows)}</tbody>
                   </table>
                 </section>"""

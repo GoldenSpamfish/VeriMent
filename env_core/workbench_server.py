@@ -786,8 +786,10 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
     }
 
 
-def project_verdict(grade_cards: Dict[str, Any], critic: Dict[str, Any]) -> str:
-    """One verdict for the project. Only finished checks can give GO; the critic can only block."""
+def project_verdict(grade_cards: Dict[str, Any], critic: Dict[str, Any], missed: int = 0) -> str:
+    """One verdict for the project. Only finished checks can give GO; the critic and a missed fixed requirement can only block."""
+    if missed:
+        return "NO_GO"
     declared = str(critic.get("verdict") or "").upper().replace("-", "_").replace(" ", "_")
     if int(critic.get("open_critical") or 0) > 0 or declared == "NO_GO":
         return "NO_GO"
@@ -1699,7 +1701,7 @@ def create_workbench_handler(
                         int(snap.get("open_fails", 0)),
                         int(gc_counts.get("FAIL", 0)) + int(gc_counts.get("ERROR", 0)),
                     )
-                    verdict = project_verdict(gc, cl)
+                    verdict = project_verdict(gc, cl, sum(1 for x in workbench_modes.requirements(root)["items"] if x["status"] == "fixed" and x["state"] in ("failed", "failed_paper")))
                     outdated = check_freshness.outdated(root, gc.get("cards") or [])
                     if outdated and verdict == "GO":
                         verdict = "CONDITIONAL_GO"  # passed, but on CAD that has changed since
@@ -2430,7 +2432,7 @@ def create_workbench_handler(
                         if parts[1] == "folders":
                             d = folders.change(root, op, **{k: body[k] for k in ("id", "name", "color", "text", "tab", "at", "way") if k in body})
                         elif parts[1] == "goals":
-                            d = goals.change(root, op, said=True, **{k: body[k] for k in ("id", "name", "sign", "value", "unit", "why", "text") if k in body})
+                            d = goals.change(root, op, said=True, **{k: body[k] for k in ("id", "name", "sign", "value", "unit", "target", "why", "text") if k in body})
                             q = next((q for q in d["questions"] if q["id"] == str(body.get("id"))), None)
                             if op == "answer" and q and q["answer"]:
                                 say = f"Answer to your question {q['id']}, \"{q['ask']}\": {q['answer']}. Turn it into a requirement if it sets one."

@@ -25,6 +25,7 @@ These are the five folders on the workbench's top bar. What goes in each, when i
    ```
 2. The workbench opens on Requirements. The AI adds numbers and questions there, and you answer, change or agree. Its guesses stay marked until you do. From a terminal: `env-goals list`.
 3. Press **Lock requirements** when they're right. After that a check fails if anyone loosens one. For control modes, declared joints and nested requirements there is also `env-reqs system.yaml`.
+4. Already written down somewhere else? `env-reqs . --import requirements.md` reads the table.
 
 ## Blockout
 1. The AI makes two to four rough options in `blockouts/`, each with simple CAD and a number for every requirement: `env-blockout new`, then `env-blockout draw`.
@@ -34,6 +35,8 @@ These are the five folders on the workbench's top bar. What goes in each, when i
 The picked option becomes real CAD, boards and wiring. Freeze where parts meet in `PROJECT_STATE.md` before detailing them.
 
 ## Analysis
+Record each result as it comes in with `env-reqs . --record ID ...`. The Analysis folder then shows what is met, what is only fine on paper and what nobody has checked. `env-reqs . --check` prints the same list.
+
 Once a part or subsystem direction is approved, dispatch fast scoped verification loops:
 ```bash
 # Fast subsystem-scoped loops (ideal for parallel Mechanical / Electrical / Software chats)

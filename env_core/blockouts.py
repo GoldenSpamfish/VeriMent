@@ -88,7 +88,7 @@ def read(root: Path, path: Path, wanted: Sequence[Mapping[str, Any]], push: Sequ
 
 
 def load(root: Path) -> Dict[str, Any]:
-    """Every option, and the requirements they are compared on. The picked one comes first."""
+    """Every option, and the requirements they are compared on. The picked one comes first. Requirements in words aren't scored."""
     root = Path(root).resolve()
     g = goals.load(root)
     rows = [r for r in g["rows"] if r["value"] is not None]

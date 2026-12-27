@@ -1,6 +1,11 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Checks shows your requirements.** Every requirement is in the tab with its target, what will settle it, and what has shown it so far: met, not met, fine on paper, not checked or not decided. An estimate never counts as met.
+- **Requirements can be words,** such as "ASA" or "no soldering". `env-reqs PROJECT --import FILE` reads a whole requirements document.
+- **Results are kept with their source** in `evidence.yaml` (`env-reqs --record`). If the file behind one changes, it is marked as old.
+- **An empty design no longer gets a CONDITIONAL_GO.** A missed fixed requirement is a NO_GO.
+- **Saving requirements keeps your comments** and any fields the editor doesn't know.
 - **Make is a parts list.** Every part, board, harness and bought part in one table, with its quantity, material and files. Click a part for its drawing (PDF) and every CAD format, written when you ask for it.
 - **Folders on the top bar:** Requirements, Blockout, Design, Analysis and Build, in the order the work happens. Each has a color, says what goes in it and shows what's left. Only the open one shows its tabs. Add, rename, recolor and move them in the workbench or with `env-folders`; both change `folders.yaml`. The rules are in `docs/FOLDERS.md`, and agents get them when a session starts. A view's `folder:` replaces `group:`, which still works.
 - **Requirements tab (`env-goals`):** the goal, the numbers, and questions from the AI with likely answers as buttons. The AI's guesses stay marked until you agree.

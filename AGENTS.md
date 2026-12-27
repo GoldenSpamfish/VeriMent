@@ -22,6 +22,7 @@ Run CLIs from Veriment's virtual environment (or PATH once activated via `script
 - **Personal Profile, Tour & Shop Inventory:** `env-setup`, `env-tour`, `env-profile --agent-brief`, `env-inventory` (standalone Git photo inventory + locator)
 - **Bootstrap New Project:** `env-init <project_dir> [--name "..."] [--domain general]`
 - **Requirements & Declared-Joints Studio:** `env-reqs <path/to/system.yaml> [--cli]`
+- **Requirements against results:** `env-reqs <project> --check` (list), `--import FILE` (from a document), `--record ID ...` (a result)
 - **Lock Requirements Snapshot:** `env-lock <path/to/system.yaml> [--verify]`
 - **Grade + Readiness Dossier:** `env-grade <path/to/system.yaml> [--discipline mechanical|electronics|thermal|software|fluids] [--check <id>] [--body <name>] [--force] [--live-cad] [--open]`
 - **Monte Carlo Tolerance Stackup:** `env-tolerance <path/to/system.yaml> --samples 128`
@@ -42,11 +43,19 @@ Every project has the same folders, on the workbench's top bar and in the projec
 - **Skipping ahead is fine when the person wants it.** Say in one line what was skipped. Don't invent requirements or options to fill a folder.
 - **Never** agree to a requirement, lock, or pick an option for the person. `env-goals agree` and `env-blockout pick` need their own words.
 
+## Requirements: one list, in the project (every agent)
+`system.yaml` holds **every** requirement, and the Checks tab shows each one with what proves it. A requirements document, a chat or a plan is a copy. Do this in order:
+1. **Write them all down first,** before CAD, wiring or code. Include the ones that aren't numbers ("ASA", "no soldering"): give those a `target` in words. Mark each `fixed` (the user said so), `flexible` (your proposal, may move) or `open` (nobody has decided), and name the `check` that will settle it. `env-goals add` writes one at a time. Format: top of `env_core/requirement_checks.py`.
+2. **Written somewhere else already?** `env-reqs PROJECT --import FILE` reads a Markdown or CSV table with the columns ID, Requirement, Target, Status and Check. If the user changes the document, import it again the same day. Count the rows on both sides.
+3. **Record a result as soon as you have it:** `env-reqs PROJECT --record D4 --how calculation --result 250 --file calc/budget.py --says "Reference parts plus 15%"`. Words instead of a number: `--met` or `--no-met`. List every file the result came from, so it is marked old when one changes.
+4. **`--final` only when the named check was really done.** A calculation, a CAD measurement or a simulation of something that is to be weighed, flown or built stays an estimate, and the tab says "On paper". Only the user can settle a check that says it is theirs. Never record a result you didn't get.
+5. **Before you show the project or stop,** run `env-reqs PROJECT --check`. Fix what it lists under `fix:`. Report what isn't met and what nobody has checked in plain words. An empty Checks tab means this step was skipped.
+
 ---
 
 ## 3. Clean Separation: Core Repo vs. Project Repos
 - **Project Repos (`<MyProject>/`):**
-  - Own design files (`cad/`, `eda/`, `firmware/`, `sim/`), `system.yaml`, `requirements.lock.json`, `PROJECT_STATE.md`, generated dossiers (`reports/env_dossier/`), and bench logs.
+  - Own design files (`cad/`, `eda/`, `firmware/`, `sim/`), `system.yaml`, `evidence.yaml`, `requirements.lock.json`, `PROJECT_STATE.md`, generated dossiers (`reports/env_dossier/`), and bench logs.
   - Plug in domain-specific physics, vehicle dynamics, custom domain checklists, or custom SITL/cockpits via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml` — keep `Veriment` domain-agnostic!
   - **Parallel Subsystem Chats & Multi-Agent CAD/FEA Orchestration:**
     - Read `PROJECT_STATE.md` at session start, update it on interface changes, and run `env-grade system.yaml --discipline <scope>` so parallel chats write scoped `subsystem_<scope>.html` reports without clobbering `readiness_dossier.html`.

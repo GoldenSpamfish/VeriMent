@@ -206,7 +206,8 @@ def test_modes_over_http(project: Path) -> None:
         assert call("GET", "/tree?model=nope")[1]["measures"]["Rod"]["size_mm"] == [4.0, 4.0, 380.0]
         h = call("GET", "/wiring")[1]["harnesses"][0]
         assert h["routes"][0]["routed_mm"] == pytest.approx(380, rel=0.02) and h["state"] == "ok"
-        assert call("GET", "/checks")[1] == {"checks": [], "never": []}
+        got = call("GET", "/checks")[1]
+        assert (got["checks"], got["never"], got["requirements"]["total"]) == ([], [], 0) and got["requirements"]["problems"]
         assert call("GET", "/changes")[1]["edits"] == []
         assert call("POST", "/progress", {"guide": "docs/g.md", "step": "s1", "done": True})[0] == 200
         assert list(call("GET", "/progress")[1]["progress"]["docs/g.md"]) == ["s1"]

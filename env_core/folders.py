@@ -33,11 +33,11 @@ ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 # `ask`: what only the person decides here. `agent`: how the agent works in this folder.
 BASE: List[Dict[str, Any]] = [
     {"id": "requirements", "name": "Requirements", "color": "violet", "tabs": ["goals"], "files": ["system.yaml", "requirements/"],
-     "for": "What it has to do, in numbers.",
+     "for": "What it has to do.",
      "holds": "The goal in one sentence, the requirements, open questions, and what was learned from data sheets.",
      "not": "How it works. A motor or a material is a design choice, unless the person insists on it.",
      "ask": "Every number is the person's to agree to, and only they lock them.",
-     "agent": "Start here. Ask up to three questions at a time with env-goals ask, and say what each answer changes. Add each number with env-goals add. A number the person didn't give is a guess and stays marked as one. Five to ten requirements are plenty to begin with."},
+     "agent": "Start here. Ask up to three questions at a time with env-goals ask, and say what each answer changes. Add each one with env-goals add, in words if it isn't a number, and name the check that will settle it. One the person didn't give is a guess and stays marked as one. Five to ten requirements are plenty to begin with."},
     {"id": "blockout", "name": "Blockout", "color": "amber", "tabs": ["blockouts"], "files": ["blockouts/"],
      "for": "Rough options, side by side.",
      "holds": "Two to four different ways to do it, each with rough CAD and an estimate for every requirement.",
@@ -139,10 +139,10 @@ def _checks(root: Path) -> Dict[str, int]:
     """How many of the project's checks ran, failed, and never ran."""
     from env_core import workbench_modes
 
-    if not (root / "reports" / "env_dossier").is_dir():
-        return {"ran": 0, "failed": 0, "never": 0}
     d = workbench_modes.checks(root, [])
-    return {"ran": len(d["checks"]), "failed": sum(1 for c in d["checks"] if c["status"] == "FAIL"), "never": len(d["never"])}
+    n = d["requirements"]["count"]
+    says = ", ".join(f"{n[k]} {t}" for k, t in (("failed", "not met"), ("failed_paper", "missed on paper"), ("paper", "only on paper"), ("not_checked", "not checked"), ("open", "not decided")) if n[k])
+    return {"left": says, "met": d["requirements"]["total"] > 0 and not says, "ran": len(d["checks"]), "failed": sum(1 for c in d["checks"] if c["status"] == "FAIL"), "never": len(d["never"])}
 
 
 def _n(n: int, one: str, many: str = "") -> str:
@@ -158,7 +158,8 @@ def progress(root: Path) -> Dict[str, List[Dict[str, Any]]]:
     live = [o for o in b["options"] if o["state"] != "dropped"]
     ids = [r["id"] for r in b["rows"]]
     gaps = sum(1 for o in live for i in ids if o["scores"].get(i, {}).get("value") is None)
-    guesses = sum(1 for r in g["rows"] if not r["agreed"])
+    guesses = sum(1 for r in g["rows"] if not r["agreed"] and not r["open"])
+    undecided = sum(1 for r in g["rows"] if r["open"])
     waiting = sum(1 for q in g["questions"] if not q["answer"])
     picked = next((o for o in live if o["state"] == "picked"), None)
     main = cad_model.find_models(root)
@@ -168,8 +169,8 @@ def progress(root: Path) -> Dict[str, List[Dict[str, Any]]]:
     return {
         "requirements": [
             row("The goal is written down", g["about"], "Say in a sentence what it does"),
-            row("There are requirements with numbers", [r for r in g["rows"] if r["value"] is not None], "Add the first few"),
-            row("The person agreed to every number", g["rows"] and not guesses, f"{_n(guesses, 'number is', 'numbers are')} still a guess" if guesses else "Nothing to agree to yet"),
+            row("There are requirements", g["rows"], "Add the first few"),
+            row("The person agreed to every one", g["rows"] and not guesses and not undecided, "; ".join(x for x in (f"{guesses} still a guess" if guesses else "", f"{undecided} not decided" if undecided else "") if x) or "Nothing to agree to yet"),
             row("No questions are waiting", not waiting, f"{_n(waiting, 'question')} waiting for the person"),
             row("The requirements are locked", g["lock"]["locked"] and not changed, f"Changed since they were locked: {', '.join(changed[:3])}" if changed else "Lock them in the Requirements tab"),
         ],
@@ -185,6 +186,7 @@ def progress(root: Path) -> Dict[str, List[Dict[str, Any]]]:
         "analysis": [
             row("Every check has run", c["ran"] and not c["never"], f"{c['never']} never ran" if c["ran"] else "Run env-grade system.yaml"),
             row("Nothing failed", c["ran"] and not c["failed"], f"{_n(c['failed'], 'check')} failed" if c["ran"] else "Nothing has been checked"),
+            row("Every requirement is met", c["met"], c["left"] or "There are no requirements yet"),
         ],
         "build": [
             row("There are assembly steps", (root / "assembly.yaml").is_file(), "Write assembly.yaml"),
@@ -310,7 +312,7 @@ def guide() -> str:
     """docs/FOLDERS.md, so the guide can't drift from what the workbench does."""
     out = ["# Folders", "", "Every project has the same five folders, in the order the work happens. They are on the workbench's top bar, and only the open one shows its tabs. People and agents use the same ones.", "",
            "| Folder | What it's for | Done when |", "|---|---|---|"]
-    done = {"requirements": "The person agreed to every number, no question is waiting, and the requirements are locked", "blockout": "At least two options have a number for every requirement, and the person picked one", "design": "The main assembly opens in 3D and its parts have materials", "analysis": "Every check has run and nothing failed", "build": "There are assembly steps and shop files"}
+    done = {"requirements": "The person agreed to every one, no question is waiting, and the requirements are locked", "blockout": "At least two options have a number for every requirement, and the person picked one", "design": "The main assembly opens in 3D and its parts have materials", "analysis": "Every check has run, nothing failed, and every requirement is shown to be met", "build": "There are assembly steps and shop files"}
     for f in BASE:
         out.append(f"| **{f['name']}** ({f['color']}) | {f['for']} | {done[f['id']]} |")
     out += ["", "You can go back, and you can skip ahead. The marks only show what's left.", ""]

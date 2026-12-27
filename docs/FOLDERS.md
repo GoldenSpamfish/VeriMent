@@ -4,10 +4,10 @@ Every project has the same five folders, in the order the work happens. They are
 
 | Folder | What it's for | Done when |
 |---|---|---|
-| **Requirements** (violet) | What it has to do, in numbers. | The person agreed to every number, no question is waiting, and the requirements are locked |
+| **Requirements** (violet) | What it has to do. | The person agreed to every one, no question is waiting, and the requirements are locked |
 | **Blockout** (amber) | Rough options, side by side. | At least two options have a number for every requirement, and the person picked one |
 | **Design** (blue) | The real thing: CAD, boards and wiring. | The main assembly opens in 3D and its parts have materials |
-| **Analysis** (teal) | Does it work, and how do we know? | Every check has run and nothing failed |
+| **Analysis** (teal) | Does it work, and how do we know? | Every check has run, nothing failed, and every requirement is shown to be met |
 | **Build** (green) | Making it, step by step. | There are assembly steps and shop files |
 
 You can go back, and you can skip ahead. The marks only show what's left.
@@ -18,7 +18,7 @@ You can go back, and you can skip ahead. The marks only show what's left.
 - **Doesn't:** How it works. A motor or a material is a design choice, unless the person insists on it.
 - **Files:** `system.yaml`, `requirements/`
 - **The person decides:** Every number is the person's to agree to, and only they lock them.
-- **Agents:** Start here. Ask up to three questions at a time with env-goals ask, and say what each answer changes. Add each number with env-goals add. A number the person didn't give is a guess and stays marked as one. Five to ten requirements are plenty to begin with.
+- **Agents:** Start here. Ask up to three questions at a time with env-goals ask, and say what each answer changes. Add each one with env-goals add, in words if it isn't a number, and name the check that will settle it. One the person didn't give is a guess and stays marked as one. Five to ten requirements are plenty to begin with.
 
 ## Blockout
 

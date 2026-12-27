@@ -485,6 +485,8 @@ def evaluate_requirements_integrity(
                                         )
                                     )
                 # Check locked custom requirements: cannot silently delete, flip operator, or loosen user-added hard specs!
+                from env_core.requirement_checks import _status, number, target_text
+
                 old_cust = {str(r.get("id", r.get("name", i))): r for i, r in enumerate(lock_snap.get("custom_requirements") or []) if isinstance(r, dict)}
                 new_cust = {str(r.get("id", r.get("name", i))): r for i, r in enumerate(cur_snap.get("custom_requirements") or []) if isinstance(r, dict)}
                 for cid, cr in old_cust.items():
@@ -503,9 +505,22 @@ def evaluate_requirements_integrity(
                     nr = new_cust[cid]
                     op = str(cr.get("operator", ">="))
                     nop = str(nr.get("operator", ">="))
-                    ov = float(cr.get("value", 0.0))
-                    nv = float(nr.get("value", 0.0))
-                    if nop != op:
+                    ov, nv = number(cr.get("value")), number(nr.get("value"))
+                    if (ov is None) != (nv is None) or str(cr.get("target") or "") != str(nr.get("target") or "") or (_status(cr) == "fixed" and _status(nr) != "fixed"):
+                        # Words can't be compared for looser or tighter, so any change to them needs a person
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=f"custom_requirement:{cid}",
+                                message=f"Custom requirement `{cr.get('name', cid)}` changed ({_status(cr)}, {target_text(cr)} -> {_status(nr)}, {target_text(nr)}) vs lockfile!",
+                                severity=Status.FAIL,
+                                suggested_fix="Restore it, or ask the user to approve the change and re-lock.",
+                            )
+                        )
+                    elif ov is None:
+                        continue
+                    elif nop != op:
                         loosened_count += 1
                         changed_count += 1
                         culprits.append(

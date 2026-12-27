@@ -206,6 +206,24 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
     return list(checks.values())
 
 
+BOOKKEEPING = {"sys.requirements_integrity", "sys.artifact_provenance_and_consistency", "sys.independent_adversarial_critic"}
+
+
+def _with_requirements(design: DesignIR, cards: List[GradeCard], verdict: str, reason: str) -> tuple[str, str]:
+    """A design that misses what was asked for is no GO, and one nobody compared with it isn't a full GO."""
+    from env_core import requirement_checks as rc
+
+    d = rc.load(design.project_root, [c.to_dict() for c in cards])
+    fixed = [x for x in d["items"] if x["status"] == "fixed"]
+    missed = [x["id"] for x in fixed if x["state"] in ("failed", "failed_paper")]
+    if missed:
+        return "NO_GO", f"{len(missed)} fixed requirement(s) not met: {', '.join(missed[:8])}. {reason}"
+    if not d["items"]:
+        return verdict, f"{reason} {rc.NONE_WRITTEN}"
+    unsettled = [x for x in d["items"] if x["state"] == "open" or x["status"] == "fixed" and (x["state"] != "met" or x["outdated"])]
+    return ("CONDITIONAL_GO" if verdict == "GO" and unsettled else verdict), f"{reason} {rc.summary(d)}."
+
+
 def evaluate_coverage(
     design: DesignIR,
     cards: List[GradeCard],
@@ -301,6 +319,13 @@ def evaluate_coverage(
     else:
         verdict = "GO"
         reason = f"All {g1_req_tot} required Gate-1 CDR checks PASSED with margin."
+
+    # Bookkeeping alone (is the lock intact?) says nothing about the hardware
+    if verdict != "NO_GO" and not any(c.status in (Status.PASS, Status.WARN, Status.MARGINAL) and c.check_id not in BOOKKEEPING for c in cards):
+        verdict = "NOT_CHECKED"
+        reason = "Nothing about the design itself has been checked yet, only that its files are in order."
+    if not disciplines:
+        verdict, reason = _with_requirements(design, cards, verdict, reason)
 
     return CoverageReport(
         project_id=design.project_id,
