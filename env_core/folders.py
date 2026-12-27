@@ -57,12 +57,12 @@ BASE: List[Dict[str, Any]] = [
      "not": "Inputs somebody edits by hand. Those belong with the design.",
      "ask": "The person decides whether a result is good enough and what to test for real.",
      "agent": "Each view answers one question and leads with the answer. Say how it was solved and check it by hand. Record each result with env-reqs --record. When something fails, change the design and check again. If you have tried and it still can't be met, don't loosen the requirement: propose a change with env-goals propose, saying what you tried and what keeping it would take, and carry on with what doesn't depend on it."},
-    {"id": "build", "name": "Build", "symbol": "wrench", "color": "green", "tabs": ["build", "make"], "files": ["assembly.yaml", "buying.yaml", "make/"],
+    {"id": "build", "name": "Build", "symbol": "wrench", "color": "green", "tabs": ["build", "make"], "files": ["assembly.yaml", "buying.yaml", "prices.yaml", "make/"],
      "for": "Making it, step by step.",
      "holds": "Assembly steps, shop drawings, cut files, Gerbers and the shopping list.",
      "not": "Design changes. Make those in Design, then write the files again.",
      "ask": "Only the person orders parts or releases a drawing.",
-     "agent": "Write the shop files from the CAD with env-make, never by hand. Open each buy link before you mark it checked."},
+     "agent": "Write the shop files from the CAD with env-make, never by hand. Open each buy link before you mark it checked. Costs are in the BOM tab. env-price lists the lines with no price, and a price needs a source, such as a quote."},
 ]
 BUILT_IN = [t for f in BASE for t in f["tabs"]]
 FIXED = {f["id"] for f in BASE}

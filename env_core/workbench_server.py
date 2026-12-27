@@ -2480,6 +2480,11 @@ def create_workbench_handler(
                             buying.prefer([str(s) for s in body.get("prefer") or []][:20])
                             self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
                             return
+                        if isinstance(body.get("price"), dict):  # what one piece costs, from the person
+                            q = body["price"]
+                            buying.set_price(root, str(q.get("key") or ""), q.get("each"), str(q.get("from") or ""))
+                            self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                            return
                         if body.get("one"):  # a single part in a single format
                             q = body["one"]
                             self._send_json(200, {"file": make.one(root, str(q.get("file")), str(q.get("body")), str(q.get("format")))}, extra_headers=cookie_hdrs)

@@ -564,7 +564,9 @@ def ask(root: Path) -> Dict[str, Any]:
         r.pop("say", None)
     for b, o in ((b, o) for b in d["boards"] for o in was.get("boards") or [] if o["file"] == b["file"]):
         b.update({k: o.get(k) for k in ("files", "problems")})
-    return {**d, "kinds": KINDS, "formats": FORMATS, "written": bool(was), "old": was.get("old") or [], "wrote_sets": was.get("sets", 1), "machines": [m["name"] for m in machines()], "format_names": _WORDS, "buying": buying.ask(root), **{k: f for k, f in (("wire_pdf", "wires/harness_drawings.pdf"), ("wire_csv", "wires/wire_cut_list.csv")) if (root / "make" / f).is_file()}}
+    buy = buying.ask(root)
+    only = buying.add_costs(root, d, buy["rows"])
+    return {**d, "only_bom": only, "kinds": KINDS, "formats": FORMATS, "written": bool(was), "old": was.get("old") or [], "wrote_sets": was.get("sets", 1), "machines": [m["name"] for m in machines()], "format_names": _WORDS, "buying": buy, **{k: f for k, f in (("wire_pdf", "wires/harness_drawings.pdf"), ("wire_csv", "wires/wire_cut_list.csv")) if (root / "make" / f).is_file()}}
 
 
 def one(root: Path, file: str, body: str, fmt: str) -> str:

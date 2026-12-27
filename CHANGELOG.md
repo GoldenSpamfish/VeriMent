@@ -8,6 +8,7 @@
 - **Saving requirements keeps your comments** and any fields the editor doesn't know.
 - **Make is a parts list.** Every part, board, harness and bought part in one table, with its quantity, material and files. Click a part for its drawing (PDF) and every CAD format, written when you ask for it.
 - **More room on the top bar.** Folders always keep their names, and each has its own symbol, which you can change. When the open folder's tabs don't fit, they get a row of their own. The light, full screen, filter and report buttons moved into ⋯.
+- **BOM tab with costs** (it was Shop files). Every line has a cost and says where it comes from: a price you set, a checked shop page, or the BOM itself. Totals count whole packs and follow the number of machines. BOM lines that are in no CAD file are listed too. `env-price` does the same for agents.
 - **Hide a folder you're done with,** such as Blockout after you picked. It comes back when there is something to do in it, or from +.
 - **Click anywhere in a blockout's column** to see it in 3D.
 - **Big models open much faster when you switch projects.** The 3D view no longer redraws between every two parts. Each project also opens where its work is.
