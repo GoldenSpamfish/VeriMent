@@ -145,7 +145,7 @@ def build_static_site(out_dir: Path) -> Dict[str, Any]:
 
     raw_html = ui_html_path.read_text(encoding="utf-8")
     raw_state_json = json.dumps(state, ensure_ascii=False)
-    referenced_assets = sorted(_collect_asset_relpaths(raw_state_json, raw_html))
+    referenced_assets = sorted(_collect_asset_relpaths(raw_state_json, raw_html, (SITE_DIR / "index.html").read_text(encoding="utf-8").replace('"docs_assets/', '"/docs_assets/')))
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -196,6 +196,7 @@ def build_static_site(out_dir: Path) -> Dict[str, Any]:
             shutil.copy2(docs_assets_dir / rel, out_assets_dir / rel)
     (out_dir / "index.html").write_text(home, encoding="utf-8")
     shutil.copytree(SITE_DIR / "demo", out_dir / "demo")
+    shutil.copytree(SITE_DIR / "img", out_dir / "img")
     total_bytes += sum(f.stat().st_size for f in (out_dir / "demo").rglob("*") if f.is_file())
 
     nojekyll_file = out_dir / ".nojekyll"
