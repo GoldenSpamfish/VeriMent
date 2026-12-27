@@ -39,7 +39,7 @@ import urllib.request
 import webbrowser
 import yaml
 
-from env_core import assembly, buying, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, harnesses, machines, make, motion, part_edit, parts_info, sync, views, waits, workbench_modes
+from env_core import assembly, blockouts, bugs, buying, cad_context, cad_diff, cad_model, cad_repo, check_freshness, comments, compute, folders, goals, harnesses, machines, make, motion, part_edit, parts_info, sync, views, waits, workbench_modes
 from env_core.live_viewer import (
     _atomic_write_json,
     _is_safe_project_id,
@@ -96,9 +96,12 @@ ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
     "views.js": (ASSETS_DIR / "views.js", "application/javascript; charset=utf-8"),
     "modes.js": (ASSETS_DIR / "modes.js", "application/javascript; charset=utf-8"),
+    "plan.js": (ASSETS_DIR / "plan.js", "application/javascript; charset=utf-8"),
+    "bugs.js": (ASSETS_DIR / "bugs.js", "application/javascript; charset=utf-8"),
     "art.js": (ASSETS_DIR / "art.js", "application/javascript; charset=utf-8"),
     "tools3d.js": (ASSETS_DIR / "tools3d.js", "application/javascript; charset=utf-8"),
     "inspect.js": (ASSETS_DIR / "inspect.js", "application/javascript; charset=utf-8"),
+    "play.js": (ASSETS_DIR / "play.js", "application/javascript; charset=utf-8"),
     "build3d.js": (ASSETS_DIR / "build3d.js", "application/javascript; charset=utf-8"),
     "motion.js": (ASSETS_DIR / "motion.js", "application/javascript; charset=utf-8"),
     "dimensions.js": (ASSETS_DIR / "dimensions.js", "application/javascript; charset=utf-8"),
@@ -785,8 +788,10 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
     }
 
 
-def project_verdict(grade_cards: Dict[str, Any], critic: Dict[str, Any]) -> str:
-    """One verdict for the project. Only finished checks can give GO; the critic can only block."""
+def project_verdict(grade_cards: Dict[str, Any], critic: Dict[str, Any], missed: int = 0) -> str:
+    """One verdict for the project. Only finished checks can give GO; the critic and a missed fixed requirement can only block."""
+    if missed:
+        return "NO_GO"
     declared = str(critic.get("verdict") or "").upper().replace("-", "_").replace(" ", "_")
     if int(critic.get("open_critical") or 0) > 0 or declared == "NO_GO":
         return "NO_GO"
@@ -1698,7 +1703,7 @@ def create_workbench_handler(
                         int(snap.get("open_fails", 0)),
                         int(gc_counts.get("FAIL", 0)) + int(gc_counts.get("ERROR", 0)),
                     )
-                    verdict = project_verdict(gc, cl)
+                    verdict = project_verdict(gc, cl, sum(1 for x in workbench_modes.requirements(root)["items"] if x["status"] == "fixed" and x["state"] in ("failed", "failed_paper")))
                     outdated = check_freshness.outdated(root, gc.get("cards") or [])
                     if outdated and verdict == "GO":
                         verdict = "CONDITIONAL_GO"  # passed, but on CAD that has changed since
@@ -1710,7 +1715,7 @@ def create_workbench_handler(
                             "live": snap,
                             "discovered": disc,
                             "canvas2d": merged_canvas,
-                            "models": [cad_model.model_status(live_dir, m) for m in cad_model.find_models(root)],
+                            "models": [{**cad_model.model_status(live_dir, m), "blockout": m.get("blockout", "")} for m in cad_model.find_models(root) + blockouts.models(root)],
                             "health_summary": {
                                 "partial": bool(gc.get("partial")),
                                 "verdict": verdict,
@@ -1747,8 +1752,27 @@ def create_workbench_handler(
                     )
                     return
 
+                if sub in ("folders", "goals", "blockouts") and len(parts) == 2:
+                    d = {"folders": folders, "goals": goals, "blockouts": blockouts}[sub].load(root)
+                    if sub == "blockouts":
+                        ids = {m["blockout"]: m["id"] for m in blockouts.models(root)}
+                        for b in d["options"]:
+                            b["model_id"] = ids.get(b["id"], "")
+                            b["picture_url"] = f"/api/project/{pid}/blockout_image/{b['id']}" if b["picture"] else ""
+                    self._send_json(200, d, extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "blockout_image" and len(parts) == 3:
+                    b = next((b for b in blockouts.load(root)["options"] if b["id"] == parts[2]), None)
+                    if b is None or not b["picture"]:
+                        self._send_json(404, {"error": "No picture"})
+                    else:
+                        p = root / b["picture"]
+                        self._send_bytes(200, p.read_bytes(), {".webp": "image/webp", ".png": "image/png"}.get(p.suffix.lower(), "image/jpeg"), extra_headers=cookie_hdrs)
+                    return
+
                 if sub == "model" and len(parts) in (3, 4):
-                    model = next((m for m in cad_model.find_models(root) if m["id"] == parts[2]), None)
+                    model = next((m for m in cad_model.find_models(root) + blockouts.models(root) if m["id"] == parts[2]), None)
                     if model is None:
                         self._send_json(404, {"error": f"Unknown model '{parts[2]}'"})
                     elif len(parts) == 3:
@@ -1763,7 +1787,7 @@ def create_workbench_handler(
 
                 if sub in ("tree", "checks", "wiring") and len(parts) == 2:
                     # What the page shows beside the 3D view, for the drawn model it names
-                    models = cad_model.find_models(root)
+                    models = cad_model.find_models(root) + blockouts.models(root)
                     want = (qs.get("model") or [""])[0]
                     mdl = next((m for m in models if m["id"] == want), models[0] if models else None)
                     try:
@@ -1791,6 +1815,8 @@ def create_workbench_handler(
                             v["page_url"] = f"/api/project/{pid}/view_page/{v['id']}"
                         if v.get("kind") == "board" and v.get("board"):
                             v["board_url"] = f"/board/{v['id']}"
+                        if v.get("play"):
+                            v["play_url"] = f"/view_play/{v['id']}"
                         for im in (v.get("images") or {}).values():
                             im["url"] = f"/api/project/{pid}/view_image/{im['file']}" if im["file"] else ""
                     self._send_json(200, {"views": found}, extra_headers=cookie_hdrs)
@@ -1823,6 +1849,14 @@ def create_workbench_handler(
                         self._send_json(404, {"error": "No such picture"})
                         return
                     self._stream_file_with_etag(pic, views.PICTURES[pic.suffix.lower()], extra_headers=cookie_hdrs)
+                    return
+
+                if sub == "view_play" and len(parts) == 3:
+                    v = next((q for q in views.load(root) if q["id"] == parts[2] and q.get("play")), None)
+                    if v is None:
+                        self._send_json(404, {"error": "No such run"})
+                    else:
+                        self._stream_file_with_etag(root / views.DIR / v["play"], "application/json; charset=utf-8", extra_headers=cookie_hdrs)
                     return
 
                 if sub == "view_page" and len(parts) == 3:
@@ -2397,10 +2431,54 @@ def create_workbench_handler(
                     except machines.MachineError as exc:
                         self._send_json(400, {"error": str(exc)})
                     return
+                # POST /api/project/<id>/bugs: something in Veriment is wrong. It goes to the person's AI, or back as a link to GitHub's form
+                if parts[1] == "bugs" and len(parts) == 2:
+                    try:
+                        errs = body.get("errors") if isinstance(body.get("errors"), list) else []
+                        b = bugs.new(str(body.get("what") or ""), str(body.get("should") or ""), str(body.get("tab") or ""), str(body.get("browser") or ""), errs, [pid, root.name, str(entry.get("name") or "")])
+                        out = {"number": b["number"], "url": bugs.url(b)}
+                        if body.get("to") == "ai":
+                            out["comment"] = comments.create(live_dir, text=bugs.ask(b))["number"]
+                    except (ValueError, OSError) as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200, out, extra_headers=cookie_hdrs)
+                    return
+
                 # POST /api/project/<id>/sync: check out, check in, release, take over or update. Poll /edit/<job> for the result
                 if parts[1] == "sync" and len(parts) == 2:
                     jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))
                     self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
+                    return
+
+                # POST /api/project/<id>/folders, /goals or /blockouts: one change by the person. An answer, a lock or a pick also goes to the AI
+                if parts[1] in ("folders", "goals", "blockouts") and len(parts) == 2:
+                    op, say = str(body.get("op") or ""), ""
+                    try:
+                        if parts[1] == "folders":
+                            d = folders.change(root, op, **{k: body[k] for k in ("id", "name", "color", "symbol", "text", "tab", "at", "way") if k in body})
+                        elif parts[1] == "goals":
+                            d = goals.change(root, op, said=True, relock=True, **{k: body[k] for k in ("id", "name", "sign", "value", "unit", "target", "why", "text", "yes") if k in body})
+                            q = next((q for q in d["questions"] if q["id"] == str(body.get("id"))), None)
+                            if op == "answer" and q and q["answer"]:
+                                say = f"Answer to your question {q['id']}, \"{q['ask']}\": {q['answer']}. Turn it into a requirement if it sets one."
+                            elif op == "decide":
+                                c = next(c for c in d["changes"] if c["id"] == str(body.get("id")))
+                                say = (f"Yes, change {c['name']} from {c['was']} to {c['becomes']}." if c["state"] == "changed" else f"No, keep {c['name']} at {c['was']}. Find another way to meet it.") + (f" {c['said']}" if c["said"] else "")
+                            elif op == "lock":
+                                say = "I locked the requirements. The design is checked against them from here on."
+                        else:
+                            found = blockouts.decide(root, str(body.get("id") or ""), op, str(body.get("because") or ""))
+                            b = next(b for b in found["options"] if b["id"] == body["id"])
+                            d = {}
+                            if op != "open":
+                                say = f"I {op} the blockout \"{b['title']}\" ({b['id']}).{' ' + b['because'] if b['because'] else ''}"
+                        if say:
+                            comments.create(live_dir, text=say)
+                    except (ValueError, OSError) as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200, d, extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/assembly: change the build plan
@@ -2411,6 +2489,11 @@ def create_workbench_handler(
                     try:
                         if "prefer" in body:  # the shops you like, kept in your own workshop profile
                             buying.prefer([str(s) for s in body.get("prefer") or []][:20])
+                            self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                            return
+                        if isinstance(body.get("price"), dict):  # what one piece costs, from the person
+                            q = body["price"]
+                            buying.set_price(root, str(q.get("key") or ""), q.get("each"), str(q.get("from") or ""))
                             self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
                             return
                         if body.get("one"):  # a single part in a single format
@@ -2485,7 +2568,7 @@ def create_workbench_handler(
 
                 # POST /api/project/<id>/model/<model_id>/build
                 if len(parts) == 4 and parts[1] == "model" and parts[3] == "build":
-                    model = next((m for m in cad_model.find_models(root) if m["id"] == parts[2]), None)
+                    model = next((m for m in cad_model.find_models(root) + blockouts.models(root) if m["id"] == parts[2]), None)
                     if model is None:
                         self._send_json(404, {"error": f"Unknown model '{parts[2]}'"})
                         return

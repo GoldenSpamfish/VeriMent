@@ -664,6 +664,9 @@ def _replace_top_subblock(lines: List[str], top_key: str, subkey: str, new_block
             break
 
     if sub_start is not None and sub_end is not None:
+        # Comments and blank lines after the block belong to what follows
+        while sub_end > sub_start + 1 and (not lines[sub_end - 1].strip() or re.match(r" {0,2}#", lines[sub_end - 1])):
+            sub_end -= 1
         return lines[:sub_start] + new_block + lines[sub_end:]
     ins_pos = sec_end
     while ins_pos > sec_start + 1 and not lines[ins_pos - 1].strip():
@@ -735,40 +738,62 @@ def _patch_optimization_targets_in_yaml_lines(lines: List[str], targets: List[Di
     return _replace_req_subblock(lines, "optimization_targets", new_block)
 
 
+_REQ_KEYS = ("id", "name", "target", "operator", "value", "unit", "status", "check", "by_check", "group", "source", "parent", "metric_key", "notes")
+
+
 def _patch_custom_requirements_in_yaml_lines(lines: List[str], custom_reqs: List[Dict[str, Any]]) -> List[str]:
-    """Insert or replace `requirements.custom_requirements:` cleanly inside `requirements:`."""
+    """Insert or replace `requirements.custom_requirements:` cleanly inside `requirements:`.
+
+    A field the caller didn't send keeps what the file has, so an editor that knows only some fields can't drop the rest.
+    """
+    from env_core.requirement_checks import number
+
+    try:
+        now = ((yaml.safe_load("\n".join(lines)) or {}).get("requirements") or {}).get("custom_requirements") or []
+    except (yaml.YAMLError, AttributeError):
+        now = []
+    have = {str(r.get("id")).lower(): r for r in now if isinstance(r, dict) and r.get("id")}
+    quoted = lambda v: json.dumps(str(v).strip(), ensure_ascii=False)
     new_block: List[str] = []
     if custom_reqs:
         new_block.append("  custom_requirements:")
-        for r in custom_reqs:
-            rid = re.sub(r"[^A-Za-z0-9_]", "_", str(r.get("id") or r.get("name") or "req").strip().lower())
-            name = str(r.get("name") or rid).replace('"', "'")
-            op = str(r.get("operator", ">=")).strip()
-            if op not in (">=", "<=", "=="):
-                op = ">="
-            val = float(r.get("value", 0.0))
-            unit = str(r.get("unit", "")).replace('"', "'")
-            group = str(r.get("group", "mission")).lower()
+        for sent in custom_reqs:
+            raw_id = str(sent.get("id") or "").strip()
+            rid = re.sub(r"[^A-Za-z0-9_.-]", "_", raw_id or str(sent.get("name") or "req").strip().lower())
+            r = {**have.get(raw_id.lower(), {}), **sent}
+            if "target" in sent and "value" not in sent:  # the goal went from a number to words
+                r.pop("value", None), r.pop("operator", None)
+            elif number(sent.get("value")) is not None and "target" not in sent:
+                r.pop("target", None)
+            new_block.append(f"    - id: {rid if re.match(r'[A-Za-z_]', rid) else quoted(rid)}")
+            new_block.append(f"      name: {quoted(r.get('name') or rid)}")
+            if r.get("target"):
+                new_block.append(f"      target: {quoted(r['target'])}")
+            val = number(r.get("value"))
+            if val is None and not r.get("target"):
+                val = 0.0
+            if val is not None:
+                op = str(r.get("operator", ">=")).strip()
+                new_block.append(f'      operator: "{op if op in (">=", "<=", "==") else ">="}"')
+                new_block.append(f"      value: {_format_yaml_scalar(val)}")
+            if r.get("unit"):
+                new_block.append(f"      unit: {quoted(r['unit'])}")
+            for k in ("status", "check", "by_check"):
+                if r.get(k):
+                    new_block.append(f"      {k}: {quoted(r[k]) if k == 'check' else str(r[k]).strip()}")
+            group = str(r.get("group") or "mission")
+            new_block.append(f"      group: {group if re.fullmatch(r'[a-z_]+', group) else quoted(group)}")
             src = str(r.get("source", "user_primary")).lower()
-            if src not in ("user_primary", "ai_inferred"):
-                src = "user_primary"
-            mkey = str(r.get("metric_key", "")).strip()
-            notes = str(r.get("notes", "")).replace('"', "'").strip()
-            parent = str(r.get("parent") or "").strip()
-            new_block.append(f"    - id: {rid}")
-            new_block.append(f'      name: "{name}"')
-            new_block.append(f'      operator: "{op}"')
-            new_block.append(f"      value: {_format_yaml_scalar(val)}")
-            if unit:
-                new_block.append(f'      unit: "{unit}"')
-            new_block.append(f"      group: {group}")
-            new_block.append(f"      source: {src}")
-            if parent:
-                new_block.append(f'      parent: "{parent}"')
-            if mkey:
-                new_block.append(f"      metric_key: {mkey}")
-            if notes:
-                new_block.append(f'      notes: "{notes}"')
+            new_block.append(f"      source: {src if src in ('user_primary', 'ai_inferred') else 'user_primary'}")
+            if r.get("parent"):
+                new_block.append(f"      parent: {quoted(r['parent'])}")
+            if r.get("metric_key"):
+                new_block.append(f"      metric_key: {str(r['metric_key']).strip()}")
+            if r.get("notes"):
+                new_block.append(f"      notes: {quoted(r['notes'])}")
+            for k, v in r.items():
+                if k not in _REQ_KEYS and k in have.get(raw_id.lower(), {}):
+                    new_block.append(f"      {k}: {json.dumps(v, ensure_ascii=False, default=str)}")
     return _replace_req_subblock(lines, "custom_requirements", new_block)
 
 
@@ -1438,17 +1463,19 @@ def build_requirements_state(
         })
 
     # Custom user-added hard requirements (`requirements.custom_requirements`)
+    from env_core.requirement_checks import number, target_text
+
     custom_req_items: List[Dict[str, Any]] = []
     for raw_r in ((design.requirements or {}).get("custom_requirements") or []):
         if not isinstance(raw_r, dict):
             continue
         rid = str(raw_r.get("id", raw_r.get("name", "custom_req")))
         op = str(raw_r.get("operator", ">="))
-        val_r = float(raw_r.get("value", 0.0))
+        val_r = number(raw_r.get("value"))  # None when the target is words
         mkey = str(raw_r.get("metric_key", ""))
         cur_v = telemetry_nums.get(mkey) if mkey else None
         live_pass = None
-        if cur_v is not None:
+        if cur_v is not None and val_r is not None:
             if op == ">=":
                 live_pass = cur_v >= val_r
             elif op == "<=":
@@ -1461,7 +1488,12 @@ def build_requirements_state(
             "operator": op,
             "value": val_r,
             "unit": str(raw_r.get("unit", "")),
-            "group": str(raw_r.get("group", "mission")).lower(),
+            "group": str(raw_r.get("group", "mission")),
+            "target": str(raw_r.get("target") or ""),
+            "status": str(raw_r.get("status") or ""),
+            "check": str(raw_r.get("check") or ""),
+            "by_check": str(raw_r.get("by_check") or ""),
+            "goal": target_text(raw_r),
             "parent": str(raw_r.get("parent") or "").strip() or None,
             "source": str(raw_r.get("source", "user_primary")).lower(),
             "metric_key": mkey,
@@ -1551,7 +1583,7 @@ def print_requirements_cli(manifest_path: Path) -> int:
             orig_s = "PRIMARY" if cr.get("source") == "user_primary" else "AI-INF"
             cur_s = f"{cr['current_value']} {cr['unit']}".strip() if cr["current_value"] is not None else "—"
             lp_s = "MANUAL" if cr["live_pass"] is None else ("PASS" if cr["live_pass"] else "FAIL")
-            print(f"    - [{orig_s:7s}] {cr['name']:34s} {cr['operator']} {cr['value']} {cr['unit']:6s} | cur={cur_s:10s} ({lp_s})")
+            print(f"    - [{orig_s:7s}] {cr['name']:34s} {cr['goal']} | cur={cur_s:10s} ({lp_s})")
     opts = st.get("optimization_targets") or []
     if opts:
         print(f"  Optimization Targets ({len(opts)}):")
@@ -1615,13 +1647,6 @@ def launch_requirements_studio(
 ) -> None:
     """Launch the Unified Veriment Workbench focused on this project's Requirements & Lock tab."""
     mp = Path(manifest_path).resolve()
-    if "examples" not in mp.parent.parts:
-        try:
-            from env_core.project_git import ensure_project_git
-
-            ensure_project_git(mp.parent, init_if_missing=True)
-        except Exception:
-            pass
     from env_core.live_viewer import register_project
     from env_core.workbench_server import start_workbench_server
 

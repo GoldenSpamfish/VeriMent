@@ -22,6 +22,7 @@ Run CLIs from Veriment's virtual environment (or PATH once activated via `script
 - **Personal Profile, Tour & Shop Inventory:** `env-setup`, `env-tour`, `env-profile --agent-brief`, `env-inventory` (standalone Git photo inventory + locator)
 - **Bootstrap New Project:** `env-init <project_dir> [--name "..."] [--domain general]`
 - **Requirements & Declared-Joints Studio:** `env-reqs <path/to/system.yaml> [--cli]`
+- **Requirements against results:** `env-reqs <project> --check` (list), `--import FILE` (from a document), `--record ID ...` (a result)
 - **Lock Requirements Snapshot:** `env-lock <path/to/system.yaml> [--verify]`
 - **Grade + Readiness Dossier:** `env-grade <path/to/system.yaml> [--discipline mechanical|electronics|thermal|software|fluids] [--check <id>] [--body <name>] [--force] [--live-cad] [--open]`
 - **Monte Carlo Tolerance Stackup:** `env-tolerance <path/to/system.yaml> --samples 128`
@@ -29,24 +30,54 @@ Run CLIs from Veriment's virtual environment (or PATH once activated via `script
 
 ---
 
-## 2. Conversational 4-Phase Hardware Workflow (Priority Order!)
-Keep the current phase obvious and minimize wait times during creative alignment:
-1. **Phase 1 — Discovery & Datasheet-First Research:** Never guess dimensions, mounting patterns, masses, `VIN_MAX`, current draws, thermal caps, or bus pinouts. Research real datasheets first, model exact `Ref_*` reference envelopes (including mated-plug `Ref_KeepOut_Plug_*` clearances around every connector), validate COTS parts/O-ring glands against `env_core.cots_standards` (`lookup_as568` / `validate_as568_gland`), and record verified interfaces + datasheet sources in `PROJECT_STATE.md` (template: `templates/PROJECT_STATE.md`) and `bom_specs`.
-2. **Phase 2 — Spec Capture & Human Sign-Off (`env-reqs`):** Start with `domain: general` (`examples/general_starter.yaml`) so verification modules activate organically as subsystems appear. Tag user-stated specs `user_primary` and agent-derived defaults `ai_inferred`, separate hard limits from open-ended **Optimization Targets**, and launch `env-reqs system.yaml` so the user edits and clicks **Save & Lock** (`requirements.lock.json`).
-3. **Phase 3 — Architecture, Load Paths & Fast Visual Blockouts (Low Wait):** Settle structural ground datum, positive 6-DOF capture, serviceability/tool access (`>= 40 mm`), wire corridors (verified `<=` actual CAD route length with connector plugs attached), CG placement, mid-span panel stiffening ribs, deflected flexure `+u`/`-u` stroke sweeps, and thermal conduction paths *before* detailing fillets or PCB routing. Show quick visual blockouts (hero + ortho + centerline cutaways) early and often so the user steers the vision.
-4. **Phase 4 — "Send It Off" to Scoped Verification Loops + Ever-Present Adversarial Critic:** Once a subsystem direction is approved, run cheap fast gates first (`env-grade --discipline <scope> --force`), then Tier-2 (`env-tolerance`, `env-fea`, `env-cfd`, `env-prop`, `env-sitl`). Engage the fresh, read-only **Independent Adversarial Hardware Critic** (`adversarial-hardware-critic` skill -> `reports/adversarial_critic_ledger.json`) **proactively mid-horizon** whenever assumption risk justifies it (zero rigid round caps), **in the background** whenever a design seems to require relaxing requirements (keep exploring non-relaxation fixes while the user weighs the choice!), and on first-ready handoff before Gate-2/Gate-3 spend (`0` Gate-1 `FAIL`, `0` open `CRITICAL` critic findings, reviewed **Declared Joints**).
+## 2. The Work Goes Through Five Folders
+Every project has the same folders, on the workbench's top bar and in the project: **Requirements > Blockout > Design > Analysis > Build**. `env-folders` says which one you are in and what is left. `env-folders guide` ([docs/FOLDERS.md](docs/FOLDERS.md)) says what goes in each and who decides what. Run `env-folders` at the start of a session and before you move on.
+
+**The loop: talk, agree, compare, improve, revise, finish.** The person leads and you do the work.
+- **Talk before you write.** Say the idea back in your own words. Ask what it is for, what exists already and what would make it a failure. Say what looks hard. Don't open CAD on the first message.
+- **Improve in rounds.** Build, check against every requirement, fix, check again. After each round say in a few lines what changed, what is met now and what isn't.
+- **Can't meet a requirement?** Try other fixes first. Then `env-goals propose ID NEW --because "what you tried and the result" --keep "what it would take to keep it"`. The person gets **Change it** or **Keep it**. Never loosen one yourself, never word it so there is only one sensible answer, and carry on with work that doesn't depend on it.
+- **If the person changes their mind,** change the requirement with them, say what it affects, and check the affected parts again.
+- **Finished** means every folder is ticked: each requirement shown to be met by the check it names, no failed check, build steps and shop files written. On paper isn't met. Don't say it is finished before `env-folders` does.
+- **Lost the thread?** The last line of `env-folders`, `env-goals list` and `env-blockout list` is the next step and whose turn it is. When it is the person's turn, ask them and wait.
+
+1. **Requirements (`env-goals`):** Agree on what it has to do before how. Ask at most three questions at a time with `env-goals ask`, and say what each answer changes: they show up in the workbench with the likely answers as buttons. Add each number with `env-goals add`. Use `--said` only for a number the person gave. Everything else stays marked as your guess until they agree. Only the person locks them. Look up real data sheets for parts the person already named, and never guess sizes, hole patterns, mass, voltage or current.
+2. **Blockout (`env-blockout`):** Make two to four options that work in different ways. List each one's `shapes` (boxes and cylinders at the real outer size of the real parts) and run `env-blockout draw`. Give every requirement a number and say where it comes from, or write `unknown`. For each option settle what holds it together, how it is assembled and reached with tools, where wires run, where the weight sits and where heat goes. Then recommend one in a sentence or two and let the person pick. No fillets, screws or board layout yet.
+3. **Design:** Build what was picked, and name the main assembly in `system.yaml`. Freeze where parts meet (`PROJECT_STATE.md`, `interfaces.yaml`) before you detail them. If the layout has to change in a way the person would notice, go back to Blockout with it.
+4. **Analysis:** Cheap checks first (`env-grade --discipline <scope> --force`), then `env-tolerance`, `env-fea`, `env-cfd`, `env-prop`, `env-sitl`. Engage the fresh, read-only **Independent Adversarial Hardware Critic** (`adversarial-hardware-critic` skill -> `reports/adversarial_critic_ledger.json`) whenever assumptions pile up, whenever a design seems to need a looser requirement, and before any spending (`0` Gate-1 `FAIL`, `0` open `CRITICAL`, reviewed **Declared Joints**).
+5. **Build:** Assembly steps (`env-build`), shop files (`env-make`) and the shopping list. Only the person orders.
+
+- **A new tab goes in the folder whose question it answers:** what should it do, which way, what is it, does it work, how do we make it. `env-view new ID --title T --area A --folder analysis`.
+- **Skipping ahead is fine when the person wants it.** Say in one line what was skipped. Don't invent requirements or options to fill a folder.
+- **Never** agree to a requirement, lock, or pick an option for the person. `env-goals agree` and `env-blockout pick` need their own words.
+
+## Git from the start (every agent)
+- Every project is in Git from the first moment it has a `system.yaml`. The first Veriment command or hook that sees it starts the repository, keeps drawn CAD shapes out, and saves a first version. Never work on a project without it. If you see one, run any `env-` command on it.
+- Projects that share an `interfaces.yaml` one folder up get one repository together.
+- Commit when a step is finished and checked, before you start the next, and before you show a page. One change per commit, with a message a person would understand. Never leave a session with finished work uncommitted.
+- Don't delete an old design to replace it: change it and commit, or `env-cad move` it. The Changes tab compares versions.
+- Committing is local and needs no permission. Pushing does: ask the user, and never create or change a remote on your own. If there is no remote, say that the project exists only on this computer.
+
+## Requirements: one list, in the project (every agent)
+`system.yaml` holds **every** requirement, and the Checks tab shows each one with what proves it. A requirements document, a chat or a plan is a copy. Do this in order:
+1. **Write them all down first,** before CAD, wiring or code. Include the ones that aren't numbers ("ASA", "no soldering"): give those a `target` in words. Mark each `fixed` (the user said so), `flexible` (your proposal, may move) or `open` (nobody has decided), and name the `check` that will settle it. `env-goals add` writes one at a time. Format: top of `env_core/requirement_checks.py`.
+2. **Written somewhere else already?** `env-reqs PROJECT --import FILE` reads a Markdown or CSV table with the columns ID, Requirement, Target, Status and Check. If the user changes the document, import it again the same day. Count the rows on both sides.
+3. **Record a result as soon as you have it:** `env-reqs PROJECT --record D4 --how calculation --result 250 --file calc/budget.py --says "Reference parts plus 15%"`. Words instead of a number: `--met` or `--no-met`. List every file the result came from, so it is marked old when one changes.
+4. **`--final` only when the named check was really done.** A calculation, a CAD measurement or a simulation of something that is to be weighed, flown or built stays an estimate, and the tab says "On paper". Only the user can settle a check that says it is theirs. Never record a result you didn't get.
+5. **Before you show the project or stop,** run `env-reqs PROJECT --check`. Fix what it lists under `fix:`. Report what isn't met and what nobody has checked in plain words. An empty Checks tab means this step was skipped.
 
 ---
 
 ## 3. Clean Separation: Core Repo vs. Project Repos
 - **Project Repos (`<MyProject>/`):**
-  - Own design files (`cad/`, `eda/`, `firmware/`, `sim/`), `system.yaml`, `requirements.lock.json`, `PROJECT_STATE.md`, generated dossiers (`reports/env_dossier/`), and bench logs.
+  - Own design files (`cad/`, `eda/`, `firmware/`, `sim/`), `system.yaml`, `evidence.yaml`, `requirements.lock.json`, `PROJECT_STATE.md`, generated dossiers (`reports/env_dossier/`), and bench logs.
   - Plug in domain-specific physics, vehicle dynamics, custom domain checklists, or custom SITL/cockpits via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml` — keep `Veriment` domain-agnostic!
   - **Parallel Subsystem Chats & Multi-Agent CAD/FEA Orchestration:**
     - Read `PROJECT_STATE.md` at session start, update it on interface changes, and run `env-grade system.yaml --discipline <scope>` so parallel chats write scoped `subsystem_<scope>.html` reports without clobbering `readiness_dossier.html`.
     - Before fanning out parallel mechanical/CAD agents, lock a shared **`interfaces.yaml`** (`templates/interfaces.template.yaml`, validated via `env_core.multi_agent_icd.validate_icd`) defining world datum, per-agent file/body ownership (single fastener owner per bolted seam), bolt patterns, and `Ref_KeepOut_*.sc` boundary envelopes.
     - Sibling CAD agents run **concurrently** in isolated owned `.sc`/script files, export/link only frozen `Ref_KeepOut_*.sc` volumes, and run **pairwise boundary interference smoke-tests** (`env_core.multi_agent_icd.run_pairwise_boundary_suite`, <= 40 bodies per pair, `skip_within="occurrence"`) before assembling. Never allow sibling subagents to mutate another agent's owned files; escalate boundary clashes to the coordinator via **`send_message` Interface Change Requests (ICRs)**. Whenever shared geometry or datum scripts change, rebuild every downstream assembly atomically in the same edit cycle (audited by `scripts/build_*.py` mtime freshness).
     - **Continuum Solver Hygiene:** Serialize heavyweight Docker continuum solvers (`calculix_fea`, `openfoam_drag`, `analysis_situs_cnc`) cleanly rather than storming threads (`OMP_NUM_THREADS=4` default; named containers with pre-launch `docker rm -f` cleanup).
+  - **Veriment itself wrong?** A wrong number, a crash, or something in the way: follow [docs/FIXING_BUGS.md](docs/FIXING_BUGS.md) (`env-bug guide`). Write it down with `env-bug new`. If the person wants it fixed, `env-bug start N` gives you a separate copy to fix it in, and after their yes `env-bug use N` makes it work for them. A pull request is a separate yes. Update with `env-bug update`, which keeps their fixes.
   - **Do NOT hack `Veriment` solvers ad-hoc from inside a project chat.** Append reusable solver needs or newly discovered failure modes to `PROMOTION_QUEUE.md` tagged `[DRAFT / UNTESTED]` (or `[BLOCKED / AWAITING HARDWARE]`); once verified in the project or on hardware, upgrade the entry to `[READY / TESTED]` with **Source** and **Test Evidence** so the automated promotion evaluator can review and implement it.
 - **CAD Platform Adapters (`cad_adapters/`):**
   - Default bundled platforms: `solidcraft` (`.sc` full B-Rep suite + skills) and `step_stl` (universal Fusion 360 / FreeCAD / Onshape / SolidWorks / build123d exports). See `cad_adapters/CONTRIBUTING.md` to add new CAD platforms.

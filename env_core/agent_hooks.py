@@ -1061,6 +1061,10 @@ def run_hook_event(
         return {}
 
     project_root: Path = ws["project_root"]
+    from env_core import project_git
+
+    # Before anything is stored beside it: with Git, that place is inside .git. Also catches a system.yaml an agent has just written
+    git_said = project_git.started_text(project_git.start(project_root, later=True)) if ev in ("session-start", "post-tool") else ""
     live_dir = resolve_project_live_dir(project_root)
 
     # 1. SESSION-START
@@ -1082,6 +1086,12 @@ def run_hook_event(
         ]
         from env_core import comments
 
+        if (project_root / "system.yaml").is_file():
+            from env_core import requirement_checks
+
+            req = requirement_checks.load(project_root)
+            lines.append("Requirements: " + (requirement_checks.summary(req) if req["total"] else requirement_checks.NONE_WRITTEN)
+                         + (f" {len(req['problems'])} gap(s) in the list." if req["total"] and req["problems"] else "") + " List them with: env-reqs . --check")
         waiting = [c["number"] for c in comments.load_all(live_dir) if c["status"] == "open"]
         if waiting:
             shown = ", ".join(f"#{n}" for n in waiting[:8])
@@ -1094,7 +1104,16 @@ def run_hook_event(
         else:
             lines.append("Git: clean working tree (or non-git workspace).")
 
+        if git_said:
+            lines.append(git_said)
         lines.extend(_read_project_state_summary(project_root))
+        if (project_root / "system.yaml").is_file():
+            from env_core import folders
+
+            try:
+                lines.extend(folders.brief(project_root))
+            except Exception as exc:  # noqa: BLE001 - a broken settings file must not stop the session
+                lines.append(f"Folders can't be read: {str(exc)[:120]}")
 
         handoff = _read_json_safe(live_dir / "handoff.json")
         if isinstance(handoff, dict) and handoff.get("summary"):
@@ -1113,8 +1132,8 @@ def run_hook_event(
         lines.append(
             "Workflow: read `PROJECT_STATE.md`, check `interfaces.yaml` before parallel edits, verify before stopping."
         )
-        # Keep concise 6-10 lines
-        msg = "\n".join(lines[:10])
+        # The last two lines protect people's CAD edits, so they always make it in
+        msg = "\n".join(lines[:-2][:14] + lines[-2:])
         return _format_context_injection(h, ev, msg)
 
     # 2. PRE-INVOCATION & POST-TOOL

@@ -31,6 +31,17 @@ Ask: **"Show me the workbench as a page."** Claude runs `env-snapshot` and gives
 
 For your own computer, see [Getting started](GETTING_STARTED.md).
 
+## How a project goes
+
+1. **Talk.** Describe your idea, however rough. Expect questions before any CAD.
+2. **Agree.** Change or accept the requirements your AI suggests, then lock them.
+3. **Compare.** Pick one of a few rough options, or say none is right.
+4. **Improve.** Your AI builds it, checks it and fixes it, round after round. Look often and say what you'd change.
+5. **Revise.** If a requirement can't be met, your AI proposes a change and says what keeping it would take. You decide.
+6. **Finish.** It's done when every folder on the top bar is ticked.
+
+The box at the bottom left of the workbench shows the next step and whose turn it is. More: [Folders](FOLDERS.md).
+
 ## Make a circuit board
 
 You don't need KiCad or any board experience. Say what the board does, what plugs into it, its size and its screw holes. For example: **"Make a 56 × 30 mm board that switches a 24 V fan from a 3.3 V signal, with four M3 holes."**
@@ -58,13 +69,16 @@ Before you pay for boards:
 
 ### Once per project
 
-Run `env-cad setup` in a new project and commit what it changes. SolidCraft files carry a drawn copy of the shape that is about four fifths of their size. This keeps it out of Git, so the project stays small and quick to clone.
+Nothing to do for a new project: Veriment starts Git with this in place. For an older one, run `env-cad setup` and commit what it changes. SolidCraft files carry a drawn copy of the shape that is about four fifths of their size. This keeps it out of Git, so the project stays small and quick to clone.
 
 ## Tell us what broke
 
-Veriment is an alpha. [Send feedback](https://github.com/GoldenSpamfish/VeriMent/issues/new/choose), or ask Claude: **"Write this up as a Veriment issue, without anything private."**
+Veriment is an alpha, and anything odd is worth reporting.
 
-To fix something yourself, fork Veriment on GitHub, start the session on your fork, and ask: **"Fix this, run the tests, and open a pull request to GoldenSpamfish/VeriMent."** Each pull request is tested automatically.
+- **In the workbench:** press ⋯ at the top right, choose **Something's wrong?** and say what happened. Choose **Have my AI fix it** or **Report it on GitHub**.
+- **In the chat:** say **"That looks like a Veriment bug, fix it."**
+
+Your AI makes the bug happen again with a made-up example, fixes it in a separate copy, and shows you. After you say yes it works for you right away. It then asks whether to offer the fix to everybody as a pull request. The rules are in [Fixing bugs](FIXING_BUGS.md). In the cloud, Claude needs your own fork of Veriment to do this. Without one, send the report.
 
 ## Good to know
 

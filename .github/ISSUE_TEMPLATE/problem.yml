@@ -14,6 +14,11 @@ body:
     attributes:
       label: What should have happened?
       description: For a wrong number, the right one and how you know it (measured, data sheet, other software).
+  - type: textarea
+    id: details
+    attributes:
+      label: Version and errors
+      description: The workbench and env-bug fill this in. Leave it empty if you don't know.
   - type: dropdown
     id: area
     attributes:

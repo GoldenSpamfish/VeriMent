@@ -6,37 +6,43 @@ How to go from a rough concept to verified, build-ready hardware using **Antigra
 
 ```mermaid
 flowchart LR
-    P1["1. Brief & Datasheets<br/>Real part specs + Ref_* CAD"] --> P2["2. Spec Sign-Off<br/>system.yaml + env-reqs lock"]
-    P2 --> P3["3. Fast Blockouts<br/>Load paths, packaging & cutaways"]
-    P3 -->|"Human steers vision"| P3
-    P3 -->|"Send it off"| P4["4. Scoped Verification Loops<br/>--discipline / Tier-2 / Emulation"]
-    P4 -->|"0 Gate-1 FAILs"| G2["Gate-2 Bench HITL (10-20% $) → Build"]
+    T["Talk<br/>what is it for"] --> R["Requirements<br/>what it has to do"] --> B["Blockout<br/>rough options, you pick"]
+    B --> D["Design<br/>CAD, boards, wiring"]
+    D --> A["Analysis<br/>does it work"]
+    A -->|"no, fix it"| D
+    A -->|"can't be met: the AI proposes, you decide"| R
+    A -->|"yes"| M["Build<br/>steps and shop files"]
+    B -->|"none fits"| R
 ```
 
 ---
 
-## Phase 1 — Brief & Datasheet-First Component Research
-1. Bootstrap a clean project folder:
+These are the five folders on the workbench's top bar. What goes in each, when it is done and who decides what: **[docs/FOLDERS.md](docs/FOLDERS.md)**.
+
+## Requirements
+Talk first. The AI says your idea back, asks what it's for and what would make it a failure, and says what looks hard. CAD comes later.
+
+1. Start a project, then describe it in the chat, as roughly as you like:
    ```bash
    env-init ../MyProject --name "My Hardware Project"
    ```
-2. Describe the concept (rough or specific) and share any core components / rough BOM.
-3. The agent **researches real datasheets first** (outer dimensions, mass, mounting holes, `VIN_MAX`, peak current, thermal limits, buses/pinouts) instead of estimating, models exact `Ref_*` reference envelopes, and logs verified specs in `PROJECT_STATE.md`.
+   This starts Git too. A project made by hand gets it from the first `env-` command.
+2. The workbench opens on Requirements. The AI adds numbers and questions there, and you answer, change or agree. Its guesses stay marked until you do. From a terminal: `env-goals list`.
+3. Press **Lock requirements** when they're right. After that a check fails if anyone loosens one. For control modes, declared joints and nested requirements there is also `env-reqs system.yaml`.
+4. Already written down somewhere else? `env-reqs . --import requirements.md` reads the table.
 
-## Phase 2 — Spec Capture & Human Sign-Off (`env-reqs`)
-1. Start from `domain: general` (`examples/general_starter.yaml`) — mechanical, electrical, thermal, software, and emulation checks activate organically as sections or `modules:` are added. Projects with custom vehicle/machine physics can attach their own `project.domain_blueprint` + `project.solver_plugins`.
-2. Tag user-stated specs **`★ PRIMARY`** (`user_primary`) and AI-proposed defaults **`AI-INFERRED`** (`ai_inferred`).
-3. Open the Requirements & Declared-Joints Studio:
-   ```bash
-   env-reqs system.yaml
-   ```
-   Review/edit limits, nest follow-on requirements, add open-ended **Optimization Targets**, check domain **Control Modes**, review any non-bolted **Declared Joints**, and click **Save & Lock** (`requirements.lock.json`).
+## Blockout
+1. The AI makes two to four rough options in `blockouts/`, each with simple CAD and a number for every requirement: `env-blockout new`, then `env-blockout draw`.
+2. You compare them side by side and pick one. Dropped options stay, with the reason.
 
-## Phase 3 — Architecture & Frequent Visual Blockouts (Low Wait)
-- Before spending heavy time on fillets, fine meshes, or PCB routing, settle the 6 architectural foundations (ground datum & 6-DOF capture, serviceability/tool clearance, wire corridors, CG placement, thermal path, COTS mounting reuse).
-- Render quick packaging blockouts (hero 3/4, orthographic, and centerline cutaway views) so the human steers form factor and layout early with minimal wait.
+## Design
+The picked option becomes real CAD, boards and wiring. Freeze where parts meet in `PROJECT_STATE.md` before detailing them.
 
-## Phase 4 — "Send It Off" to Scoped Iteration Loops
+## Analysis
+Record each result as it comes in with `env-reqs . --record ID ...`. The Analysis folder then shows what is met, what is only fine on paper and what nobody has checked. `env-reqs . --check` prints the same list.
+
+When a requirement can't be met, the AI doesn't loosen it. It proposes a change (`env-goals propose`) with what it tried and what keeping it would take, and you choose **Change it** or **Keep it** in the Requirements tab. The project is finished when every folder is ticked.
+
 Once a part or subsystem direction is approved, dispatch fast scoped verification loops:
 ```bash
 # Fast subsystem-scoped loops (ideal for parallel Mechanical / Electrical / Software chats)

@@ -27,6 +27,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -297,6 +298,11 @@ def register_project(
     root = Path(project_root).expanduser().resolve()
     if root.is_file():
         root = root.parent
+    from env_core import project_git
+
+    said = project_git.started_text(project_git.start(root))
+    if said:
+        print(said, file=sys.stderr)
     yaml_meta = _read_system_yaml_meta(root)
     live_dir = resolve_project_live_dir(root, create=False)
     now_iso = _utc_now_iso()

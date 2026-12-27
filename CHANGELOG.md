@@ -1,7 +1,32 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+
+## v0.13.0 — 2026-12-27
+- **Git from the start.** Every project is in Git from the first time Veriment sees its `system.yaml`, with small CAD files and a first version saved. Projects that share an `interfaces.yaml` get one repository. Nothing is pushed. `env-init --no-git` still opts out.
+- **The first version is saved in the background** when an AI session starts one, so a big project isn't cut off by the session's ten-second limit. One that was interrupted is picked up again.
+- **Animations.** `kind: play` in a view plays a recorded run of a machine on its real CAD parts, with steps to jump to. A script records it with `env_core/play.py`.
+- **Several projects in one page.** `env-snapshot Drone Cell --out page` puts them in the menu at the top.
+- **Checks shows your requirements.** Every requirement is in the tab with its target, what will settle it, and what has shown it so far: met, not met, fine on paper, not checked or not decided. An estimate never counts as met.
+- **Requirements can be words,** such as "ASA" or "no soldering". `env-reqs PROJECT --import FILE` reads a whole requirements document.
+- **Results are kept with their source** in `evidence.yaml` (`env-reqs --record`). If the file behind one changes, it is marked as old.
+- **An empty design no longer gets a CONDITIONAL_GO.** A missed fixed requirement is a NO_GO.
+- **Saving requirements keeps your comments** and any fields the editor doesn't know.
 - **Make is a parts list.** Every part, board, harness and bought part in one table, with its quantity, material and files. Click a part for its drawing (PDF) and every CAD format, written when you ask for it.
+- **More room on the top bar.** Folders always keep their names, and each has its own symbol, which you can change. When the open folder's tabs don't fit, they get a row of their own. The light, full screen, filter and report buttons moved into ⋯.
+- **BOM tab with costs** (it was Shop files). Every line has a cost and says where it comes from: a price you set, a checked shop page, or the BOM itself. Totals count whole packs and follow the number of machines. BOM lines that are in no CAD file are listed too. `env-price` does the same for agents.
+- **Hide a folder you're done with,** such as Blockout after you picked. It comes back when there is something to do in it, or from +.
+- **Click anywhere in a blockout's column** to see it in 3D.
+- **Big models open much faster when you switch projects.** The 3D view no longer redraws between every two parts. Each project also opens where its work is.
+- **`env-snapshot --try`:** a shareable copy where people can answer, lock, pick and edit folders. Nothing is kept.
+- **See through a part.** Next to Show only this. Taps go through it, so you can pick what's behind it. On a phone, a tapped part now gets a small bar with See through, Show only, Hide and Details, and the model stays in view.
+- **Proposed changes to requirements (`env-goals propose`).** When the design can't meet one, the AI says what it tried and what keeping it would take, and you choose Change it or Keep it. The record stays in the project.
+- **The next step, and whose turn it is,** at the bottom left of the workbench and as the last line of the planning commands. Every agent file now tells the same story: talk, agree, compare, improve, revise, finish.
+- **Something's wrong with Veriment?** ⋯ in the workbench, and `env-bug`. Your AI fixes it in a separate copy, `env-bug use` makes it work for you without waiting for a merge, and `env-bug update` keeps your fixes when a new version comes. It asks before opening a pull request. Or you send a filled-in form to GitHub. Folder names, keys and the project's name are taken out. The rules are in `docs/FIXING_BUGS.md`.
+- **Folders on the top bar:** Requirements, Blockout, Design, Analysis and Build, in the order the work happens. Each has a color, says what goes in it and shows what's left. Only the open one shows its tabs. Add, rename, recolor and move them in the workbench or with `env-folders`; both change `folders.yaml`. The rules are in `docs/FOLDERS.md`, and agents get them when a session starts. A view's `folder:` replaces `group:`, which still works.
+- **Requirements tab (`env-goals`):** the goal, the numbers, and questions from the AI with likely answers as buttons. The AI's guesses stay marked until you agree.
+- **Blockout tab (`env-blockout`):** rough options side by side, scored against the requirements, with 3D made from a short list of boxes and cylinders.
+- **A new project opens on Requirements.** It used to say "Loading the 3D model" forever.
 - **Buy links.** Bought parts come from the project's BOM. `buying.yaml` holds links someone has opened and compared, with the date. Say which shops you like once, and links go there first. A part with no checked link gets a search, and says so.
 - **Fewer tabs.** Design, Checks, Build, Make and Changes stay put. A project's own views sit in Electrical, Analysis or a group you name (`group:`), and a pin keeps one on the bar.
 - **Stress on every core.** `scripts/build_fast_ccx.sh` builds CalculiX with Intel's PARDISO solver, and cloud setup runs it. Same answers, and faster. Without it, stress still runs on one core.

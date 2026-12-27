@@ -4,6 +4,7 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 
 ## Mandatory Reading Before Designing or Grading
 1. **Session start / user context & shop stock:** Run `env-profile --agent-brief` and read `.claude/skills/user-profile-and-onboarding/SKILL.md` (plus `.claude/skills/inventory-intake-and-locator/SKILL.md` whenever classifying workshop photos, checking shop fasteners/COTS, elevating prototype parts, or tidying bins).
+2. **Every project session:** Run `env-folders`. It says which of the five folders the work is in (Requirements, Blockout, Design, Analysis, Build), what is left, and who decides. Rules: `docs/FOLDERS.md`.
 2. **Start of any new hardware project or major redesign:** Read `docs/DESIGN_PLAYBOOK.md` and `.claude/skills/veriment-design-playbook/SKILL.md`.
 2. **Grading designs or fixing Dossier blockers:** Read `.claude/skills/hardware-verification-loop/SKILL.md`.
 3. **Ever-Present & Mandatory Gate-1 Adversarial Critic:** Engage a fresh read-only critic subagent (`.claude/skills/adversarial-hardware-critic/SKILL.md`) proactively mid-horizon when assumption depth justifies it (zero rigid round caps), in the background while the user weighs any spec-relaxation tradeoff, and before recommending hardware purchase (`reports/adversarial_critic_ledger.json`, `0` open `CRITICAL`).
@@ -11,12 +12,17 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 5. **Creating or updating system wiring diagrams:** Read `.claude/skills/wiring-diagram-workbench/SKILL.md` and `docs/UI_STYLE_GUIDE.md`. Use the **HyDraw CAD 3-Pane Industrial Wiring Workbench** (`templates/wiring_workbench.template.html` — dark `#232323`/`#1E1E1E` docked Harness Tree + Properties inspector with zoomed vector connector pinout & physical CAD routing ref, airy pure-white `#FFFFFF` schematic canvas, pin-exact SolidCraft CAD cutouts via `cad_adapters.solidcraft.engine.wiring_cutout`, clean 4-color solid orthogonal trunks, inline WebP data URIs), and pass **`agcad-wiring-lint <file.html>` (`0` errors across all 10 browser-exact `getBBox()` checks)** + headless Edge visual QA.
 6. **Authoring build guides, plots, dashboards, or interactive design reviews:** Read `.claude/skills/build-guide-and-review-ui/SKILL.md` and `docs/UI_STYLE_GUIDE.md`. Render assembly manuals with native SolidCraft B-Rep `unlit_visible` + exploded screws (`cad_adapters.solidcraft.engine.manual_renderer` / `agcad-manual-render`) inside `templates/build_guide.template.html`; deliver design reviews & Gate-1 postmortems via **`veriment_review:open_review_summary`** (`ui://veriment/review-summary.html`) + `html_out` standalone HTML fallback (`env_core.review_widget.write_review_summary_spec()`) with in-page `Submit Decisions`, keeping chat to 1–3 concise lines and putting the access link at the bottom; style single-chart plots with `env_core.plot_style`; and use real satellite imagery for geographic maps.
 7. **Parallel Multi-Agent CAD & FEA Runs:** Freeze an `interfaces.yaml` ICD (`templates/interfaces.template.yaml`) + `Ref_KeepOut_*.sc` boundary ghosts before spawning parallel workers, escalate boundary conflicts via ICR (`send_message`, never silent sibling edits), verify pairwise seams (`env_core.multi_agent_icd`) before master integration, and serialize heavy WSL2 Docker runs under named containers with `OMP_NUM_THREADS=4`.
-8. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, UI standards, and skim-first responses).
+8. **Universal engineering rules:** Follow `AGENTS.md` (five folders and one loop, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, UI standards, and skim-first responses).
+
+## Requirements come first
+Every requirement goes in `system.yaml`, and every result in `evidence.yaml`. Follow "Requirements: one list, in the project" in `AGENTS.md`. If you also write a requirements document for the user, import it with `env-reqs PROJECT --import FILE`. Run `env-reqs PROJECT --check` before you publish a page or stop.
 
 ## In a Claude cloud session
 - If Veriment's tools are missing, run `bash scripts/setup_cloud.sh` (`--cfd` adds airflow). It needs no display and tests each tool. Report what works in plain words.
-- The user can't open a server that runs in the cloud. To show the workbench, run `env-snapshot PROJECT --out DIR` and publish that folder as a private page. Refresh it after changes.
-- Keep the user's project in its own repository and commit there. See `docs/WITH_FRIENDS.md`.
+- The user can't open a server that runs in the cloud. To show the workbench, run `env-snapshot PROJECT --few-files --out DIR` and publish that folder as a private page. Refresh it after changes.
+- Veriment puts every project in its own Git repository at once. Commit each finished step there ("Git from the start" in `AGENTS.md`). A cloud session is temporary, so tell the user when a project has no GitHub remote yet. See `docs/WITH_FRIENDS.md`.
+- Several projects that belong together go in one page: `env-snapshot Drone Cell --few-files --out DIR`. The menu switches between them.
+- A page can only send the user's words to this chat if it may comment. After you publish it, declare `comments: {}` for it (`declare_capabilities`), then watch it. Without that, "Send to Claude" only copies.
 
 ## CAD files and Git
 - Rename or move a part with `env-cad move OLD NEW`, never with `mv` or `git mv`: assemblies link parts by path. `env-cad status` lists broken links, `env-cad fix-links` repairs them.
@@ -36,7 +42,7 @@ Bought parts: the project's BOM (`bom:` in parts.yaml) plus `buying.yaml` for li
 ## Working in the Workbench
 - **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment. A comment can be about a check, build or wiring finding instead of a part; it then carries the finding's text.
 - **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.
-- **Views and tabs:** when a project needs to see something the workbench doesn't show, add a view with `env-view new` (format: `env_core/views.py`). Prefer `kind: diagram`, which is data the workbench draws. Use `kind: page` for calculators and charts, with the ready-made colors and controls. Solvers write numbers with `write_values`, so old ones get flagged. Set `area` to your line of work. Never publish a standalone HTML page where a view would do.
+- **Views and tabs:** when a project needs to see something the workbench doesn't show, add a view with `env-view new` (format: `env_core/views.py`). Prefer `kind: diagram`, which is data the workbench draws. Use `kind: play` to show a machine doing its job (`env_core/play.py`). Use `kind: page` for calculators and charts, with the ready-made colors and controls. Solvers write numbers with `write_values`, so old ones get flagged. Set `area` to your line of work and `folder` to the folder whose question it answers (`env-folders guide`). Never publish a standalone HTML page where a view would do.
 - **Materials and subassemblies:** keep `parts.yaml` up to date (format: `env_core/parts_info.py`) when you add or change a part.
 - **Shared projects:** before changing a `.sc` file, run `env-sync status`. If someone else has it checked out, stop and tell the user. Otherwise run `env-sync checkout <file>`. Check in (`env-sync checkin`, which commits and pushes) and take over (`--take-over`) only when the user asks.
 - **Motion:** if a mechanism moves and the assembly has no SolidCraft joint for it, describe the axis under `motion.axes` in `system.yaml` (format at the top of `env_core/motion.py`), so the user can move it in the workbench and SolidCraft can find what it hits. List cables, belts and tubes under `motion.flexible`; they are not checked, so say so.
@@ -64,8 +70,17 @@ env-inventory --lan                                # Desktop review + QR phone c
 # Bootstrap a new project directory (system.yaml, PROJECT_STATE.md, Git hygiene)
 env-init <project_dir> --name "My Machine"
 
+# Where the project is, what is left, and the folders on the top bar
+env-folders --project <dir>
+env-goals --project <dir> add "Travel" ">=" 600 mm    # a guess until the person agrees. --said if they gave it
+env-goals --project <dir> ask "Does it work vertically?" --option "No" --option "Yes"
+env-blockout --project <dir> new belt --title "Belt on two rails"   # then list shapes in the file, and: draw belt
+
 # Open interactive Requirements, Optimization Targets & Declared-Joints Quarantine UI
 env-reqs <project>/system.yaml
+env-reqs <project> --check                         # Every requirement and what shows it is met
+env-reqs <project> --import requirements.md        # Read them from a document's tables
+env-reqs <project> --record D4 --how quote --result 250 --says "Three shops" --final
 
 # Run fast subsystem-scoped verification (ideal for parallel Mechanical/Electrical/Software sessions)
 env-grade <project>/system.yaml --discipline mechanical --force
@@ -89,6 +104,9 @@ env-backends                                        # Inspect local backends & C
 - `emulation/` — Domain-agnostic emulation scaffolding: `ardupilot_lockstep.py`, `px4_bridge.py`, `mavlink_bridge.py`, `dataflash_log.py`, and `mcu_harness.py` (Arduino/STM32/3D-printer virtual MCU bus).
 - `solvers/` — Reusable physics & anti-gamification solvers (`thin_wall_audit`, `retention_joint_proof`, `analysis_situs_cnc`, `tolerance_sim`, `eda_kicad`, `harness_power`, `thermal_enclosure`, `pressure_hull`, `software_stack_audit`, `integrity_audit`, `stress_holdout`, `calculix_fea`, `openfoam_drag`).
 - **Project-specific domains & dynamics belong inside each project** (`<project>/domains/*.yaml` + `<project>/sim/*.py`, wired via `project.domain_blueprint` and `project.solver_plugins` in `system.yaml`) — NEVER hardcode vehicle-specific code into `Veriment` core. Log reusable needs in `PROMOTION_QUEUE.md` as `[DRAFT / UNTESTED]` and promote to `[READY / TESTED]` with **Source** & **Test Evidence** once tested.
+
+## Veriment itself is wrong
+When you or the person notice a bug in Veriment, follow `docs/FIXING_BUGS.md`: `env-bug new`, `env-bug start N`, a test that shows it, the fix, then `env-bug use N` after the person says yes, so it works for them right away. Ask separately before a pull request. Never edit the copy the project is using by hand, never merge a pull request, and update with `env-bug update`.
 
 ## Testing Changes Inside Veriment
 ```bash

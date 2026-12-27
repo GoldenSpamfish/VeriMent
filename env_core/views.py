@@ -8,7 +8,7 @@ model. When boxes and lines can't show it, a `page` view brings its own HTML, wh
     area: Propulsion            # the line of work, so people can show only theirs
     kind: diagram               # or page
     tab: fluid                  # optional. Views with the same tab share it. "wiring" is the built-in Wiring tab
-    group: Electrical           # optional. The menu it sits in on the tab bar: Electrical, Analysis, Diagrams or your own word
+    folder: analysis            # the folder it sits in: requirements, blockout, design, analysis, build or one of the project's own (env-folders)
     order: 20                   # optional. Lower comes first
     summary: One sentence that says what this shows.
     nodes:
@@ -17,6 +17,7 @@ model. When boxes and lines can't show it, a `page` view brings its own HTML, wh
       - {id: L1, from: tank, to: valve, label: Feed line, colors: [BLU], note: 3/8 in tube, parts: [Tube_Feed]}
     # kind: board shows a KiCad board (layers, parts in 3D, schematic, heat): see cad_adapters/kicad/board_model.py
     board: eda/spine/spine.kicad_pcb
+    # kind: play plays a recorded run of the machine on the 3D model: see env_core/play.py
     # kind: harness draws a real wiring drawing: board pictures, wires landing on pins, and bundles by type
     images: {board: {file: img/board.webp, pins: {CAN_1: [0.05, 0.42]}}}    # PORT_pin, as fractions of the picture
     harnesses:
@@ -60,7 +61,7 @@ import yaml
 from env_core import connectors, method as how
 
 DIR = "views"
-KINDS = ("diagram", "harness", "page", "board")
+KINDS = ("diagram", "harness", "page", "board", "play")
 BUNDLES = ("braid", "ribbon", "twisted", "shielded", "mains", "heatshrink", "flex", "hose", "plain")
 PICTURES = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg"}
 SYMBOLS = ("board", "supply", "motor", "sensor", "switch", "heater", "fan", "camera", "tank", "valve", "regulator", "relief", "check", "filter", "pump", "nozzle", "connector")
@@ -109,7 +110,7 @@ def _values(root: Path, vid: str) -> Dict[str, Any]:
 def read(root: Path, path: Path) -> Dict[str, Any]:
     """One view, checked. Problems are listed for the page to show, and what is usable is still drawn."""
     vid = path.stem
-    out: Dict[str, Any] = {"id": vid, "title": vid.replace("-", " ").capitalize(), "area": WHOLE, "kind": "diagram", "tab": vid, "group": "", "order": 50, "summary": "", "nodes": [], "links": [], "problems": []}
+    out: Dict[str, Any] = {"id": vid, "title": vid.replace("-", " ").capitalize(), "area": WHOLE, "kind": "diagram", "tab": vid, "group": "", "folder": "", "order": 50, "summary": "", "nodes": [], "links": [], "problems": []}
     bad = out["problems"].append
     try:
         raw = path.read_bytes()
@@ -122,7 +123,7 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
         d = {}
     if not ID.fullmatch(vid):
         bad(f"{path.name}: use lower-case letters, digits and hyphens in the file name")
-    for k in ("title", "area", "group", "summary", "source"):
+    for k in ("title", "area", "group", "folder", "summary", "source"):
         if _text(d.get(k)):
             out[k] = _text(d[k])
     if isinstance(d.get("order"), (int, float)) and not isinstance(d.get("order"), bool):
@@ -189,6 +190,25 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
                 stamp.update(f.read_bytes() if f.is_file() else b"-")
     elif out["kind"] == "harness":
         _harness(root, d, out, items)
+    elif out["kind"] == "play":
+        from env_core import play
+
+        run = _inside(root / DIR, _text(d.get("play")) or f"{vid}.play.json")
+        if run is None or run.suffix != ".json":
+            bad("The run is missing. `play:` is a file in the views folder, written with env_core.play")
+        else:
+            got, wrong = play.read(run)
+            if wrong:
+                bad(wrong)
+            else:
+                out.update(play=run.name, layout="card", speed=d["speed"] if type(d.get("speed")) is int else 10)
+                cam = d.get("camera") if isinstance(d.get("camera"), dict) else {}
+                if all(isinstance(cam.get(k), list) and len(cam[k]) == 3 and all(type(x) in (int, float) for x in cam[k]) for k in ("from", "at")):
+                    out["camera"] = {k: cam[k] for k in ("from", "at")}
+                old = [r for r, sha in (got.get("made_from") or {}).items() if (f := _inside(root, str(r))) is None or _sha(f) != sha]
+                if old:
+                    bad(f"This run is out of date: {', '.join(old)} changed since it was made")
+            stamp.update(run.read_bytes())
     else:
         page = _inside(root / DIR, _text(d.get("page")) or f"{vid}.html")
         if page is None or page.suffix.lower() not in (".html", ".htm"):
@@ -400,6 +420,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     n.add_argument("--title", required=True)
     n.add_argument("--area", required=True, help="line of work, such as Mechanical, Electrical or Propulsion")
     n.add_argument("--kind", choices=KINDS, default="diagram")
+    n.add_argument("--folder", default="", help="where it goes. What does it answer? requirements, blockout, design, analysis, build, or one of the project's own")
     sub.add_parser("list", help="List this project's views")
     sub.add_parser("check", help="List what is wrong with them. Exit code 1 if anything is")
     a = ap.parse_args(argv)
@@ -413,8 +434,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"error: {p.name} already exists", file=sys.stderr)
             return 2
         p.parent.mkdir(parents=True, exist_ok=True)
-        head = yaml.safe_dump({"title": a.title, "area": a.area, "kind": a.kind, "summary": "Say in one sentence what this shows."}, sort_keys=False, allow_unicode=True)
-        p.write_text(head + STARTER[a.kind].replace("{vid}", a.id), encoding="utf-8")
+        from env_core import folders
+
+        names = [f["id"] for f in folders.layout(root)]
+        if a.folder and a.folder not in names:
+            print(f"error: there is no folder called {a.folder!r}. Use {', '.join(names)}, or add one with env-folders new", file=sys.stderr)
+            return 2
+        head = yaml.safe_dump({"title": a.title, "area": a.area, **({"folder": a.folder} if a.folder else {}), "kind": a.kind, "summary": "Say in one sentence what this shows."}, sort_keys=False, allow_unicode=True)
+        p.write_text(head + STARTER.get(a.kind, "").replace("{vid}", a.id), encoding="utf-8")
         page = p.with_suffix(".html")
         if a.kind == "page" and not page.exists():
             page.write_text("<body><h1>Lead with the answer</h1><p>Then the controls. The workbench's colors and controls are already here.</p></body>\n", encoding="utf-8")

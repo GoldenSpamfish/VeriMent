@@ -37,6 +37,14 @@ def _add_on(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--on", type=choose, metavar="MACHINE", help="Run heavy solvers on this machine (see `env-machines`), or `here`")
 
 
+def _in_git(root: Path) -> None:
+    from env_core import project_git
+
+    said = project_git.started_text(project_git.start(root))
+    if said:
+        print(said, file=sys.stderr)
+
+
 def cmd_backends(argv: list[str] | None = None) -> int:
     probes = probe_backends()
     print("\n=== Veriment Execution Backends ===")
@@ -77,6 +85,7 @@ def cmd_grade(argv: list[str] | None = None) -> int:
 
     load_all_solvers()
     design = DesignIR.load(args.manifest)
+    _in_git(design.project_root)
     REGISTRY.load_project_plugins(design)
     if args.live_cad:
         design.mechanical["run_live_cad"] = True
@@ -382,7 +391,36 @@ def cmd_reqs(argv: list[str] | None = None) -> int:
     ap.add_argument("--cli", action="store_true", help="Print a clean formatted summary table in the terminal instead of launching the web UI")
     ap.add_argument("--no-browser", action="store_true", help="Start the local web server without auto-opening a browser window")
     ap.add_argument("--remote", action="store_true", help="Enable bearer-token remote access for mobile/LAN")
+    ap.add_argument("--check", action="store_true", help="List every requirement and where it stands. Exits 1 if one isn't met or the list has gaps")
+    ap.add_argument("--json", action="store_true", help="With --check: print JSON")
+    ap.add_argument("--import", dest="table", metavar="FILE", help="Read requirements from a Markdown or CSV table (ID, Requirement, Target, Status, Check) into system.yaml")
+    ap.add_argument("--record", metavar="ID", help="Write down what shows that a requirement is met, in evidence.yaml")
+    ap.add_argument("--how", help="With --record: calculation, cad, simulation, test, measurement, inspection, quote or user")
+    ap.add_argument("--result", help="With --record: the number found, in the requirement's unit")
+    ap.add_argument("--met", action=argparse.BooleanOptionalAction, default=None, help="With --record: for a target in words")
+    ap.add_argument("--says", default="", help="With --record: what was seen, in a few words")
+    ap.add_argument("--file", action="append", default=[], help="With --record: a file it came from. Repeat for more")
+    ap.add_argument("--final", action="store_true", help="With --record: the check the requirement names was really done. Without it, the result is an estimate")
     args = ap.parse_args(argv)
+
+    if args.check or args.table or args.record:
+        from env_core import requirement_checks as rc
+
+        root = Path(args.manifest).resolve()
+        root = root if root.is_dir() else root.parent
+        _in_git(root)
+        try:
+            if args.table:
+                n = rc.write_table(root, rc.read_table(Path(args.table).read_text(encoding="utf-8")))
+                print(f"Read {n['read']} requirements. system.yaml now has {n['total']}.")
+            if args.record:
+                rc.record(root, args.record, how=args.how or "", result=args.result, met=args.met, says=args.says, files=[str(Path(f).resolve()) for f in args.file], final=args.final)
+                if not args.check:
+                    print(f"{args.record}: {next(x['word'] for x in rc.load(root)['items'] if x['id'].lower() == args.record.lower())}")
+        except (ValueError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        return rc.print_state(root, args.json) if args.check else 0
 
     from env_core.reqs_studio import print_requirements_cli
     from env_core.live_viewer import register_project
@@ -421,7 +459,7 @@ def cmd_init(argv: list[str] | None = None) -> int:
     ap.add_argument("directory", help="Target project directory to initialize")
     ap.add_argument("--name", help="Human-friendly project name (defaults to directory name)")
     ap.add_argument("--domain", default="general", help="Base domain blueprint (default: general)")
-    ap.add_argument("--no-git", action="store_true", help="Skip `git init -b main`")
+    ap.add_argument("--no-git", action="store_true", help="Keep this project out of Git. Remembered in system.yaml")
     args = ap.parse_args(argv)
 
     from env_core.project_git import bootstrap_new_project
@@ -442,6 +480,10 @@ def cmd_init(argv: list[str] | None = None) -> int:
     print(f"  Manifest      : {res['manifest_path']}")
     print(f"  State Ledger  : {res['project_state_path']}")
     print(f"  Git Repo      : initialized={res['git']['git_initialized']} (has_git={res['git']['has_git']})")
+    from env_core import folders
+
+    for line in folders.brief(pdir):
+        print(line)
     return 0
 
 

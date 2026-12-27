@@ -1,6 +1,7 @@
 """A copy of the workbench that needs no server: a folder with one page to open, host anywhere, or hand to Claude (`env-snapshot`).
 
     env-snapshot MyProject --out page          # everything
+    env-snapshot Drone Cell --out page         # several projects in one page. The menu at the top switches between them
     env-snapshot MyProject --out page --lite   # the model, wiring, build plan and views, without the long reports
 
 Everything works except saving: turning parts, wiring, build steps, checks and version comparisons. In a chat with no desktop
@@ -23,18 +24,19 @@ from urllib.parse import quote
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
-SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "wait.js", "labels.js", "board.js", "diff3d.js", "dimensions.js", "modes.js", "motion.js", "inspect.js", "build3d.js", "art.js", "tools3d.js", "guide_markdown.js")
+SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "wait.js", "labels.js", "board.js", "diff3d.js", "dimensions.js", "modes.js", "plan.js", "bugs.js", "motion.js", "inspect.js", "build3d.js", "play.js", "art.js", "tools3d.js", "guide_markdown.js")
 SHIM = """<script>
 /* A copy without a server: answers the workbench's questions from saved files. */
 {
 window.__VERIMENT_SNAPSHOT__=true;
-const FILES=__FILES__;const MODEL=__MODEL__;
+const FILES=__FILES__;const MODELS=__MODEL__;
 const real=window.fetch.bind(window);
 const reply=(o,s=200)=>new Response(JSON.stringify(o),{status:s,headers:{'Content-Type':'application/json'}});
 let t=0;
 const notice=()=>{const n=document.getElementById('snapNote');if(!n)return;n.style.opacity=1;n.textContent='This is a copy to look at. Saving needs the real workbench.';clearTimeout(t);t=setTimeout(()=>{n.style.opacity=0;},6000);};
 const ticks={};
 /* Count a large download as it comes in, so the page can say how long is left. */
+let small=null; // the short answers, kept together in one file
 const SIZE=__SIZES__;const loads=window.__VERIMENT_LOADS__={};
 const counted=async(f,u)=>{
   const r=await real(f);if(!(SIZE[f]>300000)||!r.body||!r.ok)return r;
@@ -45,19 +47,23 @@ const counted=async(f,u)=>{
 window.fetch=async(u,o={})=>{
   u=String(u&&u.url||u).replace('&peek=1','');
   if(!u.startsWith('/api/'))return real(u,o);
+  const T=window.__VERIMENT_TRY__,id=T&&u.match('^/api/project/([^/]+)/');
+  if(id){const r=await T(u,(o.method||'GET')!=='GET'?JSON.parse(o.body||'{}'):null,k=>real(FILES[`/api/project/${id[1]}/${k}`]).then(x=>x.json()));if(r!==undefined)return reply(r,r.status||200);}
   if((o.method||'GET')!=='GET'){
-    if(u.endsWith('/progress')){const b=JSON.parse(o.body);const g=ticks[b.guide]||(ticks[b.guide]={});if(b.done)g[b.step]=true;else delete g[b.step];return reply({progress:ticks});}
+    if(u.endsWith('/progress')){const b=JSON.parse(o.body);const p=u.split('/')[3];const all=ticks[p]||(ticks[p]={});const g=all[b.guide]||(all[b.guide]={});if(b.done)g[b.step]=true;else delete g[b.step];return reply({progress:all});}
     if(!u.endsWith('/locate'))notice();
     return reply({error:'snapshot'},503);
   }
-  if(u.endsWith('/progress'))return reply({progress:ticks});
-  const bare=u.split('?')[0];
+  if(u.endsWith('/progress'))return reply({progress:ticks[u.split('/')[3]]||{}});
+  const bare=u.split('?')[0];const MODEL=MODELS[decodeURIComponent(bare.split('/')[3]||'')]||'';
   const f=u.includes('/cad_diff')?FILES[u]:FILES[u]||FILES[bare+'?model='+MODEL]||FILES[bare+'?model=']||FILES[bare];
+  if(f&&f[0]==='#'){small=small||real('data/small.json').then((r)=>r.json());const s=(await small)[f.slice(1)];return new Response(s,{headers:{'Content-Type':'application/json'}});}
   return f?counted(f,u):reply({error:u.includes('/cad_diff')?'This pair isn’t in the copy. The live workbench can compare any two.':'not in this copy'},404);
 };
 }
 </script>"""
 NOTE = '<div id="snapNote" role="status" style="position:fixed;right:12px;bottom:46px;z-index:9;max-width:min(420px,60vw);background:var(--glass);color:var(--ink2);border:1px solid var(--line);border-radius:8px;padding:5px 12px;font:13px/1.4 system-ui,sans-serif;pointer-events:none;transition:opacity .6s">__TEXT__</div><script>setTimeout(()=>{document.getElementById("snapNote").style.opacity=0},12000)</script>'
+SMALL = 400_000  # bytes
 LEAK = re.compile(r"(?:/home/|/root/|/Users/|[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/))[^\s\"'<>:]*")
 
 
@@ -82,58 +88,102 @@ class _Ask:
             time.sleep(1.0)
 
 
-def export(project: Path, out: Path, *, lite: bool = False, versions: int = 12, note: str = "A copy to look at. Nothing here changes the project.", say: Any = print) -> Dict[str, Any]:
+def export(project: Path | Sequence[Path], out: Path, *, lite: bool = False, versions: int = 12, note: str = "", tryout: bool = False, say: Any = print, few: bool = False) -> Dict[str, Any]:
     """Write the folder. Returns the file count and size."""
     from env_core.live_viewer import register_project
     from env_core.workbench_server import start_workbench_server
 
-    project = Path(project).resolve()
-    pid = register_project(project)["id"]
+    every = [Path(p).resolve() for p in ([project] if isinstance(project, (str, Path)) else project)]
+    ids = [register_project(p)["id"] for p in every]
+    if len(set(ids)) != len(ids):
+        raise RuntimeError("The same project is in the list twice")
+    if tryout and len(ids) > 1:
+        raise RuntimeError("--try takes one project")
     h = start_workbench_server(port=18700 + os.getpid() % 200, write_lock=False, background=True)
     try:
-        return _export(_Ask(h.port), project, pid, Path(out).resolve(), lite, versions, note, say)
+        return _export(_Ask(h.port), list(zip(every, ids)), Path(out).resolve(), lite, versions, note or ("Try things. It all resets when you reload." if tryout else "A copy to look at. Nothing here changes the project."), say, few, tryout)
     finally:
         h.stop()
 
 
-def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions: int, note: str, say: Any) -> Dict[str, Any]:
-    from env_core import cad_model
-
+def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bool, versions: int, note: str, say: Any, few: bool = False, tryout: bool = False) -> Dict[str, Any]:
     if out.exists():
         if any(out.iterdir()) and not (out / "assets" / "modes.js").is_file():
             raise FileExistsError(f"{out} already has other files in it")
         shutil.rmtree(out)
     for d in ("assets", "data", "docs", "img"):
         (out / d).mkdir(parents=True)
+    files: Dict[str, str] = {}
+    models: Dict[str, str] = {}
+    entries = []
+    for project, pid in projects:
+        if len(projects) > 1:
+            say(f"{project.name}:")
+        models[pid], entry = _one(ask, project, pid, out, f"{re.sub(r'[^A-Za-z0-9_-]+', '-', pid)}/" if len(projects) > 1 else "", lite, versions, say, files)
+        entries.append(entry)
+    (out / "data" / "api-projects.json").write_text(json.dumps({"projects": entries}), encoding="utf-8")
+    files["/api/projects"] = "data/api-projects.json"
+    for s in SCRIPTS:
+        shutil.copy(HERE / "assets" / s, out / "assets" / s)
+    page = (HERE / "workbench.html").read_text(encoding="utf-8").replace("'/assets/", "'assets/")
+    old = "`/api/project/${U(pid)}/doc_image/${q.map("
+    if old not in page:
+        raise RuntimeError("workbench.html changed how it finds guide pictures. Update snapshot.py")
+    if few and not tryout:  # the page to try reads its files by name
+        small = {}
+        for u, n in files.items():
+            if (out / n).stat().st_size < SMALL:
+                small[n], files[u] = (out / n).read_text(encoding="utf-8"), "#" + n
+                (out / n).unlink()
+        (out / "data" / "small.json").write_text(json.dumps(small, separators=(",", ":")), encoding="utf-8")
+    shim = ('<script src="assets/tryout.js"></script>' if tryout else "") + SHIM
+    if tryout:
+        shutil.copy(HERE / "assets" / "tryout.js", out / "assets" / "tryout.js")
+    for k, v in (("__FILES__", files), ("__MODEL__", models), ("__SIZES__", {n: (out / n).stat().st_size for n in files.values() if n[0] != "#"})):
+        shim = shim.replace(k, json.dumps(v))
+    page = page.replace(old, "`img/${q.slice(-1).map(" if len(projects) == 1 else "`img/${pid.replace(/[^A-Za-z0-9_-]+/g,'-')}/${q.slice(-1).map(").replace("<head>", "<head>" + shim, 1)
+    at = page.rindex("</body>")
+    (out / "index.html").write_text(page[:at] + NOTE.replace("__TEXT__", note) + page[at:], encoding="utf-8")
+    left = sorted({m.group(0) for f in out.rglob("*") if f.suffix in (".json", ".html") for m in LEAK.finditer(f.read_text(encoding="utf-8", errors="replace"))})
+    if left:
+        raise RuntimeError(f"Private folder names are still in the copy: {left[:3]}")
+    every = [f for f in out.rglob("*") if f.is_file()]
+    return {"files": len(every), "mb": round(sum(f.stat().st_size for f in every) / 1e6, 1), "index": str(out / "index.html"), "id": projects[0][1]}
+
+
+def _one(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, versions: int, say: Any, files: Dict[str, str]) -> tuple[str, Dict[str, Any]]:
+    """Save one project's answers under `sub`, and add them to `files`. Returns its model and its line in the project menu."""
+    from env_core import blockouts, cad_model
+
     P = f"/api/project/{pid}"
     got: Dict[str, str] = {}
     models = cad_model.find_models(project)
     mid = models[0]["id"] if models else ""
-    if mid:
-        if b'"ready"' not in ask.raw(f"{P}/model/{mid}"):
-            say("Drawing the 3D model. The first time takes a minute or two.")
-            ask.raw(f"{P}/model/{mid}/build", b"{}")
+    for i in [mid] * bool(mid) + [m["id"] for m in blockouts.models(project)]:
+        if b'"ready"' not in ask.raw(f"{P}/model/{i}"):
+            say("Drawing the 3D model. The first time takes a minute or two." if i == mid else f"Drawing {i.replace('cad_blockout_', '')}")
+            ask.raw(f"{P}/model/{i}/build", b"{}")
             for _ in range(600):
-                s = json.loads(ask.raw(f"{P}/model/{mid}"))
+                s = json.loads(ask.raw(f"{P}/model/{i}"))
                 if s["state"] == "ready":
                     break
                 if s["state"] == "error":
                     raise RuntimeError(f"The 3D model couldn't be drawn: {s.get('error')}")
                 time.sleep(1.0)
-        got[f"{P}/model/{mid}"] = ask.raw(f"{P}/model/{mid}").decode()
-        got[f"{P}/model/{mid}/scene"] = ask.raw(f"{P}/model/{mid}/scene").decode()
-    for u in ("/overview", "/specs", "/build", "/edits", "/comments", "/heartbeat", "/sync", "/changes", "/views", "/cad_tree", "/make"):
+        got[f"{P}/model/{i}"] = ask.raw(f"{P}/model/{i}").decode()
+        got[f"{P}/model/{i}/scene"] = ask.raw(f"{P}/model/{i}/scene").decode()
+    for u in ("/overview", "/specs", "/build", "/edits", "/comments", "/heartbeat", "/sync", "/changes", "/views", "/cad_tree", "/make", "/folders", "/goals", "/blockouts"):
         got[P + u] = ask.raw(P + u).decode()
     for f in (f for r in json.loads(got[P + "/make"]).get("parts") or [] for f in r.get("files") or [] if f.endswith(".svg")):
         got[f"{P}/make_file/{f}"] = ask.raw(f"{P}/make_file/{f}").decode()
     make = json.loads(got[P + "/make"])
     ship = [f for r in make.get("parts") or [] if r["kind"] in ("cnc", "sheet") for f in r.get("files") or [] if not f.endswith(".svg")] + [make[k] for k in ("wire_pdf", "wire_csv") if make.get(k)]
     ship += [f for b in make.get("boards") or [] for f in b.get("files") or [] if f.endswith((".zip", ".csv"))]
-    make["shipped"] = []
+    make["shipped"], make["shipped_in"] = [], "make/" + sub
     for f in ship:  # real files for the page's buttons, as long as they're small
         data = ask.raw(f"{P}/make_file/{quote(f)}")
         if len(data) < 400_000:
-            to = out / "make" / f
+            to = out / "make" / (sub + f)
             to.parent.mkdir(parents=True, exist_ok=True)
             to.write_bytes(data)
             make["shipped"].append(f)
@@ -156,13 +206,17 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
         if s["scene_id"] != mid:
             got[f"{P}/scene/{s['scene_id']}"] = ask.raw(f"{P}/scene/{quote(s['scene_id'])}").decode()
     entry = next(p for p in json.loads(ask.raw("/api/projects"))["projects"] if p["id"] == pid)
-    got["/api/projects"] = json.dumps({"projects": [{**entry, "root": entry["name"], "live_dir": ""}]})
+    entry = {**entry, "root": entry["name"], "live_dir": "", "domain": "" if entry.get("domain") == "general" else entry.get("domain", "")}
     sync = json.loads(got[P + "/sync"])
     got[P + "/sync"] = json.dumps({**sync, "me": {"who": "You", "computer": "this page"}})
 
-    (out / "vimg").mkdir()
+    for d in ("vimg", "docs", "img", "data"):
+        (out / d / sub).mkdir(parents=True, exist_ok=True)
     for u in set(re.findall(r'"(/api/project/[^"]+/view_image/[^"]+)"', got[P + "/views"])):
-        (out / "vimg" / u.rsplit("/", 1)[1]).write_bytes(ask.raw(u))
+        (out / "vimg" / sub / u.rsplit("/", 1)[1]).write_bytes(ask.raw(u))
+    for b in json.loads(got[P + "/blockouts"])["options"]:
+        if b["picture_url"]:
+            (out / "vimg" / sub / f"blockout-{b['id']}").write_bytes(ask.raw(b["picture_url"]))
     pages = {}
     for v in json.loads(got[P + "/views"])["views"]:
         if v.get("board_url"):
@@ -170,6 +224,8 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
             b = json.loads(ask.raw(P + v["board_url"]))
             b.pop("step_url", None)
             got[P + v["board_url"]] = json.dumps(b, separators=(",", ":"))
+        if v.get("play_url"):
+            got[P + v["play_url"]] = ask.raw(P + v["play_url"]).decode()
         if v.get("page_url"):
             pages[f"view-{v['id']}.html"] = v["page_url"]
     for u in {} if lite else {u for t in got.values() for u in re.findall(r'"(/api/project/[^"]+/raw_html/[^"]+)"', t)}:
@@ -179,42 +235,26 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
         for m in set(re.findall(r'(?:src|href)="assets/([^"/]+\.(?:png|jpg|webp|json))"', t)):
             f = next(iter(project.glob(f"reports/**/assets/{m}")), None)
             if f:
-                (out / "docs" / "assets").mkdir(exist_ok=True)
-                shutil.copy(f, out / "docs" / "assets" / m)
-        (out / "docs" / name).write_text(_clean(t, project), encoding="utf-8")
+                (out / "docs" / sub / "assets").mkdir(parents=True, exist_ok=True)
+                shutil.copy(f, out / "docs" / sub / "assets" / m)
+        (out / "docs" / sub / name).write_text(_clean(t, project), encoding="utf-8")
     guides = json.loads(got[P + "/build"]).get("markdown_guides") or []
     for g in guides[:1]:
         for m in set(re.findall(r"!\[[^\]]*\]\(([^)]+)\)", g.get("content") or "")):
             try:
-                (out / "img" / Path(m).name).write_bytes(ask.raw(f"{P}/doc_image/{quote(m)}"))
+                (out / "img" / sub / Path(m).name).write_bytes(ask.raw(f"{P}/doc_image/{quote(m)}"))
             except OSError:
                 continue
 
-    files = {}
     for i, (u, t) in enumerate(sorted(got.items())):
-        t = re.sub(r'/api/project/[^"/]+/view_image/(?:[^"/]+/)*([^"/]+)', r"vimg/\1", _clean(t, project))
-        t = re.sub(r'/api/project/[^"/]+/view_page/([^"]+)', r"docs/view-\1.html", t)
-        t = re.sub(r'/api/project/[^"/]+/(?:raw_html|canvas2d)/([^"]+)', r"docs/\1.html", t)
-        name = "data/" + (re.sub(r"[^a-z0-9]+", "-", u.replace(P, "").lower()).strip("-") or f"r{i}") + ".json"
+        t = re.sub(r'/api/project/[^"/]+/view_image/(?:[^"/]+/)*([^"/]+)', rf"vimg/{sub}\1", _clean(t, project))
+        t = re.sub(r'/api/project/[^"/]+/view_page/([^"]+)', rf"docs/{sub}view-\1.html", t)
+        t = re.sub(r'/api/project/[^"/]+/(?:raw_html|canvas2d)/([^"]+)', rf"docs/{sub}\1.html", t)
+        t = re.sub(r'/api/project/[^"/]+/blockout_image/([^"/]+)', rf"vimg/{sub}blockout-\1", t)
+        name = "data/" + sub + (re.sub(r"[^a-z0-9]+", "-", u.replace(P, "").lower()).strip("-") or f"r{i}") + ".json"
         (out / name).write_text(t, encoding="utf-8")
         files[u] = name
-    for s in SCRIPTS:
-        shutil.copy(HERE / "assets" / s, out / "assets" / s)
-    page = (HERE / "workbench.html").read_text(encoding="utf-8").replace("'/assets/", "'assets/")
-    old = "`/api/project/${U(pid)}/doc_image/${q.map("
-    if old not in page:
-        raise RuntimeError("workbench.html changed how it finds guide pictures. Update snapshot.py")
-    shim = SHIM
-    for k, v in (("__FILES__", files), ("__MODEL__", mid), ("__SIZES__", {n: (out / n).stat().st_size for n in files.values()})):
-        shim = shim.replace(k, json.dumps(v))
-    page = page.replace(old, "`img/${q.slice(-1).map(").replace("<head>", "<head>" + shim, 1)
-    at = page.rindex("</body>")
-    (out / "index.html").write_text(page[:at] + NOTE.replace("__TEXT__", note) + page[at:], encoding="utf-8")
-    left = sorted({m.group(0) for f in out.rglob("*") if f.suffix in (".json", ".html") for m in LEAK.finditer(f.read_text(encoding="utf-8", errors="replace"))})
-    if left:
-        raise RuntimeError(f"Private folder names are still in the copy: {left[:3]}")
-    every = [f for f in out.rglob("*") if f.is_file()]
-    return {"files": len(every), "mb": round(sum(f.stat().st_size for f in every) / 1e6, 1), "index": str(out / "index.html"), "id": pid}
+    return mid, entry
 
 
 def _clean(t: str, project: Path) -> str:
@@ -226,17 +266,30 @@ def _clean(t: str, project: Path) -> str:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="env-snapshot", description="A copy of the workbench that opens without a server.")
-    ap.add_argument("project", nargs="?", default=".")
+    ap.add_argument("project", nargs="*", default=["."], help="one project folder, or several for one page")
     ap.add_argument("--out", default="workbench-page")
     ap.add_argument("--lite", action="store_true", help="leave out the long reports and the other tool styles")
+    ap.add_argument("--few-files", action="store_true", help="keep the short answers in one file, for places that take files one by one")
     ap.add_argument("--versions", type=int, default=12, help="how many CAD versions can be compared (default 12)")
-    ap.add_argument("--note", default="A copy to look at. Nothing here changes the project.")
+    ap.add_argument("--note", default="", help="the line shown when it opens")
+    ap.add_argument("--try", dest="tryout", action="store_true", help="Requirements, blockouts and folders can be changed in the page. Nothing is kept")
     a = ap.parse_args(argv)
     try:
-        r = export(Path(a.project), Path(a.out), lite=a.lite, versions=a.versions, note=a.note)
+        r = export([Path(p) for p in a.project], Path(a.out), lite=a.lite, versions=a.versions, note=a.note, few=a.few_files, tryout=a.tryout)
     except (RuntimeError, OSError, TimeoutError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    from env_core import requirement_checks
+
+    for q in a.project:
+        for p in requirement_checks.problems(Path(q)):
+            print(f"fix: {f'{Path(q).name}: ' if len(a.project) > 1 else ''}{p}", file=sys.stderr)
+    from env_core import project_git
+
+    for top in {project_git.repo_of(Path(q)) for q in a.project} - {None}:
+        n = len((project_git._git(top, "status", "--porcelain") or "").splitlines())
+        if n:
+            print(f"note: {top.name} has {n} changed files that aren't in a version yet. Commit them", file=sys.stderr)
     print(f"{r['files']} files, {r['mb']} MB. Open {r['index']} through a web server, or hand the folder to Claude to show as a page.")
     return 0
 

@@ -73,7 +73,7 @@ source .venv/bin/activate
 
 ## Start a New Hardware Project
 
-See **[WORKFLOW.md](WORKFLOW.md)** for the 4-phase conversational loop and **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** for the complete engineering priority ladder.
+See **[WORKFLOW.md](WORKFLOW.md)** for how a project goes from requirements to build, **[docs/FOLDERS.md](docs/FOLDERS.md)** for what goes in each folder, and **[docs/DESIGN_PLAYBOOK.md](docs/DESIGN_PLAYBOOK.md)** for the complete engineering priority ladder.
 
 ```bash
 # 1. Optional one-time personal setup, feature tour & standalone workshop inventory

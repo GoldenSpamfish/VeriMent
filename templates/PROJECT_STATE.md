@@ -3,7 +3,7 @@
 > **Single-page handoff sheet** shared across Mechanical, Electrical, and Software chats.
 > Keep it short and scannable. Update only when a cross-subsystem interface changes.
 
-- **Rev / Phase:** `v0.1` · `Discovery | Blockout | Subsystem Loops | Gate-1 CDR | Gate-2 HITL`
+- **Rev:** `v0.1`. Where the work is: run `env-folders`
 - **Spec Manifest:** `system.yaml` (Lock: `requirements.lock.json` via `env-reqs`)
 - **Latest Dossier:** `reports/env_dossier/readiness_dossier.html`
 
