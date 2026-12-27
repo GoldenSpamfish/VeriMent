@@ -197,6 +197,7 @@ def build_static_site(out_dir: Path) -> Dict[str, Any]:
     (out_dir / "index.html").write_text(home, encoding="utf-8")
     shutil.copytree(SITE_DIR / "demo", out_dir / "demo")
     shutil.copytree(SITE_DIR / "img", out_dir / "img")
+    shutil.copytree(SITE_DIR / "fonts", out_dir / "fonts")
     total_bytes += sum(f.stat().st_size for f in (out_dir / "demo").rglob("*") if f.is_file())
 
     nojekyll_file = out_dir / ".nojekyll"

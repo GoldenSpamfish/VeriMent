@@ -1688,7 +1688,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const ask = async () => {
         const model = encodeURIComponent((bridge.scenes().find(isModel) || {}).scene_id || ''); let d;
         try { d = await bridge.api(`/cad_diff?model=${model}&a=${a}&b=${b}${peek ? '&peek=1' : ''}${only1 ? `&file=${encodeURIComponent(only1)}` : ''}`); } catch (e) { d = { error: e.message || 'That comparison didn’t load.' }; }
-        if (!mine() || (peek && !d.rows)) return; if (d.working) { askT = setTimeout(ask, 2500); return; }
+        if (!mine() || (peek && !d.rows)) return; if (peek && d.rows && !d.rows.length) { const cs = (S.tree && S.tree.commits) || []; const n = cs.slice(cs.findIndex((x) => x.id === id) + 1).find((x) => x.cad && x.cad.length && x.from.length); if (n) { S.openItem = n.id; drawChanges(); compareCad(n.from[0], n.id, n.id, true); return; } } /* a version that moved no shapes is a dull thing to open on */ if (d.working) { askT = setTimeout(ask, 2500); return; }
         if (d.rows && DF) { const v = bridge.vp(); if (!isModel(bridge.scene() || {}) || !v || !v._bodyRecords || !v._bodyRecords.length) { askT = setTimeout(ask, 800); return; } hook(); show(null); try { await DF.open(d); if (d.alone && d.rows.length) DF.one(0); } catch (e) { d = { error: 'This browser couldn’t draw the comparison.' }; } if (!mine()) { DF.close(); return; } } S.cmp = { a, b, id, only1, state: d.rows ? 'ready' : 'error', error: d.error, d }; drawChanges(); cmpBar();
       };
       ask();

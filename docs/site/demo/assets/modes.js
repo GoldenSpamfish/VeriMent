@@ -101,7 +101,15 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .modes .mdBox{border-bottom:0;padding:14px 16px}.modes .mdItem{border-bottom:0;padding:9px 16px}.modes .mdMore{padding:4px 16px 14px;border-bottom:0}.modes .mdSec{padding:12px 16px 4px}details.mdFold2>summary{border-bottom:0;border-top:1px solid var(--line);padding:12px 16px}.modes .mdItem .mdNote{font-size:13px}.modes .mdLen{height:3px;margin-top:6px}
 .mdBand{padding:14px 16px;background:var(--raise)}.mdBand.ok{background:var(--okbg)}.mdBand.bad{background:var(--badbg)}.mdBand>div{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.mdBand>div:nth-child(odd):not(:first-child){margin-top:10px}.mdBand b{font-size:19px;letter-spacing:-.01em}.mdBand .mdNote{color:var(--ink2)}
 #mdSide iframe{width:100%;border:0;display:block;height:200px}#mdPlus{width:34px;height:32px;margin:auto 4px;border:0;border-radius:8px;background:none;font-size:20px;line-height:1;color:var(--ink2);flex-shrink:0}#mdPlus:hover,#mdPlus.on{background:var(--raise);color:var(--ink)}
-.mkRow{padding:7px 16px;border-radius:7px}.mkRow.on{background:var(--pick)}.mkHead{display:flex;width:100%;justify-content:space-between;gap:10px;text-align:left;border:0;background:none;padding:0;cursor:pointer}.mkDraw{border:0;background:none;padding:2px 0;color:var(--accent);cursor:pointer}.mkHead b{font-weight:500;overflow-wrap:anywhere}
+.modes.making #mdSide{width:min(680px,58vw)}.modes.making #mdBody,.modes.making #mdSide{overflow-x:hidden}
+.mkTop{padding:16px 18px 10px;display:grid;gap:14px}.mkSum{display:flex;flex-wrap:wrap;gap:6px 26px}.mkSum b{display:block;font-size:22px;line-height:1.15;font-weight:600;font-variant-numeric:tabular-nums}.mkGo{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.mkGo input{width:64px}.mkGo select{flex:1 1 130px;min-width:0}.mkGo a{text-decoration:none}
+.mkBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.mkBar input{flex:1 1 130px;min-width:0}.mkChips{display:flex;flex-wrap:wrap;gap:4px}.mkChip{border:1px solid transparent;background:none;color:var(--ink2);border-radius:7px;padding:5px 9px;cursor:pointer}.mkChip:hover{background:var(--raise)}.mkChip[aria-pressed=true]{background:var(--pick);color:var(--ink);font-weight:600}
+.mkTable{padding-bottom:20px}.mkRow{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 40px minmax(84px,.8fr);gap:12px;align-items:baseline;padding:7px 18px;cursor:pointer;border-top:1px solid var(--line)}.mkRow>span{min-width:0;overflow-wrap:anywhere}.mkRow:hover{background:var(--raise)}.mkRow.on{background:var(--pick)}.mkCols{cursor:default;border:0;color:var(--ink3);font-size:12.5px;padding-bottom:4px}.mkCols:hover{background:none}.mkName b{font-weight:500}.mkSpec{color:var(--ink2)}.mkQty,.mkCols span:nth-child(3){text-align:right;font-variant-numeric:tabular-nums}.mkWarn{display:inline-grid;place-items:center;width:15px;height:15px;margin-left:6px;border-radius:50%;background:var(--warn);color:var(--panel);font:700 11px/1 inherit;font-style:normal;font-size:11px}
+.mkSec{display:flex;align-items:baseline;gap:8px;padding:18px 18px 6px}.mkSet{margin-left:auto;border:0;background:none;color:var(--accent);cursor:pointer;padding:0}.mkShops{display:grid;gap:8px;justify-items:start;margin:4px 18px 12px;padding:14px;border-radius:10px;background:var(--raise)}
+.mkMore{padding:4px 18px 16px;background:var(--pick);display:grid;gap:10px}.mkFiles{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mkF{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;padding:5px 10px;cursor:pointer;text-decoration:none}.mkF:hover{border-color:var(--accent)}.mkF:not(.got):is(button){color:var(--ink2)}.mkF.busy{opacity:.55}.mkBuy{color:var(--accent);font-weight:500;text-decoration:none}.mkBuy:hover,.mkSearch:hover{text-decoration:underline}.mkSearch{color:var(--ink2);text-decoration:none}
+.mkLink{display:flex;justify-content:space-between;gap:14px}.mkLink>:last-child{text-align:right;flex:none}.mkPin{display:grid;grid-template-columns:44px minmax(0,1fr) minmax(0,1fr);gap:10px;overflow-wrap:anywhere}.mkPic{display:block;background:#fff;border-radius:8px;overflow:hidden}.mkPic img{display:block;width:100%}.mkAsk{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:14px 18px}
+@media(max-width:860px){.modes.making #mdSide{width:auto}.mkRow{grid-template-columns:minmax(0,1fr) 34px minmax(84px,auto)}.mkSpec,.mkCols span:nth-child(2){display:none}}
+.mbG{display:inline-flex;align-items:center;gap:6px}.mbG::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.7}.mbPop{position:fixed;z-index:80;min-width:220px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 64px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:6px}.mbPop[hidden]{display:none}.mbItem{display:flex;align-items:center;border-radius:8px}.mbItem:hover{background:var(--raise)}.mbItem.on{background:var(--pick)}.mbItem>button{border:0;background:none;color:var(--ink);cursor:pointer;padding:9px 12px;text-align:left;border-radius:8px}.mbItem>button:first-child{flex:1;min-width:0}.mbPin{color:var(--ink3)!important;padding:8px!important;line-height:0}.mbPin[aria-pressed=true]{color:var(--accent)!important}.mbPin svg{width:15px;height:15px}
 #mdMenu{position:fixed;z-index:80;width:310px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 64px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:6px}#mdMenu button.opt{display:block;width:100%;text-align:left;border:0;background:none;border-radius:8px;padding:8px 12px}#mdMenu button.opt:hover{background:var(--raise)}#mdMenu b{display:block;font-weight:600}#mdMenu form{padding:10px}#mdMenu textarea{width:100%;min-height:92px;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sunk);resize:vertical}
 .mdX{margin-left:7px;color:var(--ink3);font-size:15px;line-height:1;border-radius:4px;padding:1px 4px}.mdX:hover{background:var(--raise);color:var(--ink)}.modes .mb:not(.on) .mdX{display:none}
 #mdBack{display:none}.modes.page #mdBack{display:inline-flex}
@@ -896,41 +904,121 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (showing && c.checks.length + c.never.length) body.append(folded('Checks', host));
     }
 
-    /** Everything to make the project from: what each part needs, the files for it, and one button that writes them all. */
+    /** Everything the project is made of, as one parts list: what each part is, how many, and the files or the shop it comes from. */
     async function drawMake() {
       const snap = !!window.__VERIMENT_SNAPSHOT__; const P = `/api/project/${encodeURIComponent(bridge.pid())}`;
       if (!S.make || S.makeOf !== bridge.pid()) {
         body.replaceChildren(el('div', 'mdBox mdNote', 'Counting parts…')); const pid = bridge.pid();
-        try { S.make = await bridge.api('/make'); S.makeOf = pid; } catch (_) { body.replaceChildren(el('div', 'mdBox mdNote', 'The parts list can’t be read.')); return; }
+        try { S.make = await bridge.api('/make'); S.makeOf = pid; S.makeOpen = ''; } catch (_) { body.replaceChildren(el('div', 'mdBox mdNote', 'The parts list can’t be read.')); return; }
         if (S.mode !== 'make' || pid !== bridge.pid()) return;
       }
-      const d = S.make; const all = d.parts || []; const open = all.filter((r) => r.kind === 'undecided'); const trouble = [...all, ...d.boards].filter((r) => (r.problems || []).length);
-      body.replaceChildren(); const top = el('div', 'mdBox'); const made = all.filter((r) => !['buy', 'undecided'].includes(r.kind));
-      if (!all.length && !d.boards.length && !d.wires.length) { top.append(el('div', 'mdBig', 'Nothing to make yet'), el('div', 'mdNote', 'Parts, boards and wires show up here as the project grows.')); body.append(top); return; }
-      top.append(el('div', `mdBig ${open.length || trouble.length ? 'warn' : ''}`, `${plural(made.reduce((t, r) => t + r.qty, 0), 'piece')} to make`));
-      const say = [open.length ? `${plural(open.length, 'part')} with no process yet` : '', trouble.length ? `${plural(trouble.length, 'part')} to sort out` : '', d.old.length ? 'The files are older than the design' : ''].filter(Boolean); if (say.length) top.append(el('div', 'mdNote', `${say.join('. ')}.`));
+      const d = S.make; const buy = d.buying || { rows: [], shops: [], prefer: [] }; const cad = d.parts || [];
+      const likes = snap ? store('veriment_shops') || [] : buy.prefer;
+      const shopName = (id) => (buy.shops.find((s) => s.id === id) || { name: id }).name;
+      const nice = (s) => s.replace(/_/g, ' ');
+      const rows = [];
+      for (const r of cad) if (r.kind !== 'buy' || !buy.rows.length) rows.push({ id: `${r.file}|${r.body}`, kind: r.kind, name: nice(r.body || r.name), qty: r.qty, spec: [r.material !== 'Bought' && r.material, r.thickness_mm && `${r.thickness_mm} mm`].filter(Boolean).join(', '), r });
+      for (const b of d.boards) rows.push({ id: b.file, kind: 'boards', name: b.name[0].toUpperCase() + b.name.slice(1), qty: b.qty, spec: 'Circuit board', r: b });
+      for (const w of d.wires) rows.push({ id: `wire|${w.id}`, kind: 'wires', name: w.id, qty: w.qty, spec: [w.gauge, w.length].filter(Boolean).join(', '), r: w });
+      [...buy.rows].map((b, i) => [b, i]).sort((x, y) => y[0].links.some((q) => q.checked) - x[0].links.some((q) => q.checked) || x[1] - y[1]).forEach(([b, i]) => rows.push({ id: `buy|${i}`, kind: 'buy', name: b.part, qty: b.qty, spec: b.sku, b }));
+      body.replaceChildren();
+      if (!rows.length) { const e = el('div', 'mdBox'); e.append(el('div', 'mdBig', 'Nothing to make yet'), el('div', 'mdNote', 'Parts, boards and wires show up here as the project grows.')); body.append(e); return; }
+
+      const has = (r, ext) => (r.files || []).find((f) => f.toLowerCase().endsWith(ext));
+      const href = (f) => (snap ? `make/${f}` : `${P}/make_file/${f}`); const shipped = new Set(d.shipped || []); const ready = (f) => f && (!snap || shipped.has(f));
+      const save = (f) => { const a = el('a'); a.href = href(f); a.download = f.split('/').pop(); document.body.append(a); a.click(); a.remove(); };
+      const link = (text, url, cls) => { const a = el('a', cls || '', text); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = (e) => e.stopPropagation(); return a; };
+      /** One button for a file. What isn't written yet gets written when it's asked for. */
+      const fileBtn = (text, f, make) => {
+        const b = btn(text, async (e) => {
+          e.stopPropagation(); if (ready(f)) { save(f); return; }
+          if (snap || !make) { bridge.toast(snap ? 'This copy only has some of the files. Your own project has them all' : 'Write the files first'); return; }
+          b.disabled = true; b.classList.add('busy');
+          try { const got = await bridge.api('/make', { one: make }); f = got.file; save(f); b.classList.add('got'); } catch (err) { bridge.toast(err.message || 'That file could not be written.'); }
+          b.disabled = false; b.classList.remove('busy');
+        }, `mkF${ready(f) ? ' got' : ''}`); return b;
+      };
+      const best = (b) => { const ok = b.links.filter((q) => q.checked); return ok.find((q) => likes.some((s) => shopName(s) === q.shop)) || ok[0]; };
+
+      // What the whole list needs
+      const top = el('div', 'mkTop'); const made = rows.filter((r) => !['buy', 'undecided'].includes(r.kind)); const cost = buy.rows.reduce((t, b) => t + (b.cost || 0), 0);
+      const sum = el('div', 'mkSum'); const stat = (n, w) => { const x = el('div'); x.append(el('b', '', String(n)), el('span', 'mdNote', w)); sum.append(x); };
+      stat(made.reduce((t, r) => t + (['boards', 'wires'].includes(r.kind) ? 0 : r.qty), 0), 'parts to make'); if (d.boards.length) stat(d.boards.length, 'boards'); if (d.wires.length) stat(d.wires.length, 'harnesses'); const nb = rows.filter((r) => r.kind === 'buy').length; if (nb) stat(nb, 'things to buy'); if (cost) stat(`$${Math.round(cost).toLocaleString()}`, 'at the BOM’s prices');
+      top.append(sum);
       if (!snap) {
-        const row = el('div', 'mdBtns'); const n = el('input', 'in'); n.type = 'number'; n.min = 1; n.max = 999; n.value = S.makeSets || 1; n.style.width = '70px'; n.setAttribute('aria-label', 'How many machines'); n.onchange = () => { S.makeSets = Math.max(1, +n.value || 1); };
-        const fm = el('select', 'in'); fm.setAttribute('aria-label', 'CAD formats'); for (const [v, t] of [['step', 'STEP'], ['step,stl,3mf', 'STEP, STL, 3MF'], [d.formats.join(','), 'Every format']]) { const o = el('option', '', t); o.value = v; fm.append(o); }
-        const go1 = btn(d.written ? 'Write the files again' : 'Write the files', async () => {
+        const row = el('div', 'mkGo'); const n = el('input', 'in'); n.type = 'number'; n.min = 1; n.max = 999; n.value = S.makeSets || 1; n.setAttribute('aria-label', 'How many machines'); n.onchange = () => { S.makeSets = Math.max(1, +n.value || 1); };
+        const fm = el('select', 'in'); fm.setAttribute('aria-label', 'CAD formats'); for (const [v, t] of [['step', 'STEP'], ['step,stl,3mf', 'STEP, STL and 3MF'], [d.formats.join(','), 'Every format']]) { const o = el('option', '', t); o.value = v; fm.append(o); }
+        const go1 = btn(d.written ? 'Write everything again' : 'Write everything', async () => {
           go1.disabled = true; go1.textContent = 'Writing'; const w = waiting('make', 'Writing every file'); top.append(w);
           try { S.make = await bridge.api('/make', { sets: Math.max(1, +n.value || 1), formats: fm.value.split(',') }); bridge.toast('Ready to download'); } catch (e) { bridge.toast(e.message || 'The files could not be written.'); }
           if (S.mode === 'make') drawMake();
         }, 'bt pri');
-        row.style.alignItems = 'center'; row.append(el('span', 'mdNote', 'Machines'), n, fm); fm.style.flex = '1'; top.append(row); const r2 = el('div', 'mdBtns'); r2.append(go1); if (d.written) { const a = el('a', 'bt', 'Download all'); a.href = `${P}/make_zip`; a.download = ''; r2.append(a); } top.append(r2);
+        row.append(el('span', 'mdNote', 'Machines'), n, fm, go1); if (d.written) { const a = el('a', 'bt', 'Download all'); a.href = `${P}/make_zip`; a.download = ''; row.append(a); } top.append(row);
+        if (d.old.length) top.append(el('div', 'mdSt warn', 'The design changed after these files were written.'));
       }
-      body.append(top);
-      const file = async (f, box) => { if (box.firstChild) { box.replaceChildren(); return; } try { const r = await fetch(`${P}/make_file/${f}`); if (!r.ok) throw 0; const im = el('img'); im.alt = 'Drawing of this part'; im.style.cssText = 'width:100%;background:#fff;border-radius:6px;margin-top:8px;cursor:zoom-in'; im.src = URL.createObjectURL(new Blob([await r.text()], { type: 'image/svg+xml' })); im.onclick = () => window.open(im.src); box.append(im); } catch (_) { box.append(el('div', 'mdNote', 'Write the files first.')); } };
-      const line = (r, name, sub) => { const b = el('div', 'mkRow'); const h = el('button', 'mkHead'); h.append(el('b', '', name), el('span', 'mdNote', `× ${r.qty}`)); b.append(h); if (sub) b.append(el('div', 'mdNote', sub)); for (const q of r.problems || []) b.append(el('div', 'mdSt warn', q)); return [b, h]; };
-      for (const [k, title] of Object.entries(d.kinds)) {
-        const box = el('div'); const rows = k === 'boards' ? d.boards : k === 'wires' ? d.wires : all.filter((r) => r.kind === k); if (!rows.length) continue;
-        for (const r of rows) {
-          const svg = (r.files || []).find((f) => f.endsWith('.svg') && k !== 'boards');
-          const sub = k === 'wires' ? [r.gauge, r.length].filter(Boolean).join(', ') : k === 'boards' ? (r.files ? 'Gerbers, drill, placement, parts list and STEP' : '') : [r.material !== 'Bought' && r.material, r.thickness_mm && `${r.thickness_mm} mm thick`, r.size_mm && !r.thickness_mm && `${r.size_mm.map((x) => Math.round(x)).join(' × ')} mm`, r.tool && `fits your ${r.tool}`, (r.have || []).length && `you have ${r.have.map((h) => `${h.quantity == null ? 'some' : h.quantity} in ${h.where}`).join(', ')}`].filter(Boolean).join(', ');
-          const [b, h] = line(r, k === 'wires' ? r.id : (r.body || r.name).replace(/_/g, ' '), sub); h.onclick = () => { if (r.bodies) show(r.bodies); for (const q of body.querySelectorAll('.mkRow.on')) q.classList.remove('on'); b.classList.add('on'); }; if (svg) { const pic = el('div'); b.append(btn('Drawing', () => file(svg, pic), 'mkDraw'), pic); } box.append(b);
+      const bar = el('div', 'mkBar'); const find = el('input', 'in'); find.type = 'search'; find.placeholder = 'Find a part'; find.setAttribute('aria-label', 'Find a part'); find.value = S.makeFind || '';
+      const kinds = Object.entries(d.kinds).filter(([k]) => rows.some((r) => r.kind === k)); const chips = el('div', 'mkChips'); chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', 'Show only');
+      for (const [k, t] of [['', 'All'], ...kinds]) { const b = btn(t, () => { S.makeKind = k; for (const x of chips.children) x.setAttribute('aria-pressed', x === b); list(); }, 'mkChip'); b.setAttribute('aria-pressed', (S.makeKind || '') === k); chips.append(b); }
+      bar.append(chips, find); top.append(bar); body.append(top);
+      const table = el('div', 'mkTable'); table.setAttribute('role', 'table'); body.append(table);
+
+      /** Which shops you like is yours, so it's asked once and kept in your own profile. */
+      const shops = () => {
+        const box = el('div', 'mkShops'); const pick = [...likes]; const line = el('div', 'mkChips');
+        const draw = () => line.replaceChildren(...buy.shops.map((s) => { const at = pick.indexOf(s.id); const b = btn(at < 0 ? s.name : `${at + 1}  ${s.name}`, () => { if (at < 0) pick.push(s.id); else pick.splice(at, 1); draw(); }, 'mkChip'); b.setAttribute('aria-pressed', at >= 0); return b; }));
+        draw(); box.append(el('b', '', 'Where do you like to buy?'), el('div', 'mdNote', 'Pick them in order. Links go to these first.'), line);
+        const ok = btn('Use these', async () => { if (snap) store('veriment_shops', pick); else { try { S.make = await bridge.api('/make', { prefer: pick }); } catch (e) { bridge.toast(e.message || 'That could not be saved.'); return; } } S.makeShops = false; S.makeAsked = true; drawMake(); }, 'bt pri'); box.append(ok); return box;
+      };
+      const detail = (x) => {
+        const box = el('div', 'mkMore'); const r = x.r;
+        if (x.b) {
+          const b = x.b; const good = b.links.filter((q) => q.checked);
+          if (b.wrong) box.append(el('div', 'mdSt warn', b.wrong));
+          for (const q of good) { const l = el('div', 'mkLink'); const t = el('div'); t.append(link(`${q.shop} ↗`, q.url, 'mkBuy'), el('div', 'mdNote', q.title)); l.append(t, el('div', 'mdNote', [q.price != null && `$${q.price.toFixed(2)}${q.pack > 1 ? ` for ${q.pack}` : ''}`, `Checked ${new Date(`${q.checked}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`].filter(Boolean).join(', '))); box.append(l); }
+          const look = (likes.length ? likes : buy.shops.map((s) => s.id).filter((s) => shopName(s) === b.shop || ['amazon'].includes(s))).filter((s) => !good.some((q) => q.shop === shopName(s)));
+          if (look.length) { const l = el('div', 'mkFiles'); l.append(el('span', 'mdNote', 'Search')); for (const s of look) l.append(link(shopName(s), b.search[s], 'mkF')); box.append(l); }
+          if (b.note) box.append(el('div', 'mdNote', b.note)); return box;
         }
-        body.append(folded(`${title} (${rows.length})`, box, ['cnc', 'sheet', 'undecided'].includes(k)));
-      }
+        for (const q of r.problems || []) box.append(el('div', 'mdSt warn', q));
+        if (x.kind === 'wires') {
+          for (const p of (r.pins || []).slice(0, 40)) { const l = el('div', 'mkPin'); l.append(el('b', '', p.color), el('span', '', p.a || ''), el('span', '', p.b || '')); box.append(l); }
+          const l = el('div', 'mkFiles'); l.append(fileBtn('Drawings PDF', d.wire_pdf), fileBtn('Cut list CSV', d.wire_csv)); box.append(l); return box;
+        }
+        const say = [r.size_mm && `${r.size_mm.map((v) => Math.round(v * 10) / 10).join(' × ')} mm`, r.tool && `Fits your ${r.tool}`, (r.have || []).length && `You have ${r.have.map((h) => `${h.quantity == null ? 'some' : h.quantity} in ${h.where}`).join(', ')}`].filter(Boolean); if (say.length) box.append(el('div', 'mdNote', say.join('. ')));
+        const l = el('div', 'mkFiles');
+        if (x.kind === 'boards') for (const [t, e] of [['Gerbers', '_gerbers.zip'], ['Placement', '_cpl.csv'], ['Parts list', '_bom.csv'], ['STEP', '.step']]) { const f = has(r, e); if (f) l.append(fileBtn(t, f)); }
+        else { const pdf = has(r, '.pdf'); if (pdf) l.append(fileBtn('Drawing PDF', pdf)); const dxf = has(r, '.dxf'); if (dxf) l.append(fileBtn('Flat DXF', dxf)); for (const f of d.formats) l.append(fileBtn(d.format_names[f], has(r, `.${f}`), { file: r.file, body: r.body, format: f })); }
+        box.append(l);
+        const svg = x.kind !== 'boards' && has(r, '.svg'); const pdf = has(r, '.pdf');
+        if (svg) fetch(`${P}/make_file/${svg}`).then((q) => (q.ok ? q.text() : Promise.reject())).then((t) => { const a = link('', href(pdf)); a.className = 'mkPic'; a.title = 'Open the PDF'; if (!ready(pdf)) a.removeAttribute('href'); const im = el('img'); im.alt = `Drawing of ${x.name}`; im.src = URL.createObjectURL(new Blob([t], { type: 'image/svg+xml' })); a.append(im); box.append(a); }).catch(() => {});
+        return box;
+      };
+      const list = () => {
+        const q = find.value.trim().toLowerCase(); S.makeFind = find.value; table.replaceChildren();
+        const head = el('div', 'mkRow mkCols'); head.setAttribute('role', 'row'); for (const t of ['Part', 'Spec', 'Qty', 'Get it']) { const c = el('span', '', t); c.setAttribute('role', 'columnheader'); head.append(c); } table.append(head); let n = 0;
+        for (const [k, title] of kinds) {
+          if (S.makeKind && S.makeKind !== k) continue;
+          const some = rows.filter((r) => r.kind === k && (!q || `${r.name} ${r.spec}`.toLowerCase().includes(q))); if (!some.length) continue; n += some.length;
+          const sec = el('div', 'mkSec'); sec.append(el('b', '', title), el('span', 'mdNote', String(some.length)));
+          if (k === 'buy' && buy.rows.length) { sec.append(btn(likes.length ? `${likes.slice(0, 2).map(shopName).join(', ')}${likes.length > 2 ? '…' : ''}` : 'Choose your shops', () => { S.makeShops = !S.makeShops; list(); }, 'mkSet')); }
+          table.append(sec); if (k === 'buy' && buy.rows.length && S.makeShops) table.append(shops());
+          for (const x of some) {
+            const row = el('div', 'mkRow'); row.setAttribute('role', 'row'); row.tabIndex = 0; const warn = x.b ? x.b.wrong : ((x.r.problems || [])[0]);
+            const name = el('span', 'mkName'); name.append(el('b', '', x.name)); if (warn) { const w = el('i', 'mkWarn', '!'); w.title = warn; name.append(w); }
+            const get = el('span', 'mkGet');
+            if (x.b) { const l = best(x.b); if (l) { const a = link(`${l.shop} ↗`, l.url, 'mkBuy'); a.title = l.title; get.append(a); } else { const s = likes[0] || (buy.shops.find((q1) => q1.name === x.b.shop) || {}).id; get.append(s ? link(`Search ${shopName(s)}`, x.b.search[s], 'mkSearch') : el('span', 'mdNote', x.b.shop)); } }
+            else if (x.kind === 'wires') get.append(el('span', 'mdNote', plural((x.r.pins || []).length || (x.r.colors || []).length, 'wire'))); else if (x.kind === 'boards') get.append(el('span', 'mdNote', x.r.files ? 'Gerbers' : '')); else if (x.kind === 'buy') get.append(el('span', 'mdNote', (x.r.have || []).length ? 'In stock' : '')); else get.append(el('span', 'mdNote', has(x.r, '.pdf') ? 'Drawing, CAD' : 'CAD'));
+            row.append(name, el('span', 'mkSpec', x.spec), el('span', 'mkQty', String(x.qty)), get);
+            const flip = () => { const was = S.makeOpen === x.id; S.makeOpen = was ? '' : x.id; for (const o of table.querySelectorAll('.mkRow.on')) o.classList.remove('on'); for (const o of table.querySelectorAll('.mkMore')) o.remove(); if (!was) { row.classList.add('on'); row.after(detail(x)); } if (x.r && x.r.bodies) show(was ? null : x.r.bodies); };
+            row.onclick = flip; row.onkeydown = (e) => { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); flip(); } };
+            table.append(row); if (S.makeOpen === x.id) { row.classList.add('on'); table.append(detail(x)); }
+          }
+          if (k === 'buy' && buy.rows.length) { const left = buy.rows.filter((b) => !b.links.some((l) => l.checked)).length; if (left) { const f = el('div', 'mkAsk'); f.append(el('span', 'mdNote', `${left} of ${buy.rows.length} have no checked link yet.`)); if (!snap) f.append(btn('Ask the AI to find them', async (e) => { const b = e.currentTarget; b.disabled = true; try { await bridge.api('/comments', { text: `Find links for the ${left} bought parts with no checked link in ${buy.bom}. Prefer ${likes.length ? likes.map(shopName).join(', then ') : 'the supplier the BOM names'}. Open each product page and compare size, length, material and voltage with the BOM line before you write it to buying.yaml with today’s date. If a part number is wrong, say so and don’t guess.`, anchor: {}, picture: '' }); bridge.toast('Sent to the AI'); } catch (_) { b.disabled = false; } }, 'bt')); table.append(f); } }
+        }
+        if (!n) table.append(el('div', 'mdBox mdNote', 'No part matches that.'));
+      };
+      if (buy.rows.length && !likes.length && !S.makeAsked && S.makeKind === 'buy') S.makeShops = true;
+      find.oninput = list; list();
     }
 
     function folded(title, inside, open) {
@@ -1600,7 +1688,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const ask = async () => {
         const model = encodeURIComponent((bridge.scenes().find(isModel) || {}).scene_id || ''); let d;
         try { d = await bridge.api(`/cad_diff?model=${model}&a=${a}&b=${b}${peek ? '&peek=1' : ''}${only1 ? `&file=${encodeURIComponent(only1)}` : ''}`); } catch (e) { d = { error: e.message || 'That comparison didn’t load.' }; }
-        if (!mine() || (peek && !d.rows)) return; if (d.working) { askT = setTimeout(ask, 2500); return; }
+        if (!mine() || (peek && !d.rows)) return; if (peek && d.rows && !d.rows.length) { const cs = (S.tree && S.tree.commits) || []; const n = cs.slice(cs.findIndex((x) => x.id === id) + 1).find((x) => x.cad && x.cad.length && x.from.length); if (n) { S.openItem = n.id; drawChanges(); compareCad(n.from[0], n.id, n.id, true); return; } } /* a version that moved no shapes is a dull thing to open on */ if (d.working) { askT = setTimeout(ask, 2500); return; }
         if (d.rows && DF) { const v = bridge.vp(); if (!isModel(bridge.scene() || {}) || !v || !v._bodyRecords || !v._bodyRecords.length) { askT = setTimeout(ask, 800); return; } hook(); show(null); try { await DF.open(d); if (d.alone && d.rows.length) DF.one(0); } catch (e) { d = { error: 'This browser couldn’t draw the comparison.' }; } if (!mine()) { DF.close(); return; } } S.cmp = { a, b, id, only1, state: d.rows ? 'ready' : 'error', error: d.error, d }; drawChanges(); cmpBar();
       };
       ask();
@@ -1961,6 +2049,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       opt('Something else', 'Describe it to your AI', ask('New view', 'What do you need to see?', 'Pick the kind that fits.'));
       addEventListener('pointerdown', away, true); const b0 = menu.querySelector('button'); if (b0) b0.focus();
     }
+    addEventListener('pointerdown', (e) => { if (!e.target.closest('.mbPop,.mbG')) for (const o of document.querySelectorAll('.mbPop')) o.hidden = true; }, true);
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const o of document.querySelectorAll('.mbPop')) o.hidden = true; });
     addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu) { shut(); plus.focus(); } });
     /** Tabs come from what the project holds: the built-in ones that have something to show, then the project's own. */
     function tabs() {
@@ -1971,20 +2061,27 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const w = S.wiring;
       const wired = !w || w.harnesses.length || w.missing_table || mine.some((v) => v.tab === 'wiring') || bridge.canvases().some((c) => c.kind === 'wiring');
       const news = new Set(fresh().filter((n) => n.tab).map((n) => n.tab));
-      const [front, more] = [own.slice(0, 3), own.slice(3)];
-      const list = [MODES[0], ...(wired ? [MODES[1]] : []), ...front, ...MODES.slice(2)];
-      const key = JSON.stringify([list, more, [...news]]);
+      // Five tabs are always there. The project's own views sit in groups between them, and a pin puts one on the bar
+      const pins = store(`veriment_pins_${bridge.pid()}`) || []; const pinned = own.filter(([k]) => pins.includes(k)); const loose = own.filter(([k]) => !pins.includes(k));
+      const groupOf = (k) => { const v = mine.find((o) => `view:${o.tab}` === k); return (v && v.group) || (v && (/^(board|harness)$/.test(v.kind) || v.area === 'Electrical') ? 'Electrical' : v && v.kind === 'diagram' ? 'Diagrams' : 'Analysis'); };
+      const groups = new Map(); if (wired) groups.set('Electrical', [MODES[1]]); for (const o of loose) { const g = groupOf(o[0]); groups.set(g, [...(groups.get(g) || []), o]); }
+      const list = [MODES[0], ...pinned, ...[...groups].flatMap(([g, l]) => (l.length === 1 ? l : [[`group:${g}`, g, l]])), ...MODES.slice(2)];
+      const key = JSON.stringify([list, [...news], pins]);
       if (key !== nav.dataset.key) {
-        nav.dataset.key = key;
-        const make = ([k, l]) => { const b = btn(l, () => go(k), 'mb'); b.dataset.mode = k; if (news.has(k)) b.append(el('span', 'mdTag', 'New')); if (k === 'checks' && badge) b.append(badge); if (k.startsWith('view:')) { const x = el('span', 'mdX', '×'); x.title = 'Close this tab'; x.onclick = (e) => { e.stopPropagation(); closeTab(k); }; b.append(x); } return b; };
-        const kids = list.map(make);
-        if (more.length) {
-          const m = el('select'); m.setAttribute('aria-label', 'More views');
-          m.append(new Option(`${more.length} more`, ''), ...more.map(([k, l]) => new Option(news.has(k) ? `${l} (new)` : l, k)));
-          m.onchange = () => { if (m.value) go(m.value); };
-          kids.splice(list.length - 3, 0, m);
-        }
-        nav.replaceChildren(...kids, plus); mark();
+        nav.dataset.key = key; for (const o of document.querySelectorAll('.mbPop')) o.remove();
+        const pin = (k) => { const on = pins.includes(k); const b = btn('', (e) => { e.stopPropagation(); store(`veriment_pins_${bridge.pid()}`, on ? pins.filter((x) => x !== k) : [...pins, k]); tabs(); mark(); }, 'mbPin'); b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4zM12 15v6"/></svg>'; b.setAttribute('aria-pressed', on); b.title = on ? 'Take off the bar' : 'Keep on the bar'; b.setAttribute('aria-label', b.title); return b; };
+        const make = ([k, l, inside]) => {
+          if (inside) {
+            const g = btn('', () => { const was = !pop.hidden; for (const o of document.querySelectorAll('.mbPop')) o.hidden = true; if (was) return; const r = g.getBoundingClientRect(); pop.hidden = false; pop.style.top = `${r.bottom + 6}px`; pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`; g.setAttribute('aria-expanded', 'true'); }, 'mb mbG');
+            g.dataset.group = l; g.append(el('span', '', l)); if (inside.some(([q]) => news.has(q))) g.append(el('span', 'mdTag', 'New')); g.setAttribute('aria-expanded', 'false');
+            const pop = el('div', 'mbPop'); pop.hidden = true; pop.dataset.group = l;
+            for (const [q, t] of inside) { const it = el('div', 'mbItem'); const b = btn(t, () => { pop.hidden = true; go(q); }, ''); b.dataset.mode = q; if (news.has(q)) b.append(el('span', 'mdTag', 'New')); it.append(b); if (q.startsWith('view:')) { it.append(pin(q)); const x = btn('×', () => { pop.hidden = true; closeTab(q); }, 'mbPin'); x.title = 'Close this view'; x.setAttribute('aria-label', x.title); it.append(x); } pop.append(it); }
+            document.body.append(pop); return g;
+          }
+          const b = btn(l, () => go(k), 'mb'); b.dataset.mode = k; if (news.has(k)) b.append(el('span', 'mdTag', 'New')); if (k === 'checks' && badge) b.append(badge);
+          if (k.startsWith('view:')) { const x = el('span', 'mdX', '×'); x.title = pins.includes(k) ? 'Take off the bar' : 'Close this tab'; x.onclick = (e) => { e.stopPropagation(); if (pins.includes(k)) { store(`veriment_pins_${bridge.pid()}`, pins.filter((q) => q !== k)); tabs(); mark(); } else closeTab(k); }; b.append(x); } return b;
+        };
+        nav.replaceChildren(...list.map(make), plus); mark();
       }
       const areas = [...new Set([...(S.views || []).map((v) => v.area), ...((S.checks && [...S.checks.checks, ...S.checks.never]) || []).map(checkArea)])].filter((a) => a !== WHOLE).sort();
       areaB.hidden = areas.length < 2 && !S.area;
@@ -2060,7 +2157,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     tabs();
 
     function mark() {
-      for (const b of nav.children) if (b.tagName === 'SELECT') { const o = [...b.options].some((x) => x.value === S.mode); b.value = o ? S.mode : ''; b.classList.toggle('on', o); } else b.classList.toggle('on', b.dataset.mode === S.mode && !/^(inventory|profile)$/.test(bridge.tab()));
+      const off = /^(inventory|profile)$/.test(bridge.tab());
+      for (const b of [...nav.children, ...document.querySelectorAll('.mbItem>[data-mode]')]) (b.closest('.mbItem') || b).classList.toggle('on', !off && b.dataset.mode === S.mode);
+      for (const g of nav.querySelectorAll('.mbG')) { const at1 = [...document.querySelectorAll('.mbPop')].filter((o) => o.dataset.group === g.dataset.group).map((o) => o.querySelector('.mbItem.on>button'))[0]; const inside = !!at1; g.classList.toggle('on', inside); g.firstChild.textContent = inside ? at1.firstChild.textContent : g.dataset.group; }
       const at = nav.querySelector('.mb.on'); if (at) nav.scrollLeft = at.offsetLeft - nav.offsetLeft - (nav.clientWidth - at.offsetWidth) / 2;  // a narrow window scrolls the tabs
     }
 
@@ -2079,7 +2178,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (!same && mode === 'build') { S.hadTree = shell.classList.contains('treeOpen'); if (innerWidth > 860) { shell.classList.add('treeOpen'); treeB.classList.add('on'); } }
       if (!same && S.mode === 'build') { if (B3) B3.close(); S.screw = ''; shell.classList.remove('building'); treeB.textContent = 'Parts'; if (!S.hadTree) { shell.classList.remove('treeOpen'); treeB.classList.remove('on'); } }
       const page = bridge.tab() !== '3d';
-      S.mode = mode;
+      S.mode = mode; shell.classList.toggle('making', mode === 'make');
       if (!same) {
         turn++;
         expR.value = 0; { const vp = bridge.vp(); if (vp && vp.explodeFrac) vp.setExplode(0); }
