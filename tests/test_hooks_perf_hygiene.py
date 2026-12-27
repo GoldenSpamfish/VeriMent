@@ -215,7 +215,8 @@ def test_session_start_all_three_hosts_and_registry(tmp_path: Path) -> None:
     assert "env-workbench" in msg_ag and "env-grade" in msg_ag and "agcad-collab" in msg_ag and "PROMOTION_QUEUE.md" in msg_ag
     assert "Frame blockout approved" in msg_ag
     assert "claude/electronics" in msg_ag
-    assert len(msg_ag.splitlines()) <= 10
+    assert "You are at Requirements" in msg_ag and "env-folders guide" in msg_ag
+    assert len(msg_ag.splitlines()) <= 16
 
     # Claude Code strict schema
     out_cl = agent_hooks.run_hook_event(

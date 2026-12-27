@@ -480,6 +480,10 @@ def cmd_init(argv: list[str] | None = None) -> int:
     print(f"  Manifest      : {res['manifest_path']}")
     print(f"  State Ledger  : {res['project_state_path']}")
     print(f"  Git Repo      : initialized={res['git']['git_initialized']} (has_git={res['git']['has_git']})")
+    from env_core import folders
+
+    for line in folders.brief(pdir):
+        print(line)
     return 0
 
 

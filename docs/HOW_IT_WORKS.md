@@ -139,5 +139,5 @@ Simulation and static geometry checks eliminate **80–90% of preventable first-
 
 - **Quick Intro & Prompt Ideas:** [GETTING_STARTED.md](GETTING_STARTED.md)
 - **Setup & CLI Reference:** [README.md](../README.md)
-- **4-Phase Conversational Workflow:** [WORKFLOW.md](../WORKFLOW.md)
+- **How a project goes, from idea to finished:** [FOLDERS.md](FOLDERS.md) and [WORKFLOW.md](../WORKFLOW.md)
 - **Deep Engineering & Failure-Mode Playbook:** [DESIGN_PLAYBOOK.md](DESIGN_PLAYBOOK.md)

@@ -38,7 +38,7 @@
     const btn = (t, title, run, cls) => { const b = el('button', cls || '', t); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); b.onclick = run; return b; };
     const play = btn('▶', 'Play', () => (running ? stop() : start()), 'go');
     const seekR = el('input'); Object.assign(seekR, { type: 'range', min: 0, max: 1, step: 'any', value: 0 }); seekR.setAttribute('aria-label', 'Move through the run');
-    seekR.oninput = () => { stop(); seek(+seekR.value * D.seconds); };
+    seekR.oninput = () => { if (!D) return; stop(); seek(+seekR.value * D.seconds); };
     const time = el('span'); const fast = btn('', 'Speed', () => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; tell(); });
     bar.append(btn('⏮', 'Step before', () => jump(step - (now > D.steps[step].t + rate ? 0 : 1))), play, btn('⏭', 'Next step', () => jump(step + 1)), seekR, time, fast);
     bridge.host.append(bar);

@@ -1107,6 +1107,13 @@ def run_hook_event(
         if git_said:
             lines.append(git_said)
         lines.extend(_read_project_state_summary(project_root))
+        if (project_root / "system.yaml").is_file():
+            from env_core import folders
+
+            try:
+                lines.extend(folders.brief(project_root))
+            except Exception as exc:  # noqa: BLE001 - a broken settings file must not stop the session
+                lines.append(f"Folders can't be read: {str(exc)[:120]}")
 
         handoff = _read_json_safe(live_dir / "handoff.json")
         if isinstance(handoff, dict) and handoff.get("summary"):
@@ -1125,8 +1132,8 @@ def run_hook_event(
         lines.append(
             "Workflow: read `PROJECT_STATE.md`, check `interfaces.yaml` before parallel edits, verify before stopping."
         )
-        # Keep concise 6-10 lines
-        msg = "\n".join(lines[:10])
+        # The last two lines protect people's CAD edits, so they always make it in
+        msg = "\n".join(lines[:-2][:14] + lines[-2:])
         return _format_context_injection(h, ev, msg)
 
     # 2. PRE-INVOCATION & POST-TOOL

@@ -1,7 +1,8 @@
 /* The workbench layout: one product tree, one 3D view, one selection, and five modes that change what sits beside them. */
 (function () {
   'use strict';
-  const MODES = [['design', 'Design'], ['wiring', 'Wiring'], ['checks', 'Checks'], ['build', 'Build'], ['make', 'Make'], ['changes', 'Changes']];
+  const PLAN = [['goals', 'Requirements'], ['blockouts', 'Blockouts']];
+  const MODES = [['design', '3D model'], ['wiring', 'Wiring'], ['checks', 'Checks'], ['build', 'Assembly'], ['make', 'Shop files'], ['changes', 'Changes']];
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (text, fn, cls) => { const b = el('button', cls || 'bt', text); b.onclick = fn; return b; };
   const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
@@ -77,7 +78,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .mdStep{cursor:pointer;border-radius:9px;padding:12px 14px}.mdStep:not(.cur){max-height:5.4em;overflow:hidden;color:var(--ink3)}.mdStep:not(.cur) img,.mdStep:not(.cur) .mdFind,.mdStep:not(.cur) h4{display:none}.mdStep.cur{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);opacity:1!important;cursor:auto}
 .mdRes label{display:block;margin-top:12px;font-size:13px;color:var(--ink2)}.mdRes label output{float:right;color:var(--ink);font-variant-numeric:tabular-nums}.mdRes input[type=range]{width:100%;accent-color:var(--accent);margin:6px 0 0}
 #mdLoad{position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:var(--view);color:var(--ink2)}#mdLoad>i{width:180px;height:3px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent) 0/45% 100% no-repeat var(--line);animation:mdL 1.3s linear infinite}@keyframes mdL{from{background-position:-90% 0}to{background-position:190% 0}}#mdLoad[hidden]{display:none}
-.modes .bt.sq,.modes #mdTheme{width:32px;padding:0;justify-content:center;flex-shrink:0}.modes #cmPanel>#cmList>.cmNote:only-child{display:none}.modes .cmItem{padding:12px 18px}.modes #cb3{display:none!important}.mdRamp{height:10px;border-radius:3px;margin:12px 0 4px}.mdEnds{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.modes .bt.sq,.modes #bgB,.modes #mdTheme{width:32px;padding:0;justify-content:center;flex-shrink:0}.modes #cmPanel>#cmList>.cmNote:only-child{display:none}.modes .cmItem{padding:12px 18px}.modes #cb3{display:none!important}.mdRamp{height:10px;border-radius:3px;margin:12px 0 4px}.mdEnds{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .modes #mdSide .bt{height:auto;min-height:32px;padding:6px 12px;white-space:normal;text-align:left;line-height:1.35}
 .mdStep:not(.cur){-webkit-mask-image:linear-gradient(#000 62%,transparent);mask-image:linear-gradient(#000 62%,transparent)}
 .mdTag{font-size:12px;font-weight:600;color:var(--link);margin-left:7px}.mdLinks .mdTag{margin-left:0;flex-shrink:0}.modes #mTb{overflow-x:auto;scrollbar-width:none}.modes .mb{flex-shrink:0;white-space:nowrap}.modes #mTb select{height:32px;max-width:150px;margin:auto 6px;border:1px solid transparent;border-radius:7px;background:none;color:var(--ink2);font-weight:500}.modes #mTb select.on{color:var(--ink);background:var(--pick)}
@@ -109,6 +110,12 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .mkMore{padding:4px 18px 16px;background:var(--pick);display:grid;gap:10px}.mkFiles{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mkF{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;padding:5px 10px;cursor:pointer;text-decoration:none}.mkF:hover{border-color:var(--accent)}.mkF:not(.got):is(button){color:var(--ink2)}.mkF.busy{opacity:.55}.mkBuy{color:var(--accent);font-weight:500;text-decoration:none}.mkBuy:hover,.mkSearch:hover{text-decoration:underline}.mkSearch{color:var(--ink2);text-decoration:none}
 .mkLink{display:flex;justify-content:space-between;gap:14px}.mkLink>:last-child{text-align:right;flex:none}.mkPin{display:grid;grid-template-columns:44px minmax(0,1fr) minmax(0,1fr);gap:10px;overflow-wrap:anywhere}.mkPic{display:block;background:#fff;border-radius:8px;overflow:hidden}.mkPic img{display:block;width:100%}.mkAsk{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:14px 18px}
 @media(max-width:860px){.modes.making #mdSide{width:auto}.mkRow{grid-template-columns:minmax(0,1fr) 34px minmax(84px,auto)}.mkSpec,.mkCols span:nth-child(2){display:none}}
+:root{--f-violet:light-dark(#7a4fd0,#a98bf0);--f-amber:light-dark(#b3700c,#dba04a);--f-blue:light-dark(#1f66d6,#5c9bf5);--f-teal:light-dark(#0c7f86,#46b8bd);--f-green:light-dark(#3a7d2c,#79bb64);--f-rose:light-dark(#b83a72,#e083ab);--f-gray:light-dark(#666c76,#9aa0a9)}
+.modes #mTb{gap:3px;align-items:center}.fd{display:flex;align-items:center;flex-shrink:0;border-radius:9px;height:36px}.fd.open{background:color-mix(in srgb,var(--fc) 11%,transparent);padding-right:3px}.fd.over{outline:2px solid var(--fc);outline-offset:-2px}.modes #mTb.drag .fd{outline:1px dashed var(--line);outline-offset:-1px}
+.fdB{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 11px;border:0;background:none;color:var(--ink2);font:inherit;font-weight:500;border-radius:9px;cursor:pointer;white-space:nowrap}.fdB:hover{background:color-mix(in srgb,var(--fc) 12%,transparent);color:var(--ink)}.fd.open .fdB{color:var(--ink);font-weight:600}.fdI{width:16px;height:16px;fill:color-mix(in srgb,var(--fc) 24%,transparent);stroke:var(--fc);stroke-width:1.4}.fd.open .fdI{fill:var(--fc)}
+.modes #mTb.tight .fd:not(.open) .fdB{padding:0 9px}.modes #mTb.tight .fd:not(.open) .fdB>span:not(.mdTag),.modes #mTb.tight .fdOk{display:none}.modes #mTb.tighter{gap:0}.modes #mTb.tighter .fd:not(.open) .fdB{padding:0 6px}.modes #mTb.tighter .fd .mb{padding:0 7px}.modes #mTb.tighter>.mb{padding:0 8px}.fdOk{line-height:0;color:var(--fc)}.fdOk svg{width:13px;height:13px}.fdV{width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.6}.modes .fd .mb{height:30px;padding:0 11px;border-radius:7px;border-bottom:0;font-size:13.5px}.modes .fd .mb.on{background:var(--panel);box-shadow:0 0 0 1px color-mix(in srgb,var(--fc) 45%,transparent)}.modes .fd .mb[hidden]{display:none}.modes .fd .mb.on::after{display:none}
+#mdBar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:26;background:var(--panel);border:1px solid var(--line);border-radius:13px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:8px;width:min(420px,calc(100% - 20px));font-size:14px}#mdBar[hidden]{display:none}#mdBar.back{width:auto;padding:4px;white-space:nowrap}.mdBarH{display:flex;align-items:center;gap:8px;padding:0 2px 6px 8px}.mdBarH b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.mdBarX{border:0;background:none;color:var(--ink3);font-size:20px;width:40px;height:32px;cursor:pointer}.mdBarA{display:grid;grid-template-columns:repeat(4,auto);gap:6px}#mdBar button:not(.mdBarX){min-height:40px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;font:inherit;font-size:13px;padding:0 8px;cursor:pointer;white-space:nowrap;text-align:center;justify-content:center}#mdBar.back button:not(.mdBarX){border-color:transparent;padding:0 14px}.mdRow.thru .mdName{opacity:.6}@media(max-width:860px){.modes.hasBar #mdNext,.modes.info #mdNext,.modes.treeOpen #mdNext{display:none}}#mdNext{position:fixed;left:14px;bottom:14px;z-index:30;display:flex;align-items:center;gap:12px;max-width:min(460px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:0 6px 24px rgba(0,0,0,.16);padding:8px 6px 8px 14px;font-size:14px}#mdNext[hidden]{display:none}#mdNext b{display:block;font-size:12px;font-weight:600;color:var(--ink3)}#mdNext.you b{color:var(--link)}#mdNext.done b{color:var(--ok)}#mdNext .bt{flex-shrink:0;min-height:32px}.mdNextX{border:0;background:none;color:var(--ink3);width:26px;height:30px;font-size:17px;cursor:pointer;margin-left:-8px;border-radius:6px}.mdNextX:hover{color:var(--ink)}.mbPop.fdPop{width:320px;padding:14px 16px;border-top:3px solid var(--fc);font-size:14px;color:var(--ink)}.fdFor{color:var(--ink2);margin-top:2px}.fdSteps{list-style:none;margin:12px 0;padding:0}.fdSteps li{display:flex;gap:9px;padding:4px 0}.fdSteps i{flex:none;width:16px;height:16px;margin-top:2px;border:1.5px solid var(--ink3);border-radius:50%;line-height:0}.fdSteps .ok i{border-color:var(--fc);color:var(--fc)}.fdSteps .ok i svg{width:13px;height:13px}.fdSteps .ok{color:var(--ink2)}.fdPop .mbItem{margin:0 -10px}.fdPop input,.fdPop textarea,.fdPop select{font:inherit;color:var(--ink);background:var(--sunk);border:1px solid var(--line);border-radius:7px;padding:6px 9px;width:100%;margin-bottom:8px;resize:vertical}
+.fdCols{display:flex;gap:8px;margin:4px 0 12px}.fdCols button{width:26px;height:26px;border-radius:50%;border:2px solid var(--panel);cursor:pointer;padding:0}.fdCols button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}.fdMove{display:grid;grid-template-columns:minmax(0,1fr) auto 124px;gap:8px;align-items:center;padding:3px 0}.fdMove select{margin:0}.fdRow{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.modes.planning #scB,.modes.planning #pane3d .ftr,.modes.planning #mdPill,.modes.planning #mdInfoV,.modes.planning #mdTree,.modes.planning #hoverChip{display:none!important}
 .mbG{display:inline-flex;align-items:center;gap:6px}.mbG::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.7}.mbPop{position:fixed;z-index:80;min-width:220px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 64px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:6px}.mbPop[hidden]{display:none}.mbItem{display:flex;align-items:center;border-radius:8px}.mbItem:hover{background:var(--raise)}.mbItem.on{background:var(--pick)}.mbItem>button{border:0;background:none;color:var(--ink);cursor:pointer;padding:9px 12px;text-align:left;border-radius:8px}.mbItem>button:first-child{flex:1;min-width:0}.mbPin{color:var(--ink3)!important;padding:8px!important;line-height:0}.mbPin[aria-pressed=true]{color:var(--accent)!important}.mbPin svg{width:15px;height:15px}
 #mdMenu{position:fixed;z-index:80;width:310px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 64px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:6px}#mdMenu button.opt{display:block;width:100%;text-align:left;border:0;background:none;border-radius:8px;padding:8px 12px}#mdMenu button.opt:hover{background:var(--raise)}#mdMenu b{display:block;font-weight:600}#mdMenu form{padding:10px}#mdMenu textarea{width:100%;min-height:92px;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sunk);resize:vertical}
 .mdX{margin-left:7px;color:var(--ink3);font-size:15px;line-height:1;border-radius:4px;padding:1px 4px}.mdX:hover{background:var(--raise);color:var(--ink)}.modes .mb:not(.on) .mdX{display:none}
@@ -226,7 +233,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const S = {
       mode: '', parts: [], sizes: {}, picked: '', open: new Set(), filter: '',
       checks: null, wiring: null, changes: null, progress: {}, openItem: '', guide: 0, page: 0, from: 'design',
-      sync: null, notes: {}, sure: '', working: '', failed: null, field: '', groups: [], group: null, sheet: {}, lit: '', asm: null, asmStyle: '', step: -1, screw: '', guideOn: false, views: null, view: '', area: '', unfolded: new Set(),
+      sync: null, notes: {}, sure: '', working: '', failed: null, field: '', groups: [], group: null, sheet: {}, lit: '', asm: null, asmStyle: '', step: -1, screw: '', guideOn: false, views: null, folders: null, view: '', area: '', unfolded: new Set(),
     };
     let marks = new Map(); // body name -> color
     let only = null; // when set, every other body is faded
@@ -247,19 +254,22 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (vp._loop && vp.renderer) { // no drawing while the 3D view is out of sight
         const turn = vp._loop;
         vp._loop = function () {
-          if (!this._disposed && !this.renderer.domElement.clientWidth) { this._lastFrameMs = performance.now(); this._rafId = requestAnimationFrame(() => this._loop()); return; }
+          if (!this._disposed && (this._mdBusy || !this.renderer.domElement.clientWidth)) { this._lastFrameMs = performance.now(); this._rafId = requestAnimationFrame(() => this._loop()); return; }
           turn.call(this);
         };
       }
+      const read = vp.loadScene; // drawing between every two parts makes a big model many times slower to load
+      vp.loadScene = async function (...a) { this._mdBusy = (this._mdBusy || 0) + 1; try { return await read.apply(this, a); } finally { this._mdBusy -= 1; } };
       vp.onPickNone = () => clearAll();
       const plain = vp._applyBodyVisualState;
       vp._applyBodyVisualState = function (rec) {
         plain.call(this, rec);
         if (!rec || rec.isPrevGhost) return;
         const faded = !!only && !only.has(rec.name);
-        if (faded !== !!rec._mdFaded) {
-          rec._mdFaded = faded;
-          for (const m of [rec.cadMesh, rec.resultMesh]) if (m) { if (faded) m.raycast = () => {}; else delete m.raycast; } // clicks go through faded parts
+        const thru = faded || !!rec.userXRay;
+        if (thru !== !!rec._mdFaded) {
+          rec._mdFaded = thru;
+          for (const m of [rec.cadMesh, rec.resultMesh]) if (m) { if (thru) m.raycast = () => {}; else delete m.raycast; } // clicks go through faded and see-through parts
         }
         if (B3 && B3.gone.has(rec.name)) { rec.wrapper.visible = false; return; }
         const cmp = DF && DF.own(rec.name); // comparing two versions: changed parts are drawn by diff3d.js instead
@@ -284,7 +294,25 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     const chip = btn('', () => clearAll(), ''); chip.id = 'mdSel'; chip.hidden = true; chip.title = 'Clear the selection (Esc)'; bridge.host.append(chip);
     const chosen = () => (S.group ? S.group.name : S.mode === 'build' ? (S.screw || S.picked ? called(S.screw || S.picked) : '') : S.picked ? called(S.picked) : (S.mode === 'wiring' || S.mode === 'checks' || S.mode.startsWith('view:')) && S.openItem ? (S.mode === 'checks' ? (only ? 'This check' : '') : S.openItem) : '');
-    function chipNow() { const t = chosen(); chip.hidden = !t; if (t && chip.dataset.t !== t) { chip.dataset.t = t; chip.replaceChildren(el('i', ''), el('b', '', t), el('kbd', '', 'Esc')); } }
+    const small = matchMedia('(max-width:860px)');
+    const glass = () => { const vp = bridge.vp(); return [...((vp && vp._userXRaySet) || [])]; };
+    /** Make parts see-through, or solid again. Taps go through a see-through part, so the selection is cleared and the next tap reaches what is behind it. */
+    function seeThru(bodies, on) { const vp = bridge.vp(); if (!vp) return; for (const b of bodies) vp.setBodyXRay(b, on); if (on) { only = null; clearAll(); } repaint(); drawTree(); if (S.picked || S.group) card(); }
+    const thruBtn = (bodies) => { const g = new Set(glass()); const on = bodies.length > 0 && bodies.every((b) => g.has(b)); return btn(on ? 'Make it solid' : 'See through', () => seeThru(bodies, !on)); };
+    /** On a phone, a tapped part gets a small bar instead of a card over half the model. */
+    const bar = el('div'); bar.id = 'mdBar'; bar.hidden = true; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'The selected part'); bridge.host.append(bar);
+    function barNow() {
+      const all = S.group ? groupBodies(S.group) : S.picked ? [S.picked] : []; const g = glass(); const back = !all.length && g.length > 0 && S.mode === 'design';
+      const show1 = back || (all.length > 0 && small.matches && S.mode === 'design' && !shell.classList.contains('info')); shell.classList.toggle('hasBar', show1); bar.hidden = !show1; bar.classList.toggle('back', back);
+      if (!show1) return;
+      if (back) { bar.replaceChildren(btn(`Make ${plural(g.length, 'part')} solid again`, () => seeThru(g, false))); return; }
+      const h = el('div', 'mdBarH'); const x = btn('×', () => clearAll(), 'mdBarX'); x.setAttribute('aria-label', 'Clear the selection'); h.append(el('b', '', chosen()), x);
+      const acts = el('div', 'mdBarA'); const lone = all.length === (only ? only.size : -1);
+      acts.append(thruBtn(all), btn(lone ? 'Show all' : 'Show only', () => { if (lone) clearAll(); else show(all, 'show', false); }), btn('Hide', () => { const vp = bridge.vp(); for (const b of all) vp.setBodyVisible(b, false); clearAll(); bridge.toast(`Hidden. Bring it back from Parts.`); }), btn('Details', () => { info(true); barNow(); }));
+      bar.replaceChildren(h, acts);
+    }
+    small.addEventListener('change', () => barNow());
+    function chipNow() { barNow(); const t = chosen(); chip.hidden = !t || (small.matches && S.mode === 'design'); if (t && chip.dataset.t !== t) { chip.dataset.t = t; chip.replaceChildren(el('i', ''), el('b', '', t), el('kbd', '', 'Esc')); } }
     /** Nothing selected, nothing colored, whatever tab this is. */
     function clearAll() {
       const had = !!chosen(); const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false;
@@ -309,7 +337,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
 
     /** Show or hide the details card. Each tab decides whether it needs it, and the person can always change that. */
-    function info(on) { shell.classList.toggle('info', !!on); infoB.classList.toggle('on', !!on); infoV.classList.toggle('on', !!on); aside(); }
+    function info(on) { requestAnimationFrame(() => barNow()); shell.classList.toggle('info', !!on); infoB.classList.toggle('on', !!on); infoV.classList.toggle('on', !!on); aside(); }
     /** Keep the model in the middle of whatever space the floating panels leave, and small enough to fit there. */
     const cam = { dx: 0, dy: 0, zoom: 1, key: '', run: 0 };
     function aside() {
@@ -440,6 +468,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (S.mode === 'build' && S.asm && S.asm.steps && S.asm.steps.length && !S.guideOn) return void drawSteps();
       const vp = bridge.vp();
       const hidden = new Set((vp && vp._userHiddenSet) || []);
+      const clear1 = new Set(glass());
       const drawn = new Set(((vp && vp._bodyRecords) || []).filter((r) => !r.isPrevGhost).map((r) => r.name));
       let parts = S.parts.filter((p) => p.bodies.some((b) => drawn.has(b)));
       if (!parts.length) parts = [...drawn].map((b) => ({ name: b, bodies: [b], part_file: '' })); // a scene that isn't the CAD assembly
@@ -478,6 +507,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         const found = bodies.reduce((t, b) => t + (w.count.get(b) || 0), 0);
         if (found) { const bad = bodies.some((b) => w.get(b) === 'fail'); const d = el('span', `mdBad${bad ? ' fail' : ''}`, found); d.title = `${plural(found, 'finding')} from the checks`; r.append(d); }
         if (about1 && about1.material) { const mt = el('span', 'mdMat', about1.material); mt.title = [about1.material, about1.process].filter(Boolean).join(', '); r.append(mt); }
+        if (bodies.every((b) => clear1.has(b))) { const s = el('button', 'mdEye', 'Solid'); s.title = 'Make it solid again'; s.setAttribute('aria-label', `Make ${label} solid again`); s.onclick = () => seeThru(bodies, false); r.append(s); r.classList.add('thru'); }
         r.append(eye);
         rows.push(r);
       };
@@ -522,7 +552,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (S.mode !== 'design') go('design');
       if (S.picked) { bridge.select(null); pick(null); }
       S.group = g; only = null; marks = new Map(g ? groupBodies(g).map((b) => [b, isLight() ? LIGHT.show : PICKED]) : []);
-      shell.classList.remove('writing'); drawings.hidden = !!g; info(!!g); repaint(); drawTree(); card();
+      shell.classList.remove('writing'); drawings.hidden = !!g; info(!!g && !small.matches); repaint(); drawTree(); card();
     }
     const groupBodies = (g) => g.parts.flatMap((p) => p.bodies);
     function groupCard(g) {
@@ -535,7 +565,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       ]));
       const vp = bridge.vp(); const gone = new Set((vp && vp._userHiddenSet) || []); const off = all.every((b) => gone.has(b));
       const acts = el('div', 'mdBtns');
-      acts.append(btn('Zoom to it', () => frame(all)), btn(only ? 'Show everything' : 'Show only this', () => { if (only) pickGroup(g); else { show(all, 'show', false); groupCard(g); } }), btn(off ? 'Show it' : 'Hide it', () => { for (const b of all) vp.setBodyVisible(b, off); groupCard(g); }), btn('Comment', () => { write(); const t = side.querySelector('#cmNew textarea'); if (t && !t.value) t.value = `${g.name}: `; }), btn('Clear', () => pickGroup(null)));
+      acts.append(btn('Zoom to it', () => frame(all)), btn(only ? 'Show everything' : 'Show only this', () => { if (only) pickGroup(g); else { show(all, 'show', false); groupCard(g); } }), thruBtn(all), btn(off ? 'Show it' : 'Hide it', () => { for (const b of all) vp.setBodyVisible(b, off); groupCard(g); }), btn('Comment', () => { write(); const t = side.querySelector('#cmNew textarea'); if (t && !t.value) t.value = `${g.name}: `; }), btn('Clear', () => pickGroup(null)));
       cardBox.append(acts);
       const found = ((S.checks || {}).checks || []).map((c) => [c, c.findings.filter((f) => f.bodies.some((b) => all.includes(b))).length]).filter(([, n]) => n);
       if (found.length) cardBox.append(el('h3', '', 'Checks'), ...found.map(([c, n]) => btn(`${plainCheck(c)}: ${plural(n, 'finding')}`, () => { S.openItem = c.check_id; go('checks'); }, 'mdFind')));
@@ -550,7 +580,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       shell.classList.remove('writing');
       const owner = partOf(S.picked);
       if (owner && owner.bodies.length > 1 && !fromTree) S.open.add(owner.name);
-      if (S.mode === 'design') info(!!S.picked);
+      if (S.mode === 'design') info(!!S.picked && !small.matches);
       drawings.hidden = !!(S.picked || S.group);
       if (fromTree) { if (innerWidth <= 860) { shell.classList.remove('treeOpen'); const tb = document.getElementById('mdTreeB'); if (tb) tb.classList.remove('on'); } const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
       S.scroll = !fromTree;
@@ -673,7 +703,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         ['Point', S.at ? S.at.join(', ') : ''],
       ]));
       const acts = el('div', 'mdBtns');
-      acts.append(btn('Zoom to it', () => frame([b])), btn('Clear', () => { show(null); bridge.select(null); pick(null); }), btn(only ? 'Show everything' : 'Show only this', () => { if (only) show(null); else show([b], 'show'); card(); }), btn('Comment', () => write()));
+      acts.append(btn('Zoom to it', () => frame([b])), btn('Clear', () => { show(null); bridge.select(null); pick(null); }), btn(only ? 'Show everything' : 'Show only this', () => { if (only) show(null); else show([b], 'show'); card(); }), thruBtn([b]), btn('Comment', () => write()));
       cardBox.append(acts);
       if (own.length) cardBox.append(el('h3', '', 'Checks'), ...own.map(([c, n]) => {
         const f = btn(`${plainCheck(c)}: ${plural(n, 'finding')}`, () => { S.openItem = c.check_id; go('checks'); }, 'mdFind');
@@ -1158,6 +1188,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       repaint();
     }
 
+    const rough = (x) => /^cad_blockout_/.test((x || {}).scene_id || '');
     const isModel = (x) => /^cad_/i.test(x.scene_id || '') || x._src === 'mdl';
 
     /** Talk to the AI about one finding, right under it. The finding goes along, so nobody has to describe it again. */
@@ -2075,7 +2106,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     const DRAW = {
       design: () => { body.replaceChildren(cardBox, ...(motion ? [motion.box] : []), dock, drawings); card(); drawDrawings(); },
-      wiring: () => { stage(); drawWiring(); }, checks: drawChecks, build: drawBuild, make: drawMake, changes: drawChanges,
+      goals: () => body.replaceChildren(), blockouts: () => body.replaceChildren(), wiring: () => { stage(); drawWiring(); }, checks: drawChecks, build: drawBuild, make: drawMake, changes: drawChanges,
     };
     /** Draw the current tab. Project tabs aren't in the table above, because the project names them. */
     const DRAWN = () => { if (!inTab(S.mode).length) stage(); return (DRAW[S.mode] || drawView)(); };
@@ -2097,7 +2128,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         const f = el('form'); const x = el('textarea'); x.placeholder = hint; x.setAttribute('aria-label', 'What should it show?');
         const snap = !!window.__VERIMENT_SNAPSHOT__; const send = btn(snap ? window.__VERIMENT_PASS__.label() : 'Ask for it', null, 'bt pri'); send.type = 'submit';
         f.append(el('b', '', t), x, send);
-        f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) { x.focus(); return; } if (snap) { await window.__VERIMENT_PASS__.trip(`New view for the workbench: ${x.value.trim()}`, plus, send, f, () => { x.readOnly = true; f.append(btn('Done', shut)); }); return; } send.disabled = true; try { await bridge.api('/comments', { text: `Add a view to this project's workbench. ${how} What it should show: ${x.value.trim()}${kind ? ` Line of work: ${kind}.` : ''} The format is at the top of env_core/views.py. Start with env-view new, and finish with env-view check.`, anchor: {}, picture: '' }); bridge.toast('Sent. The tab appears when it is ready.'); shut(); } catch (_) { send.disabled = false; } };
+        f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) { x.focus(); return; } if (snap) { await window.__VERIMENT_PASS__.trip(`New view for the workbench: ${x.value.trim()}`, plus, send, f, () => { x.readOnly = true; f.append(btn('Done', shut)); }); return; } send.disabled = true; try { await bridge.api('/comments', { text: `Add a view to this project's workbench. ${how} What it should show: ${x.value.trim()}${kind ? ` Line of work: ${kind}.` : ''} ${S.folders ? `The folders are ${S.folders.folders.map((f) => f.id).join(', ')}. Put it in the one that fits, with env-view new --folder. ` : ''}The format is at the top of env_core/views.py. Finish with env-view check.`, anchor: {}, picture: '' }); bridge.toast('Sent. The tab appears when it is ready.'); shut(); } catch (_) { send.disabled = false; } };
         menu.replaceChildren(f); x.focus();
       };
       const gone = store(`veriment_closed_${bridge.pid()}`) || [];
@@ -2113,13 +2144,46 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       opt('Calculator or chart', 'Sliders and results, tied to the 3D model', ask('New calculator or chart', 'For example: belt tension against tooth load', 'Make it kind: page with layout: card, and use window.veriment to light parts in 3D. If it needs real solving, write a solver that calls write_values.'));
       opt('Animation', 'The machine doing its job, on the 3D model', ask('New animation', 'For example: the arm picks a part and puts it in the box', 'Make it kind: play, recorded with env_core/play.py.'));
       opt('Something else', 'Describe it to your AI', ask('New view', 'What do you need to see?', 'Pick the kind that fits.'));
+      if (!window.__VERIMENT_SNAPSHOT__ || window.__VERIMENT_TRY__) opt('Folder', 'For a part of the project with several tabs', () => { const f = el('form'); const x = el('input'); x.placeholder = 'Name, such as Gripper'; x.maxLength = 32; x.setAttribute('aria-label', 'Name'); const y = btn('Add folder', null, 'bt pri'); y.type = 'submit'; f.append(el('b', '', 'New folder'), x, y); f.onsubmit = async (e) => { e.preventDefault(); if (!x.value.trim()) return; shut(); await editFolder('new', { name: x.value }); }; menu.replaceChildren(f); x.focus(); });
       addEventListener('pointerdown', away, true); const b0 = menu.querySelector('button'); if (b0) b0.focus();
     }
-    addEventListener('pointerdown', (e) => { if (!e.target.closest('.mbPop,.mbG')) for (const o of document.querySelectorAll('.mbPop')) o.hidden = true; }, true);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const o of document.querySelectorAll('.mbPop')) o.hidden = true; });
+    // --- Folders. The project's layout is in S.folders (env_core/folders.py)
+    const FOLDER = '<svg class="fdI" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.2c0-.8.6-1.4 1.4-1.4h3l1.5 1.7h5.7c.8 0 1.4.6 1.4 1.4v5.9c0 .8-.6 1.4-1.4 1.4H2.9c-.8 0-1.4-.6-1.4-1.4z"/></svg>'; const TICK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>';
+    const folderOf = (k) => { const f = S.folders && S.folders.folders.find((x) => x.tabs.includes(k)); return f ? f.id : ''; };
+    let popFor = ''; let pop = null; let editing = false; let P = null;
+    function closeFolder() { if (pop) pop.remove(); pop = null; popFor = ''; }
+    async function editFolder(op, a) { try { S.folders = await bridge.api('/folders', { op, ...a }); tabs(); } catch (e) { bridge.toast(String((e && e.message) || e).replace(/^Error:\s*/, '')); } }
+    const nameOf = (k) => (([...PLAN, ...MODES].find((m) => m[0] === k) || [])[1]) || ((S.views || []).find((v) => `view:${v.tab}` === k) || {}).title || k;
+    /** When the bar is full, closed folders shrink to their icon. The open one keeps its tabs. */
+    const room = () => { nav.classList.remove('tight'); nav.classList.remove('tighter'); for (const c of ['tight', 'tighter']) if (innerWidth > 860 && nav.scrollWidth > nav.clientWidth + 1) nav.classList.add(c); };
+    { let w = 0; const ro = new ResizeObserver(() => { const n = nav.parentElement.clientWidth * 1e4 + [...nav.parentElement.children].reduce((a, x) => a + (x === nav ? 0 : x.offsetWidth), 0); if (n !== w) { w = n; room(); mark(); } }); ro.observe(nav.parentElement); for (const x of nav.parentElement.parentElement.querySelectorAll('select,.r')) ro.observe(x); }
+    /** What a folder is for and what is left. Edit lets the person change it. */
+    function openFolder(id, h) {
+      const was = popFor === id && pop; const keep = was ? pop.scrollTop : 0; closeFolder(); const f = S.folders.folders.find((x) => x.id === id); if (!f) return; popFor = id;
+      pop = el('div', 'mbPop fdPop'); pop.style.setProperty('--fc', `var(--f-${f.color})`); pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', f.name); document.body.append(pop);
+      const again = () => openFolder(id, h); const snap = !!window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__;
+      if (!editing) {
+        pop.append(el('b', '', f.name)); if (f.for) pop.append(el('div', 'fdFor', f.for));
+        if (f.steps.length) { const u = el('ul', 'fdSteps'); for (const s of f.steps) { const li = el('li', s.ok ? 'ok' : ''); const m = el('i'); m.innerHTML = s.ok ? TICK : ''; const t = el('div', '', s.text); if (s.left) t.append(el('div', 'mdNote', s.left)); li.append(m, t); u.append(li); } pop.append(u); }
+        for (const t of f.tabs.filter((x) => x.startsWith('view:'))) { const it = el('div', 'mbItem'); const b = btn(nameOf(t), () => { closeFolder(); go(t); }, ''); const x = btn('×', () => { closeFolder(); closeTab(t); }, 'mbPin'); x.title = 'Close this tab. + brings it back'; x.setAttribute('aria-label', x.title); it.append(b, x); pop.append(it); }
+        if (!snap) pop.append(btn('Edit folder', () => { editing = true; again(); }));
+      } else {
+        const n = el('input'); n.value = f.name; n.maxLength = 32; n.setAttribute('aria-label', 'Name'); n.onchange = () => { if (n.value.trim() && n.value.trim() !== f.name) editFolder('rename', { id, name: n.value }); };
+        const w = el('textarea'); w.value = f.for || ''; w.rows = 2; w.placeholder = 'What goes in it'; w.setAttribute('aria-label', 'What goes in it'); w.onchange = () => editFolder('about', { id, text: w.value });
+        const c = el('div', 'fdCols'); for (const k of S.folders.colors) { const b = btn('', () => editFolder('color', { id, color: k }), ''); b.style.background = `var(--f-${k})`; b.title = k; b.setAttribute('aria-label', `Color: ${k}`); b.setAttribute('aria-pressed', k === f.color); c.append(b); }
+        pop.append(n, w, c);
+        const pins = store(`veriment_pins_${bridge.pid()}`) || [];
+        for (const t of f.tabs) { const l = el('div', 'fdMove'); const m = el('select'); m.setAttribute('aria-label', `Folder for ${nameOf(t)}`); for (const g of S.folders.folders) m.append(new Option(g.name, g.id, false, g.id === id)); m.onchange = () => editFolder('move', { id: m.value, tab: t }); const on = pins.includes(t); const pn = btn(on ? 'Unpin' : 'Pin', () => { store(`veriment_pins_${bridge.pid()}`, on ? pins.filter((x) => x !== t) : [...pins, t]); tabs(); }, 'bt'); pn.title = 'A pinned tab stays on the bar when its folder is closed'; l.append(el('span', '', nameOf(t)), pn, m); pop.append(l); }
+        const row = el('div', 'fdRow'); row.append(btn('Move left', () => editFolder('shift', { id, way: 'left' })), btn('Move right', () => editFolder('shift', { id, way: 'right' }))); if (f.own && !f.tabs.length) row.append(btn('Remove', () => { closeFolder(); editing = false; editFolder('remove', { id }); })); row.append(btn('Done', () => { editing = false; closeFolder(); }, 'bt pri')); pop.append(row);
+      }
+      const b = h.getBoundingClientRect(); pop.style.top = `${b.bottom + 6}px`; pop.style.left = `${Math.max(8, Math.min(b.left, innerWidth - pop.offsetWidth - 8))}px`; pop.scrollTop = keep;
+    }
+    addEventListener('pointerdown', (e) => { if (pop && !e.target.closest('.fdPop,.fd.open .fdB') && !(e.target.closest('.fdB') && e.target.closest('.fd').dataset.folder === popFor)) { editing = false; closeFolder(); } }, true);
+    addEventListener('keydown', (e) => { if (e.key === 'Escape' && pop) { editing = false; closeFolder(); } });
     addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu) { shut(); plus.focus(); } });
     /** Tabs come from what the project holds: the built-in ones that have something to show, then the project's own. */
     function tabs() {
+      drawNext();
       const gone = store(`veriment_closed_${bridge.pid()}`) || [];
       const mine = inArea(S.views || []).filter((v) => !gone.includes(v.id) || v.tab === 'wiring' || S.mode === `view:${v.tab}`);
       const own = [];
@@ -2127,27 +2191,30 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const w = S.wiring;
       const wired = !w || w.harnesses.length || w.missing_table || mine.some((v) => v.tab === 'wiring') || bridge.canvases().some((c) => c.kind === 'wiring');
       const news = new Set(fresh().filter((n) => n.tab).map((n) => n.tab));
-      // Five tabs are always there. The project's own views sit in groups between them, and a pin puts one on the bar
-      const pins = store(`veriment_pins_${bridge.pid()}`) || []; const pinned = own.filter(([k]) => pins.includes(k)); const loose = own.filter(([k]) => !pins.includes(k));
-      const groupOf = (k) => { const v = mine.find((o) => `view:${o.tab}` === k); return (v && v.group) || (v && (/^(board|harness)$/.test(v.kind) || v.area === 'Electrical') ? 'Electrical' : v && v.kind === 'diagram' ? 'Diagrams' : 'Analysis'); };
-      const groups = new Map(); if (wired) groups.set('Electrical', [MODES[1]]); for (const o of loose) { const g = groupOf(o[0]); groups.set(g, [...(groups.get(g) || []), o]); }
-      const list = [MODES[0], ...pinned, ...[...groups].flatMap(([g, l]) => (l.length === 1 ? l : [[`group:${g}`, g, l]])), ...MODES.slice(2)];
-      const key = JSON.stringify([list, [...news], pins]);
+      const can = new Map([...PLAN, ...MODES].filter(([k]) => k !== 'changes' && (k !== 'wiring' || wired))); for (const [k, l] of own) can.set(k, l);
+      if (!S.folders) return; const pins = store(`veriment_pins_${bridge.pid()}`) || []; const at = folderOf(S.mode);
+      const list = S.folders.folders.map((f) => ({ ...f, show: f.tabs.filter((t) => can.has(t)) })).filter((f) => f.show.length || (f.own && !S.area));
+      const lost = [...can.keys()].filter((k) => !list.some((f) => f.show.includes(k))); if (lost.length && list.length) list[list.length - 1].show.push(...lost); // never lose a tab
+      const key = JSON.stringify([list, S.folders.at, [...news], pins, at]);
       if (key !== nav.dataset.key) {
-        nav.dataset.key = key; for (const o of document.querySelectorAll('.mbPop')) o.remove();
-        const pin = (k) => { const on = pins.includes(k); const b = btn('', (e) => { e.stopPropagation(); store(`veriment_pins_${bridge.pid()}`, on ? pins.filter((x) => x !== k) : [...pins, k]); tabs(); mark(); }, 'mbPin'); b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4zM12 15v6"/></svg>'; b.setAttribute('aria-pressed', on); b.title = on ? 'Take off the bar' : 'Keep on the bar'; b.setAttribute('aria-label', b.title); return b; };
-        const make = ([k, l, inside]) => {
-          if (inside) {
-            const g = btn('', () => { const was = !pop.hidden; for (const o of document.querySelectorAll('.mbPop')) o.hidden = true; if (was) return; const r = g.getBoundingClientRect(); pop.hidden = false; pop.style.top = `${r.bottom + 6}px`; pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`; g.setAttribute('aria-expanded', 'true'); }, 'mb mbG');
-            g.dataset.group = l; g.append(el('span', '', l)); if (inside.some(([q]) => news.has(q))) g.append(el('span', 'mdTag', 'New')); g.setAttribute('aria-expanded', 'false');
-            const pop = el('div', 'mbPop'); pop.hidden = true; pop.dataset.group = l;
-            for (const [q, t] of inside) { const it = el('div', 'mbItem'); const b = btn(t, () => { pop.hidden = true; go(q); }, ''); b.dataset.mode = q; if (news.has(q)) b.append(el('span', 'mdTag', 'New')); it.append(b); if (q.startsWith('view:')) { it.append(pin(q)); const x = btn('×', () => { pop.hidden = true; closeTab(q); }, 'mbPin'); x.title = 'Close this view'; x.setAttribute('aria-label', x.title); it.append(x); } pop.append(it); }
-            document.body.append(pop); return g;
-          }
-          const b = btn(l, () => go(k), 'mb'); b.dataset.mode = k; if (news.has(k)) b.append(el('span', 'mdTag', 'New')); if (k === 'checks' && badge) b.append(badge);
-          if (k.startsWith('view:')) { const x = el('span', 'mdX', '×'); x.title = pins.includes(k) ? 'Take off the bar' : 'Close this tab'; x.onclick = (e) => { e.stopPropagation(); if (pins.includes(k)) { store(`veriment_pins_${bridge.pid()}`, pins.filter((q) => q !== k)); tabs(); mark(); } else closeTab(k); }; b.append(x); } return b;
+        const redo = popFor; nav.dataset.key = key; closeFolder();
+        const tab = (k, l, one) => {
+          const b = btn(l, () => go(k), 'mb'); b.dataset.mode = k; if (news.has(k)) b.append(el('span', 'mdTag', 'New')); if (one) { b.hidden = true; return b; }
+          if (!window.__VERIMENT_SNAPSHOT__ || window.__VERIMENT_TRY__) { b.draggable = true; b.ondragstart = (e) => { e.dataTransfer.setData('text/veriment-tab', k); e.dataTransfer.effectAllowed = 'move'; nav.classList.add('drag'); }; b.ondragend = () => nav.classList.remove('drag'); }
+          return b;
         };
-        nav.replaceChildren(...list.map(make), plus); mark();
+        const make = (f) => {
+          const open = f.id === at; const n = el('div', `fd${open ? ' open' : ''}`); n.dataset.folder = f.id; n.style.setProperty('--fc', `var(--f-${f.color})`); const one = f.show.length === 1;
+          const h = btn('', () => { if (folderOf(S.mode) === f.id || !f.show.length) { if (popFor === f.id) { editing = false; closeFolder(); } else { editing = !f.show.length && f.own; openFolder(f.id, h); } return; } const last = (store(`veriment_last_${bridge.pid()}`) || {})[f.id]; go(f.show.includes(last) ? last : f.show[0]); }, 'fdB');
+          h.innerHTML = FOLDER; h.append(el('span', '', f.name)); if (f.done) { const d = el('i', 'fdOk'); d.innerHTML = TICK; d.title = 'Done'; h.append(d); } if (f.show.includes('checks') && badge) h.append(badge); if (!open && f.show.some((t) => news.has(t))) h.append(el('span', 'mdTag', 'New'));
+          h.title = open ? `${f.name}: what goes here, and what is left` : `${f.name}${f.for ? `. ${f.for}` : ''}`; h.setAttribute('aria-label', `${f.name} folder${f.done ? ', done' : ''}`); if (open) { h.append(el('i', 'fdV')); h.setAttribute('aria-haspopup', 'dialog'); } h.setAttribute('aria-expanded', open);
+          n.append(h, ...f.show.map((k) => { const b = tab(k, can.get(k), one); if (!open && !pins.includes(k)) b.hidden = true; return b; }));
+          n.ondragover = (e) => { if ([...e.dataTransfer.types].includes('text/veriment-tab')) { e.preventDefault(); n.classList.add('over'); } }; n.ondragleave = (e) => { if (!n.contains(e.relatedTarget)) n.classList.remove('over'); };
+          n.ondrop = (e) => { e.preventDefault(); n.classList.remove('over'); nav.classList.remove('drag'); const t = e.dataTransfer.getData('text/veriment-tab'); if (t && !f.tabs.includes(t)) editFolder('move', { id: f.id, tab: t }); };
+          return n;
+        };
+        nav.replaceChildren(...list.map(make), (() => { const b = btn('Changes', () => go('changes'), 'mb'); b.dataset.mode = 'changes'; if (news.has('changes')) b.append(el('span', 'mdTag', 'New')); return b; })(), plus); room(); mark();
+        if (redo) { const h = nav.querySelector(`.fd[data-folder="${redo}"] .fdB`); if (h) openFolder(redo, h); }
       }
       const areas = [...new Set([...(S.views || []).map((v) => v.area), ...((S.checks && [...S.checks.checks, ...S.checks.never]) || []).map(checkArea)])].filter((a) => a !== WHOLE).sort();
       areaB.hidden = areas.length < 2 && !S.area;
@@ -2177,7 +2244,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const back = btn('‹ Back to 3D', () => bridge.show3d()); back.id = 'mdBack';
     const themeB = btn('', () => { const r = document.documentElement; const dark = (r.dataset.theme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light')) === 'dark'; r.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('veriment_theme', r.dataset.theme); } catch (_) { /* private window */ } }, 'bt gh');
     themeB.title = 'Light or dark'; themeB.setAttribute('aria-label', 'Switch between light and dark'); themeB.id = 'mdTheme'; themeB.innerHTML = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg>';
-    nav.nextElementSibling.prepend(back, themeB);
+    nav.nextElementSibling.prepend(back, ...[window.__VERIMENT_BUGS__ && window.__VERIMENT_BUGS__.init(bridge, () => (S.mode.startsWith('view:') ? 'a project view' : S.mode))].filter(Boolean), themeB);
     try { const t = localStorage.getItem('veriment_theme'); if (/^(light|dark)$/.test(t)) document.documentElement.dataset.theme = t; } catch (_) { /* private window */ }
     /** The 3D background and highlights follow the page's colors. */
     function tint() {
@@ -2193,12 +2260,23 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
     setInterval(() => { tint(); aside(); }, 400);
     grip(tree, 'the parts list', 'right'); grip(tree, 'the parts list', 'low'); grip(side, 'the details', 'left'); grip(side, 'the details', 'low');
+    /** The one next step, and whose turn it is. Closing it hides it until the step changes. */
+    const nextB = el('div'); nextB.id = 'mdNext'; nextB.setAttribute('role', 'status'); nextB.hidden = true; bridge.shell.append(nextB);
+    function drawNext() {
+      const n = (S.folders || {}).next; const key = `veriment_next_${bridge.pid()}`; const id = n ? `${n.who}:${n.text}` : '';
+      if (!n || (window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__) || store(key) === id || (n.who !== 'ai' && S.mode === n.go)) { nextB.hidden = true; nextB.dataset.step = ''; return; }
+      if (!nextB.hidden && nextB.dataset.step === id) return; nextB.dataset.step = id; nextB.className = n.who;
+      const t = el('div'); t.append(el('b', '', n.who === 'you' ? 'Your turn' : n.who === 'ai' ? 'Next' : 'Done'), el('span', '', n.text)); const close = () => { store(key, id); nextB.hidden = true; };
+      const run = n.who === 'ai' ? btn('Ask my AI', async () => { run.disabled = true; try { await bridge.api('/comments', { text: n.ask, anchor: {}, picture: '' }); bridge.toast('Sent to your AI'); close(); } catch (_) { run.disabled = false; bridge.toast('That didn’t send. Try again.'); } }, 'bt pri') : btn(n.who === 'you' ? 'Go' : 'See', () => { go(n.go); }, 'bt pri');
+      const x = btn('×', close, 'mdNextX'); x.setAttribute('aria-label', 'Hide until the next step'); nextB.replaceChildren(t, run, x); nextB.hidden = false;
+    }
     const pill = el('div'); pill.id = 'mdPill'; bridge.host.parentElement.append(pill);
     /** The one or two things worth knowing before anything is opened. */
     function drawPill() {
       const out = []; const c = S.checks && inArea(S.checks.checks, checkArea); const n = fresh().length;
       const say = (t, tone, run) => { const b = btn('', run, ''); b.append(el('span', tone, t)); out.push(b); };
       const open = () => { if (S.mode !== 'design') go('design'); info(true); card(); };
+      if (S.mode === 'design' && rough(bridge.scene())) say('A blockout. The real model isn’t started', '', () => go('blockouts'));
       const v = S.mode === 'wiring' || S.mode.startsWith('view:') ? current() : null; const hl = v && v.values && v.values.headline;
       if (hl && hl.text) say(hl.text, hl.state === 'ok' ? '' : hl.state || '', () => info(true));
       if (n && !v) say(`${n} new`, '', open);
@@ -2221,13 +2299,13 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       INS = window.__VERIMENT_INSPECT__.init({ vp: hook, host: bridge.host }, () => { c.classList.toggle('on', INS.cutting()); m.classList.toggle('on', INS.measuring()); shell.classList.toggle('tooling', INS.cutting() || INS.measuring()); });
       if (INS) for (const [b, run] of [[c, () => INS.cut(!INS.cutting())], [m, () => INS.measure(!INS.measuring())]]) if (b) b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); run(); }, true);
     }
+    P = window.__VERIMENT_PLAN__ ? window.__VERIMENT_PLAN__.init(bridge, { go: (k) => go(k), loading: () => { loadNote.hidden = false; }, fit: () => { const v = bridge.vp(); if (v) { v.resize(); roomy(v, true); } }, changed: async () => { try { S.folders = await bridge.api('/folders'); tabs(); } catch (_) { /* the next look gets it */ } } }) : null;
     tabs();
 
     function mark() {
       const off = /^(inventory|profile)$/.test(bridge.tab());
-      for (const b of [...nav.children, ...document.querySelectorAll('.mbItem>[data-mode]')]) (b.closest('.mbItem') || b).classList.toggle('on', !off && b.dataset.mode === S.mode);
-      for (const g of nav.querySelectorAll('.mbG')) { const at1 = [...document.querySelectorAll('.mbPop')].filter((o) => o.dataset.group === g.dataset.group).map((o) => o.querySelector('.mbItem.on>button'))[0]; const inside = !!at1; g.classList.toggle('on', inside); g.firstChild.textContent = inside ? at1.firstChild.textContent : g.dataset.group; }
-      const at = nav.querySelector('.mb.on'); if (at) nav.scrollLeft = at.offsetLeft - nav.offsetLeft - (nav.clientWidth - at.offsetWidth) / 2;  // a narrow window scrolls the tabs
+      for (const b of nav.querySelectorAll('[data-mode]')) { const on = !off && b.dataset.mode === S.mode; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+      const at = nav.querySelector('.fd.open') || nav.querySelector('.mb.on'); if (at) { const on = nav.querySelector('.mb.on:not([hidden])') || at; nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2; } // a narrow window scrolls the tabs
     }
 
     function top() {
@@ -2245,7 +2323,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (!same && mode === 'build') { S.hadTree = shell.classList.contains('treeOpen'); if (innerWidth > 860) { shell.classList.add('treeOpen'); treeB.classList.add('on'); } }
       if (!same && S.mode === 'build') { if (B3) B3.close(); S.screw = ''; shell.classList.remove('building'); treeB.textContent = 'Parts'; if (!S.hadTree) { shell.classList.remove('treeOpen'); treeB.classList.remove('on'); } }
       const page = bridge.tab() !== '3d';
-      S.mode = mode; shell.classList.toggle('making', mode === 'make');
+      const leaving = S.mode; S.mode = mode; shell.classList.toggle('making', mode === 'make'); { const h = folderOf(mode); if (h) store(`veriment_last_${bridge.pid()}`, { ...(store(`veriment_last_${bridge.pid()}`) || {}), [h]: mode }); }
+      const plan = /^(goals|blockouts)$/.test(mode); shell.classList.toggle('planning', plan); if (P) P.show(plan ? mode : '');
+      if (leaving === 'blockouts' && !same) { const l = bridge.scenes(); const m = Math.max(0, l.findIndex((x) => isModel(x) && !rough(x))); if (l[m] && l[m].scene_id !== (bridge.scene() || {}).scene_id) { loadNote.hidden = false; bridge.openScene(m); } } // back to the real model
       if (!same) {
         turn++;
         expR.value = 0; { const vp = bridge.vp(); if (vp && vp.explodeFrac) vp.setExplode(0); }
@@ -2259,7 +2339,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (!same && mode !== 'checks') { const all = bridge.scenes(); const m = all.findIndex(isModel); if (m >= 0 && all.some((x) => x.scene_id === (bridge.scene() || {}).scene_id && !isModel(x) && !/replay|assembleab/i.test(x.kind || ''))) bridge.openScene(m); } // solved results belong to Checks
       top();
       const lit = mode === 'wiring' || mode.startsWith('view:');
-      if (!same) { S.openItem = lit ? '' : S.openItem; const v = lit && current(); info(mode === 'design' ? !!S.picked : !v || v.layout === 'card' || v.problems.length > 0); }
+      if (!same) { S.openItem = lit ? '' : S.openItem; const v = lit && current(); info(plan ? false : mode === 'design' ? !!S.picked : !v || v.layout === 'card' || v.problems.length > 0); }
       if (!same || page) { DRAWN(); if (lit) { if (D) D.pick(null); rest(); } if (mode === 'checks' && S.openItem) showCheck(); }
       bridge.docked(mode === 'design');
       if (!same) drawTree();
@@ -2288,17 +2368,19 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (fresh_ || !S.checks) jobs.push(get(`/checks?model=${model}`, { checks: [], never: [] }).then((r) => () => { S.checks = r; }));
       if (fresh_ || !S.wiring) jobs.push(get(`/wiring?model=${model}`, { harnesses: [], wires: [], tables: [] }).then((r) => () => { S.wiring = r; }));
       if (fresh_ || !S.views) jobs.push(get('/views', { views: [] }).then((r) => () => { S.views = r.views; }));
+      if (fresh_ || !S.folders) jobs.push(get('/folders', S.folders).then((r) => () => { if (r) S.folders = r; }));
       const t0 = ticks;
       jobs.push(get('/progress', { progress: S.progress }).then((r) => () => { if (t0 === ticks) S.progress = r.progress; })); // a step ticked meanwhile is newer
       if (S.mode === 'changes') jobs.push(get('/changes', { edits: [], outdated: [], git: { found: false } }).then((r) => () => { S.changes = r; })); if (S.mode === 'changes') jobs.push(get('/cad_tree', { commits: [] }).then((r) => () => { const first = !S.tree; S.tree = r; if (first && !S.cmp) { const c = r.commits.find((q) => q.cad.length && q.from.length); if (c) { S.openItem = c.id; compareCad(c.from[0], c.id, c.id, true); } } }));
       inFlight++;
       const set = await Promise.all(jobs).finally(() => { inFlight--; });
       if (mine !== loading || pid !== bridge.pid()) return;
-      const state = () => JSON.stringify([S.mode, S.parts, S.sizes, S.checks, S.wiring, S.progress, S.changes, S.views]);
+      const state = () => JSON.stringify([S.mode, S.parts, S.sizes, S.checks, S.wiring, S.progress, S.changes, S.views, S.folders]);
       const was = state();
       set.forEach((f) => f());
       if (state() === was && !first) return; // redrawing would undo what the user has just opened
-      first = false;
+      const start = first && S.folders && S.mode === 'design' && !bridge.scenes().some((x) => isModel(x) && !rough(x)) ? { requirements: 'goals', blockout: 'blockouts' }[S.folders.at] : ''; first = false;
+      if (start) { top(); go(start); return; } // a new project opens where the work is
       drawTree(); top(); sendModel();
       const at = body.scrollTop;
       await DRAWN();
@@ -2309,7 +2391,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     setInterval(() => { if (!document.hidden && !S.working) sync(); }, 15000);
     setInterval(async () => { // another chat may have added or changed a view
       if (document.hidden || S.working || inFlight || !bridge.pid()) return;
-      const pid = bridge.pid(); let r; try { r = await bridge.api('/views'); } catch (_) { return; }
+      const pid = bridge.pid(); let r; let fo; try { [r, fo] = await Promise.all([bridge.api('/views'), bridge.api('/folders')]); } catch (_) { return; }
+      if (pid === bridge.pid() && fo && !editing && JSON.stringify(fo) !== JSON.stringify(S.folders)) { S.folders = fo; tabs(); }
       if (pid !== bridge.pid() || JSON.stringify(r.views) === JSON.stringify(S.views)) return;
       S.views = r.views; top(); if (S.mode === 'design' || inTab(S.mode).length || S.mode.startsWith('view:')) { const at = body.scrollTop; DRAWN(); body.scrollTop = at; }
     }, 5000);
@@ -2334,7 +2417,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       drawn: () => { loadNote.hidden = true; expR.value = 0; hook(); tint(); { const id = `${bridge.pid()}/${(bridge.scene() || {}).scene_id}`; if (id !== seen && bridge.vp()) { seen = id; bridge.vp().resize(); roomy(bridge.vp(), true); } } repaint(); if (INS) INS.reset(); if (S.asm && S.mode !== 'checks') { if (S.mode === 'build') loadPlan(); else S.asm = null; } load(true); if (S.mode === 'checks') drawChecks(); if ((S.mode === 'wiring' || (S.mode || '').startsWith('view:')) && !S.openItem) rest(); if (motion) motion.drawn(); if (PY && run) { const v = current(); if (v && v.kind === 'play') PY.open(run, v.speed); } },
       repaint,
       hiddenChanged: () => { if (S.mode && !treeDue) { treeDue = true; requestAnimationFrame(() => { treeDue = false; drawTree(); }); } }, // hiding a part reports once per body
-      project: () => { Object.assign(S, { group: null, sheet: {}, parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, views: null, view: '', area: store(`veriment_area_${bridge.pid()}`) || '', progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); if (PY) { PY.close(); run = null; shell.classList.remove('playing'); } count(); sync(); S.open.clear(); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAWN(); first = true; load(true); } },
+      project: () => { Object.assign(S, { group: null, sheet: {}, parts: [], sizes: {}, picked: '', checks: null, wiring: null, changes: null, views: null, folders: null, view: '', area: store(`veriment_area_${bridge.pid()}`) || '', progress: {}, openItem: '', guide: 0, page: 0, sync: null, notes: {}, sure: '', failed: null }); if (motion) motion.project(); if (PY) { PY.close(); run = null; shell.classList.remove('playing'); } count(); sync(); if (P) P.reset(); S.open.clear(); loadNote.hidden = false; marks = new Map(); only = null; if (S.mode) { DRAWN(); if (S.mode !== 'design') go('design'); first = true; load(true); } },
     };
   }
 

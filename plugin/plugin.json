@@ -1,7 +1,7 @@
 {
   "name": "veriment",
   "displayName": "Veriment",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Domain-agnostic hardware engineering, unified 100dvh 4-tab Workbench (3D solid-capped CAD inspector, 2D wiring/PCB, Specs/Critic, Voron Build), cross-host Antigravity/Claude/Codex hooks, standalone photo-first parts inventory, and multi-physics verification.",
   "author": "Veriment",
   "repository": "https://github.com/GoldenSpamfish/VeriMent",

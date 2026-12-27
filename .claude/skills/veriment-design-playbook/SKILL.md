@@ -26,7 +26,7 @@ Always lock **global constraints and interfaces** before detailing local geometr
    - Put **every** requirement in `system.yaml` before any CAD, including the ones in words, each with the check that will settle it. A separate requirements document is a copy: `env-reqs . --import FILE`.
    - Record each result with `env-reqs . --record ID ...` when you get it, `--final` only if the named check was really done. Run `env-reqs . --check` before you show the project.
    - Tag user-stated goals `user_primary` and agent defaults `ai_inferred`. Separate **hard requirements** (must pass) from **Optimization Targets** (push as far as possible with optional reference baselines).
-   - Launch `env-reqs system.yaml` and get human **Save & Lock** (`requirements.lock.json`).
+   - Use `env-goals add` and `env-goals ask`. The person answers, agrees and locks in the workbench's Requirements tab (`requirements.lock.json`).
 3. **Architecture Before Cosmetics (The 6 Core Decisions):**
    - **Ground Datum & Positive 6-DOF Capture:** Pick one structural backbone; trace every heavy part (`> 50 g`) and actuator reaction load back to ground through positive bolts/captures (never single-bolt pivots, blind caps, or friction-only slip fits).
    - **Assembly Sequence & Tool Access:** Guarantee `>= 40 mm` straight driver/wrench access to every fastener and < 2-minute access to batteries, fuses, USB/SD ports, and wear parts.
@@ -35,7 +35,7 @@ Always lock **global constraints and interfaces** before detailing local geometr
    - **Thermal Conduction Path:** Don't trust stagnant internal air in sealed enclosures — plan metallic conduction paths for hot compute/ESCs/regulators early, keeping internal air `>= 15 °C` below plastic HDT.
    - **Zero-Machining COTS Leverage:** Mount custom printed/laser-cut adapters onto existing factory holes/threads on COTS tubes, extrusions, and bulkheads instead of adding secondary machining.
 4. **Fast Visual Blockouts & Human Vision Gate:**
-   - Render quick hero, orthographic, and **centerline cutaway** blockouts BEFORE fillets, fasteners, or PCB routing so the human steers proportions and packaging with minimal wait.
+   - Make two to four options that work differently with `env-blockout`, each with simple shapes and a number for every requirement, BEFORE fillets, fasteners, or PCB routing. The person compares them in the Blockout tab and picks. See `docs/FOLDERS.md`.
 5. **Escalate Verification Cheap-to-Expensive:**
    - **Tier 0 (< 1s):** First-principles sizing, thermal soak, pressure vessels, software/sensor observability.
    - **Tier 1 (seconds):** CAD DFM, 3D ray-cast thin-wall/knife-edge audit, 6-DOF retention + B-Rep declared-joint proof, KiCad live ERC/DRC, `ngspice` EMI, harness power flow.
