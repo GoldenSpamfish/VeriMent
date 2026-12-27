@@ -551,7 +551,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (owner && owner.bodies.length > 1 && !fromTree) S.open.add(owner.name);
       if (S.mode === 'design') info(!!S.picked);
       drawings.hidden = !!(S.picked || S.group);
-      if (fromTree) { if (innerWidth <= 860) shell.classList.remove('treeOpen'); const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
+      if (fromTree) { if (innerWidth <= 860) { shell.classList.remove('treeOpen'); const tb = document.getElementById('mdTreeB'); if (tb) tb.classList.remove('on'); } const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
       S.scroll = !fromTree;
       if (S.mode === 'wiring' && S.picked && !fromTree) { const id = harnessOf(S.picked); if (id) { S.picked = ''; if (S.openItem !== id) { toSheet(id); if (D) D.pick('link', id); pickIn('link', id); } else info(true); return; } }
       if (S.mode === 'build' && S.asm && S.asm.steps && !fromTree) { const k = S.asm.steps.findIndex((q) => q.screws.some((x) => x.body === S.picked)); S.screw = k >= 0 ? S.picked : ''; if (k >= 0 && k !== S.step) toStep(k); else { if (S.step >= 0) lightStep(); else repaint(); drawTree(); drawBuild(); } return; }
