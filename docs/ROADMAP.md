@@ -4,7 +4,7 @@ Written 2026-12-24 against `v0.12.0` (`6add403`). Read this before starting work
 
 **The owner is a hardware engineer, not a programmer.** Explain choices in terms of parts, assemblies and shop work. Show a picture or a result, and say what was not checked.
 
-## What VeriMent is becoming
+## What Veriment is becoming
 
 A lightweight engineering workbench that runs in a browser, beside a chat or on its own, with heavy work sent to whichever computer is available. The first users are the owner and up to about five editors plus viewers. The long-term target is factory automation.
 
@@ -35,7 +35,7 @@ Everything under "Architecture", "Layout" and "Build order" below. Confirm a ste
 
 Four choices are cheap now and expensive later: permanent part IDs, published versions that never change, clear station boundaries, and a sharing hub that can be replaced. Git stays the record. The hub only handles locks, presence and notices.
 
-Claude's 3D Builds is an optional extra view that takes STEP files and results. VeriMent must not depend on it.
+Claude's 3D Builds is an optional extra view that takes STEP files and results. Veriment must not depend on it.
 
 ## Layout
 

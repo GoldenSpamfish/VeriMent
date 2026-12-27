@@ -1,6 +1,6 @@
-# VeriMent 3D Photo-Metrology Kit (`v1`) — Zero-Context Quickstart
+# Veriment 3D Photo-Metrology Kit (`v1`) — Zero-Context Quickstart
 
-Turn ordinary smartphone photos into **`< 0.1 mm` calibrated 3D CAD coordinates** using the 3D-printed **VeriMent 3D Photo-Metrology Kit** and standard OpenCV (`opencv-contrib-python`).
+Turn ordinary smartphone photos into **`< 0.1 mm` calibrated 3D CAD coordinates** using the 3D-printed **Veriment 3D Photo-Metrology Kit** and standard OpenCV (`opencv-contrib-python`).
 
 Everything needed to run at a base level is also engraved directly on the back of the orange clamshell case so any human or AI agent can use the kit even offline.
 
@@ -24,7 +24,7 @@ Full machine-readable JSON (including exact 3D panel frames, marker corners, and
 
 ---
 
-## 2. One-Line Usage (With VeriMent Installed)
+## 2. One-Line Usage (With Veriment Installed)
 
 `photo_metrology.py` automatically loads the bundled `veriment_kit_v1.json` and (if present) your personal caliper shrinkage calibration from `~/.veriment/metrology_calibration.json`:
 
@@ -46,7 +46,7 @@ python -m cad_adapters.photo_metrology --save-calibration 119.85
 
 ---
 
-## 3. Standalone Base-Level OpenCV Usage (Zero VeriMent Required!)
+## 3. Standalone Base-Level OpenCV Usage (Zero Veriment Required!)
 
 Any agent with Python + `opencv-contrib-python` can solve 6-DOF camera poses directly from the engraved spec on the case:
 

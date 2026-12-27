@@ -439,7 +439,7 @@ def prepare_review_payload(
     spec: Dict[str, Any],
     base_dir: Optional[str | Path] = None,
 ) -> Dict[str, Any]:
-    """Resolve image paths on a VeriMent review summary spec into inline WebP data URIs."""
+    """Resolve image paths on a Veriment review summary spec into inline WebP data URIs."""
     payload: Dict[str, Any] = copy.deepcopy(spec)
     base = Path(base_dir).resolve() if base_dir is not None else None
     slides_in = payload.get("slides") or []
@@ -581,7 +581,7 @@ def write_review_summary_spec(
     *,
     html_out: Optional[str | Path] = None,
 ) -> Path:
-    """Persist a portable VeriMent review spec JSON and optionally emit a self-contained HTML fallback."""
+    """Persist a portable Veriment review spec JSON and optionally emit a self-contained HTML fallback."""
     sp = Path(spec_path).resolve()
     sp.parent.mkdir(parents=True, exist_ok=True)
     sp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")

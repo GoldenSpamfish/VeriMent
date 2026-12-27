@@ -1,4 +1,4 @@
-# VeriMent Domain-General Reference System (`examples/reference_mechatronic_system.yaml`)
+# Veriment Domain-General Reference System (`examples/reference_mechatronic_system.yaml`)
 # Demonstrates composable multi-domain verification (`domain: general`) across:
 #   - Mechanical tolerances (Bambu ASA + SendCutSend sheet metal + CNC ISO 2768-m)
 #   - Sealed electronics thermal soak & power harness brownout/fusing

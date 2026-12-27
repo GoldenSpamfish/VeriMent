@@ -1,5 +1,5 @@
 /**
- * VeriMent Lightweight 3D Engineering Viewport (`env_core/viewer_3d_src.js`)
+ * Veriment Lightweight 3D Engineering Viewport (`env_core/viewer_3d_src.js`)
  *
  * Bundle with esbuild 0.2x and three 0.164.1, from a folder that has both installed:
  *   npx esbuild <repo>/env_core/viewer_3d_src.js --bundle --minify --format=iife --global-name=__VERIMENT_3D__ --outfile=<repo>/env_core/assets/three_viewer.min.js

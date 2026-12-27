@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets up a Claude cloud session (or any Ubuntu 24.04 machine) for VeriMent: CAD, stress, circuits, boards and the workbench. No desktop app.
+# Sets up a Claude cloud session (or any Ubuntu 24.04 machine) for Veriment: CAD, stress, circuits, boards and the workbench. No desktop app.
 #   bash scripts/setup_cloud.sh          # about three minutes, 3 GB
 #   bash scripts/setup_cloud.sh --cfd    # also OpenFOAM for airflow
 # Safe to run again: it skips what is already there.
@@ -31,7 +31,7 @@ cad() { # SolidCraft's command-line build, from its own releases, checked agains
   $SUDO ln -sfn "$OPT/solidcraft-$ver/solidcraft-cli" /usr/local/bin/solidcraft-cli
 }
 
-python_side() { # VeriMent and what it computes with, in its own environment
+python_side() { # Veriment and what it computes with, in its own environment
   [[ -x "$OPT/venv/bin/python" ]] || python3 -m venv "$OPT/venv" || return 1
   "$OPT/venv/bin/pip" install -q --disable-pip-version-check -e "$REPO[dev,physics]" gmsh manifold3d pypardiso shapely mapbox_earcut rtree || return 1
   local f; for f in "$OPT"/venv/bin/env-* "$OPT"/venv/bin/agcad-*; do $SUDO ln -sfn "$f" "/usr/local/bin/$(basename "$f")"; done
@@ -52,10 +52,10 @@ try() { # name, function
   if "$2" >"$LOG/$2.log" 2>&1; then say "  ready    $1 ($((SECONDS - t)) s)"; else say "  MISSING  $1"; tail -4 "$LOG/$2.log" | sed 's/^/           /'; return 1; fi
 }
 
-say "Setting up VeriMent"
+say "Setting up Veriment"
 try "Stress solver and circuit simulator" system || bad=1   # first: the rest needs curl and venv
 try "CAD (SolidCraft, no window)" cad & A=$!
-try "VeriMent, mesher and checks" python_side & B=$!
+try "Veriment, mesher and checks" python_side & B=$!
 C=""; if (( CFD )); then try "Airflow (OpenFOAM)" airflow & C=$!; fi
 wait "$A" || bad=1; wait "$B" || bad=1
 [[ -z "$C" ]] || wait "$C" || bad=1

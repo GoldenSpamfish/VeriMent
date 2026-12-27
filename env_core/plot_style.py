@@ -1,6 +1,6 @@
 """Unadorned Matplotlib light, MATLAB R2025a dark, and proficiency-adaptive trust plot styling.
 
-Implements VeriMent's visual standard (`docs/UI_STYLE_GUIDE.md`):
+Implements Veriment's visual standard (`docs/UI_STYLE_GUIDE.md`):
   - Strictly one chart per image (4:3 or 1:1) for narrow side panes and mobile readability.
   - Authentic Matplotlib light default + optional MATLAB R2025a dark (#141414 / #1E1E1E).
   - Proficiency-adaptive detail mapped to `user_profile.SKILL_CATALOG` levels:
@@ -64,7 +64,7 @@ def detail_level_for_skill(
 
 
 def get_palette(theme: str = "light") -> dict[str, str]:
-    """Return the VeriMent plot color palette for `'light'` (Matplotlib) or `'dark'` (MATLAB)."""
+    """Return the Veriment plot color palette for `'light'` (Matplotlib) or `'dark'` (MATLAB)."""
     return dict(DARK_PALETTE if (theme or "light").strip().lower() == "dark" else LIGHT_PALETTE)
 
 
@@ -79,7 +79,7 @@ def apply_veriment_plot_style(
     grid_axis: str = "both",
     despine_top_right: bool = False,
 ) -> dict[str, str]:
-    """Apply clean, unadorned VeriMent styling to a single Matplotlib figure/axes pair."""
+    """Apply clean, unadorned Veriment styling to a single Matplotlib figure/axes pair."""
     pal = get_palette(theme)
     fig.patch.set_facecolor(pal["fig_bg"])
     ax.set_facecolor(pal["ax_bg"])

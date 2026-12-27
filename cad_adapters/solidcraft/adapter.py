@@ -1,7 +1,7 @@
 """First-Class SolidCraft CAD Platform Adapter (`cad_adapters.solidcraft.adapter`).
 
 Bridges SolidCraft (`.sc`) parametric CAD files and the bundled B-Rep verification engine
-(`cad_adapters/solidcraft/engine/`) into standardized VeriMent `GradeCard` outputs:
+(`cad_adapters/solidcraft/engine/`) into standardized Veriment `GradeCard` outputs:
   - Sketch hygiene (`sketch_audit`: 0 hidden Fix, 0 non-zero DOF, 0 axis-aligned custom planes)
   - B-Rep printability & DFM lint (`dfm_lint`)
   - Fastener mate continuity (`mate_check`)

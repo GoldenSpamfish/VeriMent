@@ -36,7 +36,7 @@ flowchart LR
 Never trust raw pixel measurements from close-up phone photos without compensating for perspective foreshortening, nor raw consumer LiDAR meshes without checking vertical scale drift.
 
 1. **PREFERRED — 3D Photo-Metrology Kit (`cad_adapters/photo_metrology.py`, `±0.15–0.30 mm` blind accuracy):**
-   - Whenever photos include the 3D-printed **VeriMent 3D Photo-Metrology Kit** (`DICT_4X4_100`: 3-plane orthogonal `120 × 120 × 120 mm` ChArUco corner [IDs `0–35`, `48` non-coplanar saddle corners], magnetic/putty stick-on mini-tags [IDs `40–49`], 3-face Optical CMM touch stylus [IDs `60–62`], and iGaging OriginCal caliper clip [ID `70`]), run:
+   - Whenever photos include the 3D-printed **Veriment 3D Photo-Metrology Kit** (`DICT_4X4_100`: 3-plane orthogonal `120 × 120 × 120 mm` ChArUco corner [IDs `0–35`, `48` non-coplanar saddle corners], magnetic/putty stick-on mini-tags [IDs `40–49`], 3-face Optical CMM touch stylus [IDs `60–62`], and iGaging OriginCal caliper clip [ID `70`]), run:
      ```bash
      python -m cad_adapters.photo_metrology photo1.jpg photo2.jpg ... --spec kit_spec.json --caliper-scale <measured_120mm/120.0> --out poses.json
      ```

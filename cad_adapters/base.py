@@ -1,7 +1,7 @@
 """Abstract CAD Platform Adapter Contract & Registry (`cad_adapters`).
 
-Decouples VeriMent's multi-domain verification core from any single CAD kernel.
-Out of the box, VeriMent ships with two built-in adapters:
+Decouples Veriment's multi-domain verification core from any single CAD kernel.
+Out of the box, Veriment ships with two built-in adapters:
   1. `solidcraft` — First-class bundled SolidCraft (`.sc`) B-Rep adapter (sketch hygiene,
      DFM lint, mate continuity, retention graph, cavity flood-fill, voxel FEA, STL export).
   2. `step_stl`   — Universal kernel-agnostic adapter for `.step` / `.stp` / `.stl` / `.3mf` / `.obj`

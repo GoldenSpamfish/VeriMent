@@ -1,4 +1,4 @@
-# VeriMent Promotion Queue (Cross-Chat Handoff Ledger)
+# Veriment Promotion Queue (Cross-Chat Handoff Ledger)
 
 **Purpose:** Decouples base-project AI chats (`Squid/`, `Quadrinator/`, `AutoScope/`, future `Printer/`, `Rocket/`)
 from `VeriMent/` core maintenance chats & automated promotion evaluations without needing shared chat history.
@@ -30,8 +30,8 @@ from `VeriMent/` core maintenance chats & automated promotion evaluations withou
 
 ## Promoted / Closed
 
-### 2026-12-22 — [v0.11.0] VeriMent Review MCP App & Rev-7 Guardrail Hardening
-- **VeriMent Review MCP App (`veriment_review`):** Built pure-stdlib MCP App server (`env_core/review_mcp_server.py`), inlined `@modelcontextprotocol/ext-apps@2.2.0` HTML SPA (`env_core/review_app.html`), and `env_core/review_widget.py` helpers (`write_review_summary_spec`, `build_review_app_html`, `compute_row_gradient_crop`) + `plugin/mcp_config.json` & `scripts/sync_skills.py --install-plugin` wiring.
+### 2026-12-22 — [v0.11.0] Veriment Review MCP App & Rev-7 Guardrail Hardening
+- **Veriment Review MCP App (`veriment_review`):** Built pure-stdlib MCP App server (`env_core/review_mcp_server.py`), inlined `@modelcontextprotocol/ext-apps@2.2.0` HTML SPA (`env_core/review_app.html`), and `env_core/review_widget.py` helpers (`write_review_summary_spec`, `build_review_app_html`, `compute_row_gradient_crop`) + `plugin/mcp_config.json` & `scripts/sync_skills.py --install-plugin` wiring.
   - **Test Evidence:** `pytest -v tests/test_v011_review_mcp_and_guards.py` (protocol, stdio subprocess, CSP zero-CDN check, draft/submission persistence, standalone HTML fallback) + Edge desktop/mobile visual QA.
 - **AS568 O-Ring Standard & Provenance Guards (`env_core/cots_standards.py`, `solvers/integrity_audit.py`):** Added full AS568 `-001..-475` lookup (`lookup_as568`, `find_nearest_as568`, `validate_as568_gland`), CAD/declared gland validation (`CAD_AS568_ORing_Mismatch`, `CAD_ORing_Gland_Mismatch`), `StaleCADFromBuilder`, and `COTS_Unverified_Specs`.
   - **Test Evidence:** 57-size AS568 cross-check (`0` mismatches) + `pytest -v tests/test_v011_review_mcp_and_guards.py`.

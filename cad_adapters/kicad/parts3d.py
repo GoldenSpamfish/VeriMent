@@ -6,7 +6,7 @@ A shape comes from the best source there is, and says which:
     drawn      drawn here from the footprint and heights in data sheets
     estimate   drawn from the footprint, with a height that is only typical for its kind. Check it before you rely on it
 
-Shapes are kept in the VeriMent home folder, so each is worked out once.
+Shapes are kept in the Veriment home folder, so each is worked out once.
 
     env-pcb-models board.kicad_pcb
 """

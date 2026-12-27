@@ -1,4 +1,4 @@
-"""Register all built-in domain-agnostic VeriMent solver plugins (lazy by default)."""
+"""Register all built-in domain-agnostic Veriment solver plugins (lazy by default)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Unit & integration tests for promoted VeriMent CAD QA, two-speed check-in gate,
+"""Unit & integration tests for promoted Veriment CAD QA, two-speed check-in gate,
 sheet-metal flat-ceiling exemption, and 3D camera FOV raycast audit (`env-visual-qa`,
 `env-cad-gate`, `env-camera-fov`).
 """

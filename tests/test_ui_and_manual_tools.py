@@ -1,4 +1,4 @@
-"""Unit & integration tests for VeriMent V4 UI standard, B-Rep manual renderer,
+"""Unit & integration tests for Veriment V4 UI standard, B-Rep manual renderer,
 inline review widget, plot styling, and HyDraw wiring workbench template."""
 
 from __future__ import annotations

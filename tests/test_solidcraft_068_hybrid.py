@@ -1,4 +1,4 @@
-"""Tests for VeriMent's SolidCraft 0.68.0+ Hybrid CAD Engine (`v0.9.4`).
+"""Tests for Veriment's SolidCraft 0.68.0+ Hybrid CAD Engine (`v0.9.4`).
 
 Covers:
   - Unit tests (always run): version parsing, 0.68 fillet/chamfer/save/print-face/intended-contact

@@ -225,7 +225,7 @@ def write(pcb: Path, out: Path, rooms: Optional[Mapping[str, Sequence[float]]] =
     head[20] = "SHAPE_DEFINITION_REPRESENTATION(#8,#19)"
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="ascii", errors="replace") as f:
-        f.write("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Assembled circuit board'),'2;1');\n" + f"FILE_NAME('{_say(out.name)}','{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')}',(''),(''),'VeriMent','VeriMent','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));\nENDSEC;\nDATA;\n")
+        f.write("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Assembled circuit board'),'2;1');\n" + f"FILE_NAME('{_say(out.name)}','{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')}',(''),(''),'Veriment','Veriment','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));\nENDSEC;\nDATA;\n")
         for k in sorted({**head, **bodies}):
             f.write(f"#{k} = {head[k] if k in head else bodies[k]};\n")
         f.write("ENDSEC;\nEND-ISO-10303-21;\n")

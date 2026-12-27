@@ -130,7 +130,7 @@ def format_briefing_markdown(
 ) -> str:
     """Emit a strict 4-line host-neutral Markdown briefing for desktop & mobile chat."""
     # Line 1: Title + optional active 3D scene tag
-    clean_title = _clean_line(title or "VeriMent Update", 110)
+    clean_title = _clean_line(title or "Veriment Update", 110)
     line1 = f"**{clean_title}**" + (f" · 3D: `{scene_id}`" if scene_id else "")
 
     # Line 2: Compact deltas

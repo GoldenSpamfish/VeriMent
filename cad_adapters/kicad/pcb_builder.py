@@ -497,7 +497,7 @@ class PCBBuilder:
         out_dir = Path(out_dir).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         ensure_kicad_lib_tables()
-        own = not kicad_can_build()  # no KiCad 10 here, so VeriMent writes and checks the same files itself
+        own = not kicad_can_build()  # no KiCad 10 here, so Veriment writes and checks the same files itself
         kicad_cli, kicad_py = (None, None) if own else (find_kicad_cli(), find_kicad_python())
         if own and not self.extra_footprint_dirs and not has_parts(get=True):
             raise RuntimeError(LIBRARY_HELP)
@@ -960,7 +960,7 @@ class PCBBuilder:
             "pro_path": str(sch_files["pro"]),
             "bom_path": str(sch_files["bom"]),
             "net_path": "" if own else str(net_path),
-            "made_with": "VeriMent" if own else "KiCad",
+            "made_with": "Veriment" if own else "KiCad",
             "failed_route_segments": failed_segments,
             "track_count": len(router.tracks),
             "via_count": len(router.vias),
@@ -968,7 +968,7 @@ class PCBBuilder:
             "component_count": len(comps),
         }
 
-        # 8. ERC and DRC: VeriMent's own without KiCad, KiCad's otherwise
+        # 8. ERC and DRC: Veriment's own without KiCad, KiCad's otherwise
         if own and (run_erc or run_drc):
             from cad_adapters.kicad import board_check
 

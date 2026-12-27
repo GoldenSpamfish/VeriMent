@@ -36,7 +36,7 @@ Non-destructive SolidCraft timeline patch commands (`SC.run_script(patch_cmds, i
   ```bash
   git config diff.solidcraft.textconv "solidcraft-cli textconv"
   ```
-- **Why VeriMent QA cannot be replaced by native `inspect.*`:** SolidCraft `0.68.0` `inspect.thickness` self-throttles to `~96` sample points, `inspect.overhang.report` can stall (`~78 s`) on complex spline lofts, and SolidCraft silently accepts hole-fillet collisions, buildplate fillets, and partial-fillet breaks that `dfm_lint` catches.
+- **Why Veriment QA cannot be replaced by native `inspect.*`:** SolidCraft `0.68.0` `inspect.thickness` self-throttles to `~96` sample points, `inspect.overhang.report` can stall (`~78 s`) on complex spline lofts, and SolidCraft silently accepts hole-fillet collisions, buildplate fillets, and partial-fillet breaks that `dfm_lint` catches.
 
 ---
 

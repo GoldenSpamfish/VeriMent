@@ -1,6 +1,6 @@
-# VeriMent One-Command Collaborator Setup (Windows PowerShell)
+# Veriment One-Command Collaborator Setup (Windows PowerShell)
 # Usage:
-#   .\scripts\setup.ps1                 # Install .venv + VeriMent + probe backends
+#   .\scripts\setup.ps1                 # Install .venv + Veriment + probe backends
 #   .\scripts\setup.ps1 -InstallPlugin  # Also install/update the Antigravity user plugin
 param(
     [switch]$InstallPlugin,
@@ -13,7 +13,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $RepoRoot
 
-Write-Host "`n=== VeriMent Setup ($RepoRoot) ===" -ForegroundColor Cyan
+Write-Host "`n=== Veriment Setup ($RepoRoot) ===" -ForegroundColor Cyan
 
 # 1. Create virtual environment (prefer uv if available, else python -m venv)
 $UvCmd = Get-Command uv -ErrorAction SilentlyContinue
@@ -27,11 +27,11 @@ if ($WithPhysics) { $Extras += "physics" }
 $PkgSpec = if ($Extras.Count -gt 0) { ".[$($Extras -join ',')]" } else { ".[dev]" }
 
 if ($UvCmd) {
-    Write-Host "[1/3] Creating .venv & installing VeriMent ($PkgSpec) via uv..."
+    Write-Host "[1/3] Creating .venv & installing Veriment ($PkgSpec) via uv..."
     if (-not (Test-Path ".venv")) { & $UvCmd.Source venv .venv }
     & $UvCmd.Source pip install --python .venv\Scripts\python.exe -e $PkgSpec
 } else {
-    Write-Host "[1/3] Creating .venv & installing VeriMent ($PkgSpec) via python/pip..."
+    Write-Host "[1/3] Creating .venv & installing Veriment ($PkgSpec) via python/pip..."
     if (-not (Test-Path ".venv")) { python -m venv .venv }
     & .\.venv\Scripts\python.exe -m pip install --upgrade pip
     & .\.venv\Scripts\python.exe -m pip install -e $PkgSpec

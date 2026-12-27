@@ -437,7 +437,7 @@ def run_benchmarks(
 
 
 def _print_benchmark_table(report: Dict[str, Any]) -> None:
-    print("\n=== VeriMent Performance Benchmarks (`env-bench`) ===")
+    print("\n=== Veriment Performance Benchmarks (`env-bench`) ===")
     print(f"  {'Benchmark':40s} | {'Measured':>12s} | {'Budget':>12s} | {'Status':6s} | Detail")
     print("  " + "-" * 104)
     for r in report["benchmarks"]:
@@ -451,7 +451,7 @@ def _print_benchmark_table(report: Dict[str, Any]) -> None:
 
 
 def _print_telemetry_table(summary: Dict[str, Any]) -> None:
-    print(f"\n=== VeriMent Perf Telemetry Leaderboard ({summary['total_records']} records) ===")
+    print(f"\n=== Veriment Perf Telemetry Leaderboard ({summary['total_records']} records) ===")
     print(f"  Source: {summary['telemetry_path']}")
     if not summary["leaderboard"]:
         print("  (no telemetry records yet)\n")
@@ -469,7 +469,7 @@ def _print_telemetry_table(summary: Dict[str, Any]) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="env-bench",
-        description="Run VeriMent regression benchmarks or summarize perf telemetry.",
+        description="Run Veriment regression benchmarks or summarize perf telemetry.",
     )
     ap.add_argument("--no-budgets", action="store_true", help="Report timings without failing exit code on budget breach.")
     ap.add_argument("--telemetry", action="store_true", help="Summarize perf_telemetry.jsonl bottleneck leaderboard instead of running benchmarks.")

@@ -1,6 +1,6 @@
 """Regression tests for dfm_lint Check 3F: Buildplate-Touching Edge Craftsmanship.
 
-Verifies deterministic B-Rep enforcement of VeriMent's FDM buildplate edge standard:
+Verifies deterministic B-Rep enforcement of Veriment's FDM buildplate edge standard:
   1. Horizontal convex rolling fillet bordering the buildplate -> BUILDPLATE_FILLET (FAIL).
   2. Sharp ~90 deg buildplate-touching exterior perimeter -> MISSING_BED_CHAMFER (WARN),
      suppressible via --allow-sharp-bed for face-down optical fiducial plates.

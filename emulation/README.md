@@ -1,6 +1,6 @@
-# VeriMent Firmware & Hardware Emulation Scaffolding (`emulation/`)
+# Veriment Firmware & Hardware Emulation Scaffolding (`emulation/`)
 
-VeriMent keeps domain-specific vehicles (e.g., an underwater ROV's Fossen hydrodynamics or a specific rocket's TVC controller) inside **project repositories** (`<project>/sim/`), while providing **reusable, domain-agnostic emulation scaffolding** here so any flight controller, embedded MCU, or machine firmware plugs in cleanly.
+Veriment keeps domain-specific vehicles (e.g., an underwater ROV's Fossen hydrodynamics or a specific rocket's TVC controller) inside **project repositories** (`<project>/sim/`), while providing **reusable, domain-agnostic emulation scaffolding** here so any flight controller, embedded MCU, or machine firmware plugs in cleanly.
 
 ## Supported Emulation Architectures
 

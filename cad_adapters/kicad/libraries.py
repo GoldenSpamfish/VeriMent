@@ -132,7 +132,7 @@ def find_kicad_python() -> Optional[Path]:
 
 
 def kicad_can_build() -> bool:
-    """KiCad 10 with its Python is here. If not, VeriMent writes the board itself. `VERIMENT_KICAD=off` picks that on purpose."""
+    """KiCad 10 with its Python is here. If not, Veriment writes the board itself. `VERIMENT_KICAD=off` picks that on purpose."""
     if os.environ.get("VERIMENT_KICAD", "").lower() in ("off", "0", "no"):
         return False
     cli = find_kicad_cli()
@@ -199,7 +199,7 @@ def find_footprint_dir() -> Optional[Path]:
 
 
 def _pack(get: bool = True):
-    """The compressed libraries VeriMent keeps for itself, fetched when a board first needs a part. None where KiCad's own are used."""
+    """The compressed libraries Veriment keeps for itself, fetched when a board first needs a part. None where KiCad's own are used."""
     if find_symbol_dir() or find_footprint_dir():
         return None
     from cad_adapters.kicad import get_libraries

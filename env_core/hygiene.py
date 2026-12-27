@@ -1,7 +1,7 @@
 """Codebase Hygiene, Anti-Bloat, Personal-Path & Skill-Sync Auditor (`env_core.hygiene`).
 
 Runs 5 automated repo-quality gates (`run_hygiene_audit(repo_root)` / `env-hygiene`):
-  1. Hardcoded personal paths & private project name leaks in VeriMent core
+  1. Hardcoded personal paths & private project name leaks in Veriment core
      (`env_core/`, `solvers/`, `cad_adapters/`, `emulation/`, `inventory_core/`).
   2. Bundled HTML/JS size budgets (`review_app.html` / `workbench.html` + inlined assets < 1 MiB)
      and zero external `<script src=` tags in MCP App templates.
@@ -226,7 +226,7 @@ def _skill_files_map(root: Path) -> Dict[str, bytes]:
 
 def _check_skill_and_rule_parity(repo_root: Path) -> Dict[str, Any]:
     diffs: List[str] = []
-    # Prefer scripts/sync_skills.check_sync when auditing the canonical VeriMent repo itself
+    # Prefer scripts/sync_skills.check_sync when auditing the canonical Veriment repo itself
     canonical_repo = Path(__file__).resolve().parent.parent
     if repo_root.resolve() == canonical_repo.resolve() and (repo_root / "scripts" / "sync_skills.py").is_file():
         try:
@@ -518,7 +518,7 @@ def _check_python_syntax_and_leaks(repo_root: Path) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def run_hygiene_audit(repo_root: Optional[str | Path] = None) -> Dict[str, Any]:
-    """Run all 5 VeriMent codebase hygiene checks and return a structured audit report."""
+    """Run all 5 Veriment codebase hygiene checks and return a structured audit report."""
     root = Path(repo_root).expanduser().resolve() if repo_root is not None else Path(__file__).resolve().parent.parent
 
     checks = [
@@ -545,7 +545,7 @@ def run_hygiene_audit(repo_root: Optional[str | Path] = None) -> Dict[str, Any]:
 
 
 def _print_hygiene_report(report: Dict[str, Any]) -> None:
-    print(f"\n=== VeriMent Codebase Hygiene Audit ({report['repo_root']}) ===")
+    print(f"\n=== Veriment Codebase Hygiene Audit ({report['repo_root']}) ===")
     print(f"  Overall: {report['status']}  (FAIL={len(report['fail_checks'])}, WARN={len(report['warn_checks'])})")
     print("  " + "-" * 86)
     for chk in report["checks"]:
@@ -579,9 +579,9 @@ def _print_hygiene_report(report: Dict[str, Any]) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="env-hygiene",
-        description="Audit VeriMent repo for personal path leaks, bundle bloat, skill drift, HTML orphans, and AST leaks.",
+        description="Audit Veriment repo for personal path leaks, bundle bloat, skill drift, HTML orphans, and AST leaks.",
     )
-    ap.add_argument("--repo", default=None, help="Repository root to audit (defaults to VeriMent repo root).")
+    ap.add_argument("--repo", default=None, help="Repository root to audit (defaults to Veriment repo root).")
     ap.add_argument("--strict", action="store_true", help="Exit non-zero on WARN as well as FAIL.")
     ap.add_argument("--json", action="store_true", help="Emit JSON report.")
     args = ap.parse_args(list(argv) if argv is not None else None)

@@ -1,6 +1,6 @@
 # Running bigger simulations
 
-Most work fits in a Claude cloud session or on a laptop. Before a simulation starts, VeriMent says how long it will take and how much memory it needs. If it can't fit, it stops and points here.
+Most work fits in a Claude cloud session or on a laptop. Before a simulation starts, Veriment says how long it will take and how much memory it needs. If it can't fit, it stops and points here.
 
 ## Do I need more?
 

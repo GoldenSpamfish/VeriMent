@@ -1,7 +1,7 @@
 ---
 name: hardware-verification-loop
 description: >-
-  Runs and maintains the VeriMent multi-domain hardware verification suite for CAD DFM,
+  Runs and maintains the Veriment multi-domain hardware verification suite for CAD DFM,
   3D thin-wall & knife-edge audit, 6-DOF retention & B-Rep declared-joint proofs, Monte Carlo
   tolerance-perturbed assembly, CalculiX FEA, OpenFOAM CFD, KiCad/ngspice EMI, harness power
   flow, thermal soak, software/sensor observability, generic ArduPilot/PX4/MCU emulation, and
@@ -10,9 +10,9 @@ description: >-
   or recording bench calibration data.
 ---
 
-# VeriMent Hardware Verification Loop
+# Veriment Hardware Verification Loop
 
-## CLI Reference (Cross-Platform from VeriMent `.venv`)
+## CLI Reference (Cross-Platform from Veriment `.venv`)
 
 ```bash
 # Bootstrap a new project (system.yaml, PROJECT_STATE.md, Git + hardware .gitignore/.gitattributes)
@@ -51,7 +51,7 @@ env-backends                                         # Probe local backends & re
 ## Pluggable Architecture
 - **CAD Platform Adapters (`cad_adapters/`):** Uses `solidcraft` (bundled `.sc` B-Rep suite + `agcad-*` CLIs) or `step_stl` (universal `.stl`/`.step`/`.3mf`/`.obj` for Fusion 360, FreeCAD, Onshape, SolidWorks, build123d). Override via `mechanical.cad_adapter` in `system.yaml`, or add new platforms per `cad_adapters/CONTRIBUTING.md`.
 - **Generic Emulation Scaffolding (`emulation/`):** Configure `software.emulation.target: mcu_sim | klipper_sim | arduino_sim | ardupilot | px4` with optional `plant_plugin: "sim/my_plant.py"` (subclassing `emulation.PlantModel`).
-- **Project-Local Domain Packs & Solvers:** Projects with specialized vehicle/machine dynamics keep their custom checklist and solvers in their own repo via `project.domain_blueprint: "domains/my_domain.yaml"` and `project.solver_plugins: ["sim/my_solver.py"]` — keeping VeriMent core 100% domain-agnostic!
+- **Project-Local Domain Packs & Solvers:** Projects with specialized vehicle/machine dynamics keep their custom checklist and solvers in their own repo via `project.domain_blueprint: "domains/my_domain.yaml"` and `project.solver_plugins: ["sim/my_solver.py"]` — keeping Veriment core 100% domain-agnostic!
 
 ## Every simulation says how, and has a check by hand
 
@@ -70,8 +70,8 @@ A person can't trust a picture they can't trace. Whenever you make or change a s
 4. Re-run `env-grade system.yaml --force` and verify zero Gate-1 `FAIL` blockers remain before Gate-2 bench spend.
 
 ## Cross-Chat Compounding Protocol (`PROMOTION_QUEUE.md`)
-- **Inside a Project chat:** Never edit VeriMent solvers ad-hoc; keep project-specific physics in `<project>/sim/*.py` and append reusable solver needs or newly discovered failure modes to VeriMent's `PROMOTION_QUEUE.md`.
-- **Inside a VeriMent maintenance chat:** Pull items from `PROMOTION_QUEUE.md`, implement with `pytest` coverage, log in `CHANGELOG.md`, and keep VeriMent 100% free of project-specific files.
+- **Inside a Project chat:** Never edit Veriment solvers ad-hoc; keep project-specific physics in `<project>/sim/*.py` and append reusable solver needs or newly discovered failure modes to Veriment's `PROMOTION_QUEUE.md`.
+- **Inside a Veriment maintenance chat:** Pull items from `PROMOTION_QUEUE.md`, implement with `pytest` coverage, log in `CHANGELOG.md`, and keep Veriment 100% free of project-specific files.
 
 ## 3-Gate De-Risking Spend Workflow
 - **Gate 1 — Digital CDR ($0):** Zero Gate-1 `FAIL`s, reviewed blind spots & Declared Joints in `readiness_dossier.html`, passing tolerance & stress holdouts.

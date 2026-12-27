@@ -43,7 +43,7 @@ logs/*.BIN
 *.kicad_prl
 fp-info-cache
 
-# OS / editor noise & transient VeriMent / host-agent local state
+# OS / editor noise & transient Veriment / host-agent local state
 .veriment/
 .agents/
 .claude/settings.local.json

@@ -1,4 +1,4 @@
-"""Pluggable CAD Platform Adapters for VeriMent (`cad_adapters`)."""
+"""Pluggable CAD Platform Adapters for Veriment (`cad_adapters`)."""
 
 from cad_adapters.base import (
     CAD_ADAPTERS,

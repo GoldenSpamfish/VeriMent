@@ -352,15 +352,15 @@ def run(m: Dict[str, str], command: str, mount_dir: str | Path, *, image: str = 
 
 
 def setup(m: Dict[str, str], airflow: bool = True, say: Any = print) -> None:
-    """Put VeriMent's solvers on an Ubuntu 24.04 machine. Sends this computer's own copy, so both run the same version."""
+    """Put Veriment's solvers on an Ubuntu 24.04 machine. Sends this computer's own copy, so both run the same version."""
     root = Path(__file__).resolve().parent.parent
     if not (root / "scripts" / "setup_cloud.sh").is_file():
-        raise MachineError("Run this from a copy of the VeriMent repository")
+        raise MachineError("Run this from a copy of the Veriment repository")
     names = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=False).stdout.decode().split("\0")
     skip = ("docs/", "tests/", "examples/")
     names = [n for n in names if n and not n.startswith(skip) and (root / n).is_file()]
     if not names:
-        raise MachineError("Run this from a Git clone of VeriMent")
+        raise MachineError("Run this from a Git clone of Veriment")
     script = _script(f"""
 [ "$(id -u)" = 0 ] || sudo -n true 2>/dev/null || {{ echo "it needs a user who can run sudo without a password" >&2; exit 93; }}
 mkdir -p "$HOME/VeriMent" && tar -xzf - -C "$HOME/VeriMent" || exit 96

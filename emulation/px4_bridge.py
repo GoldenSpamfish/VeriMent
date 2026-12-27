@@ -2,9 +2,9 @@
 
 Provides the structural foundation for running PX4 Autopilot SITL (`px4_sitl_default`) in
 lockstep over MAVLink v2 TCP (`port 4560`: `HIL_SENSOR` [msg 107], `HIL_GPS` [msg 113],
-and `HIL_ACTUATOR_CONTROLS` [msg 93]) coupled to any VeriMent `PlantModel`.
+and `HIL_ACTUATOR_CONTROLS` [msg 93]) coupled to any Veriment `PlantModel`.
 
-Uses VeriMent's zero-dependency `emulation.mavlink_bridge` framing so PX4 targets share
+Uses Veriment's zero-dependency `emulation.mavlink_bridge` framing so PX4 targets share
 identical telemetry, DataFlash/ULog artifact contracts, and `GradeCard` output with ArduPilot.
 """
 
@@ -78,7 +78,7 @@ def unpack_hil_actuator_controls(payload: bytes) -> Optional[Dict[str, Any]]:
 
 
 class PX4LockstepBridge:
-    """Encoder/decoder harness coupling any VeriMent `PlantModel` to PX4 MAVLink lockstep."""
+    """Encoder/decoder harness coupling any Veriment `PlantModel` to PX4 MAVLink lockstep."""
 
     def __init__(self, plant: PlantModel, cfg: Optional[PX4Config] = None) -> None:
         self.plant = plant

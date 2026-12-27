@@ -650,7 +650,7 @@ def check_board(pcb: Path, sch: Optional[Path] = None) -> Dict[str, Any]:
             p, q = b.items[islands[0][0]], b.items[other[0]]
             loose.append({"type": "unconnected_items", "severity": "error", "description": "Missing connection between items", "items": [{"description": x.name, "pos": {"x": round(x.at[0], 4), "y": round(x.at[1], 4)}, "uuid": x.uuid} for x in (p, q)]})
     parity = _parity(b, sch) if sch and Path(sch).is_file() else []
-    return {"source": pcb.name, "date": time.strftime("%Y-%m-%dT%H:%M:%S"), "checked_by": "VeriMent", "coordinate_units": "mm", "ignored_checks": [{"key": k} for k, v in rules.severity.items() if v == "ignore"],
+    return {"source": pcb.name, "date": time.strftime("%Y-%m-%dT%H:%M:%S"), "checked_by": "Veriment", "coordinate_units": "mm", "ignored_checks": [{"key": k} for k, v in rules.severity.items() if v == "ignore"],
             "violations": out, "unconnected_items": loose, "schematic_parity": parity, "not_checked": NOT_BOARD if sch else [*NOT_BOARD, "whether the board matches a schematic"]}
 
 
@@ -880,7 +880,7 @@ def check_schematic(sch: Path) -> Dict[str, Any]:
         ins = [p for p in real if p["kind"] == "input"]
         if ins and all(p["kind"] in ("input", "power_in") for p in ps if not (p["ref"].startswith("#") and p["kind"] == "power_in")) and not any(p["power"] for p in ps):
             out.append(_note("pin_not_driven", "error", "Input pin not driven by any Output pins", who(ins[0]), ins[0]["at"]))
-    return {"source": Path(sch).name, "date": time.strftime("%Y-%m-%dT%H:%M:%S"), "checked_by": "VeriMent", "coordinate_units": "mm", "ignored_checks": [], "sheets": [{"path": "/", "violations": out}], "not_checked": NOT_SCH}
+    return {"source": Path(sch).name, "date": time.strftime("%Y-%m-%dT%H:%M:%S"), "checked_by": "Veriment", "coordinate_units": "mm", "ignored_checks": [], "sheets": [{"path": "/", "violations": out}], "not_checked": NOT_SCH}
 
 
 def _parity(b: Board, sch: Path) -> List[Dict[str, Any]]:

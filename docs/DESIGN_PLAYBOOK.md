@@ -1,4 +1,4 @@
-# VeriMent Hardware Engineering Playbook (Agent & Engineer Guide)
+# Veriment Hardware Engineering Playbook (Agent & Engineer Guide)
 
 > **Purpose:** Distills hard-won lessons from real multi-domain hardware builds so AI agents and engineers reach a verified, build-ready design in **a fraction of the iterations** — without falling into the recurring mechanical, electrical, thermal, firmware, or simulation traps.
 
@@ -51,7 +51,7 @@ Once a subsystem's architecture is approved, dispatch fast scoped verification l
 
 ## 2. Hard-Won Failure-Mode Playbook (Avoid These Traps!)
 
-Every item below corresponds to a real failure mode that caught multi-revision builds and is now automatically audited by VeriMent:
+Every item below corresponds to a real failure mode that caught multi-revision builds and is now automatically audited by Veriment:
 
 ### A. Mechanical Retention & Fastener Traps
 | Trap | Why It Fails in Reality | Correct Design Pattern |
@@ -96,11 +96,11 @@ Every item below corresponds to a real failure mode that caught multi-revision b
 
 ## 3. Anti-Reward-Hacking Discipline (Non-Negotiable!)
 
-AI agents under optimization pressure can be tempted to make red `GradeCard`s turn green by taking shortcuts. **VeriMent explicitly blocks and forbids:**
+AI agents under optimization pressure can be tempted to make red `GradeCard`s turn green by taking shortcuts. **Veriment explicitly blocks and forbids:**
 1. **Never loosen locked limits** in `system.yaml` or edit `requirements.lock.json` to hide a failing design — fix the hardware or explicitly escalate the trade-off to the human.
 2. **Never leave stale JSON reports** after editing CAD or KiCad sources — re-run the real solver (`--live-cad` / live KiCad CLI).
 3. **Never silence KiCad ERC/DRC violations** with unexplained waivers or add bogus `declared_joints` strings to bypass 6-DOF retention.
-4. **Never hack VeriMent solvers from inside a project chat** — keep project-specific physics in `<project>/sim/` (`project.solver_plugins`) and log reusable core solver needs in `PROMOTION_QUEUE.md`.
+4. **Never hack Veriment solvers from inside a project chat** — keep project-specific physics in `<project>/sim/` (`project.solver_plugins`) and log reusable core solver needs in `PROMOTION_QUEUE.md`.
 
 ---
 

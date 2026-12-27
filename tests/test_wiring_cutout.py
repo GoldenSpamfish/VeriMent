@@ -1,4 +1,4 @@
-"""Unit tests for VeriMent Mode B Pin-Mapped All-CAD studio cutout & pin-detection utilities."""
+"""Unit tests for Veriment Mode B Pin-Mapped All-CAD studio cutout & pin-detection utilities."""
 
 from __future__ import annotations
 

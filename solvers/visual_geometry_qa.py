@@ -1,10 +1,10 @@
 """Autonomous CAD Geometry Pathology Scanner & Vulkan Auto-Macro Contact-Sheet Engine (`visual_geometry_qa.py`).
 
 Designed to catch EVERY class of geometric, aesthetic, and printability defect discovered by human visual
-inspection across real hardware builds — and run completely unsupervised across any VeriMent hardware project.
+inspection across real hardware builds — and run completely unsupervised across any Veriment hardware project.
 
 11-Class Unified Deterministic Pathology Engine (Zero Hardcoded Coordinates):
-  [Existing VeriMent Engines Integrated]
+  [Existing Veriment Engines Integrated]
     1. agcad-dfm B-Rep Topology Linter (holes/slots, thin necks, partial fillets, chain breaks, slivers, FDM overhangs)
     2. solvers.thin_wall_audit (opposing-normal wall thickness, knife-edge blades, flat horizontal ceilings)
     3. solvers.seam_protrusion_audit.audit_mesh_transitions (MISALIGNED_STEP_CRESCENT, ACUTE_GRAZING_PINCH,
@@ -75,7 +75,7 @@ def _resolve_agcad_dfm_exe() -> Path:
 
 AGCAD_DFM_EXE = _resolve_agcad_dfm_exe()
 
-# Minimal Dark Engineering Palette (VeriMent Standard)
+# Minimal Dark Engineering Palette (Veriment Standard)
 C_BG = (18, 18, 18)
 C_PANEL = (26, 26, 26)
 C_HDR = (34, 34, 34)
@@ -1065,7 +1065,7 @@ def audit_single_part(
     # 2. Run agcad-dfm (B-Rep) — skip FDM linter for sheet-metal/CNC parts
     bed_face, dfm_counts, dfm_findings = run_agcad_dfm_parse(sc_path) if (run_dfm and not is_sm) else ("N/A" if is_sm else "-Z", {"CRIT": 0, "FAIL": 0, "WARN": 0}, [])
 
-    # 3. Run VeriMent thin_wall_audit (process-aware!) & seam_protrusion_audit.audit_mesh_transitions
+    # 3. Run Veriment thin_wall_audit (process-aware!) & seam_protrusion_audit.audit_mesh_transitions
     tw_pol = dict(TWA.DEFAULT_POLICY)
     if is_sm or waive_flat_ceilings:
         tw_pol["check_flat_ceilings"] = False

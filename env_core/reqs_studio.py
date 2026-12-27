@@ -1613,7 +1613,7 @@ def launch_requirements_studio(
     open_browser: bool = True,
     auto_port: bool = True,
 ) -> None:
-    """Launch the Unified VeriMent Workbench focused on this project's Requirements & Lock tab."""
+    """Launch the Unified Veriment Workbench focused on this project's Requirements & Lock tab."""
     mp = Path(manifest_path).resolve()
     if "examples" not in mp.parent.parts:
         try:
@@ -1633,7 +1633,7 @@ def launch_requirements_studio(
         background=True,
     )
     url = f"{handle.url.rstrip('/')}/?project={entry['id']}&tab=specs&sub=reqs"
-    print("\n=== VeriMent Unified Workbench — Requirements & Lock ===")
+    print("\n=== Veriment Unified Workbench — Requirements & Lock ===")
     print(f"  Project  : {mp}")
     print(f"  Workbench: {url}")
     print("  Press Ctrl+C to stop.\n")
@@ -1643,6 +1643,6 @@ def launch_requirements_studio(
         while True:
             time.sleep(0.5)
     except KeyboardInterrupt:
-        print("\nStopping VeriMent Workbench.")
+        print("\nStopping Veriment Workbench.")
     finally:
         handle.stop()

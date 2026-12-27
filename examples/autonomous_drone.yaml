@@ -1,6 +1,6 @@
-# VeriMent ArduPilot / PX4 Multirotor Example (`examples/autonomous_drone.yaml`)
-# Shows how any ArduPilot or PX4 vehicle plugs into VeriMent's generic `emulation/` scaffolding
-# without hardcoding vehicle-specific dynamics inside VeriMent core.
+# Veriment ArduPilot / PX4 Multirotor Example (`examples/autonomous_drone.yaml`)
+# Shows how any ArduPilot or PX4 vehicle plugs into Veriment's generic `emulation/` scaffolding
+# without hardcoding vehicle-specific dynamics inside Veriment core.
 
 project:
   id: quad_inspection_uav

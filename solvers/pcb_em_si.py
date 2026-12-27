@@ -2365,7 +2365,7 @@ def plot_pcb_em_si_dashboard(
 
 
 # ==============================================================================
-# 7. VeriMent Registry Solver (`elec.pcb_3d_em_si`)
+# 7. Veriment Registry Solver (`elec.pcb_3d_em_si`)
 # ==============================================================================
 
 @REGISTRY.register(

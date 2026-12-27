@@ -1,4 +1,4 @@
-# Use VeriMent with Claude, in your browser
+# Use Veriment with Claude, in your browser
 
 No CAD software, no installs on your computer.
 
@@ -49,11 +49,11 @@ Before you pay for boards:
 
 ## Work on one project together
 
-- Put the project in its own GitHub repository, not inside VeriMent.
+- Put the project in its own GitHub repository, not inside Veriment.
 - Give each change its own branch and pull request. Ask: **"Open a pull request for this."**
 - The Changes tab shows what a version did to the CAD, red for removed and green for added.
 - Check a part out before you change it, so nobody else takes it. Ask: **"Check out the frame tower."**
-- If two of you changed one part anyway, VeriMent can combine the changes when they touch different dimensions or features. If not, it says what clashes.
+- If two of you changed one part anyway, Veriment can combine the changes when they touch different dimensions or features. If not, it says what clashes.
 - When a part is ready to make, release it: **"Release the frame tower as Rev A."** It's then locked until somebody starts Rev B.
 
 ### Once per project
@@ -62,9 +62,9 @@ Run `env-cad setup` in a new project and commit what it changes. SolidCraft file
 
 ## Tell us what broke
 
-VeriMent is an alpha. [Send feedback](https://github.com/GoldenSpamfish/VeriMent/issues/new/choose), or ask Claude: **"Write this up as a VeriMent issue, without anything private."**
+Veriment is an alpha. [Send feedback](https://github.com/GoldenSpamfish/VeriMent/issues/new/choose), or ask Claude: **"Write this up as a Veriment issue, without anything private."**
 
-To fix something yourself, fork VeriMent on GitHub, start the session on your fork, and ask: **"Fix this, run the tests, and open a pull request to GoldenSpamfish/VeriMent."** Each pull request is tested automatically.
+To fix something yourself, fork Veriment on GitHub, start the session on your fork, and ask: **"Fix this, run the tests, and open a pull request to GoldenSpamfish/VeriMent."** Each pull request is tested automatically.
 
 ## Good to know
 

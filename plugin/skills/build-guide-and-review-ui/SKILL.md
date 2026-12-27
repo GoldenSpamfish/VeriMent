@@ -3,7 +3,7 @@ name: build-guide-and-review-ui
 description: >-
   MANDATORY whenever authoring assembly manuals, build guides, design-review
   feedback check-ins, solver verification plots, simulators, or hardware
-  dashboards in VeriMent. Enforces native B-Rep unshaded-with-edges
+  dashboards in Veriment. Enforces native B-Rep unshaded-with-edges
   (`unlit_visible`) renders with exploded screws (`manual_renderer.py`),
   mobile-first Voron + Flipper single-step web docs (`build_guide.template.html`),
   compact inline `<agent-embed>` design-review widgets (`env_core.review_widget`)
@@ -12,7 +12,7 @@ description: >-
   satellite imagery for maps, and docked dark desktop tool layouts.
 ---
 
-# VeriMent Build Guides, Visuals & Design-Review Feedback UI Standard
+# Veriment Build Guides, Visuals & Design-Review Feedback UI Standard
 
 > **Core Ethos:** *"Do what's needed with the least."* Read `VeriMent/docs/UI_STYLE_GUIDE.md` for full design tokens.
 

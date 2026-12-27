@@ -1,4 +1,4 @@
-"""VeriMent 3D Photo-Metrology Solver (Multi-Plane ChArUco + Magnetic Mini-Tags + Optical CMM Stylus).
+"""Veriment 3D Photo-Metrology Solver (Multi-Plane ChArUco + Magnetic Mini-Tags + Optical CMM Stylus).
 
 Recovers exact 6-DOF camera poses, per-shot focal length, 3D surface planes, Optical CMM stylus
 tip coordinates, and multi-view triangulated 3D points from ordinary smartphone photos taken
@@ -320,7 +320,7 @@ def triangulate_multiview(observations: Sequence[Tuple[Dict[str, Any], Tuple[flo
 if __name__ == "__main__":
     import argparse
 
-    ap = argparse.ArgumentParser(description="VeriMent 3D Photo-Metrology Solver (zero-config default kit_spec)")
+    ap = argparse.ArgumentParser(description="Veriment 3D Photo-Metrology Solver (zero-config default kit_spec)")
     ap.add_argument("images", nargs="*", help="One or more photo paths showing the 3D Photo-Metrology Kit")
     ap.add_argument("--spec", default=None, help="Optional path to kit_spec.json (defaults to bundled veriment_kit_v1.json)")
     ap.add_argument("--caliper-scale", type=float, default=None, help="Measured_mm / 120.000 shrinkage factor (auto-loads ~/.veriment/metrology_calibration.json if omitted)")

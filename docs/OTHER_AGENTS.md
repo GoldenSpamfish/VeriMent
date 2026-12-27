@@ -1,6 +1,6 @@
 # GPT, Gemini and other agents
 
-VeriMent is a set of commands and instructions, so any coding agent that can run a shell can use it. Claude has had the most use. The others are set up but barely tested. [Tell us how it goes](https://github.com/GoldenSpamfish/VeriMent/issues/new/choose).
+Veriment is a set of commands and instructions, so any coding agent that can run a shell can use it. Claude has had the most use. The others are set up but barely tested. [Tell us how it goes](https://github.com/GoldenSpamfish/VeriMent/issues/new/choose).
 
 | Agent | Reads | Set up |
 | :--- | :--- | :--- |

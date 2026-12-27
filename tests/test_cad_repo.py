@@ -116,7 +116,7 @@ def test_setup_shrinks_what_git_stores_and_leaves_the_files_alone(repo: Path) ->
     size = int(git(repo, "cat-file", "-s", "HEAD:cad/parts/base.sc"))
     assert size < 1500
     p = repo / "cad/parts/base.sc"
-    assert git(repo, "rev-parse", "HEAD:cad/parts/base.sc") == cad_repo.blob_id(p), "VeriMent works out the same id without Git's help"
+    assert git(repo, "rev-parse", "HEAD:cad/parts/base.sc") == cad_repo.blob_id(p), "Veriment works out the same id without Git's help"
     p.unlink()
     git(repo, "checkout", "-q", "--", "cad/parts/base.sc")
     assert filt.drawn(p.read_bytes()), "the drawing comes back from this computer"

@@ -1,4 +1,4 @@
-"""Comprehensive unit tests for VeriMent v0.8.0 Promotion Queue features:
+"""Comprehensive unit tests for Veriment v0.8.0 Promotion Queue features:
   1. Upgraded thermal enclosure solver (shrouded wall_sectors, trapped-air sensitivity,
      enclosed endcap_bay convection, and 4-stage component conduction_bridges).
   2. Captive pre-installed shear/drive pin retention verification (dual-body bore engagement
@@ -354,7 +354,7 @@ def test_material_library_additive_entries_and_hygiene():
         assert float(m["E_MPa"]) > 500.0
         assert float(m["yield_dry_MPa"]) > 15.0
         assert float(m["ra_um"]) > 0.0
-        # Verify zero project-specific leakage in VeriMent library!
+        # Verify zero project-specific leakage in Veriment library!
         blob = str(m).lower()
         assert "squid" not in blob
         assert "flipsky" not in blob

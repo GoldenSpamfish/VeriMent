@@ -300,7 +300,7 @@ class Fab:
         else:
             i = self.board.layers.index(layer) + 1
             role, pol = f"Copper,L{i},{'Top' if i == 1 else 'Bot' if i == n else 'Inr'}", "Positive"
-        head = ["%TF.GenerationSoftware,VeriMent,env-pcb-export,1*%", f"%TF.CreationDate,{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S+00:00')}*%", "%TF.SameCoordinates,Original*%", f"%TF.FileFunction,{role}*%", *([] if layer == "Edge.Cuts" else [f"%TF.FilePolarity,{pol}*%"]), "%FSLAX46Y46*%", "%MOMM*%", "%LPD*%", "G01*", "G75*"]
+        head = ["%TF.GenerationSoftware,Veriment,env-pcb-export,1*%", f"%TF.CreationDate,{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S+00:00')}*%", "%TF.SameCoordinates,Original*%", f"%TF.FileFunction,{role}*%", *([] if layer == "Edge.Cuts" else [f"%TF.FilePolarity,{pol}*%"]), "%FSLAX46Y46*%", "%MOMM*%", "%LPD*%", "G01*", "G75*"]
         defs: List[str] = []
         known: Dict[Any, int] = {}
         body: List[str] = []
@@ -391,7 +391,7 @@ class Fab:
         rows = [d for d in self.drills if d[3] == plated]
         tools = sorted({(round(d[0], 3), d[4]) for d in rows})
         n = len(self.board.layers)
-        out = ["M48", "; DRILL file VeriMent", "; FORMAT={-:-/ absolute / metric / decimal}", f"; #@! TF.FileFunction,{'Plated' if plated else 'NonPlated'},1,{n},{'PTH' if plated else 'NPTH'}", "FMAT,2", "METRIC"]
+        out = ["M48", "; DRILL file Veriment", "; FORMAT={-:-/ absolute / metric / decimal}", f"; #@! TF.FileFunction,{'Plated' if plated else 'NonPlated'},1,{n},{'PTH' if plated else 'NPTH'}", "FMAT,2", "METRIC"]
         for i, (d, k) in enumerate(tools, 1):
             out += [f"; #@! TA.AperFunction,{'Plated,PTH' if plated else 'NonPlated,NPTH'},{k}", f"T{i}C{d:.3f}"]
         out += ["%", "G90", "G05"]

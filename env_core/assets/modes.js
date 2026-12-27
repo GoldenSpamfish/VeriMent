@@ -1210,7 +1210,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (soft.length) { const b = el('div', 'mdBox'); b.append(...soft.map(row)); body.append(folded(`${plural(soft.length, 'thing')} to know`, b)); }
       body.append(el('div', 'mdBox mdNote', 'Checked: every part slides in past what is there, and each tool\'s real shape fits at its screw. Not checked: hands, parts that bend, and tilting a part in. Tool sizes are typical ones. Add your own drill and bits above to check with the real lengths.'));
     }
-    // Tools you own. They are yours, not the project's, so they are kept in your VeriMent home and used everywhere.
+    // Tools you own. They are yours, not the project's, so they are kept in your Veriment home and used everywhere.
     const Art = () => window.__VERIMENT_ART__;
     const have = (id) => { const k = S.asm.kit; const robot = S.asm.gear[id].kind === 'robot'; return robot ? S.asm.style === 'robot' : S.asm.style !== 'robot' && (k.own ? k.own.includes(id) : S.asm.style === 'shop' || k.usual.includes(id) || k.favor.includes(id)); };
     const likes = (id) => S.asm.kit.favor.includes(id);

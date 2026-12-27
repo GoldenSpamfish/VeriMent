@@ -929,7 +929,7 @@ def save(root: Path, plan: Mapping[str, Any]) -> None:
     p = Path(root) / FILE
     t = p.with_suffix(".tmp")
     text = _patch(p.read_text(encoding="utf-8"), plan) if p.is_file() else ""
-    t.write_text(text or "# The build plan. The format is at the top of env_core/assembly.py in VeriMent.\n" + _dump(plan), encoding="utf-8")
+    t.write_text(text or "# The build plan. The format is at the top of env_core/assembly.py in Veriment.\n" + _dump(plan), encoding="utf-8")
     t.replace(p)
 
 
