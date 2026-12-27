@@ -1,0 +1,14 @@
+name: Race
+on: {push: {branches: [repeat-test]}}
+permissions: {contents: read}
+jobs:
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: {fail-fast: false, matrix: {exe: [ccx, ccx-pardiso], n: [1, 2]}}
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/setup_cloud.sh
+      - run: PYTHONPATH=. /opt/veriment/venv/bin/python .github/race/deck.py
+      - run: PAR=1 /opt/veriment/venv/bin/python .github/race/loop.py ${{ matrix.exe }} 4 200
+      - run: PAR=3 /opt/veriment/venv/bin/python .github/race/loop.py ${{ matrix.exe }} 4 300
