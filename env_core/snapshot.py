@@ -45,7 +45,7 @@ const counted=async(f,u)=>{
 window.fetch=async(u,o={})=>{
   u=String(u&&u.url||u).replace('&peek=1','');
   if(!u.startsWith('/api/'))return real(u,o);
-  const T=window.__VERIMENT_TRY__,id=T&&/^\/api\/project\/([^/]+)\//.exec(u);
+  const T=window.__VERIMENT_TRY__,id=T&&u.match('^/api/project/([^/]+)/');
   if(id){const r=await T(u,(o.method||'GET')!=='GET'?JSON.parse(o.body||'{}'):null,k=>real(FILES[`/api/project/${id[1]}/${k}`]).then(x=>x.json()));if(r!==undefined)return reply(r,r.status||200);}
   if((o.method||'GET')!=='GET'){
     if(u.endsWith('/progress')){const b=JSON.parse(o.body);const g=ticks[b.guide]||(ticks[b.guide]={});if(b.done)g[b.step]=true;else delete g[b.step];return reply({progress:ticks});}
