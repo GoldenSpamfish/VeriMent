@@ -34,7 +34,8 @@ def test_a_small_project_becomes_a_page(tmp_path, monkeypatch):
         snapshot.export(p, tmp_path / "mine", lite=True, say=lambda *_: None)
 
 
-def test_a_copy_to_try_can_be_changed(tmp_path: Path) -> None:
+def test_a_copy_to_try_can_be_changed(tmp_path, monkeypatch):
+    monkeypatch.setenv("VERIMENT_HOME", str(tmp_path / "home"))
     from env_core.project_git import bootstrap_new_project
 
     bootstrap_new_project(tmp_path / "p", name="Slider", init_git=False)
