@@ -130,6 +130,11 @@ def bootstrap_new_project(
         ps_txt = ps_src.read_text(encoding="utf-8").replace("<Project Name>", name)
         ps_dst.write_text(ps_txt, encoding="utf-8")
 
+    for d, note in (("requirements", "Data sheets, notes and the open questions. See `env-folders guide`."), ("blockouts", "Rough options, one file each. Start one with `env-blockout new`.")):
+        if not (root / d).exists():
+            (root / d).mkdir()
+            (root / d / "README.md").write_text(note + "\n", encoding="utf-8")
+
     git_info = ensure_project_git(root, init_if_missing=init_git)
     return {
         "project_root": str(root),

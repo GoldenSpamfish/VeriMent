@@ -2,6 +2,10 @@
 
 ## Unreleased
 - **Make is a parts list.** Every part, board, harness and bought part in one table, with its quantity, material and files. Click a part for its drawing (PDF) and every CAD format, written when you ask for it.
+- **Folders on the top bar:** Requirements, Blockout, Design, Analysis and Build, in the order the work happens. Each has a color, says what goes in it and shows what's left. Only the open one shows its tabs. Add, rename, recolor and move them in the workbench or with `env-folders`; both change `folders.yaml`. The rules are in `docs/FOLDERS.md`, and agents get them when a session starts. A view's `folder:` replaces `group:`, which still works.
+- **Requirements tab (`env-goals`):** the goal, the numbers, and questions from the AI with likely answers as buttons. The AI's guesses stay marked until you agree.
+- **Blockout tab (`env-blockout`):** rough options side by side, scored against the requirements, with 3D made from a short list of boxes and cylinders.
+- **A new project opens on Requirements.** It used to say "Loading the 3D model" forever.
 - **Buy links.** Bought parts come from the project's BOM. `buying.yaml` holds links someone has opened and compared, with the date. Say which shops you like once, and links go there first. A part with no checked link gets a search, and says so.
 - **Fewer tabs.** Design, Checks, Build, Make and Changes stay put. A project's own views sit in Electrical, Analysis or a group you name (`group:`), and a pin keeps one on the bar.
 - **Stress on every core.** `scripts/build_fast_ccx.sh` builds CalculiX with Intel's PARDISO solver, and cloud setup runs it. Same answers, and faster. Without it, stress still runs on one core.

@@ -4,6 +4,7 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 
 ## Mandatory Reading Before Designing or Grading
 1. **Session start / user context & shop stock:** Run `env-profile --agent-brief` and read `.claude/skills/user-profile-and-onboarding/SKILL.md` (plus `.claude/skills/inventory-intake-and-locator/SKILL.md` whenever classifying workshop photos, checking shop fasteners/COTS, elevating prototype parts, or tidying bins).
+2. **Every project session:** Run `env-folders`. It says which of the five folders the work is in (Requirements, Blockout, Design, Analysis, Build), what is left, and who decides. Rules: `docs/FOLDERS.md`.
 2. **Start of any new hardware project or major redesign:** Read `docs/DESIGN_PLAYBOOK.md` and `.claude/skills/veriment-design-playbook/SKILL.md`.
 2. **Grading designs or fixing Dossier blockers:** Read `.claude/skills/hardware-verification-loop/SKILL.md`.
 3. **Ever-Present & Mandatory Gate-1 Adversarial Critic:** Engage a fresh read-only critic subagent (`.claude/skills/adversarial-hardware-critic/SKILL.md`) proactively mid-horizon when assumption depth justifies it (zero rigid round caps), in the background while the user weighs any spec-relaxation tradeoff, and before recommending hardware purchase (`reports/adversarial_critic_ledger.json`, `0` open `CRITICAL`).
@@ -36,7 +37,7 @@ Bought parts: the project's BOM (`bom:` in parts.yaml) plus `buying.yaml` for li
 ## Working in the Workbench
 - **User comments on the 3D model:** the user clicks a part and writes what they want. Hooks deliver each comment with a picture, the CAD file, the feature and its dimensions. Without hooks, run `env-comments wait` in the background, or use the `list_comments` MCP tool. Open the picture before changing anything. Answer with `env-comments reply N "what changed" --done`. Only the user resolves a comment. A comment can be about a check, build or wiring finding instead of a part; it then carries the finding's text.
 - **Dimension changes by the user:** the user can change a part's dimensions in the workbench. A note tells you which file and values changed. Keep them. If a script also builds that part, put the same values in the script. Then rerun the checks listed under "Run these checks again" in Specs.
-- **Views and tabs:** when a project needs to see something the workbench doesn't show, add a view with `env-view new` (format: `env_core/views.py`). Prefer `kind: diagram`, which is data the workbench draws. Use `kind: page` for calculators and charts, with the ready-made colors and controls. Solvers write numbers with `write_values`, so old ones get flagged. Set `area` to your line of work. Never publish a standalone HTML page where a view would do.
+- **Views and tabs:** when a project needs to see something the workbench doesn't show, add a view with `env-view new` (format: `env_core/views.py`). Prefer `kind: diagram`, which is data the workbench draws. Use `kind: page` for calculators and charts, with the ready-made colors and controls. Solvers write numbers with `write_values`, so old ones get flagged. Set `area` to your line of work and `folder` to the folder whose question it answers (`env-folders guide`). Never publish a standalone HTML page where a view would do.
 - **Materials and subassemblies:** keep `parts.yaml` up to date (format: `env_core/parts_info.py`) when you add or change a part.
 - **Shared projects:** before changing a `.sc` file, run `env-sync status`. If someone else has it checked out, stop and tell the user. Otherwise run `env-sync checkout <file>`. Check in (`env-sync checkin`, which commits and pushes) and take over (`--take-over`) only when the user asks.
 - **Motion:** if a mechanism moves and the assembly has no SolidCraft joint for it, describe the axis under `motion.axes` in `system.yaml` (format at the top of `env_core/motion.py`), so the user can move it in the workbench and SolidCraft can find what it hits. List cables, belts and tubes under `motion.flexible`; they are not checked, so say so.
@@ -63,6 +64,12 @@ env-inventory --lan                                # Desktop review + QR phone c
 
 # Bootstrap a new project directory (system.yaml, PROJECT_STATE.md, Git hygiene)
 env-init <project_dir> --name "My Machine"
+
+# Where the project is, what is left, and the folders on the top bar
+env-folders --project <dir>
+env-goals --project <dir> add "Travel" ">=" 600 mm    # a guess until the person agrees. --said if they gave it
+env-goals --project <dir> ask "Does it work vertically?" --option "No" --option "Yes"
+env-blockout --project <dir> new belt --title "Belt on two rails"   # then list shapes in the file, and: draw belt
 
 # Open interactive Requirements, Optimization Targets & Declared-Joints Quarantine UI
 env-reqs <project>/system.yaml

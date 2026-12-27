@@ -23,7 +23,7 @@ from urllib.parse import quote
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
-SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "wait.js", "labels.js", "board.js", "diff3d.js", "dimensions.js", "modes.js", "motion.js", "inspect.js", "build3d.js", "art.js", "tools3d.js", "guide_markdown.js")
+SCRIPTS = ("three_viewer.min.js", "comments.js", "views.js", "routes.js", "method.js", "wait.js", "labels.js", "board.js", "diff3d.js", "dimensions.js", "modes.js", "plan.js", "motion.js", "inspect.js", "build3d.js", "art.js", "tools3d.js", "guide_markdown.js")
 SHIM = """<script>
 /* A copy without a server: answers the workbench's questions from saved files. */
 {
@@ -97,7 +97,7 @@ def export(project: Path, out: Path, *, lite: bool = False, versions: int = 12, 
 
 
 def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions: int, note: str, say: Any) -> Dict[str, Any]:
-    from env_core import cad_model
+    from env_core import blockouts, cad_model
 
     if out.exists():
         if any(out.iterdir()) and not (out / "assets" / "modes.js").is_file():
@@ -109,20 +109,20 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
     got: Dict[str, str] = {}
     models = cad_model.find_models(project)
     mid = models[0]["id"] if models else ""
-    if mid:
-        if b'"ready"' not in ask.raw(f"{P}/model/{mid}"):
-            say("Drawing the 3D model. The first time takes a minute or two.")
-            ask.raw(f"{P}/model/{mid}/build", b"{}")
+    for i in [mid] * bool(mid) + [m["id"] for m in blockouts.models(project)]:
+        if b'"ready"' not in ask.raw(f"{P}/model/{i}"):
+            say("Drawing the 3D model. The first time takes a minute or two." if i == mid else f"Drawing {i.replace('cad_blockout_', '')}")
+            ask.raw(f"{P}/model/{i}/build", b"{}")
             for _ in range(600):
-                s = json.loads(ask.raw(f"{P}/model/{mid}"))
+                s = json.loads(ask.raw(f"{P}/model/{i}"))
                 if s["state"] == "ready":
                     break
                 if s["state"] == "error":
                     raise RuntimeError(f"The 3D model couldn't be drawn: {s.get('error')}")
                 time.sleep(1.0)
-        got[f"{P}/model/{mid}"] = ask.raw(f"{P}/model/{mid}").decode()
-        got[f"{P}/model/{mid}/scene"] = ask.raw(f"{P}/model/{mid}/scene").decode()
-    for u in ("/overview", "/specs", "/build", "/edits", "/comments", "/heartbeat", "/sync", "/changes", "/views", "/cad_tree", "/make"):
+        got[f"{P}/model/{i}"] = ask.raw(f"{P}/model/{i}").decode()
+        got[f"{P}/model/{i}/scene"] = ask.raw(f"{P}/model/{i}/scene").decode()
+    for u in ("/overview", "/specs", "/build", "/edits", "/comments", "/heartbeat", "/sync", "/changes", "/views", "/cad_tree", "/make", "/folders", "/goals", "/blockouts"):
         got[P + u] = ask.raw(P + u).decode()
     for f in (f for r in json.loads(got[P + "/make"]).get("parts") or [] for f in r.get("files") or [] if f.endswith(".svg")):
         got[f"{P}/make_file/{f}"] = ask.raw(f"{P}/make_file/{f}").decode()
@@ -163,6 +163,9 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
     (out / "vimg").mkdir()
     for u in set(re.findall(r'"(/api/project/[^"]+/view_image/[^"]+)"', got[P + "/views"])):
         (out / "vimg" / u.rsplit("/", 1)[1]).write_bytes(ask.raw(u))
+    for b in json.loads(got[P + "/blockouts"])["options"]:
+        if b["picture_url"]:
+            (out / "vimg" / f"blockout-{b['id']}").write_bytes(ask.raw(b["picture_url"]))
     pages = {}
     for v in json.loads(got[P + "/views"])["views"]:
         if v.get("board_url"):
@@ -195,6 +198,7 @@ def _export(ask: _Ask, project: Path, pid: str, out: Path, lite: bool, versions:
         t = re.sub(r'/api/project/[^"/]+/view_image/(?:[^"/]+/)*([^"/]+)', r"vimg/\1", _clean(t, project))
         t = re.sub(r'/api/project/[^"/]+/view_page/([^"]+)', r"docs/view-\1.html", t)
         t = re.sub(r'/api/project/[^"/]+/(?:raw_html|canvas2d)/([^"]+)', r"docs/\1.html", t)
+        t = re.sub(r'/api/project/[^"/]+/blockout_image/([^"/]+)', r"vimg/blockout-\1", t)
         name = "data/" + (re.sub(r"[^a-z0-9]+", "-", u.replace(P, "").lower()).strip("-") or f"r{i}") + ".json"
         (out / name).write_text(t, encoding="utf-8")
         files[u] = name

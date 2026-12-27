@@ -27,7 +27,7 @@ Whenever a project begins with a concept or rough BOM:
 ### Phase 2 — Spec Capture & Human Sign-Off (`env-reqs`)
 1. Start from `domain: general` (`examples/general_starter.yaml`). Do **not** force a giant vehicle/machine template upfront — activate capability modules (`mechanical`, `electronics`, `thermal`, `software`, `emulation`, `motion`, `rocket`, or a project-local `project.domain_blueprint`) organically as subsystems take shape.
 2. Tag every user-stated requirement `user_primary` and every agent-proposed default `ai_inferred`. Separate **hard pass/fail limits** from **open-ended Optimization Targets** (metrics to push as far as possible with optional reference baselines).
-3. Launch `env-reqs system.yaml` so the human can review, edit, nest follow-on requirements, and click **Save & Lock** (`requirements.lock.json`).
+3. The person reviews, answers questions, agrees and locks in the workbench's Requirements tab (`env-goals`, `requirements.lock.json`). `env-reqs system.yaml` still has control modes, nested requirements and declared joints.
 
 ### Phase 3 — Architecture, Load Paths & Serviceability BEFORE Detailing
 Before adding fillets, chamfers, cosmetic fairings, or PCB copper pours, explicitly settle these 6 architectural decisions:
@@ -39,6 +39,7 @@ Before adding fillets, chamfers, cosmetic fairings, or PCB copper pours, explici
 6. **Zero-Machining COTS Leverage:** Whenever an off-the-shelf part (aluminum extrusion, factory endcap, stock bulkhead, motor mount) already has factory holes/threads, design custom printed/laser-cut adapters around those factory holes rather than adding secondary CNC drilling/tapping operations.
 
 ### Phase 4 — Frequent Low-Wait Visual Blockouts
+- Make each option a file in `blockouts/` with `env-blockout`, so they sit side by side in the workbench, scored against the requirements. See [FOLDERS.md](FOLDERS.md).
 - Show quick packaging blockouts (hero 3/4, orthographic views, and **centerline cutaways** showing internal clearances) frequently while wait times are short.
 - Let the human verify proportion, ergonomics, and packaging vision BEFORE spending heavy compute on fillets, fine meshes, or full PCB routing.
 
