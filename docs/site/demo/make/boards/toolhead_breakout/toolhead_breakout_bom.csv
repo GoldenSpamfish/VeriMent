@@ -1,0 +1,11 @@
+Designator,Qty,Value,Footprint,MPN,LCSC,DNP
+C_NTC,1,10nF_C0G,Capacitor_SMD:C_0603_1608Metric,C0603X103F3GACAUTO,C3863450,NO
+D_FAN,1,B5819W,Diode_SMD:D_SOD-123,B5819W,C8598,NO
+FID1,1,FID_NW,Fiducial:Fiducial_1mm_Mask2mm,,,NO
+FID2,1,FID_NE,Fiducial:Fiducial_1mm_Mask2mm,,,NO
+H1,1,M2.5_Mount_W,MountingHole:MountingHole_2.7mm_M2.5,,,NO
+H2,1,M2.5_Mount_E,MountingHole:MountingHole_2.7mm_M2.5,,,NO
+J1,1,Molex_MicroFit_6P_Vert,Connector_Molex:Molex_Micro-Fit_3.0_43045-0612_2x03_P3.00mm_Vertical,43045-0612,C234188,NO
+J2,1,CHC_XL_Heater_5.3A,Connector_Molex:Molex_Micro-Fit_3.0_43650-0215_1x02_P3.00mm_Vertical,43650-0215,C293740,NO
+J3,1,JST_XH_2P_NTC,Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical,B2B-XH-A(LF)(SN),C158012,NO
+J4,1,JST_XH_2P_Fan2510,Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical,B2B-XH-A(LF)(SN),C158012,NO

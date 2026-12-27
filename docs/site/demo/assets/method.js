@@ -1,7 +1,7 @@
 /* "How this was solved", drawn the same way in every simulation view. Data: env_core/method.py. */
 (() => {
   'use strict';
-  const NAMES = { solver: 'Solver', analysis: 'Analysis', mesh: 'Mesh', loads: 'Loads', held: 'Held by', assumes: 'Assumes', accuracy: 'Accuracy' };
+  const NAMES = { solver: 'Solver', analysis: 'Analysis', mesh: 'Mesh', loads: 'Loads', held: 'Held by', assumes: 'Assumes', checked: 'Checked', accuracy: 'Accuracy' };
   const CSS = `.vmM{border-top:1px solid var(--line);margin-top:18px;padding-top:12px}.vmM summary{cursor:pointer;font-weight:600;font-size:15px;color:var(--ink)}.vmM .one{color:var(--ink2);margin:4px 0 0}.vmM dl{display:grid;grid-template-columns:76px minmax(0,1fr);gap:6px 12px;margin:10px 0 0}.vmM dt{color:var(--ink3)}.vmM dd{margin:0;color:var(--ink2)}.vmM h3{font-size:14px;font-weight:600;margin:16px 0 4px}.vmM .row{padding:8px 0;border-bottom:1px solid var(--line)}.vmM .row:last-child{border:0}.vmM .top{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}.vmM .top span:last-child{white-space:nowrap}.vmM .top i{font-style:normal;color:var(--ink3)}.vmM .how{color:var(--ink3);margin-top:2px;overflow-wrap:anywhere}`;
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
   const num = (v) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : String(+v.toPrecision(3)));
