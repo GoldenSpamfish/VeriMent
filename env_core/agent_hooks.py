@@ -1082,6 +1082,12 @@ def run_hook_event(
         ]
         from env_core import comments
 
+        if (project_root / "system.yaml").is_file():
+            from env_core import requirement_checks
+
+            req = requirement_checks.load(project_root)
+            lines.append("Requirements: " + (requirement_checks.summary(req) if req["total"] else requirement_checks.NONE_WRITTEN)
+                         + (f" {len(req['problems'])} gap(s) in the list." if req["total"] and req["problems"] else "") + " List them with: env-reqs . --check")
         waiting = [c["number"] for c in comments.load_all(live_dir) if c["status"] == "open"]
         if waiting:
             shown = ", ".join(f"#{n}" for n in waiting[:8])

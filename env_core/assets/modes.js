@@ -649,6 +649,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         }
         cardBox.append(v, ...(more ? [el('div', 'mdNote', more)] : []), links);
       }
+      if (reqs().total) { const h = reqHead(); h[0].style.marginTop = '16px'; const l = el('div', 'mdLinks'); l.append(btn('See requirements', () => go('checks'), '')); cardBox.append(...h, l); }
       const acts = el('div', 'mdBtns');
       acts.append(btn('Comment on this view', () => write()));
       cardBox.append(acts);
@@ -856,6 +857,46 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const f = folded(`Simulations run on ${name(now)}`, list); f.open = !!S.computeOpen; f.ontoggle = () => { S.computeOpen = f.open; }; box.append(f); return box;
     }
 
+    /** What the design was asked to do, and what shows that it does. An estimate is never drawn as a pass. */
+    const RTONE = { failed: 'bad', failed_paper: 'bad', open: 'warn', met: 'ok' };
+    const RHOW = { calculation: 'Calculated', cad: 'Measured in CAD', simulation: 'Simulated', test: 'Tested', measurement: 'Measured', inspection: 'Looked at', quote: 'Quoted', user: 'Your decision', veriment: 'Veriment check' };
+    const rTone = (r) => (r.outdated.length && r.state === 'met' ? 'warn' : r.status === 'flexible' && RTONE[r.state] === 'bad' ? 'warn' : RTONE[r.state] || '');
+    const reqs = () => (S.checks && S.checks.requirements) || { items: [], count: {}, total: 0, problems: [] };
+    function reqHead() {
+      const q = reqs(); const n = q.count; const bad = q.items.filter((r) => rTone(r) === 'bad').length; const miss = n.failed + n.failed_paper;
+      const v = el('div', `mdBig ${bad ? 'bad' : miss ? 'warn' : n.met === q.total ? 'ok' : ''}`, miss ? `${plural(miss, 'requirement')} not met` : `${n.met} of ${q.total} requirements met`);
+      const old = q.items.filter((r) => r.outdated.length).length;
+      const line = [miss && n.met ? `${n.met} met` : '', n.paper ? `${n.paper} fine on paper` : '', n.not_checked ? `${n.not_checked} not checked` : '', n.open ? `${n.open} not decided` : '', old ? `${old} from older files` : ''].filter(Boolean).join(', ');
+      return [v, ...(line ? [el('div', 'mdNote', `${line[0].toUpperCase()}${line.slice(1)}.`)] : [])];
+    }
+    function reqList() {
+      const q = reqs(); const box = el('div', 'rqAll');
+      if (!q.total) { const b = el('div', 'mdBox'); b.append(el('div', 'mdBig warn', 'No requirements yet'), el('div', 'mdNote', 'Nothing here can say whether the design is what you asked for.')); box.append(b); return box; }
+      const top = el('div', 'mdBox'); top.append(...reqHead());
+      if (q.problems.length) { const p = el('div'); p.append(...q.problems.map((t) => el('div', 'mdNote', t))); top.append(folded(`${plural(q.problems.length, 'gap')} in the list`, p)); }
+      box.append(top);
+      const row = (r) => {
+        const key = `req:${r.id}`; const on = S.openItem === key;
+        const it = el('button', `mdItem${on ? ' on' : ''}`); const hd = el('div', 'mdHead');
+        hd.append(el('b', '', r.name), el('span', `mdSt ${rTone(r)}`, r.word)); it.append(hd, el('div', 'mdNote', r.target));
+        it.onclick = () => { S.openItem = on ? '' : key; const at = body.scrollTop; drawChecks(); body.scrollTop = at; };
+        if (!on) return [it];
+        const more = el('div', 'mdMore');
+        if (r.says) more.append(el('div', '', r.says));
+        if (r.outdated.length) more.append(el('div', 'mdSt warn', `${r.outdated.join(', ')} changed since. Check it again.`));
+        if (r.why) more.append(el('div', 'mdSt warn', r.why));
+        more.append(facts([['Result', r.result], ['How', [RHOW[r.how] || r.how, r.date].filter(Boolean).join(', ')], ['From', r.files.join(', ')], [r.state === 'met' ? 'Settled by' : 'Settles it', r.check], ['Limit', { fixed: 'Fixed', flexible: 'Can move', open: 'Not decided' }[r.status]], ['Number', r.id]]));
+        if (r.notes) more.append(el('div', 'mdNote', r.notes));
+        return [it, more];
+      };
+      const miss = q.items.filter((r) => r.state.startsWith('failed'));
+      if (miss.length) box.append(el('div', 'mdSec', 'Not met'), ...miss.flatMap(row));
+      for (const g of [...new Set(q.items.map((r) => r.group))]) {
+        const l = q.items.filter((r) => r.group === g && !miss.includes(r)); if (l.length) box.append(el('div', 'mdSec', g ? g[0].toUpperCase() + g.slice(1) : 'General'), ...l.flatMap(row));
+      }
+      return box;
+    }
+
     function drawChecks() {
       body.replaceChildren();
       if (!S.checks) return void body.append(el('div', 'mdBox mdNote', 'Reading results…'));
@@ -877,6 +918,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const res = results(); const showing = res.length && !isModel(bridge.scene() || {});
       const host = showing ? el('div') : body; // a result on screen comes first, and the checks fold away
       if (showing) body.append(...res);
+      const ran = c.checks.length || c.never.length;
+      if (!ran) { if (reqs().total) top.replaceChildren(acts, computeBox()); host.append(reqList()); }
       host.append(top, ...(showing ? [] : res));
       const item = (k) => {
         const it = el('button', `mdItem${S.openItem === k.check_id ? ' on' : ''}`);
@@ -901,7 +944,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       }
       const good = of('ok');
       if (good.length) { const box = el('div'); box.append(...good.flatMap(item)); host.append(folded(`${good.length} passed`, box, good.some((k) => k.check_id === S.openItem))); }
-      if (showing && c.checks.length + c.never.length) body.append(folded('Checks', host));
+      if (ran) host.append(reqList());
+      if (showing && (ran || reqs().total)) body.append(folded('Checks', host));
     }
 
     /** Everything the project is made of, as one parts list: what each part is, how many, and the files or the shop it comes from. */

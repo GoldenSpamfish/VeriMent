@@ -237,6 +237,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (RuntimeError, OSError, TimeoutError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    from env_core import requirement_checks
+
+    for p in requirement_checks.problems(Path(a.project)):
+        print(f"fix: {p}", file=sys.stderr)
     print(f"{r['files']} files, {r['mb']} MB. Open {r['index']} through a web server, or hand the folder to Claude to show as a page.")
     return 0
 

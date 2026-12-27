@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any, Dict, Iterable, List
 
-from env_core import cad_context, check_freshness, part_edit, sync, whatchanged
+from env_core import cad_context, check_freshness, part_edit, requirement_checks, sync, whatchanged
 from env_core.live_viewer import _atomic_write_json, _safe_read_json
 
 _POINT = re.compile(r"\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)")
@@ -66,6 +66,13 @@ def find_bodies(entity: str, message: str, names: Dict[str, List[str]]) -> List[
     return out
 
 
+def requirements(root: Path) -> Dict[str, Any]:
+    """Every requirement and where it stands, Veriment's own results included."""
+    root = Path(root).resolve()
+    cards = _raw_cards(root)
+    return requirement_checks.load(root, cards, [o["check_id"] for o in check_freshness.outdated(root, cards)])
+
+
 def checks(root: Path, tree: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     root = Path(root).resolve()
     names: Dict[str, List[str]] = {}
@@ -103,7 +110,7 @@ def checks(root: Path, tree: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
         for i in (_safe_read_json(src) or {}).get("items") or []:
             if i.get("required") and i.get("check_id") not in done:
                 never.setdefault(i["check_id"], {"check_id": i["check_id"], "title": i.get("title") or i["check_id"], "why": i.get("rationale") or ""})
-    return {"checks": [c for c in out if c["check_id"] in done], "never": list(never.values())}
+    return {"checks": [c for c in out if c["check_id"] in done], "never": list(never.values()), "requirements": requirement_checks.load(root, cards, list(old))}
 
 
 # --- Changes -----------------------------------------------------------------

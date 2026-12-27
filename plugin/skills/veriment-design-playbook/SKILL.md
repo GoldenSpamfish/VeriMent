@@ -23,6 +23,8 @@ Always lock **global constraints and interfaces** before detailing local geometr
    - Model exact `Ref_*` reference solids first and record frozen specs in `PROJECT_STATE.md`.
 2. **Spec Capture & Lock (`env-reqs`):**
    - Start with `domain: general` (`env-init <dir>`) so verification modules activate organically (`mechanical`, `electronics`, `thermal`, `software`, `emulation`, or a custom `project.domain_blueprint`).
+   - Put **every** requirement in `system.yaml` before any CAD, including the ones in words, each with the check that will settle it. A separate requirements document is a copy: `env-reqs . --import FILE`.
+   - Record each result with `env-reqs . --record ID ...` when you get it, `--final` only if the named check was really done. Run `env-reqs . --check` before you show the project.
    - Tag user-stated goals `user_primary` and agent defaults `ai_inferred`. Separate **hard requirements** (must pass) from **Optimization Targets** (push as far as possible with optional reference baselines).
    - Launch `env-reqs system.yaml` and get human **Save & Lock** (`requirements.lock.json`).
 3. **Architecture Before Cosmetics (The 6 Core Decisions):**

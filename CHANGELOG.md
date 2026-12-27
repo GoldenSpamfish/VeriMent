@@ -1,6 +1,11 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Checks shows your requirements.** Every requirement is in the tab with its target, what will settle it, and what has shown it so far: met, not met, fine on paper, not checked or not decided. An estimate never counts as met.
+- **Requirements can be words,** such as "ASA" or "no soldering". `env-reqs PROJECT --import FILE` reads a whole requirements document.
+- **Results are kept with their source** in `evidence.yaml` (`env-reqs --record`). If the file behind one changes, it is marked as old.
+- **An empty design no longer gets a CONDITIONAL_GO.** A missed fixed requirement is a NO_GO.
+- **Saving requirements keeps your comments** and any fields the editor doesn't know.
 - **Make is a parts list.** Every part, board, harness and bought part in one table, with its quantity, material and files. Click a part for its drawing (PDF) and every CAD format, written when you ask for it.
 - **Buy links.** Bought parts come from the project's BOM. `buying.yaml` holds links someone has opened and compared, with the date. Say which shops you like once, and links go there first. A part with no checked link gets a search, and says so.
 - **Fewer tabs.** Design, Checks, Build, Make and Changes stay put. A project's own views sit in Electrical, Analysis or a group you name (`group:`), and a pin keeps one on the bar.

@@ -25,12 +25,15 @@ flowchart LR
 
 ## Phase 2 — Spec Capture & Human Sign-Off (`env-reqs`)
 1. Start from `domain: general` (`examples/general_starter.yaml`) — mechanical, electrical, thermal, software, and emulation checks activate organically as sections or `modules:` are added. Projects with custom vehicle/machine physics can attach their own `project.domain_blueprint` + `project.solver_plugins`.
-2. Tag user-stated specs **`★ PRIMARY`** (`user_primary`) and AI-proposed defaults **`AI-INFERRED`** (`ai_inferred`).
-3. Open the Requirements & Declared-Joints Studio:
+2. Write **every** requirement into `system.yaml`, words as well as numbers, each with the check that will settle it. From a document: `env-reqs . --import requirements.md`.
+3. Tag user-stated specs **`★ PRIMARY`** (`user_primary`) and AI-proposed defaults **`AI-INFERRED`** (`ai_inferred`).
+4. Open the Requirements & Declared-Joints Studio:
    ```bash
    env-reqs system.yaml
    ```
    Review/edit limits, nest follow-on requirements, add open-ended **Optimization Targets**, check domain **Control Modes**, review any non-bolted **Declared Joints**, and click **Save & Lock** (`requirements.lock.json`).
+
+As results come in, record each one with `env-reqs . --record ID ...`. The Checks tab then shows what is met, what is only fine on paper and what nobody has checked. `env-reqs . --check` prints the same list.
 
 ## Phase 3 — Architecture & Frequent Visual Blockouts (Low Wait)
 - Before spending heavy time on fillets, fine meshes, or PCB routing, settle the 6 architectural foundations (ground datum & 6-DOF capture, serviceability/tool clearance, wire corridors, CG placement, thermal path, COTS mounting reuse).

@@ -785,8 +785,10 @@ def _parse_grade_cards(project_root: Path) -> Dict[str, Any]:
     }
 
 
-def project_verdict(grade_cards: Dict[str, Any], critic: Dict[str, Any]) -> str:
-    """One verdict for the project. Only finished checks can give GO; the critic can only block."""
+def project_verdict(grade_cards: Dict[str, Any], critic: Dict[str, Any], missed: int = 0) -> str:
+    """One verdict for the project. Only finished checks can give GO; the critic and a missed fixed requirement can only block."""
+    if missed:
+        return "NO_GO"
     declared = str(critic.get("verdict") or "").upper().replace("-", "_").replace(" ", "_")
     if int(critic.get("open_critical") or 0) > 0 or declared == "NO_GO":
         return "NO_GO"
@@ -1698,7 +1700,7 @@ def create_workbench_handler(
                         int(snap.get("open_fails", 0)),
                         int(gc_counts.get("FAIL", 0)) + int(gc_counts.get("ERROR", 0)),
                     )
-                    verdict = project_verdict(gc, cl)
+                    verdict = project_verdict(gc, cl, sum(1 for x in workbench_modes.requirements(root)["items"] if x["status"] == "fixed" and x["state"] in ("failed", "failed_paper")))
                     outdated = check_freshness.outdated(root, gc.get("cards") or [])
                     if outdated and verdict == "GO":
                         verdict = "CONDITIONAL_GO"  # passed, but on CAD that has changed since

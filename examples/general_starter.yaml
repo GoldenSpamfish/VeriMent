@@ -16,6 +16,9 @@ requirements:
   min_tolerance_yield_pct: 95.0
   sources:
     "requirements.min_tolerance_yield_pct": ai_inferred
+  # Every requirement goes here, before any CAD. Words are fine. Format: env_core/requirement_checks.py
+  # - {id: R1, name: "Mass", operator: "<=", value: 900, unit: g, status: fixed, check: "Scale", group: Whole, source: user_primary}
+  # - {id: R2, name: "Material", target: "ASA", status: flexible, check: "Inspection", group: Frame, source: ai_inferred}
   custom_requirements: []
   optimization_targets: []
 

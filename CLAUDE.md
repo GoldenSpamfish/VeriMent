@@ -13,6 +13,9 @@ You are working with **Veriment**, an all-in-one, domain-agnostic hardware engin
 7. **Parallel Multi-Agent CAD & FEA Runs:** Freeze an `interfaces.yaml` ICD (`templates/interfaces.template.yaml`) + `Ref_KeepOut_*.sc` boundary ghosts before spawning parallel workers, escalate boundary conflicts via ICR (`send_message`, never silent sibling edits), verify pairwise seams (`env_core.multi_agent_icd`) before master integration, and serialize heavy WSL2 Docker runs under named containers with `OMP_NUM_THREADS=4`.
 8. **Universal engineering rules:** Follow `AGENTS.md` (4-phase workflow, anti-reward-hacking discipline, multi-chat `PROJECT_STATE.md` coordination, UI standards, and skim-first responses).
 
+## Requirements come first
+Every requirement goes in `system.yaml`, and every result in `evidence.yaml`. Follow "Requirements: one list, in the project" in `AGENTS.md`. If you also write a requirements document for the user, import it with `env-reqs PROJECT --import FILE`. Run `env-reqs PROJECT --check` before you publish a page or stop.
+
 ## In a Claude cloud session
 - If Veriment's tools are missing, run `bash scripts/setup_cloud.sh` (`--cfd` adds airflow). It needs no display and tests each tool. Report what works in plain words.
 - The user can't open a server that runs in the cloud. To show the workbench, run `env-snapshot PROJECT --out DIR` and publish that folder as a private page. Refresh it after changes.
@@ -66,6 +69,9 @@ env-init <project_dir> --name "My Machine"
 
 # Open interactive Requirements, Optimization Targets & Declared-Joints Quarantine UI
 env-reqs <project>/system.yaml
+env-reqs <project> --check                         # Every requirement and what shows it is met
+env-reqs <project> --import requirements.md        # Read them from a document's tables
+env-reqs <project> --record D4 --how quote --result 250 --says "Three shops" --final
 
 # Run fast subsystem-scoped verification (ideal for parallel Mechanical/Electrical/Software sessions)
 env-grade <project>/system.yaml --discipline mechanical --force
