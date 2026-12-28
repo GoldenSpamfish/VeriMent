@@ -40,17 +40,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import yaml
 
+from env_core.plot_style import apply_veriment_plot_style, get_palette
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
-
-_BG_CANVAS = "#121212"
-_BG_AXES = "#1a1a1a"
-_BORDER = "#333333"
-_TEXT = "#e5e5e5"
-_MUTED = "#a3a3a3"
-_ACCENT_ORANGE = "#f26c1d"
-_DANGER_RED = "#ef4444"
-_SUCCESS_GREEN = "#22c55e"
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _MATERIALS_YAML = _REPO_ROOT / "library" / "materials" / "materials.yaml"
@@ -145,10 +137,13 @@ class RotorDesign:
         return self.duct_id_mm is not None and float(self.duct_id_mm) > self.diameter_mm
 
     def radial_stations(self, n_r: int = 24) -> Dict[str, np.ndarray]:
-        R = 0.5 * self.diameter_mm / 1000.0
-        r_hub = 0.5 * self.hub_dia_mm / 1000.0
+        n_b = max(1, int(self.n_blades))
+        dia_mm = max(float(self.diameter_mm), 1.0)
+        hub_mm = max(0.5, min(float(self.hub_dia_mm), 0.90 * dia_mm))
+        R = 0.5 * dia_mm / 1000.0
+        r_hub = 0.5 * hub_mm / 1000.0
         x_hub = min(0.65, max(0.08, r_hub / max(R, 1e-4)))
-        xr = np.linspace(x_hub + 0.03, 0.985, n_r)
+        xr = np.linspace(x_hub + 0.03, 0.985, max(4, int(n_r)))
         r = xr * R
         dr = np.gradient(r)
         u = (xr - x_hub) / max(1.0 - x_hub, 1e-4)
@@ -160,8 +155,8 @@ class RotorDesign:
             # Kaplan wide-tip blade planform (MARIN Ka-series inspired)
             c_raw = 0.58 + 0.72 * np.sin(math.pi * np.clip(0.15 + 0.78 * u, 0.0, 1.0)) * (0.85 + 0.25 * u)
             c_raw = np.maximum(c_raw, 0.35)
-        area_raw = float(self.n_blades * np.sum(c_raw * dr))
-        target_area = self.ear * math.pi * (R ** 2)
+        area_raw = float(n_b * np.sum(c_raw * dr))
+        target_area = max(float(self.ear), 0.02) * math.pi * (R ** 2)
         chord = c_raw * (target_area / max(area_raw, 1e-9))
 
         # Radial pitch distribution (mild unloading toward tip)
@@ -246,20 +241,27 @@ def solve_bemt_point(
     r_hub = float(st["r_hub"][0])
     D = 2.0 * R
     c, tc, beta, camber = st["chord"], st["tc"], st["beta"], st["camber"]
-    Z = rotor.n_blades
+    Z = max(1, int(rotor.n_blades))
 
     rho = max(medium.rho_kg_m3, 1e-4)
     nu = max(medium.nu_m2_s, 1e-9)
-    n_rps = max(rpm / 60.0, 1e-3)
+    n_rps = max(abs(float(rpm)) / 60.0, 1e-3)
     omega = 2.0 * math.pi * n_rps
-    j_adv = v_inf / (n_rps * D)
+    j_adv = v_inf / max(n_rps * D, 1e-6)
     k_inflow, td_over_tr, cd_duct = _duct_coupling_model(j_adv, ducted=use_duct)
+    if reverse:
+        # Reverse operation: trailing edge leads into flow, accelerating Kort nozzle runs backwards (minimal duct augmentation)
+        k_inflow = 1.0
+        td_over_tr = 0.15 * max(0.0, td_over_tr)
+        beta_eff = beta * 0.90  # reversed blunt trailing edge reduces effective zero-lift pitch efficiency
+    else:
+        beta_eff = beta
 
     duct_id_mm = float(rotor.duct_id_mm) if (use_duct and rotor.duct_id_mm) else (rotor.diameter_mm + 4.0)
     gap_m = max(0.0005, 0.5 * (duct_id_mm - rotor.diameter_mm) / 1000.0)
     tip_eff_factor = min(1.0, 0.32 + 3.2 * (gap_m / max(R, 1e-4))) if use_duct else 1.0
 
-    v_ax = np.full_like(r, max(v_inf * k_inflow, 0.16 * omega * R))
+    v_ax = np.full_like(r, max(abs(v_inf) * k_inflow, 0.16 * omega * R))
     a_tan = np.full_like(r, 0.03)
 
     dT_dr = np.zeros_like(r)
@@ -271,7 +273,7 @@ def solve_bemt_point(
     for _ in range(30):
         v_tan = omega * r * (1.0 - a_tan)
         phi = np.arctan2(v_ax, np.maximum(v_tan, 1e-3))
-        alpha = beta - phi
+        alpha = beta_eff - phi
         w_rel = np.hypot(v_ax, v_tan)
         re = w_rel * c / nu
         cl, cd, neg_cp_min = foil_polars(alpha, tc, camber, re, rotor.ra_um * 1e-6, c, reverse=reverse)
@@ -518,7 +520,10 @@ def evaluate_materials_analytical(
             max((e_wet_MPa * 1e6) * i_bar / max(rho_mat * a_bar, 1e-9), 1.0)
         )
         if medium.is_liquid:
-            am_ratio = (math.pi / 4.0) * (medium.rho_kg_m3 / max(rho_mat, 100.0)) * (c_bar / max(t_bar, 1e-4)) * 0.48
+            # Blevins submerged added-mass ratio for foil section (area = 0.68 * c * t) vibrating normal to chord:
+            # m_a / m_s = ((pi/4) * rho_f * c^2) / (0.68 * rho_s * c * t) * C_aspect
+            c_aspect = min(0.92, max(0.72, 1.0 - 0.18 * (c_bar / max(L_blade, 1e-4))))
+            am_ratio = ((math.pi / 4.0) / 0.68) * (medium.rho_kg_m3 / max(rho_mat, 100.0)) * (c_bar / max(t_bar, 1e-4)) * c_aspect
         else:
             am_ratio = 0.0
         f1_wet_hz = f1_dry_hz / math.sqrt(1.0 + am_ratio)
@@ -589,7 +594,12 @@ def evaluate_materials_analytical(
 
 
 def _build_generic_calculix_script() -> str:
-    """Generic container-side Gmsh C3D10 + CalculiX 2.21 *TRANSFORM, TYPE=C propeller FEA runner."""
+    """Generic container-side Gmsh C3D10 + CalculiX 2.21 *TRANSFORM, TYPE=C propeller FEA runner.
+
+    Applies BOTH BEMT radial hydrodynamic thrust/torque nodal loads (`*CLOAD`) AND centrifugal body
+    load (`*DLOAD, CENTRIF`), runs a `*FREQUENCY` modal step for `n_modes`, and parses non-BC nodal
+    von Mises stress, peak displacement, and eigenfrequencies from `.frd`/`.dat`.
+    """
     return r'''
 import json, math, os, re, shutil, subprocess, sys
 from pathlib import Path
@@ -604,7 +614,7 @@ out_dir.mkdir(parents=True, exist_ok=True)
 geom_path = str(work_dir / cfg["geom_filename"])
 mesh_size = float(cfg.get("mesh_size_mm", 2.8))
 elem_order = int(cfg.get("element_order", 2))
-n_modes = int(cfg.get("n_modes", 6))
+n_modes = max(1, int(cfg.get("n_modes", 6)))
 
 gmsh.initialize()
 gmsh.option.setNumber("General.Terminal", 0)
@@ -671,6 +681,44 @@ else:
     pin_idx = np.where(r_yz <= bore_r + 0.35)[0]
 pin_set = set(int(i) for i in pin_idx)
 bore_idx = np.array([int(i) for i in np.where(r_yz <= bore_r + 0.35)[0] if int(i) not in pin_set], dtype=np.int64)
+bc_set = pin_set | set(int(i) for i in bore_idx)
+
+# Build BEMT radial thrust & tangential torque *CLOAD cards across blade nodes (r > hub_radius)
+bemt = cfg.get("bemt_loads") or {}
+cload_lines = []
+total_bemt_thrust_n = 0.0
+total_bemt_torque_nm = 0.0
+if bemt and bemt.get("r_mm") and bemt.get("dT_dr_N_per_m") and bemt.get("dQ_dr_Nm_per_m"):
+    r_st = np.asarray(bemt["r_mm"], dtype=np.float64)
+    dT_st = np.asarray(bemt["dT_dr_N_per_m"], dtype=np.float64)
+    dQ_st = np.asarray(bemt["dQ_dr_Nm_per_m"], dtype=np.float64)
+    shock = float(bemt.get("shock_factor", 1.5))
+    dr_m = np.gradient(r_st / 1000.0)
+    edges_r = np.zeros(len(r_st) + 1, dtype=np.float64)
+    edges_r[1:-1] = 0.5 * (r_st[:-1] + r_st[1:])
+    edges_r[0] = max(float(bemt.get("hub_radius_mm", bore_r + 2.0)), r_st[0] - 0.5 * (r_st[1] - r_st[0]))
+    edges_r[-1] = r_st[-1] + 0.5 * (r_st[-1] - r_st[-2]) + 1.0
+    for k in range(len(r_st)):
+        in_bin = np.where((r_yz >= edges_r[k]) & (r_yz < edges_r[k + 1]))[0]
+        in_bin = np.array([i for i in in_bin if int(i) not in bc_set], dtype=np.int64)
+        if len(in_bin) == 0:
+            continue
+        f_ax_bin = float(dT_st[k] * dr_m[k] * shock)
+        r_k_m = max(float(r_st[k]) / 1000.0, 1e-4)
+        f_tan_bin = float((dQ_st[k] / r_k_m) * dr_m[k] * shock)
+        total_bemt_thrust_n += f_ax_bin
+        total_bemt_torque_nm += float(dQ_st[k] * dr_m[k] * shock)
+        fx_n = f_ax_bin / len(in_bin)
+        ft_n = f_tan_bin / len(in_bin)
+        for ni in in_bin:
+            rn = max(float(r_yz[ni]), 1e-4)
+            # Tangential unit vector around X-axis: e_theta = (0, -z/r, y/r)
+            fy_n = ft_n * (-float(z_c[ni]) / rn)
+            fz_n = ft_n * (float(y_c[ni]) / rn)
+            nid = int(ni + 1)
+            cload_lines.append(f"{nid}, 1, {fx_n:.6e}")
+            cload_lines.append(f"{nid}, 2, {fy_n:.6e}")
+            cload_lines.append(f"{nid}, 3, {fz_n:.6e}")
 
 lines = ["*NODE, NSET=NALL"]
 for i, c in enumerate(coords, start=1):
@@ -690,10 +738,90 @@ if len(bore_idx):
     lines.append("0.0, 0.0, 0.0, 1.0, 0.0, 0.0")
 (work_dir / "mesh.inc").write_text("\n".join(lines) + "\n")
 
-_CCX_CONSTRAINT_RE = re.compile(r"^\s*\*(?:EQUATION|MPC|RIGID\s*BODY)\b", re.IGNORECASE | re.MULTILINE)
+def _parse_frd_stress_disp(frd_path: Path, n_nodes_tot: int, exclude_set: set):
+    u_mag = np.zeros(n_nodes_tot, dtype=np.float64)
+    vm_arr = np.zeros(n_nodes_tot, dtype=np.float64)
+    if not frd_path.exists():
+        return 0.0, 0.0, 0.0
+    mode = None
+    with frd_path.open("r", encoding="utf-8", errors="ignore") as fh:
+        for ln in fh:
+            if ln.startswith(" -4  DISP"):
+                mode = "DISP"
+                continue
+            if ln.startswith(" -4  STRESS"):
+                mode = "STRESS"
+                continue
+            if ln.startswith(" -3"):
+                mode = None
+                continue
+            if mode and ln.startswith(" -1"):
+                try:
+                    nid = int(ln[3:13]) - 1
+                    if not (0 <= nid < n_nodes_tot):
+                        continue
+                    if mode == "DISP":
+                        ux, uy, uz = float(ln[13:25]), float(ln[25:37]), float(ln[37:49])
+                        u_mag[nid] = math.sqrt(ux * ux + uy * uy + uz * uz)
+                    elif mode == "STRESS":
+                        sxx, syy, szz = float(ln[13:25]), float(ln[25:37]), float(ln[37:49])
+                        sxy, syz, szx = float(ln[49:61]), float(ln[61:73]), float(ln[73:85])
+                        vm_v = math.sqrt(
+                            0.5 * ((sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2)
+                            + 3.0 * (sxy * sxy + syz * syz + szx * szx)
+                        )
+                        if vm_v > vm_arr[nid]:
+                            vm_arr[nid] = vm_v
+                except ValueError:
+                    continue
+    keep = np.ones(n_nodes_tot, dtype=bool)
+    for bi in exclude_set:
+        if 0 <= bi < n_nodes_tot:
+            keep[bi] = False
+    vm_clean = vm_arr[keep] if np.any(keep) else vm_arr
+    return float(np.max(u_mag)), float(np.max(vm_clean)), float(np.percentile(vm_clean, 99.0))
+
+def _parse_dat_modes(dat_path: Path):
+    modes = []
+    if not dat_path.exists():
+        return modes
+    in_ev = False
+    for ln in dat_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if "E I G E N V A L U E" in ln:
+            in_ev = True
+            continue
+        if in_ev:
+            parts = ln.split()
+            if len(parts) >= 4 and parts[0].isdigit():
+                try:
+                    modes.append(round(float(parts[3]), 2))
+                except ValueError:
+                    pass
+    return modes
+
+_CONSTRAINT_CARD_RE = re.compile(r"^\s*\*(?:EQUATION|MPC|RIGID\s*BODY)\b", re.IGNORECASE | re.MULTILINE)
+_INCLUDE_CARD_RE = re.compile(r"^\s*\*INCLUDE\s*,\s*INPUT\s*=\s*([^\s,]+)", re.IGNORECASE | re.MULTILINE)
+
+def _deck_has_constraints(inp_path: Path) -> bool:
+    visited = set()
+    queue = [inp_path]
+    while queue:
+        cur = queue.pop()
+        if cur in visited or not cur.exists():
+            continue
+        visited.add(cur)
+        txt = cur.read_text(encoding="utf-8", errors="ignore")
+        if _CONSTRAINT_CARD_RE.search(txt):
+            return True
+        for inc in _INCLUDE_CARD_RE.findall(txt):
+            inc_name = inc.strip().strip('"').strip("'")
+            if inc_name:
+                queue.append((cur.parent / inc_name).resolve())
+    return False
+
 ccx_thr = str(max(1, int(cfg.get("n_threads", 4))))
 omega_sq = (2.0 * math.pi * float(cfg["rpm_peak"]) / 60.0) ** 2
-mesh_inc_txt = (work_dir / "mesh.inc").read_text(encoding="utf-8", errors="ignore")
+cload_block = ("*CLOAD\n" + "\n".join(cload_lines) + "\n") if cload_lines else ""
 results = {}
 for mid, m in cfg["materials"].items():
     rho_t = float(m["density_kg_m3"]) * 1e-12
@@ -702,16 +830,38 @@ for mid, m in cfg["materials"].items():
         f"*INCLUDE, INPUT=mesh.inc\n*MATERIAL, NAME=PMAT\n*ELASTIC\n{m['E_MPa']:.2f}, {m['nu']:.4f}\n"
         f"*DENSITY\n{rho_t:.6e}\n*SOLID SECTION, ELSET=EALL, MATERIAL=PMAT\n{bc_txt}"
         f"*STEP\n*STATIC\n*DLOAD\nEALL, CENTRIF, {omega_sq:.6e}, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0\n"
-        f"*NODE FILE\nU\n*EL FILE\nS\n*END STEP\n"
+        f"{cload_block}*NODE FILE\nU\n*EL FILE\nS\n*END STEP\n"
+        f"*STEP\n*FREQUENCY\n{n_modes}\n*NODE FILE\nU\n*END STEP\n"
     )
-    (work_dir / "job.inp").write_text(inp_txt)
+    job_inp = work_dir / "job.inp"
+    job_inp.write_text(inp_txt)
     ccx_env = os.environ.copy()
     ccx_env["OMP_NUM_THREADS"] = ccx_thr
     ccx_env["CCX_NPROC_STIFFNESS"] = ccx_thr
-    fast = shutil.which("ccx-pardiso") is not None and "Version" in subprocess.run(["ccx-pardiso", "-v"], capture_output=True, text=True).stdout
-    ccx_env["CCX_NPROC_EQUATION_SOLVER"] = ccx_thr if fast else "1"  # SPOOLES on more threads sometimes gives a wrong stress. See calculix_fea.py
+    has_constraints = _deck_has_constraints(job_inp)
+    fast = (
+        not has_constraints
+        and shutil.which("ccx-pardiso") is not None
+        and "Version" in subprocess.run(["ccx-pardiso", "-v"], capture_output=True, text=True).stdout
+    )
+    ccx_env["CCX_NPROC_EQUATION_SOLVER"] = ccx_thr if fast else "1"
     subprocess.run(["ccx-pardiso" if fast else "ccx", "-i", "job"], cwd=work_dir, env=ccx_env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    results[mid] = {"solved": True}
+    u_max_mm, vm_max_mpa, vm_p99_mpa = _parse_frd_stress_disp(work_dir / "job.frd", n_nodes, bc_set)
+    modes_hz = _parse_dat_modes(work_dir / "job.dat")
+    y_wet = float(m.get("y_wet_MPa", 45.0))
+    results[mid] = {
+        "solved": True,
+        "bemt_loads_applied": bool(cload_lines),
+        "applied_thrust_N": round(total_bemt_thrust_n, 2),
+        "applied_torque_Nm": round(total_bemt_torque_nm, 3),
+        "u_max_mm": round(u_max_mm, 3),
+        "vm_max_MPa": round(vm_max_mpa, 2),
+        "vm_p99_MPa": round(vm_p99_mpa, 2),
+        "sf_p99": round(y_wet / max(vm_p99_mpa, 1e-3), 2),
+        "sf_max": round(y_wet / max(vm_max_mpa, 1e-3), 2),
+        "modes_hz": modes_hz,
+        "f1_dry_hz": modes_hz[0] if modes_hz else None,
+    }
 (out_dir / "prop_ccx_results.json").write_text(json.dumps({"n_nodes": n_nodes, "n_tets": len(tets), "materials": results}, indent=2))
 '''
 
@@ -724,6 +874,9 @@ def run_propeller_calculix_fea(
     *,
     bc_cfg: Optional[Dict[str, Any]] = None,
     mesh_size_mm: float = 2.8,
+    bemt_peak: Optional[Dict[str, Any]] = None,
+    shock_factor: float = 1.5,
+    hub_dia_mm: float = 28.0,
 ) -> Dict[str, Any]:
     """Run optional Tier-2 Gmsh C3D10 + CalculiX `*TRANSFORM, TYPE=C` FEA inside `ag-env-tier2:latest`."""
     from env_core.backends import probe_backends, run_in_docker
@@ -743,9 +896,19 @@ def run_propeller_calculix_fea(
                 "density_kg_m3": float(m.get("density_kg_m3", 1200.0)),
                 "E_MPa": float(m.get("E_MPa", 3000.0)) * float(m.get("wet_modulus_factor", 1.0)),
                 "nu": float(m.get("nu", 0.35)),
+                "y_wet_MPa": float(m.get("yield_dry_MPa", m.get("yield_MPa", 45.0))) * float(m.get("wet_strength_factor", 1.0)),
             }
             for mid, m in materials.items()
         }
+        bemt_loads = None
+        if isinstance(bemt_peak, dict) and bemt_peak.get("r_m"):
+            bemt_loads = {
+                "r_mm": [round(float(x) * 1000.0, 3) for x in bemt_peak["r_m"]],
+                "dT_dr_N_per_m": list(bemt_peak.get("dT_dr_N_per_m") or []),
+                "dQ_dr_Nm_per_m": list(bemt_peak.get("dQ_dr_Nm_per_m") or []),
+                "shock_factor": float(shock_factor),
+                "hub_radius_mm": 0.5 * float(hub_dia_mm),
+            }
         job = {
             "geom_filename": gname,
             "mesh_size_mm": mesh_size_mm,
@@ -754,6 +917,7 @@ def run_propeller_calculix_fea(
             "n_threads": 4,
             "rpm_peak": peak_rpm,
             "bc": bc_cfg or {},
+            "bemt_loads": bemt_loads,
             "materials": ccx_mats,
         }
         (hdir / "prop_fea_job.json").write_text(json.dumps(job), encoding="utf-8")
@@ -839,24 +1003,32 @@ def run_propeller_study(
         tip_gap_nom_mm=tip_gap_nom,
     )
 
-    # Optional Tier-2 CalculiX 3D C3D10 FEA
+    # Optional Tier-2 CalculiX 3D C3D10 FEA (with BEMT loads + *FREQUENCY + .frd/.dat parsing)
     ccx_out: Optional[Dict[str, Any]] = None
-    if bool(prop_cfg.get("calculix_enabled", False)) and prop_cfg.get("geom_path"):
-        gp = Path(prop_cfg["geom_path"])
-        if not gp.is_absolute() and project_root is not None:
-            gp = (project_root / gp).resolve()
-        ccx_out = run_propeller_calculix_fea(
-            gp,
-            peak_rpm=rpm_peak,
-            materials=materials,
-            out_dir=out_dir,
-            bc_cfg=prop_cfg.get("calculix_bc"),
-            mesh_size_mm=float(prop_cfg.get("mesh_size_mm", 2.8)),
-        )
+    if bool(prop_cfg.get("calculix_enabled", False)):
+        if prop_cfg.get("geom_path"):
+            gp = Path(prop_cfg["geom_path"])
+            if not gp.is_absolute() and project_root is not None:
+                gp = (project_root / gp).resolve()
+            ccx_out = run_propeller_calculix_fea(
+                gp,
+                peak_rpm=rpm_peak,
+                materials=materials,
+                out_dir=out_dir,
+                bc_cfg=prop_cfg.get("calculix_bc"),
+                mesh_size_mm=float(prop_cfg.get("mesh_size_mm", 2.8)),
+                bemt_peak=bollard_peak,
+                shock_factor=shock_factor,
+                hub_dia_mm=rotor.hub_dia_mm,
+            )
+        else:
+            ccx_out = {"executed": False, "reason": "calculix_enabled=true but no geom_path configured"}
 
-    # Minimal Dark Engineering 4-panel Diagnostic Plot
+    # Standalone Veriment `plot_style` Diagnostic Charts (1 chart per PNG)
     plot_path = out_dir / "propeller_lab_report.png"
-    _render_propeller_dashboard(rotor, medium, sweep_pts, bollard_peak, mat_eval, plot_path)
+    extra_plots = _render_propeller_dashboard(
+        rotor, medium, sweep_pts, bollard_peak, mat_eval, plot_path, theme=str(prop_cfg.get("plot_theme", "dark"))
+    )
 
     result = {
         "rotor": asdict(rotor),
@@ -874,6 +1046,7 @@ def run_propeller_study(
         "material_matrix": mat_eval,
         "calculix_fea": ccx_out,
         "plot_path": str(plot_path),
+        "extra_plot_paths": [str(p) for p in extra_plots],
     }
     json_path = out_dir / "propeller_lab_results.json"
     json_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -888,98 +1061,153 @@ def _render_propeller_dashboard(
     peak_pt: Dict[str, Any],
     mat_eval: Dict[str, Any],
     plot_path: Path,
-) -> None:
-    fig, axes = plt.subplots(2, 2, figsize=(13.0, 8.2), dpi=140)
-    fig.patch.set_facecolor(_BG_CANVAS)
-    mode_tag = f"Ducted (ID {rotor.duct_id_mm:.0f}mm)" if rotor.is_ducted else "Open"
-    fig.suptitle(
-        f"PROPELLER / ROTOR LAB — Ø{rotor.diameter_mm:.0f}mm {rotor.n_blades}-Blade {mode_tag} | P/D={rotor.pd_07:.2f} | Medium={medium.name}",
-        color=_TEXT,
-        fontsize=11.0,
-        fontweight="bold",
-        y=0.975,
+    *,
+    theme: str = "dark",
+) -> List[Path]:
+    """Render standalone 1-chart-per-image Veriment `plot_style` propeller diagnostic charts."""
+    pal = get_palette(theme)
+    mode_tag = (
+        f"Ducted (ID {rotor.duct_id_mm:.0f}mm)"
+        if (rotor.is_ducted and rotor.duct_id_mm is not None)
+        else ("Ducted" if rotor.is_ducted else "Open")
     )
+    out_dir = plot_path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    extra_paths: List[Path] = []
 
-    for ax in axes.ravel():
-        ax.set_facecolor(_BG_AXES)
-        ax.tick_params(colors=_MUTED, labelsize=8.2)
-        for sp in ax.spines.values():
-            sp.set_color(_BORDER)
-        ax.grid(True, color=_BORDER, alpha=0.5)
-
-    # Panel 1: Open-water / ducted KT, 10*KQ, eta_0 vs J
-    ax1 = axes[0, 0]
+    # Chart 1 (`propeller_lab_report.png`): BEMT Open-Water / Ducted Curves
+    fig1, ax1 = plt.subplots(figsize=(6.8, 4.8), dpi=150)
+    apply_veriment_plot_style(
+        fig1,
+        ax1,
+        theme=theme,
+        title=f"BEMT Curves — Ø{rotor.diameter_mm:.0f}mm {rotor.n_blades}B {mode_tag} ({medium.name})",
+        xlabel="Advance Ratio J = V / (n·D)",
+        ylabel="Coefficient / Efficiency",
+        grid_axis="both",
+        despine_top_right=True,
+    )
     js = [p["J"] for p in sweep_pts]
     kts = [p["KT_total"] for p in sweep_pts]
     kqs10 = [10.0 * p["KQ"] for p in sweep_pts]
     etas = [p["eta_0"] for p in sweep_pts]
-    ax1.plot(js, kts, color=_ACCENT_ORANGE, lw=2.1, label="KT (total)")
-    ax1.plot(js, kqs10, color="#60a5fa", lw=1.8, ls="--", label="10 × KQ")
-    ax1.plot(js, etas, color=_SUCCESS_GREEN, lw=2.0, label="η₀ efficiency")
-    ax1.set_xlabel("Advance Ratio J = V / (n·D)", color=_TEXT, fontsize=8.8)
-    ax1.set_ylabel("Coefficient / Efficiency", color=_TEXT, fontsize=8.8)
-    ax1.set_title("BEMT Open-Water / Ducted Curves", color=_TEXT, fontsize=9.5, fontweight="bold")
+    ax1.plot(js, kts, color="#f26c1d", lw=2.1, label="KT (total)")
+    ax1.plot(js, kqs10, color=pal["primary"], lw=1.8, ls="--", label="10 × KQ")
+    ax1.plot(js, etas, color=pal["tertiary"], lw=2.0, label="η₀ efficiency")
     ax1.set_ylim(0.0, max(max(kts + kqs10 + etas + [0.8]) * 1.15, 0.9))
-    ax1.legend(facecolor=_BG_CANVAS, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=7.6)
+    ax1.legend(facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
+    fig1.tight_layout()
+    fig1.savefig(plot_path, dpi=150, facecolor=pal["fig_bg"])
+    plt.close(fig1)
 
-    # Panel 2: Radial thrust loading + cavitation margin (liquid) or AoA (air)
-    ax2 = axes[0, 1]
+    # Chart 2: Peak Radial Load & Cavitation/AoA (with combined twin-axis legend!)
+    radial_png = out_dir / "propeller_lab_radial.png"
+    fig2, ax2 = plt.subplots(figsize=(6.8, 4.8), dpi=150)
+    title2 = (
+        f"Peak Radial Load & Cavitation ({peak_pt['rpm']:.0f} RPM, depth={medium.depth_m:.1f}m)"
+        if (medium.is_liquid and peak_pt.get("cav_margin_r"))
+        else f"Peak Radial Load & AoA ({peak_pt['rpm']:.0f} RPM)"
+    )
+    apply_veriment_plot_style(
+        fig2,
+        ax2,
+        theme=theme,
+        title=title2,
+        xlabel="Normalized Radius r / R",
+        ylabel="Radial Thrust Loading dT/dr (N/m)",
+        grid_axis="both",
+    )
     xr = peak_pt["xr"]
-    ax2.plot(xr, peak_pt["dT_dr_N_per_m"], color=_ACCENT_ORANGE, lw=2.1, label="dT/dr (N/m)")
-    ax2.set_xlabel("Normalized Radius r / R", color=_TEXT, fontsize=8.8)
-    ax2.set_ylabel("Radial Thrust Loading dT/dr (N/m)", color=_ACCENT_ORANGE, fontsize=8.8)
+    l1 = ax2.plot(xr, peak_pt["dT_dr_N_per_m"], color="#f26c1d", lw=2.1, label="dT/dr (N/m)")
     ax2_r = ax2.twinx()
-    ax2_r.tick_params(colors="#60a5fa", labelsize=8.0)
+    ax2_r.tick_params(colors=pal["primary"], labelsize=8.5)
     for sp in ax2_r.spines.values():
-        sp.set_color(_BORDER)
+        sp.set_color(pal["spine"])
     if medium.is_liquid and peak_pt.get("cav_margin_r"):
-        ax2_r.plot(xr, peak_pt["cav_margin_r"], color="#60a5fa", lw=1.8, ls="--", label="Cav Margin σ/(-Cp)")
-        ax2_r.axhline(1.0, color=_DANGER_RED, lw=1.1, ls=":")
-        ax2_r.set_ylabel("Cavitation Margin σ / (-Cp_min)", color="#60a5fa", fontsize=8.5)
-        ax2.set_title(f"Peak Radial Load & Cavitation ({peak_pt['rpm']:.0f} RPM, depth={medium.depth_m:.1f}m)", color=_TEXT, fontsize=9.5, fontweight="bold")
+        l2 = ax2_r.plot(xr, peak_pt["cav_margin_r"], color=pal["primary"], lw=1.8, ls="--", label="Cav Margin σ/(-Cp)")
+        l3 = [ax2_r.axhline(1.0, color="#ef4444", lw=1.1, ls=":", label="Cav Inception (1.0)")]
+        ax2_r.set_ylabel("Cavitation Margin σ / (-Cp_min)", color=pal["primary"], fontsize=9.5)
+        handles = l1 + l2 + l3
     else:
-        ax2_r.plot(xr, peak_pt["alpha_deg"], color="#60a5fa", lw=1.8, ls="--", label="AoA α (deg)")
-        ax2_r.set_ylabel("Local Angle of Attack α (deg)", color="#60a5fa", fontsize=8.5)
-        ax2.set_title(f"Peak Radial Load & AoA ({peak_pt['rpm']:.0f} RPM)", color=_TEXT, fontsize=9.5, fontweight="bold")
+        l2 = ax2_r.plot(xr, peak_pt["alpha_deg"], color=pal["primary"], lw=1.8, ls="--", label="AoA α (deg)")
+        ax2_r.set_ylabel("Local Angle of Attack α (deg)", color=pal["primary"], fontsize=9.5)
+        handles = l1 + l2
+    labels_2 = [h.get_label() for h in handles]
+    ax2.legend(handles, labels_2, facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.0, loc="best")
+    fig2.tight_layout()
+    fig2.savefig(radial_png, dpi=150, facecolor=pal["fig_bg"])
+    plt.close(fig2)
+    extra_paths.append(radial_png)
 
-    # Panel 3: Multi-Material Structural SF Ranking (top 8 candidates)
-    ax3 = axes[1, 0]
+    # Chart 3: Multi-Material Structural SF Ranking
+    mat_png = out_dir / "propeller_lab_materials.png"
     mats = mat_eval["materials"][:8]
-    y_pos = np.arange(len(mats))
-    sfs = [min(m["sf_blade_shock"], 15.0) for m in mats]
-    cols = [_SUCCESS_GREEN if m["verdict"] == "PASS" else (_ACCENT_ORANGE if m["verdict"] == "CONDITIONAL" else _DANGER_RED) for m in mats]
-    ax3.barh(y_pos, sfs, color=cols, height=0.58, edgecolor=_BORDER)
-    for idx, m in enumerate(mats):
-        ax3.text(min(m["sf_blade_shock"], 15.0) + 0.25, idx, f"{m['sf_blade_shock']:.1f}x | f1={m['f1_wet_hz']:.0f}Hz", va="center", color=_TEXT, fontsize=7.4)
-    ax3.set_yticks(y_pos)
-    ax3.set_yticklabels([m["material_id"] for m in mats], color=_TEXT, fontsize=7.8)
-    ax3.invert_yaxis()
-    ax3.axvline(2.0, color="#eab308", lw=1.1, ls="--", label="SF=2.0 ref")
-    ax3.set_xlabel("Blade Peak Shock Safety Factor (capped at 15x)", color=_TEXT, fontsize=8.5)
-    ax3.set_title(f"Multi-Material Matrix (BPF={mat_eval['f_bpf_hz']:.0f} Hz)", color=_TEXT, fontsize=9.5, fontweight="bold")
-    ax3.set_xlim(0.0, max(max(sfs + [3.0]) * 1.35, 5.0))
+    if mats:
+        fig3, ax3 = plt.subplots(figsize=(6.8, max(4.0, 0.50 * len(mats) + 1.6)), dpi=150)
+        apply_veriment_plot_style(
+            fig3,
+            ax3,
+            theme=theme,
+            title=f"Multi-Material Blade SF Matrix (BPF={mat_eval['f_bpf_hz']:.0f} Hz)",
+            xlabel="Blade Peak Shock Safety Factor (capped at 15x)",
+            grid_axis="x",
+            despine_top_right=True,
+        )
+        y_pos = np.arange(len(mats))
+        sfs = [min(m["sf_blade_shock"], 15.0) for m in mats]
+        cols = [pal["tertiary"] if m["verdict"] == "PASS" else ("#f2a93b" if m["verdict"] == "CONDITIONAL" else "#ef4444") for m in mats]
+        ax3.barh(y_pos, sfs, color=cols, height=0.58, edgecolor="none")
+        xmax3 = max(max(sfs + [3.0]) * 1.42, 6.0)
+        pad3 = xmax3 * 0.02
+        for idx, m in enumerate(mats):
+            ax3.text(min(m["sf_blade_shock"], 15.0) + pad3, idx, f"{m['sf_blade_shock']:.1f}x | f1={m['f1_wet_hz']:.0f}Hz", va="center", ha="left", color=pal["fg"], fontsize=8.0)
+        ax3.set_yticks(y_pos)
+        ax3.set_yticklabels([m["material_id"] for m in mats], color=pal["fg"], fontsize=8.5)
+        ax3.invert_yaxis()
+        ax3.axvline(2.0, color="#f2a93b", lw=1.2, ls="--", label="SF=2.0 ref")
+        ax3.set_xlim(0.0, xmax3)
+        ax3.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.0)
+        fig3.tight_layout()
+        fig3.savefig(mat_png, dpi=150, facecolor=pal["fig_bg"])
+        plt.close(fig3)
+        extra_paths.append(mat_png)
 
-    # Panel 4: Surface Roughness Ra vs Efficiency / Bollard Thrust
-    ax4 = axes[1, 1]
-    pts_ra = sorted({(m["ra_um"], m["T_bollard_ra_N"], m["FM_ra"], m["material_id"]) for m in mat_eval["materials"]}, key=lambda t: t[0])
-    ras = [p[0] for p in pts_ra]
-    fms = [p[2] for p in pts_ra]
-    ts = [p[1] for p in pts_ra]
-    ax4.scatter(ras, fms, color=_ACCENT_ORANGE, s=48, zorder=4, label="Figure of Merit (FM)")
-    ax4.plot(ras, fms, color=_ACCENT_ORANGE, lw=1.4, alpha=0.75)
-    ax4.set_xlabel("As-Printed Surface Roughness Ra (µm)", color=_TEXT, fontsize=8.8)
-    ax4.set_ylabel("Bollard Figure of Merit (FM)", color=_ACCENT_ORANGE, fontsize=8.8)
-    ax4_r = ax4.twinx()
-    ax4_r.plot(ras, ts, color="#60a5fa", lw=1.5, ls="--", marker="s", ms=4, label="Bollard Thrust (N)")
-    ax4_r.set_ylabel("Bollard Thrust (N)", color="#60a5fa", fontsize=8.5)
-    ax4_r.tick_params(colors="#60a5fa", labelsize=8.0)
-    for sp in ax4_r.spines.values():
-        sp.set_color(_BORDER)
-    ax4.set_title("Manufacturing Surface Roughness (Ra) Hydro/Aero Trade", color=_TEXT, fontsize=9.5, fontweight="bold")
+    # Chart 4: Surface Roughness Ra Trade (strictly deduplicated by ra_um + combined twin-axis legend!)
+    ra_png = out_dir / "propeller_lab_roughness.png"
+    by_ra: Dict[float, Tuple[float, float]] = {}
+    for m in mat_eval["materials"]:
+        rk = round(float(m["ra_um"]), 2)
+        if rk not in by_ra:
+            by_ra[rk] = (float(m["T_bollard_ra_N"]), float(m["FM_ra"]))
+    if by_ra:
+        ras = sorted(by_ra.keys())
+        ts = [by_ra[r][0] for r in ras]
+        fms = [by_ra[r][1] for r in ras]
+        fig4, ax4 = plt.subplots(figsize=(6.8, 4.8), dpi=150)
+        apply_veriment_plot_style(
+            fig4,
+            ax4,
+            theme=theme,
+            title="Manufacturing Surface Roughness (Ra) Hydro/Aero Trade",
+            xlabel="As-Printed Surface Roughness Ra (µm)",
+            ylabel="Bollard Figure of Merit (FM)",
+            grid_axis="both",
+        )
+        h1 = ax4.plot(ras, fms, color="#f26c1d", lw=1.8, marker="o", ms=5, label="Figure of Merit (FM)")
+        ax4_r = ax4.twinx()
+        h2 = ax4_r.plot(ras, ts, color=pal["primary"], lw=1.6, ls="--", marker="s", ms=4.5, label="Bollard Thrust (N)")
+        ax4_r.set_ylabel("Bollard Thrust (N)", color=pal["primary"], fontsize=9.5)
+        ax4_r.tick_params(colors=pal["primary"], labelsize=8.5)
+        for sp in ax4_r.spines.values():
+            sp.set_color(pal["spine"])
+        hs = h1 + h2
+        ax4.legend(hs, [h.get_label() for h in hs], facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.0, loc="best")
+        fig4.tight_layout()
+        fig4.savefig(ra_png, dpi=150, facecolor=pal["fig_bg"])
+        plt.close(fig4)
+        extra_paths.append(ra_png)
 
-    fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.94])
-    fig.savefig(plot_path, facecolor=fig.get_facecolor())
-    plt.close(fig)
+    return extra_paths
 
 
 @REGISTRY.register(
@@ -1023,9 +1251,20 @@ def run_propeller_lab_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
 
     # 2. Target material (or best passing material) structural & modal check
     selected_mid = prop_cfg.get("selected_material")
+    sel_row: Optional[Dict[str, Any]] = None
     if selected_mid:
         sel_row = next((r for r in mat["materials"] if r["material_id"] == selected_mid), None)
-        if sel_row and sel_row["verdict"] == "FAIL":
+        if sel_row is None:
+            fail = True
+            culprits.append(
+                Culprit(
+                    entity=f"PropMaterial:{selected_mid}",
+                    message=f"Selected propeller material `{selected_mid}` was NOT found in the evaluated material catalog!",
+                    severity=Status.FAIL,
+                    suggested_fix=f"Use a valid material ID from library/materials/materials.yaml (recommended: `{mat['recommended']}`).",
+                )
+            )
+        elif sel_row["verdict"] == "FAIL":
             fail = True
             culprits.append(
                 Culprit(
@@ -1035,7 +1274,7 @@ def run_propeller_lab_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
                     suggested_fix=f"Switch to `{mat['recommended']}` or thicken blade root (`t_root_mm`) / enlarge pin cradle.",
                 )
             )
-        elif sel_row and sel_row["verdict"] == "CONDITIONAL":
+        elif sel_row["verdict"] == "CONDITIONAL":
             warn = True
             culprits.append(
                 Culprit(
@@ -1055,6 +1294,49 @@ def run_propeller_lab_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
                 suggested_fix="Thicken blade root (`t_root_mm`), enlarge cross-drive pin/hub cradle, or reduce peak RPM.",
             )
         )
+
+    # 2b. Gate on CalculiX 3D C3D10 FEA when `calculix_enabled: true` (SOL-30)
+    ccx_out = res.get("calculix_fea")
+    if bool(prop_cfg.get("calculix_enabled", False)):
+        if not ccx_out or not ccx_out.get("executed"):
+            ccx_req = bool(prop_cfg.get("calculix_required", False))
+            if ccx_req:
+                fail = True
+            else:
+                warn = True
+            culprits.append(
+                Culprit(
+                    entity="Propeller_CalculiX_FEA",
+                    message=f"CalculiX 3D FEA was enabled but did not execute: {(ccx_out or {}).get('reason', 'unknown error')}",
+                    severity=Status.FAIL if ccx_req else Status.WARN,
+                    suggested_fix="Verify Docker tier2 container and geom_path are available for 3D CalculiX FEA verification.",
+                )
+            )
+        else:
+            ccx_mats = ccx_out.get("materials") or {}
+            target_mid = selected_mid if (selected_mid and selected_mid in ccx_mats) else (mat["recommended"] if mat.get("recommended") in ccx_mats else None)
+            if target_mid and target_mid in ccx_mats:
+                cm = ccx_mats[target_mid]
+                req_sf = float((sel_row or {}).get("sf_req", 2.0))
+                if not cm.get("bemt_loads_applied"):
+                    warn = True
+                    culprits.append(
+                        Culprit(
+                            entity=f"Propeller_CalculiX_FEA:{target_mid}",
+                            message="CalculiX FEA completed without mapped BEMT blade nodal loads.",
+                            severity=Status.WARN,
+                        )
+                    )
+                if cm.get("sf_p99") is not None and float(cm["sf_p99"]) < req_sf:
+                    fail = True
+                    culprits.append(
+                        Culprit(
+                            entity=f"Propeller_CalculiX_FEA:{target_mid}",
+                            message=f"CalculiX 3D FEA p99 safety factor = {cm['sf_p99']:.2f}x < {req_sf:.1f}x (vm_p99={cm.get('vm_p99_MPa')} MPa, u_max={cm.get('u_max_mm')} mm)!",
+                            severity=Status.FAIL,
+                            suggested_fix="Thicken blade root fillet / pin cradle or switch to higher-strength material.",
+                        )
+                    )
 
     # 3. Cross-drive pin shear check (if configured)
     if mat.get("pin_check") and mat["pin_check"]["pin_shear_sf"] < 1.5:
@@ -1083,6 +1365,13 @@ def run_propeller_lab_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
 
     status = Status.FAIL if fail else (Status.WARN if warn else Status.PASS)
     best_mat = mat["materials"][0] if mat["materials"] else None
+    margin_row = sel_row if selected_mid else best_mat
+    card_margin = round((margin_row["sf_blade_shock"] - margin_row["sf_req"]) if margin_row else -1.0, 2)
+    artifacts = [
+        ArtifactRef("Propeller BEMT Performance Curves", res["plot_path"], "image"),
+        *[ArtifactRef(f"Propeller Lab Chart ({Path(ep).stem})", ep, "image") for ep in res.get("extra_plot_paths", [])],
+        ArtifactRef("Propeller Lab Results JSON", res["report_path"], "json"),
+    ]
     metrics = [
         Metric("Peak Bollard Thrust", bol_peak["T_total_N"], "N"),
         Metric("Continuous Bollard Thrust", bol_cont["T_total_N"], "N"),
@@ -1101,8 +1390,9 @@ def run_propeller_lab_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
                 Status.PASS if cav_m >= min_cav_req else Status.FAIL,
             )
         )
-    if best_mat:
-        metrics.append(Metric(f"Top Material ({best_mat['material_id']})", best_mat["sf_blade_shock"], "x SF"))
+    if margin_row:
+        lbl_m = f"Selected Material ({margin_row['material_id']})" if selected_mid else f"Top Material ({margin_row['material_id']})"
+        metrics.append(Metric(lbl_m, margin_row["sf_blade_shock"], "x SF"))
 
     return [
         GradeCard(
@@ -1117,14 +1407,11 @@ def run_propeller_lab_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
                 f"{mat['n_pass']}/{len(mat['materials'])} materials PASS (top: {mat['recommended']})."
             ),
             solver="env.propeller_lab",
-            margin=round((best_mat["sf_blade_shock"] - best_mat["sf_req"]) if best_mat else -1.0, 2),
+            margin=card_margin,
             confidence_note="Coupled BEMT (Schlichting roughness Ra + Prandtl tip loss + Brockett cavitation) + Blevins submerged added-mass resonance.",
             metrics=metrics,
             culprits=culprits,
-            artifacts=[
-                ArtifactRef("Propeller BEMT & Material Trade Dashboard", res["plot_path"], "image"),
-                ArtifactRef("Propeller Lab Results JSON", res["report_path"], "json"),
-            ],
+            artifacts=artifacts,
             raw=res,
         )
     ]

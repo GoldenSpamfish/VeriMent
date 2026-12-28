@@ -8,9 +8,12 @@ solids than either change explains. A refusal names what clashes, because only a
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import tempfile
+import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from env_core import sc_git_filter
@@ -127,17 +130,67 @@ def _bodies(ours: Set[str], theirs: Set[str], base: Set[str]) -> Set[str]:
     return (ours & theirs) | (ours - base) | (theirs - base)
 
 
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.veriment_tmp")
+    try:
+        tmp.write_bytes(data)
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt >= 5:
+                    raise
+                time.sleep(0.005 * (attempt + 1))
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _merge_extra_members(fb: Mapping[str, bytes], fa: Mapping[str, bytes], ft: Mapping[str, bytes]) -> Dict[str, bytes]:
+    """3-way merge of non-`document.json` zip archive members, raising Clash on concurrent edits."""
+    merged: Dict[str, bytes] = {}
+    clashes: List[str] = []
+    for name in sorted(set(fa) | set(ft)):
+        if name == "container.json":
+            continue
+        b, a, t = fb.get(name), fa.get(name), ft.get(name)
+        if a == t:
+            if a is not None:
+                merged[name] = a
+        elif a == b:
+            if t is not None:
+                merged[name] = t
+        elif t == b:
+            if a is not None:
+                merged[name] = a
+        else:
+            clashes.append(name)
+    if clashes:
+        raise Clash(clashes)
+    return merged
+
+
 def combine(base: bytes, ours: bytes, theirs: bytes, beside: Path) -> Tuple[bytes, Dict[str, Any]]:
     """The combined file and what happened. `beside` is where the part lives, because its links start there."""
-    (db, _), (da, fa), (dt, ft) = _doc(base), _doc(ours), _doc(theirs)
+    (db, fb), (da, fa), (dt, ft) = _doc(base), _doc(ours), _doc(theirs)
     doc, took = documents(db, da, dt)
-    parts = {**ft, **fa}
-    data = sc_git_filter._write([(n, b) for n, b in sorted(parts.items()) if n != "container.json"] + [("document.json", json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode()), ("container.json", fa.get("container.json", b'{"format":"solidcraft-container/1"}'))])
-    tmp = {k: beside.with_name(f".{beside.stem}.{k}.veriment_edit.sc") for k in ("base", "ours", "theirs", "both")}
+    parts = _merge_extra_members(fb, fa, ft)
+    data = sc_git_filter._write(
+        [(n, b) for n, b in sorted(parts.items())]
+        + [
+            ("document.json", json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode()),
+            ("container.json", fa.get("container.json", b'{"format":"solidcraft-container/1"}')),
+        ]
+    )
+    nonce = f"{os.getpid()}.{time.time_ns()}"
+    tmp = {k: beside.with_name(f".{beside.stem}.{k}.{nonce}.veriment_edit.sc") for k in ("base", "ours", "theirs", "both")}
     try:
         for k, d in (("base", base), ("ours", ours), ("theirs", theirs), ("both", data)):
             tmp[k].write_bytes(d)
-        s = {k: _shape(p) for k, p in tmp.items()}
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = {k: ex.submit(_shape, p) for k, p in tmp.items()}
+            s = {k: fut.result() for k, fut in futs.items()}
     except ValueError as exc:
         raise ValueError(f"The two changes don't fit in one part. {exc}") from None
     finally:
@@ -191,13 +244,13 @@ def combine_staged(root: Path, rel: str) -> Dict[str, Any]:
     except (Clash, ValueError) as exc:
         raise cad_repo.CadError(str(exc)) from None
     _backup(p)
-    p.write_bytes(data)
+    _atomic_write_bytes(p, data)
     cad_repo._git(t, "add", "--", key)
     return {"files": [rel], "said": _said(p.name, info), "warnings": []}
 
 
 def combine_update(root: Path, live_dir: Path, rel: str = "") -> Dict[str, Any]:
-    """An update that is blocked because a part changed on both sides: combine every such part, then take the update."""
+    """An update that is blocked because a part changed on both sides: combine it (or every blocked part), then take the update."""
     from env_core import cad_repo, sync
 
     repo = sync.Repo(root).need()
@@ -209,6 +262,16 @@ def combine_update(root: Path, live_dir: Path, rel: str = "") -> Dict[str, Any]:
     other = [repo.local(k) for k in plan["blocked"] if k not in both]
     if other:
         raise cad_repo.CadError(f"{', '.join(other[:3])} changed on both sides too, and isn't a CAD part")
+    if rel:
+        req_key = repo.key(rel)
+        if req_key not in both:
+            raise cad_repo.CadError(f"{Path(rel).name} did not change on both sides")
+        extra_blocked = [repo.local(k) for k in both if k != req_key]
+        if extra_blocked:
+            raise cad_repo.CadError(
+                f"Other CAD parts also changed on both sides ({', '.join(extra_blocked[:3])}); combine them or run without a single part filter."
+            )
+        both = [req_key]
     base = sync._git(repo.top, "merge-base", plan["head"], plan["theirs"]).strip()
     made, said = {}, []
     for k in both:

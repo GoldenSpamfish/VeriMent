@@ -1,5 +1,27 @@
-"""Domain-agnostic KiCad 10 programmatic EDA modeler (`cad_adapters.kicad`)."""
+"""Domain-agnostic KiCad 10 programmatic EDA modeler, checker, 3D generator & fab exporter (`cad_adapters.kicad`)."""
 
+from cad_adapters.kicad import (
+    board_check,
+    board_model,
+    board_step,
+    board_writer,
+    catalog,
+    fab,
+    get_libraries,
+    parts3d,
+    sexpr,
+)
+from cad_adapters.kicad.catalog import (
+    CATALOG,
+    CatalogPart,
+    connector_family_for_footprint,
+    generate_footprint_sexpr,
+    generate_symbol_sexpr,
+    jlcpcb_rotation_offset,
+    list_parts,
+    lookup_part,
+    pin_names_for_part,
+)
 from cad_adapters.kicad.libraries import (
     FootprintDef,
     FootprintLibraryCache,
@@ -14,6 +36,7 @@ from cad_adapters.kicad.libraries import (
     find_kicad_share,
     find_ngspice_dll,
     find_symbol_dir,
+    has_parts,
 )
 from cad_adapters.kicad.pcb_builder import (
     PCBBuilder,
@@ -30,9 +53,17 @@ from cad_adapters.kicad.schematic import (
     SchematicBuilder,
     sym_pin_world,
 )
-from cad_adapters.kicad.stackup import STACKUP_PRESETS, StackupLayer, StackupSpec, resolve_stackup
+from cad_adapters.kicad.stackup import (
+    STACKUP_PRESETS,
+    StackupLayer,
+    StackupSpec,
+    resolve_stackup,
+    solder_mask_palette,
+)
 
 __all__ = [
+    "CATALOG",
+    "CatalogPart",
     "CustomDRCRule",
     "FootprintDef",
     "FootprintLibraryCache",
@@ -55,6 +86,13 @@ __all__ = [
     "TrackSeg",
     "ViaItem",
     "ZoneSpec",
+    "board_check",
+    "board_model",
+    "board_step",
+    "board_writer",
+    "catalog",
+    "connector_family_for_footprint",
+    "fab",
     "find_footprint_dir",
     "find_kicad_bin",
     "find_kicad_cli",
@@ -62,7 +100,18 @@ __all__ = [
     "find_kicad_share",
     "find_ngspice_dll",
     "find_symbol_dir",
+    "generate_footprint_sexpr",
+    "generate_symbol_sexpr",
+    "get_libraries",
+    "has_parts",
+    "jlcpcb_rotation_offset",
+    "list_parts",
+    "lookup_part",
     "parse_kicad_netlist",
+    "parts3d",
+    "pin_names_for_part",
     "resolve_stackup",
+    "sexpr",
+    "solder_mask_palette",
     "sym_pin_world",
 ]

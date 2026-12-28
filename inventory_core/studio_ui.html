@@ -31,9 +31,26 @@
     cursor: pointer;
     transition: background 0.1s ease;
   }
+  .item-row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .item-row > div:last-child { flex-shrink: 0; }
   .item-row:hover { background: var(--surface-subtle); }
   .item-row.selected { background: var(--surface-subtle); box-shadow: inset 3px 0 0 var(--focus-accent); }
   .item-row:last-child { border-bottom: none; }
+  .vm-brand { min-width: 0; }
+  .vm-brand-sub { overflow-wrap: anywhere; max-width: 100%; }
+  .filter-sel { flex: 0 1 200px; min-width: 150px; max-width: 100%; }
+  #itemPhotoStage { touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+  .live-draw-box {
+    position: absolute;
+    border: 2px dashed #3b82f6;
+    background: rgba(59, 130, 246, 0.18);
+    pointer-events: none;
+    z-index: 6;
+  }
+  button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+    outline: 2px solid var(--focus-accent, #3b82f6);
+    outline-offset: 2px;
+  }
 
   .breadcrumb-strip {
     display: flex;
@@ -90,7 +107,7 @@
       <span class="vm-brand-sub" id="repoSummary">Loading...</span>
     </div>
     <div class="vm-header-actions">
-      <button class="vm-btn vm-btn-ghost vm-btn-sm" id="themeBtn" onclick="toggleTheme()">Dark mode</button>
+      <button class="vm-btn vm-btn-ghost vm-btn-sm" id="themeBtn" onclick="toggleTheme()">Light mode</button>
       <a class="vm-btn vm-btn-sm" href="/mobile" target="_blank" rel="noopener">Phone Upload View</a>
       <button class="vm-btn vm-btn-sm" onclick="gitCommit()">Commit Repo</button>
     </div>
@@ -113,15 +130,15 @@
   <section id="panel-locate">
     <div class="vm-card" style="margin-bottom:16px; padding:14px 16px;">
       <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-        <input class="vm-input" id="searchQuery" style="flex:1; min-width:220px;" placeholder="Search name, MPN, thread (M3), or location..." oninput="renderLocate()" />
-        <select class="vm-select" id="filterPolicy" style="width:200px;" onchange="renderLocate()">
+        <input class="vm-input" id="searchQuery" style="flex:1 1 220px; min-width:160px;" placeholder="Search name, MPN, thread (M3), or location..." oninput="renderLocate()" />
+        <select class="vm-select filter-sel" id="filterPolicy" onchange="renderLocate()">
           <option value="">All design-use tiers</option>
           <option value="design_default">Level 1: Design Default</option>
           <option value="known_cots">Level 2: Known COTS</option>
           <option value="prototype_only">Level 3: Prototype Only</option>
           <option value="reference_only">Level 4: Reference Only</option>
         </select>
-        <select class="vm-select" id="filterLoc" style="width:200px;" onchange="renderLocate()">
+        <select class="vm-select filter-sel" id="filterLoc" onchange="renderLocate()">
           <option value="">All containers</option>
         </select>
       </div>
@@ -159,7 +176,7 @@
           </div>
           <div>
             <div class="vm-label" style="margin-bottom:6px;">Drawer / Item Photo (drag to draw box)</div>
-            <div class="vm-photo-stage" id="itemPhotoStage" onmousedown="startBoxDraw(event)" onmousemove="moveBoxDraw(event)" onmouseup="endBoxDraw(event)">
+            <div class="vm-photo-stage" id="itemPhotoStage">
               <div style="padding:28px; text-align:center;" class="vm-meta-note">Select an item</div>
             </div>
             <div class="draw-hint" id="boxCoordsHint"></div>
@@ -197,8 +214,8 @@
         <h2 class="vm-h2">Shop Housekeeping Assistant</h2>
         <p class="vm-lead">Data-backed declutter cues so you don’t have to guess what’s worth keeping vs clearing for shop space.</p>
       </div>
-      <div style="display:flex; gap:8px; align-items:center;">
-        <select class="vm-select" id="hkFilterLoc" style="width:220px;" onchange="renderHousekeeping()">
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <select class="vm-select filter-sel" id="hkFilterLoc" onchange="renderHousekeeping()">
           <option value="">All locations</option>
         </select>
         <span class="vm-meta-note" id="hkSessionCount">0 cleared this session</span>
@@ -267,9 +284,12 @@
 let STATE = null;
 let SELECTED_ITEM_ID = null;
 let REVIEW_ITEM_ID = null;
+let REVIEW_DIRTY = false;
 let HK_CLEARED = 0;
+let HK_BUSY = false;
 let DRAW_START = null;
-let THEME = 'light';
+let THEME = 'dark';
+document.documentElement.setAttribute('data-theme', THEME);
 
 const POLICY_LABELS = {
   design_default: 'Level 1 · Design Default',
@@ -279,7 +299,21 @@ const POLICY_LABELS = {
 };
 
 function esc(s) {
-  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s ?? '')
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;')
+    .replace(/'/g,'&#39;');
+}
+
+function repoFileUrl(p) {
+  return '/repo_file/' + String(p || '').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+}
+
+function repoBasename(p) {
+  const parts = String(p || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : String(p || '');
 }
 
 function showToast(msg) {
@@ -287,7 +321,49 @@ function showToast(msg) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(window._tt);
-  window._tt = setTimeout(() => t.classList.remove('show'), 2500);
+  window._tt = setTimeout(() => t.classList.remove('show'), 2800);
+}
+
+async function apiGet(url) {
+  const r = await fetch(url);
+  let j = null;
+  try { j = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+  return j;
+}
+
+async function apiPost(url, body) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  let j = null;
+  try { j = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+  return j;
+}
+
+async function copyTextSafe(txt) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(txt);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (_) {
+    return false;
+  }
 }
 
 function toggleTheme() {
@@ -306,8 +382,12 @@ function switchTab(tab) {
 }
 
 async function loadState() {
-  const r = await fetch('/api/state');
-  STATE = await r.json();
+  try {
+    STATE = await apiGet('/api/state');
+  } catch (err) {
+    showToast('Failed to load inventory: ' + (err && err.message ? err.message : err));
+    return;
+  }
   if (!SELECTED_ITEM_ID && STATE.items.length) SELECTED_ITEM_ID = STATE.items[0].id;
   if (!REVIEW_ITEM_ID && STATE.items.length) REVIEW_ITEM_ID = STATE.items[0].id;
   renderAll();
@@ -325,7 +405,9 @@ async function loadState() {
 function renderAll() {
   if (!STATE) return;
   const s = STATE.summary;
-  document.getElementById('repoSummary').textContent = `${s.total_active} items · ${s.location_count} locations · ${STATE.repo_root}`;
+  const repoEl = document.getElementById('repoSummary');
+  repoEl.textContent = `${s.total_active} items · ${s.location_count} locations · ${repoBasename(STATE.repo_root)}`;
+  repoEl.title = STATE.repo_root || '';
   document.getElementById('cntLocate').textContent = s.total_active;
   document.getElementById('cntReview').textContent = STATE.items.length;
   const elevCount = (STATE.elevation_candidates || []).length + (STATE.followups || []).length;
@@ -382,14 +464,14 @@ function renderLocate() {
 
   const listEl = document.getElementById('locateList');
   listEl.innerHTML = filtered.length ? filtered.map(it => `
-    <div class="item-row ${it.id === SELECTED_ITEM_ID ? 'selected' : ''}" onclick="SELECTED_ITEM_ID='${esc(it.id)}';renderLocate();">
+    <div class="item-row ${it.id === SELECTED_ITEM_ID ? 'selected' : ''}" data-act="select-locate" data-id="${esc(it.id)}">
       <div>
         <strong>${esc(it.name)}</strong> ${it.part_number ? `<span class="code-ref">${esc(it.part_number)}</span>` : ''}
         <div class="vm-meta-note">${esc(it.location_path)}</div>
       </div>
       <div style="text-align:right;">
         <div class="vm-quiet-tag ${it.design_policy === 'prototype_only' ? 'focal' : ''}">${esc(POLICY_LABELS[it.design_policy] || it.design_policy)}</div>
-        ${it.staleness_warning ? `<div class="vm-meta-note" style="margin-top:3px;">Verify (${it.staleness_days}d)</div>` : ''}
+        ${it.staleness_warning ? `<div class="vm-meta-note" style="margin-top:3px;">Verify (${esc(it.staleness_days)}d)</div>` : ''}
       </div>
     </div>
   `).join('') : '<div style="padding:20px;" class="vm-meta-note">No items match the current filter.</div>';
@@ -415,13 +497,13 @@ function renderLocate() {
 
   detEl.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:12px; flex-wrap:wrap;">
-      <div>
+      <div style="min-width:0; overflow-wrap:anywhere;">
         <h3 class="vm-card-title" style="margin-bottom:2px;">${esc(item.name)}</h3>
         <div class="vm-meta-note">${esc(item.location_path)} · ${esc(POLICY_LABELS[item.design_policy] || item.design_policy)}</div>
       </div>
-      <div style="display:flex; gap:8px;">
+      <div style="display:flex; gap:8px; flex-shrink:0;">
         <a class="vm-btn vm-btn-sm" href="/api/locate_png?item_id=${encodeURIComponent(item.id)}" target="_blank" rel="noopener">Open Locator PNG</a>
-        <button class="vm-btn vm-btn-sm" onclick="REVIEW_ITEM_ID='${esc(item.id)}';switchTab('review');renderReview();">Edit / Relabel</button>
+        <button type="button" class="vm-btn vm-btn-sm" data-act="open-review" data-id="${esc(item.id)}">Edit / Relabel</button>
       </div>
     </div>
     ${item.staleness_warning ? `<div class="vm-quiet-tag focal" style="margin-bottom:12px;">${esc(item.staleness_warning)}</div>` : ''}
@@ -430,7 +512,7 @@ function renderLocate() {
         <div class="bc-step">
           <div class="bc-step-head">${idx + 1}. ${esc(st.title)}</div>
           <div class="vm-photo-stage" style="border:none; border-radius:0;">
-            <img src="/repo_file/${esc(st.photo)}" alt="${esc(st.title)}" />
+            <img src="${esc(repoFileUrl(st.photo))}" alt="${esc(st.title)}" />
             ${st.bbox ? `<div class="vm-bbox focal" style="left:${st.bbox.x*100}%;top:${st.bbox.y*100}%;width:${st.bbox.w*100}%;height:${st.bbox.h*100}%;"></div>` : ''}
           </div>
         </div>`).join('') : '<div class="vm-meta-note">No photos linked to this item or container yet.</div>'}
@@ -442,6 +524,30 @@ function renderLocate() {
     </div>`;
 }
 
+function renderItemPhotoStage(item) {
+  const iStage = document.getElementById('itemPhotoStage');
+  const hint = document.getElementById('boxCoordsHint');
+  if (!item) {
+    iStage.innerHTML = '<div style="padding:28px;" class="vm-meta-note">No items yet</div>';
+    hint.textContent = '';
+    return;
+  }
+  const sameLocItems = STATE.items.filter(other => other.photo && other.photo === item.photo && other.bbox);
+  iStage.innerHTML = item.photo
+    ? `<img src="${esc(repoFileUrl(item.photo))}" alt="${esc(item.name)}" draggable="false" />` +
+      sameLocItems.map(other => `
+        <div class="vm-bbox ${other.id === item.id ? 'focal' : ''}"
+             data-act="pick-bbox-item" data-id="${esc(other.id)}"
+             style="left:${other.bbox.x*100}%;top:${other.bbox.y*100}%;width:${other.bbox.w*100}%;height:${other.bbox.h*100}%;">
+          <span class="vm-bbox-label">${esc(other.name)}</span>
+        </div>`).join('')
+    : '<div style="padding:28px;" class="vm-meta-note">No drawer/item photo linked</div>';
+
+  hint.textContent = item.bbox
+    ? `Box: x=${Number(item.bbox.x).toFixed(3)}, y=${Number(item.bbox.y).toFixed(3)}, w=${Number(item.bbox.w).toFixed(3)}, h=${Number(item.bbox.h).toFixed(3)}`
+    : 'Drag across photo to create a highlight box.';
+}
+
 function renderReview() {
   const sel = document.getElementById('revSelectItem');
   sel.innerHTML = STATE.items.map(i => `<option value="${esc(i.id)}">${esc(i.name)} (${esc(i.location_path)})</option>`).join('');
@@ -450,18 +556,17 @@ function renderReview() {
 
   const pendRuns = STATE.pending_runs || [];
   document.getElementById('pendingRunActions').innerHTML = pendRuns.length
-    ? `<button class="vm-btn vm-btn-sm" onclick="copyIntakePrompt()">Copy Agent Classification Prompt (${pendRuns.length} run)</button>`
+    ? `<button type="button" class="vm-btn vm-btn-sm" onclick="copyIntakePrompt()">Copy Agent Classification Prompt (${pendRuns.length} run)</button>`
     : '';
 
   const item = STATE.items.find(i => i.id === REVIEW_ITEM_ID);
   const pStage = document.getElementById('parentPhotoStage');
-  const iStage = document.getElementById('itemPhotoStage');
-  const hint = document.getElementById('boxCoordsHint');
 
   if (!item) {
     pStage.innerHTML = '<div style="padding:28px;" class="vm-meta-note">No items yet</div>';
-    iStage.innerHTML = '<div style="padding:28px;" class="vm-meta-note">No items yet</div>';
+    renderItemPhotoStage(null);
     document.getElementById('revFields').innerHTML = '<div class="vm-meta-note">Ingest photos or import items first.</div>';
+    REVIEW_DIRTY = false;
     return;
   }
 
@@ -472,24 +577,11 @@ function renderReview() {
   const parentBox = leafLoc ? leafLoc.parent_bbox : null;
 
   pStage.innerHTML = parentPhoto
-    ? `<img src="/repo_file/${esc(parentPhoto)}" alt="Parent container" />` +
+    ? `<img src="${esc(repoFileUrl(parentPhoto))}" alt="Parent container" />` +
       (parentBox ? `<div class="vm-bbox focal" style="left:${parentBox.x*100}%;top:${parentBox.y*100}%;width:${parentBox.w*100}%;height:${parentBox.h*100}%;"><span class="vm-bbox-label">${esc(leafLoc.name)}</span></div>` : '')
     : '<div style="padding:28px;" class="vm-meta-note">No parent container photo linked</div>';
 
-  const sameLocItems = STATE.items.filter(other => other.photo && other.photo === item.photo && other.bbox);
-  iStage.innerHTML = item.photo
-    ? `<img src="/repo_file/${esc(item.photo)}" alt="${esc(item.name)}" draggable="false" />` +
-      sameLocItems.map(other => `
-        <div class="vm-bbox ${other.id === item.id ? 'focal' : ''}"
-             onclick="event.stopPropagation();selectReviewItem('${esc(other.id)}')"
-             style="left:${other.bbox.x*100}%;top:${other.bbox.y*100}%;width:${other.bbox.w*100}%;height:${other.bbox.h*100}%;">
-          <span class="vm-bbox-label">${esc(other.name)}</span>
-        </div>`).join('')
-    : '<div style="padding:28px;" class="vm-meta-note">No drawer/item photo linked</div>';
-
-  hint.textContent = item.bbox
-    ? `Box: x=${item.bbox.x}, y=${item.bbox.y}, w=${item.bbox.w}, h=${item.bbox.h}`
-    : 'Drag across photo to create a highlight box.';
+  renderItemPhotoStage(item);
 
   document.getElementById('revFields').innerHTML = `
     <div class="vm-field"><label class="vm-label">Name</label><input class="vm-input" id="fName" value="${esc(item.name)}" /></div>
@@ -497,7 +589,7 @@ function renderReview() {
       <div class="vm-field">
         <label class="vm-label">Design-Use Tier</label>
         <select class="vm-select" id="fPolicy">
-          ${Object.entries(POLICY_LABELS).map(([k,v]) => `<option value="${k}" ${item.design_policy===k?'selected':''}>${esc(v)}</option>`).join('')}
+          ${Object.entries(POLICY_LABELS).map(([k,v]) => `<option value="${esc(k)}" ${item.design_policy===k?'selected':''}>${esc(v)}</option>`).join('')}
         </select>
       </div>
       <div class="vm-field">
@@ -514,50 +606,112 @@ function renderReview() {
     </div>
     <div class="vm-field"><label class="vm-label">Notes / Specs</label><input class="vm-input" id="fNotes" value="${esc(item.notes)}" /></div>
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-      <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="saveReviewItem(true)">Save &amp; Mark Verified</button>
-      ${item.design_policy === 'prototype_only' ? `<button class="vm-btn vm-btn-focus vm-btn-sm" onclick="requestElevation('${esc(item.id)}')">Request Closer Photo to Promote</button>` : ''}
+      <button type="button" class="vm-btn vm-btn-primary vm-btn-sm" onclick="saveReviewItem(true)">Save &amp; Mark Verified</button>
+      ${item.design_policy === 'prototype_only' ? `<button type="button" class="vm-btn vm-btn-focus vm-btn-sm" data-act="request-elev" data-id="${esc(item.id)}">Request Closer Photo to Promote</button>` : ''}
     </div>`;
+  REVIEW_DIRTY = false;
 }
 
 function selectReviewItem(id) {
+  if (id === REVIEW_ITEM_ID) return;
+  if (REVIEW_DIRTY && !confirm('Discard unsaved edits to this item?')) {
+    const sel = document.getElementById('revSelectItem');
+    if (sel) sel.value = REVIEW_ITEM_ID || '';
+    return;
+  }
+  REVIEW_DIRTY = false;
   REVIEW_ITEM_ID = id;
   renderReview();
 }
 
-function startBoxDraw(e) {
+function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+
+function updateLiveDrawBox(x, y, w, h) {
   const stage = document.getElementById('itemPhotoStage');
-  const img = stage.querySelector('img');
-  if (!img) return;
+  let el = stage.querySelector('.live-draw-box');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'live-draw-box';
+    stage.appendChild(el);
+  }
+  el.style.left = (x * 100) + '%';
+  el.style.top = (y * 100) + '%';
+  el.style.width = (w * 100) + '%';
+  el.style.height = (h * 100) + '%';
+}
+
+function clearLiveDrawBox() {
+  const stage = document.getElementById('itemPhotoStage');
+  const el = stage && stage.querySelector('.live-draw-box');
+  if (el) el.remove();
+}
+
+const itemStageEl = document.getElementById('itemPhotoStage');
+itemStageEl.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.vm-bbox')) return;
+  const img = itemStageEl.querySelector('img');
+  if (!img || !REVIEW_ITEM_ID) return;
+  e.preventDefault();
   const r = img.getBoundingClientRect();
-  DRAW_START = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, rect: r };
-}
-function moveBoxDraw(e) {}
-async function endBoxDraw(e) {
-  if (!DRAW_START || !REVIEW_ITEM_ID) return;
+  if (r.width <= 0 || r.height <= 0) return;
+  DRAW_START = {
+    x: clamp01((e.clientX - r.left) / r.width),
+    y: clamp01((e.clientY - r.top) / r.height),
+    rect: r,
+    pointerId: e.pointerId,
+  };
+  try { itemStageEl.setPointerCapture(e.pointerId); } catch (_) {}
+  updateLiveDrawBox(DRAW_START.x, DRAW_START.y, 0, 0);
+});
+
+itemStageEl.addEventListener('pointermove', (e) => {
+  if (!DRAW_START) return;
   const r = DRAW_START.rect;
-  const x2 = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-  const y2 = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-  const x = Math.min(DRAW_START.x, x2);
-  const y = Math.min(DRAW_START.y, y2);
-  const w = Math.abs(x2 - DRAW_START.x);
-  const h = Math.abs(y2 - DRAW_START.y);
+  const x2 = clamp01((e.clientX - r.left) / r.width);
+  const y2 = clamp01((e.clientY - r.top) / r.height);
+  updateLiveDrawBox(
+    Math.min(DRAW_START.x, x2),
+    Math.min(DRAW_START.y, y2),
+    Math.abs(x2 - DRAW_START.x),
+    Math.abs(y2 - DRAW_START.y)
+  );
+});
+
+async function finishBoxDraw(e, cancelled) {
+  if (!DRAW_START) return;
+  const start = DRAW_START;
   DRAW_START = null;
+  clearLiveDrawBox();
+  if (cancelled || !REVIEW_ITEM_ID) return;
+  const r = start.rect;
+  const x2 = clamp01((e.clientX - r.left) / r.width);
+  const y2 = clamp01((e.clientY - r.top) / r.height);
+  const x = Math.min(start.x, x2);
+  const y = Math.min(start.y, y2);
+  const w = Math.abs(x2 - start.x);
+  const h = Math.abs(y2 - start.y);
   if (w < 0.03 || h < 0.03) return;
-  await fetch('/api/item/update', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ id: REVIEW_ITEM_ID, bbox: { x, y, w, h } }),
-  });
-  await loadState();
-  showToast('Updated highlight box');
+  try {
+    const j = await apiPost('/api/item/update', { id: REVIEW_ITEM_ID, bbox: { x, y, w, h } });
+    if (j && j.state) STATE = j.state;
+    const item = STATE.items.find(i => i.id === REVIEW_ITEM_ID);
+    if (item) {
+      item.bbox = { x, y, w, h };
+      renderItemPhotoStage(item);
+    }
+    showToast('Updated highlight box');
+  } catch (err) {
+    showToast('Failed to update box: ' + (err && err.message ? err.message : err));
+  }
 }
+
+itemStageEl.addEventListener('pointerup', (e) => finishBoxDraw(e, false));
+itemStageEl.addEventListener('pointercancel', (e) => finishBoxDraw(e, true));
 
 async function saveReviewItem(markVerified) {
   const qtyRaw = document.getElementById('fQty').value;
-  const r = await fetch('/api/item/update', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
+  try {
+    const j = await apiPost('/api/item/update', {
       id: REVIEW_ITEM_ID,
       name: document.getElementById('fName').value,
       design_policy: document.getElementById('fPolicy').value,
@@ -566,24 +720,25 @@ async function saveReviewItem(markVerified) {
       quantity: qtyRaw === '' ? null : Number(qtyRaw),
       notes: document.getElementById('fNotes').value,
       mark_verified: markVerified,
-    }),
-  });
-  const j = await r.json();
-  STATE = j.state;
-  renderAll();
-  showToast('Saved item');
+    });
+    if (j && j.state) STATE = j.state;
+    REVIEW_DIRTY = false;
+    renderAll();
+    showToast('Saved item');
+  } catch (err) {
+    showToast('Save failed: ' + (err && err.message ? err.message : err));
+  }
 }
 
 async function requestElevation(iid) {
-  const r = await fetch('/api/elevation/request', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ item_id: iid }),
-  });
-  const j = await r.json();
-  STATE = j.state;
-  renderAll();
-  showToast('Added to Follow-Up & Elevate shot list');
+  try {
+    const j = await apiPost('/api/elevation/request', { item_id: iid });
+    if (j && j.state) STATE = j.state;
+    renderAll();
+    showToast('Added to Follow-Up & Elevate shot list');
+  } catch (err) {
+    showToast('Request failed: ' + (err && err.message ? err.message : err));
+  }
 }
 
 function renderElevate() {
@@ -592,9 +747,9 @@ function renderElevate() {
     const it = STATE.items.find(x => x.id === c.item_id);
     const vPhotos = (it && it.verification_photos) || [];
     return `
-      <div class="vm-card">
+      <div class="vm-card" data-elev-card="${esc(c.item_id)}">
         <div style="display:flex; justify-content:space-between; gap:10px; align-items:flex-start;">
-          <div>
+          <div style="min-width:0; overflow-wrap:anywhere;">
             <h4 class="vm-card-title">${esc(c.name)}</h4>
             <div class="vm-meta-note">${esc(c.location)} · ${esc(c.elevation_status)}</div>
           </div>
@@ -603,17 +758,17 @@ function renderElevate() {
         <p class="vm-card-desc" style="margin-top:10px;">${esc(c.suggested_prompt)}</p>
         ${it && it.photo ? `
           <div class="vm-photo-stage" style="margin-bottom:12px;">
-            <img src="/repo_file/${esc(it.photo)}" alt="${esc(c.name)}" />
+            <img src="${esc(repoFileUrl(it.photo))}" alt="${esc(c.name)}" />
             ${it.bbox ? `<div class="vm-bbox focal" style="left:${it.bbox.x*100}%;top:${it.bbox.y*100}%;width:${it.bbox.w*100}%;height:${it.bbox.h*100}%;"><span class="vm-bbox-label">Hold up</span></div>` : ''}
           </div>` : ''}
-        ${vPhotos.length ? `<div class="vm-meta-note" style="margin-bottom:10px;">Close-up uploaded: <a href="/repo_file/${esc(vPhotos[0])}" target="_blank">View photo</a></div>` : ''}
+        ${vPhotos.length ? `<div class="vm-meta-note" style="margin-bottom:10px;">Close-up uploaded: <a href="${esc(repoFileUrl(vPhotos[0]))}" target="_blank" rel="noopener">View photo</a></div>` : ''}
         <div class="vm-grid-2" style="margin-bottom:8px;">
-          <input class="vm-input" id="elMpn-${esc(c.item_id)}" placeholder="Verified MPN / Model" value="${esc(it?.mpn || '')}" />
-          <input class="vm-input" id="elDs-${esc(c.item_id)}" placeholder="Datasheet URL (optional)" value="${esc(it?.datasheet_url || '')}" />
+          <input class="vm-input" data-elev-mpn="1" placeholder="Verified MPN / Model" value="${esc(it?.mpn || '')}" />
+          <input class="vm-input" data-elev-ds="1" placeholder="Datasheet URL (optional)" value="${esc(it?.datasheet_url || '')}" />
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="approveElevation('${esc(c.item_id)}')">Promote to Known COTS</button>
-          <button class="vm-btn vm-btn-sm" onclick="requestElevation('${esc(c.item_id)}')">Queue Phone Shot</button>
+          <button type="button" class="vm-btn vm-btn-primary vm-btn-sm" data-act="approve-elev" data-id="${esc(c.item_id)}">Promote to Known COTS</button>
+          <button type="button" class="vm-btn vm-btn-sm" data-act="request-elev" data-id="${esc(c.item_id)}">Queue Phone Shot</button>
         </div>
       </div>`;
   }).join('') : '<div class="vm-card vm-meta-note">No prototype-only items queued for promotion right now.</div>';
@@ -621,29 +776,29 @@ function renderElevate() {
   const fus = STATE.followups || [];
   document.getElementById('followupCards').innerHTML = fus.length ? fus.map(f => `
     <div class="vm-card">
-      <strong>${esc(f.kind.replace('_',' '))}</strong> <span class="vm-meta-note">· ${esc(f.status)}</span>
+      <strong>${esc(String(f.kind || '').replace('_',' '))}</strong> <span class="vm-meta-note">· ${esc(f.status)}</span>
       <p class="vm-card-desc" style="margin-top:6px;">${esc(f.prompt_for_human || f.reason)}</p>
       ${f.source_photo ? `
         <div class="vm-photo-stage">
-          <img src="/repo_file/${esc(f.source_photo)}" alt="Follow-up context" />
+          <img src="${esc(repoFileUrl(f.source_photo))}" alt="Follow-up context" />
           ${f.source_bbox ? `<div class="vm-bbox focal" style="left:${f.source_bbox.x*100}%;top:${f.source_bbox.y*100}%;width:${f.source_bbox.w*100}%;height:${f.source_bbox.h*100}%;"></div>` : ''}
         </div>` : ''}
     </div>`).join('') : '<div class="vm-card vm-meta-note">All container follow-up photos resolved.</div>';
 }
 
-async function approveElevation(iid) {
-  const mpn = document.getElementById('elMpn-' + iid).value.trim();
-  const ds = document.getElementById('elDs-' + iid).value.trim();
-  const r = await fetch('/api/elevation/approve', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ item_id: iid, mpn, datasheet_url: ds }),
-  });
-  const j = await r.json();
-  if (!r.ok) { showToast(j.error || 'Enter MPN first'); return; }
-  STATE = j.state;
-  renderAll();
-  showToast('Promoted to Known COTS');
+async function approveElevation(iid, cardEl) {
+  const mpnEl = cardEl ? cardEl.querySelector('[data-elev-mpn]') : null;
+  const dsEl = cardEl ? cardEl.querySelector('[data-elev-ds]') : null;
+  const mpn = (mpnEl ? mpnEl.value : '').trim();
+  const ds = (dsEl ? dsEl.value : '').trim();
+  try {
+    const j = await apiPost('/api/elevation/approve', { item_id: iid, mpn, datasheet_url: ds });
+    if (j && j.state) STATE = j.state;
+    renderAll();
+    showToast('Promoted to Known COTS');
+  } catch (err) {
+    showToast((err && err.message) || 'Enter MPN first');
+  }
 }
 
 function renderHousekeeping() {
@@ -651,7 +806,7 @@ function renderHousekeeping() {
   document.getElementById('hkSessionCount').textContent = `${HK_CLEARED} decision(s) logged this session`;
   const hk = STATE.housekeeping || { container_rollups: [], candidates: [] };
   document.getElementById('hkContainerSummary').innerHTML = (hk.container_rollups || []).map(r =>
-    `<button class="vm-chip ${lid === r.location_id ? 'on' : ''}" onclick="document.getElementById('hkFilterLoc').value='${lid === r.location_id ? '' : esc(r.location_id)}';renderHousekeeping();">${esc(r.location_name)} (${r.count})</button>`
+    `<button type="button" class="vm-chip ${lid === r.location_id ? 'on' : ''}" data-act="hk-loc" data-id="${esc(r.location_id)}">${esc(r.location_name)} (${r.count})</button>`
   ).join('');
 
   const cands = (hk.candidates || []).filter(c => !lid || locChain(c.location_id).some(n => n.id === lid));
@@ -660,38 +815,46 @@ function renderHousekeeping() {
       <div>
         ${c.photo ? `
           <div class="vm-photo-stage">
-            <img src="/repo_file/${esc(c.photo)}" alt="${esc(c.name)}" />
+            <img src="${esc(repoFileUrl(c.photo))}" alt="${esc(c.name)}" />
             ${c.bbox ? `<div class="vm-bbox focal" style="left:${c.bbox.x*100}%;top:${c.bbox.y*100}%;width:${c.bbox.w*100}%;height:${c.bbox.h*100}%;"></div>` : ''}
           </div>` : '<div class="vm-meta-note">No photo</div>'}
       </div>
       <div>
         <div style="display:flex; justify-content:space-between; gap:10px;">
           <h4 class="vm-card-title">${esc(c.name)}</h4>
-          <span class="vm-quiet-tag">Cleanup priority ${c.score}/100</span>
+          <span class="vm-quiet-tag">Cleanup priority ${esc(c.score)}/100</span>
         </div>
         <div class="vm-meta-note" style="margin-bottom:8px;">${esc(c.location_name)}</div>
         <p class="vm-card-desc">${esc(c.rationale)}</p>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="vm-btn vm-btn-primary vm-btn-sm" onclick="decideHk('${esc(c.item_id)}','toss_recycle')">Toss / Recycle (T)</button>
-          <button class="vm-btn vm-btn-sm" onclick="decideHk('${esc(c.item_id)}','donate_scrap')">Donate / Scrap Bin (D)</button>
-          <button class="vm-btn vm-btn-sm" onclick="decideHk('${esc(c.item_id)}','keep')">Keep · Snooze 180d (K)</button>
-          <button class="vm-btn vm-btn-focus vm-btn-sm" onclick="decideHk('${esc(c.item_id)}','elevate')">Identify &amp; Elevate (E)</button>
+          <button type="button" class="vm-btn vm-btn-primary vm-btn-sm" data-act="hk-decide" data-id="${esc(c.item_id)}" data-dec="toss_recycle">Toss / Recycle (T)</button>
+          <button type="button" class="vm-btn vm-btn-sm" data-act="hk-decide" data-id="${esc(c.item_id)}" data-dec="donate_scrap">Donate / Scrap Bin (D)</button>
+          <button type="button" class="vm-btn vm-btn-sm" data-act="hk-decide" data-id="${esc(c.item_id)}" data-dec="keep">Keep · Snooze 180d (K)</button>
+          <button type="button" class="vm-btn vm-btn-focus vm-btn-sm" data-act="hk-decide" data-id="${esc(c.item_id)}" data-dec="elevate">Identify &amp; Elevate (E)</button>
         </div>
       </div>
     </div>`).join('') : '<div class="vm-card vm-meta-note">No declutter candidates in this container. Nice work!</div>';
 }
 
-async function decideHk(iid, dec) {
-  const r = await fetch('/api/housekeeping/decide', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ item_id: iid, decision: dec }),
-  });
-  const j = await r.json();
-  HK_CLEARED += 1;
-  STATE = j.state;
-  renderAll();
-  showToast('Logged housekeeping choice');
+async function decideHk(iid, dec, fromKey) {
+  if (HK_BUSY) return;
+  if (fromKey && dec === 'toss_recycle') {
+    const it = (STATE.housekeeping.candidates || []).find(c => c.item_id === iid);
+    const label = it ? it.name : iid;
+    if (!confirm(`Mark "${label}" as Toss / Recycle?`)) return;
+  }
+  HK_BUSY = true;
+  try {
+    const j = await apiPost('/api/housekeeping/decide', { item_id: iid, decision: dec });
+    HK_CLEARED += 1;
+    if (j && j.state) STATE = j.state;
+    renderAll();
+    showToast('Logged housekeeping choice');
+  } catch (err) {
+    showToast('Housekeeping update failed: ' + (err && err.message ? err.message : err));
+  } finally {
+    HK_BUSY = false;
+  }
 }
 
 function renderIntake() {
@@ -710,56 +873,94 @@ function renderIntake() {
 }
 
 async function uploadFiles(fileList) {
-  for (const file of Array.from(fileList)) {
-    const b64 = await new Promise((res, rej) => {
-      const rd = new FileReader();
-      rd.onload = () => res(rd.result);
-      rd.onerror = rej;
-      rd.readAsDataURL(file);
-    });
-    const r = await fetch('/api/upload_photo', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ filename: file.name, data_base64: b64 }),
-    });
-    const j = await r.json();
-    STATE = j.state;
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  let okCount = 0;
+  const errors = [];
+  for (const file of files) {
+    try {
+      const b64 = await new Promise((res, rej) => {
+        const rd = new FileReader();
+        rd.onload = () => res(rd.result);
+        rd.onerror = () => rej(new Error('Could not read file'));
+        rd.readAsDataURL(file);
+      });
+      const j = await apiPost('/api/upload_photo', { filename: file.name, data_base64: b64 });
+      if (j && j.state) STATE = j.state;
+      okCount += 1;
+    } catch (err) {
+      errors.push(`${file.name}: ${err && err.message ? err.message : err}`);
+    }
   }
-  renderAll();
-  showToast(`Uploaded ${fileList.length} photo(s)`);
+  const fi = document.getElementById('fileInput');
+  if (fi) fi.value = '';
+  if (okCount > 0) renderAll();
+  if (errors.length) showToast(`Uploaded ${okCount}/${files.length} — failed: ${errors[0]}`);
+  else showToast(`Uploaded ${okCount} photo(s)`);
 }
 
 async function savePnSettings() {
-  const r = await fetch('/api/settings/part_numbering', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
+  try {
+    const j = await apiPost('/api/settings/part_numbering', {
       scheme: document.getElementById('selPnScheme').value,
       prefix: document.getElementById('inpPnPrefix').value.trim() || 'PN',
       backfill: true,
-    }),
-  });
-  const j = await r.json();
-  STATE = j.state;
-  renderAll();
-  showToast('Updated part numbering');
+    });
+    if (j && j.state) STATE = j.state;
+    renderAll();
+    showToast('Updated part numbering');
+  } catch (err) {
+    showToast('Part numbering update failed: ' + (err && err.message ? err.message : err));
+  }
 }
 
 async function gitCommit() {
-  const r = await fetch('/api/git_commit', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ message: 'Update shop parts inventory via Veriment Studio' }),
-  });
-  const j = await r.json();
-  showToast(j.git.committed ? 'Committed inventory to Git' : (j.git.reason || 'Nothing to commit'));
+  try {
+    const j = await apiPost('/api/git_commit', { message: 'Update shop parts inventory via Veriment Studio' });
+    showToast(j && j.git && j.git.committed ? 'Committed inventory to Git' : ((j && j.git && j.git.reason) || 'Nothing to commit'));
+  } catch (err) {
+    showToast('Commit failed: ' + (err && err.message ? err.message : err));
+  }
 }
 
 async function copyIntakePrompt() {
   const txt = `Inspect pending workshop photos in my inventory repo (${STATE.repo_root}) via \`env-inventory pending --json\`. Classify highest-level containers first (room/shelf/chest -> drawer/bin), keep unverified motors/bearings at prototype_only, create follow-up requests for unclear containers, and apply via \`env-inventory apply-proposal\`.`;
-  await navigator.clipboard.writeText(txt);
-  showToast('Agent intake prompt copied');
+  const ok = await copyTextSafe(txt);
+  showToast(ok ? 'Agent intake prompt copied' : 'Copy failed — clipboard unavailable');
 }
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+  const id = el.dataset.id;
+  if (act === 'select-locate') {
+    SELECTED_ITEM_ID = id;
+    renderLocate();
+  } else if (act === 'open-review') {
+    if (REVIEW_DIRTY && id !== REVIEW_ITEM_ID && !confirm('Discard unsaved edits to the current review item?')) return;
+    REVIEW_DIRTY = false;
+    REVIEW_ITEM_ID = id;
+    switchTab('review');
+    renderReview();
+  } else if (act === 'pick-bbox-item') {
+    e.stopPropagation();
+    selectReviewItem(id);
+  } else if (act === 'request-elev') {
+    requestElevation(id);
+  } else if (act === 'approve-elev') {
+    approveElevation(id, el.closest('[data-elev-card]'));
+  } else if (act === 'hk-loc') {
+    const sel = document.getElementById('hkFilterLoc');
+    sel.value = sel.value === id ? '' : id;
+    renderHousekeeping();
+  } else if (act === 'hk-decide') {
+    decideHk(id, el.dataset.dec, false);
+  }
+});
+
+document.getElementById('revFields').addEventListener('input', () => { REVIEW_DIRTY = true; });
+document.getElementById('revFields').addEventListener('change', () => { REVIEW_DIRTY = true; });
 
 const dz = document.getElementById('dropZone');
 dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
@@ -767,7 +968,7 @@ dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
 dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); uploadFiles(e.dataTransfer.files); });
 
 document.addEventListener('keydown', e => {
-  if (ACTIVE_TAB !== 'housekeeping' || !STATE) return;
+  if (ACTIVE_TAB !== 'housekeeping' || !STATE || HK_BUSY) return;
   const tag = (e.target && e.target.tagName) || '';
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || e.metaKey || e.ctrlKey || e.altKey) return;
   const lid = document.getElementById('hkFilterLoc').value;
@@ -777,7 +978,7 @@ document.addEventListener('keydown', e => {
   const dec = map[String(e.key || '').toLowerCase()];
   if (dec) {
     e.preventDefault();
-    decideHk(cands[0].item_id, dec);
+    decideHk(cands[0].item_id, dec, true);
   }
 });
 

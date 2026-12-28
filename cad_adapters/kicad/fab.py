@@ -3,8 +3,8 @@
     env-pcb-export board.kicad_pcb                  # writes exports/ beside the board
     env-pcb-export board.kicad_pcb --view PROJECT   # and adds the board to that project's workbench
 
-Gerbers with layer, pad and net names (X2), drill files, a zip to upload, the placement list, and a picture of each side. It
-reads boards saved by KiCad 7 or newer, so a board that somebody edited in KiCad exports here too.
+Gerbers with layer, pad and net names (X2), `.gbrjob` stackup descriptor, Excellon `METRIC,TZ` drill files,
+a zip to upload, JLCPCB/PCBWay rotation-corrected placement list (CPL), DNP-filtered BOM CSV, and a picture of each side.
 """
 
 from __future__ import annotations
@@ -12,18 +12,33 @@ from __future__ import annotations
 import csv
 from datetime import datetime, timezone
 import html
+import json
 import math
 from pathlib import Path
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import zipfile
 
-from cad_adapters.kicad import board_check as bc
+from cad_adapters.kicad import board_check as bc, catalog as _catalog
 from cad_adapters.kicad.sexpr import Sym, child_float, child_val, first_child, iter_children, parse_sexpr, tag_name
+from cad_adapters.kicad.stackup import solder_mask_palette
 
 NAMES = {"F.Silkscreen": "F.SilkS", "B.Silkscreen": "B.SilkS"}
-FILES = {"F.Paste": ("F_Paste", "gtp", "Paste,Top", "Positive"), "B.Paste": ("B_Paste", "gbp", "Paste,Bot", "Positive"), "F.SilkS": ("F_Silkscreen", "gto", "Legend,Top", "Positive"), "B.SilkS": ("B_Silkscreen", "gbo", "Legend,Bot", "Positive"),
-         "F.Mask": ("F_Mask", "gts", "Soldermask,Top", "Negative"), "B.Mask": ("B_Mask", "gbs", "Soldermask,Bot", "Negative"), "Edge.Cuts": ("Edge_Cuts", "gm1", "Profile,NP", "Positive")}
+FILES = {
+    "F.Paste": ("F_Paste", "gtp", "Paste,Top", "Positive"),
+    "B.Paste": ("B_Paste", "gbp", "Paste,Bot", "Positive"),
+    "F.SilkS": ("F_Silkscreen", "gto", "Legend,Top", "Positive"),
+    "B.SilkS": ("B_Silkscreen", "gbo", "Legend,Bot", "Positive"),
+    "F.Mask": ("F_Mask", "gts", "Soldermask,Top", "Negative"),
+    "B.Mask": ("B_Mask", "gbs", "Soldermask,Bot", "Negative"),
+    "Edge.Cuts": ("Edge_Cuts", "gm1", "Profile,NP", "Positive"),
+}
+_NUM_RE = re.compile(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def _nat_key(ref: str) -> Tuple[Any, ...]:
+    return tuple(int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", str(ref)))
+
 
 # --- Lettering: one stroke wide, on a grid 4 wide and 6 high ------------------------------------
 _L = """A 00 26 40;12 32|B 00 06 36 45 44 33 03;33 42 41 30 00|C 45 36 16 05 01 10 30 41|D 00 06 26 44 42 20 00|E 46 06 00 40;03 33|F 46 06 00;03 33|G 45 36 16 05 01 10 30 41 43 23|H 00 06;40 46;03 43|I 16 36;26 20;10 30|J 46 41 30 10 01
@@ -77,7 +92,7 @@ class Layer:
     def __init__(self) -> None:
         self.lines: List[Tuple[List[Tuple[float, float]], float, str, str]] = []
         self.arcs: List[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], float]] = []
-        self.flashes: List[Tuple[Any, Tuple[float, float], str, str, str]] = []  # shape around 0, place, function, net, part.pin
+        self.flashes: List[Tuple[Any, Tuple[float, float], str, str, str]] = []
         self.areas: List[Tuple[Any, str, str]] = []
 
 
@@ -95,18 +110,34 @@ def _yes(node: Any, tag: str) -> bool:
     return any((isinstance(x, Sym) and str(x) == tag) or (tag_name(x) == tag and (len(x) == 1 or str(x[1]) == "yes")) for x in node)
 
 
+def _mask_color_from_tree(tree: Any) -> str:
+    setup = first_child(tree, "setup") or []
+    stack = first_child(setup, "stackup") or []
+    for ly in iter_children(stack, "layer"):
+        if str(ly[1]) in ("F.Mask", "B.Mask"):
+            col = str(child_val(ly, "color", "") or "")
+            if col:
+                return col
+    return "Green"
+
+
 class Fab:
-    def __init__(self, pcb: Path) -> None:
+    def __init__(self, pcb: Path, *, tree: Optional[Any] = None, board: Optional[bc.Board] = None) -> None:
         from shapely import affinity
 
         self.path = Path(pcb)
-        self.board = bc.Board(self.path)
+        if tree is None:
+            tree = board.tree if (board is not None and hasattr(board, "tree")) else parse_sexpr(self.path.read_text(encoding="utf-8"), coerce_numbers=True)
+        self.tree = tree
+        self.board = board if board is not None else bc.Board(self.path, tree=tree)
         if self.board.outline is None:
             raise ValueError(f"{self.path.name} has no closed outline on Edge.Cuts")
-        tree = parse_sexpr(self.path.read_text(encoding="utf-8"), coerce_numbers=True)
         self.layers: Dict[str, Layer] = {n: Layer() for n in [*self.board.layers, *FILES]}
         self.drills: List[Tuple[float, Tuple[float, float], Tuple[float, float], bool, str]] = []
         self.places: List[Dict[str, Any]] = []
+        self.bom_rows: List[Dict[str, Any]] = []
+        self.mask_color: str = _mask_color_from_tree(tree)
+        self.thick_mm: float = child_float(first_child(tree, "general") or [None], "thickness", 1.6)
         setup = first_child(tree, "setup") or []
         mask0, paste0, ratio0 = (child_float(setup, k, 0.0) for k in ("pad_to_mask_clearance", "pad_to_paste_clearance", "pad_to_paste_clearance_ratio"))
         self.web = child_float(setup, "solder_mask_min_width", 0.0)
@@ -150,10 +181,38 @@ class Fab:
         ref, value = words.get("reference", ""), words.get("value", "")
         attr = [str(q) for q in (first_child(g, "attr") or [None])[1:]]
         back = str(child_val(g, "layer", "F.Cu")) == "B.Cu"
-        if "exclude_from_pos_files" not in attr:
-            self.places.append({"ref": ref, "value": value, "package": str(g[1]).split(":")[-1], "x": at[0], "y": -at[1], "rot": 180 - (180 - rot) % 360, "side": "bottom" if back else "top"})
+        fp_full = str(g[1])
+        pkg = fp_full.split(":")[-1]
+        is_dnp = ("dnp" in attr) or (words.get("dnp", "").lower() in ("yes", "true", "1"))
+        is_board_only = "board_only" in attr
+        if not is_dnp and not is_board_only and "exclude_from_bom" not in attr:
+            self.bom_rows.append({
+                "ref": ref,
+                "value": value,
+                "package": pkg,
+                "fp": fp_full,
+                "mpn": words.get("mpn", ""),
+                "lcsc": words.get("lcsc", ""),
+            })
+        if "exclude_from_pos_files" not in attr and not is_dnp and not is_board_only:
+            # Normalize B.Cu rotation (KiCad stores B.Cu mirrored by 180-rot) & apply JLCPCB package rotation offset (KICAD-20)
+            kicad_rot = ((180.0 - rot) % 360.0) if back else (rot % 360.0)
+            offset = _catalog.jlcpcb_rotation_offset(fp_full)
+            jlc_rot = (kicad_rot + offset) % 360.0
+            self.places.append({
+                "ref": ref,
+                "value": value,
+                "package": pkg,
+                "x": at[0],
+                "y": -at[1],
+                "rot": kicad_rot,
+                "jlc_rot": jlc_rot,
+                "side": "bottom" if back else "top",
+                "mpn": words.get("mpn", ""),
+                "lcsc": words.get("lcsc", ""),
+            })
 
-        def pick(p: Any, key: str, base: float) -> float:
+        def pick(p: Any, key: str, base: Optional[float]) -> Optional[float]:
             for n in (p, g):
                 v = _float(n, key)
                 if v is not None:
@@ -170,7 +229,7 @@ class Fab:
                 spot, spin = (at[0] + dx, at[1] + dy), float(pa[3]) if len(pa) > 3 else 0.0
                 off = first_child(d, "offset") if d else None
                 hole = None
-                nums = [float(str(z)) for z in (d or [None])[1:] if not isinstance(z, list) and re.fullmatch(r"-?[\d.]+", str(z))]
+                nums = [float(str(z)) for z in (d or [None])[1:] if not isinstance(z, list) and _NUM_RE.fullmatch(str(z))]
                 if nums and kind != "smd":
                     hw, hh = nums[0], nums[1] if len(nums) > 1 else nums[0]
                     reach = abs(hw - hh) / 2
@@ -198,7 +257,14 @@ class Fab:
                         if _on(names, ly):
                             self.layers[ly].flashes.append((s, spot, fn, n, f"{ref},{num}"))
                 m = pick(q, "solder_mask_margin", mask0)
-                pm, pr = pick(q, "solder_paste_margin", paste0), pick(q, "solder_paste_margin_ratio", 0.0) or pick(q, "solder_paste_ratio", ratio0)
+                pm = pick(q, "solder_paste_margin", paste0)
+                # Explicit `is not None` check so `0.0` pad override isn't treated as falsy (KICAD-21)
+                pr = pick(q, "solder_paste_margin_ratio", None)
+                if pr is None:
+                    pr = pick(q, "solder_paste_ratio", ratio0)
+                m = 0.0 if m is None else m
+                pm = 0.0 if pm is None else pm
+                pr = 0.0 if pr is None else pr
                 for side in "FB":
                     if _on(names, f"{side}.Mask"):
                         s = made(m)
@@ -233,7 +299,7 @@ class Fab:
             just = [str(x) for x in (first_child(eff, "justify") or [None])[1:]]
             a = first_child(g, "at")
             deg = float(a[3]) if len(a) > 3 and isinstance(a[3], (int, float)) else 0.0
-            if t != "gr_text" and not _yes(g, "unlocked"):  # a part's text is kept readable
+            if t != "gr_text" and not _yes(g, "unlocked"):
                 deg = (deg + 90) % 180 - 90 or 0.0
                 deg = 90.0 if deg == -90 else deg
             for s in letters(text, put((float(a[1]), float(a[2]))), (w, h), deg, just, "mirror" in just):
@@ -268,7 +334,6 @@ class Fab:
                 L.lines.append(([*p, p[0]], pen, "Other", ""))
 
     def _webs(self) -> None:
-        """Strips of solder mask thinner than the board house can hold are opened up instead."""
         from shapely.ops import unary_union
 
         for side in ("F.Mask", "B.Mask"):
@@ -280,7 +345,6 @@ class Fab:
                         self.layers[side].areas.append((p, "Other", ""))
 
     def shape(self, layer: str) -> Any:
-        """All that is on a layer, as one shape."""
         from shapely import affinity
         from shapely.geometry import LineString
         from shapely.ops import unary_union
@@ -290,7 +354,7 @@ class Fab:
         out += [LineString(p).buffer(w / 2, 12) for p, w, *_ in L.lines if len(p) > 1] + [LineString(bc._arc(a, m, b)).buffer(w / 2, 12) for a, m, b, w in L.arcs]
         return unary_union(out)
 
-    # --- Gerber ---------------------------------------------------------------------------------
+    # --- Gerber & Job File ----------------------------------------------------------------------
 
     def gerber(self, layer: str) -> str:
         L = self.layers[layer]
@@ -300,7 +364,14 @@ class Fab:
         else:
             i = self.board.layers.index(layer) + 1
             role, pol = f"Copper,L{i},{'Top' if i == 1 else 'Bot' if i == n else 'Inr'}", "Positive"
-        head = ["%TF.GenerationSoftware,Veriment,env-pcb-export,1*%", f"%TF.CreationDate,{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S+00:00')}*%", "%TF.SameCoordinates,Original*%", f"%TF.FileFunction,{role}*%", *([] if layer == "Edge.Cuts" else [f"%TF.FilePolarity,{pol}*%"]), "%FSLAX46Y46*%", "%MOMM*%", "%LPD*%", "G01*", "G75*"]
+        head = [
+            "%TF.GenerationSoftware,Veriment,env-pcb-export,1*%",
+            f"%TF.CreationDate,{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S+00:00')}*%",
+            "%TF.SameCoordinates,Original*%",
+            f"%TF.FileFunction,{role}*%",
+            *([] if layer == "Edge.Cuts" else [f"%TF.FilePolarity,{pol}*%"]),
+            "%FSLAX46Y46*%", "%MOMM*%", "%LPD*%", "G01*", "G75*",
+        ]
         defs: List[str] = []
         known: Dict[Any, int] = {}
         body: List[str] = []
@@ -363,7 +434,7 @@ class Fab:
             pen(w, "Profile" if layer == "Edge.Cuts" else "Other")
             ux, uy = _middle(a, m, b)
             turn = (m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0])
-            if abs(turn) < 1e-12:  # half a circle: go by the middle point
+            if abs(turn) < 1e-12:
                 turn = (a[0] - ux) * (m[1] - uy) - (a[1] - uy) * (m[0] - ux)
             body += [f"{xy(a)}D02*", "G02*" if turn > 0 else "G03*", f"{xy(b)}I{c(ux - a[0])}J{c(-(uy - a[1]))}D01*", "G01*"]
         for s, at, fn, net, pin in L.flashes:
@@ -387,11 +458,47 @@ class Fab:
         about("", "")
         return "\n".join([*head, *defs, *body, "M02*"]) + "\n"
 
+    def gbrjob(self, name: str, files: Sequence[Tuple[str, str, str]]) -> str:
+        """Generate standard Gerber X2 `.gbrjob` JSON descriptor with board size, layer count, thickness & mask color (KICAD-20)."""
+        x0, y0, x1, y1 = self.board.outline.bounds
+        job = {
+            "Header": {
+                "GenerationSoftware": {"Vendor": "Veriment", "Application": "env-pcb-export", "Version": "1.0"},
+                "CreationDate": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00"),
+            },
+            "GeneralSpecs": {
+                "ProjectId": {"Name": name, "GUID": "", "Revision": "1.0"},
+                "Size": {"X": round(x1 - x0, 3), "Y": round(y1 - y0, 3)},
+                "LayerNumber": len(self.board.layers),
+                "BoardThickness": round(self.thick_mm, 3),
+                "Finish": "ENIG",
+            },
+            "FilesAttributes": [
+                {"Path": fname, "FileFunction": role, "FilePolarity": pol}
+                for fname, role, pol in files
+            ],
+            "MaterialStackup": [
+                {"Type": "Top Silk Screen", "Name": "Top Silk Screen"},
+                {"Type": "Top Solder Mask", "Color": self.mask_color, "Name": "Top Solder Mask"},
+                *[{"Type": "Copper", "Name": ly} for ly in self.board.layers],
+                {"Type": "Bottom Solder Mask", "Color": self.mask_color, "Name": "Bottom Solder Mask"},
+                {"Type": "Bottom Silk Screen", "Name": "Bottom Silk Screen"},
+            ],
+        }
+        return json.dumps(job, indent=2) + "\n"
+
     def drill(self, plated: bool) -> str:
         rows = [d for d in self.drills if d[3] == plated]
         tools = sorted({(round(d[0], 3), d[4]) for d in rows})
         n = len(self.board.layers)
-        out = ["M48", "; DRILL file Veriment", "; FORMAT={-:-/ absolute / metric / decimal}", f"; #@! TF.FileFunction,{'Plated' if plated else 'NonPlated'},1,{n},{'PTH' if plated else 'NPTH'}", "FMAT,2", "METRIC"]
+        out = [
+            "M48",
+            "; DRILL file Veriment",
+            "; FORMAT={-:-/ absolute / metric / decimal}",
+            f"; #@! TF.FileFunction,{'Plated' if plated else 'NonPlated'},1,{n},{'PTH' if plated else 'NPTH'}",
+            "FMAT,2",
+            "METRIC,TZ",
+        ]
         for i, (d, k) in enumerate(tools, 1):
             out += [f"; #@! TA.AperFunction,{'Plated,PTH' if plated else 'NonPlated,NPTH'},{k}", f"T{i}C{d:.3f}"]
         out += ["%", "G90", "G05"]
@@ -407,7 +514,7 @@ class Fab:
     # --- A picture ------------------------------------------------------------------------------
 
     def picture(self, side: str = "F") -> str:
-        """The board from above, or from below as you see it once it's turned over."""
+        """The board from above, or from below as you see it once it's turned over (honors stackup mask color)."""
         from shapely.geometry import LineString
         from shapely.ops import unary_union
 
@@ -422,11 +529,15 @@ class Fab:
 
             return "".join("M" + "L".join(f"{x:.2f} {y:.2f}" for x, y in r.coords[:-1]) + "Z" for p in _polys(g.simplify(0.012)) for r in (p.exterior, *p.interiors))
 
-        layers = [(edge, "#14523a"), (copper.difference(mask), "#1d6b4c"), (copper.intersection(mask), "#d9b45b"), (silk.difference(mask), "#f4f4ee"), (holes, "#17191c")]
+        _, _, board_hex, cu_hex = solder_mask_palette(self.mask_color)
+        layers = [(edge, board_hex), (copper.difference(mask), cu_hex), (copper.intersection(mask), "#d9b45b"), (silk.difference(mask), "#f4f4ee"), (holes, "#17191c")]
         flip = f' transform="translate({x0 + x1:.3f} 0) scale(-1 1)"' if side == "B" else ""
         title = html.escape(f"{self.path.stem}, {'top' if side == 'F' else 'bottom'}")
-        return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x0 - m:.2f} {y0 - m:.2f} {x1 - x0 + 2 * m:.2f} {y1 - y0 + 2 * m:.2f}" width="{(x1 - x0 + 2 * m) * 10:.0f}" height="{(y1 - y0 + 2 * m) * 10:.0f}" role="img" aria-label="{title}"><title>{title}</title><g fill-rule="evenodd"{flip}>'
-                + "".join(f'<path fill="{c}" d="{path(g)}"/>' for g, c in layers if not g.is_empty) + "</g></svg>\n")
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x0 - m:.2f} {y0 - m:.2f} {x1 - x0 + 2 * m:.2f} {y1 - y0 + 2 * m:.2f}" width="{(x1 - x0 + 2 * m) * 10:.0f}" height="{(y1 - y0 + 2 * m) * 10:.0f}" role="img" aria-label="{title}"><title>{title}</title><g fill-rule="evenodd"{flip}>'
+            + "".join(f'<path fill="{c}" d="{path(g)}"/>' for g, c in layers if not g.is_empty)
+            + "</g></svg>\n"
+        )
 
 
 def _middle(a: Sequence[float], m: Sequence[float], b: Sequence[float]) -> Tuple[float, float]:
@@ -434,45 +545,103 @@ def _middle(a: Sequence[float], m: Sequence[float], b: Sequence[float]) -> Tuple
     d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
     if abs(d) < 1e-12:
         return ((ax + cx) / 2, (ay + cy) / 2)
-    return (((ax**2 + ay**2) * (by - cy) + (bx**2 + by**2) * (cy - ay) + (cx**2 + cy**2) * (ay - by)) / d, ((ax**2 + ay**2) * (cx - bx) + (bx**2 + by**2) * (ax - cx) + (cx**2 + cy**2) * (bx - ax)) / d)
+    return (
+        ((ax**2 + ay**2) * (by - cy) + (bx**2 + by**2) * (cy - ay) + (cx**2 + cy**2) * (ay - by)) / d,
+        ((ax**2 + ay**2) * (cx - bx) + (bx**2 + by**2) * (ax - cx) + (cx**2 + cy**2) * (bx - ax)) / d,
+    )
 
 
 def export(pcb: Path, out: Optional[Path] = None) -> Dict[str, str]:
-    """Write everything into `exports/` beside the board."""
+    """Write Gerbers, `.gbrjob`, `METRIC,TZ` drills, JLCPCB rotation-corrected CPL, BOM CSV, and SVGs."""
     pcb = Path(pcb)
     out = Path(out) if out else pcb.parent / "exports"
     fab, name = Fab(pcb), pcb.stem
     gerb = out / "gerbers"
     gerb.mkdir(parents=True, exist_ok=True)
-    for old in gerb.iterdir():  # a layer that's gone mustn't stay in the zip
-        if old.is_file() and old.name.startswith(f"{name}") and old.suffix.lower() in (".gbr", ".gbrjob", ".drl", ".gtl", ".gbl", ".gts", ".gbs", ".gto", ".gbo", ".gtp", ".gbp", ".gm1") or re.fullmatch(r"\.g\d+", old.suffix):
+    # Parenthesized suffix check so unrelated `.g1`/`.g2` files are NEVER deleted (KICAD-19)
+    for old in gerb.iterdir():
+        suf = old.suffix.lower()
+        if old.is_file() and old.name.startswith(name) and (
+            suf in (".gbr", ".gbrjob", ".drl", ".gtl", ".gbl", ".gts", ".gbs", ".gto", ".gbo", ".gtp", ".gbp", ".gm1")
+            or bool(re.fullmatch(r"\.g\d+", suf))
+        ):
             old.unlink()
-    wrote = []
+
+    wrote: List[Path] = []
+    job_files: List[Tuple[str, str, str]] = []
+    n_cu = len(fab.board.layers)
     for ly in fab.layers:
-        base, ext = FILES[ly][:2] if ly in FILES else (ly.replace(".", "_"), {"F.Cu": "gtl", "B.Cu": "gbl"}.get(ly) or f"g{re.sub(r'[^0-9]', '', ly)}")
+        if ly in FILES:
+            base, ext, role, pol = FILES[ly]
+        else:
+            base = ly.replace(".", "_")
+            ext = {"F.Cu": "gtl", "B.Cu": "gbl"}.get(ly) or f"g{re.sub(r'[^0-9]', '', ly)}"
+            i = fab.board.layers.index(ly) + 1
+            role = f"Copper,L{i},{'Top' if i == 1 else 'Bot' if i == n_cu else 'Inr'}"
+            pol = "Positive"
         p = gerb / f"{name}-{base}.{ext}"
         p.write_text(fab.gerber(ly), encoding="utf-8")
         wrote.append(p)
+        job_files.append((p.name, role, pol))
+
     for plated in (True, False):
         if any(d[3] == plated for d in fab.drills):
             p = gerb / f"{name}-{'PTH' if plated else 'NPTH'}.drl"
             p.write_text(fab.drill(plated), encoding="utf-8")
             wrote.append(p)
-    zp, cpl = out / f"{name}_gerbers.zip", out / f"{name}_cpl.csv"
+
+    # Emit Gerber `.gbrjob` file (KICAD-20)
+    gbrjob_p = gerb / f"{name}-job.gbrjob"
+    gbrjob_p.write_text(fab.gbrjob(name, job_files), encoding="utf-8")
+    wrote.append(gbrjob_p)
+
+    zp = out / f"{name}_gerbers.zip"
     with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
         for p in wrote:
             z.write(p, p.name)
+
+    # JLCPCB/PCBWay rotation-corrected CPL (`Designator,Mid X,Mid Y,Layer,Rotation`, DNP/board_only excluded — KICAD-20)
+    cpl = out / f"{name}_cpl.csv"
     with cpl.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["Ref", "Val", "Package", "PosX", "PosY", "Rot", "Side"])
-        for r in sorted(fab.places, key=lambda r: r["ref"]):
-            w.writerow([r["ref"], r["value"], r["package"], f"{r['x']:.6f}", f"{r['y']:.6f}", f"{r['rot']:.6f}", r["side"]])
+        w.writerow(["Designator", "Mid X", "Mid Y", "Layer", "Rotation", "Package", "Val"])
+        for r in sorted(fab.places, key=lambda row: _nat_key(row["ref"])):
+            w.writerow([
+                r["ref"],
+                f"{r['x']:.4f}mm",
+                f"{r['y']:.4f}mm",
+                "Top" if r["side"] == "top" else "Bottom",
+                f"{r['jlc_rot']:.2f}",
+                r["package"],
+                r["value"],
+            ])
+
+    # JLCPCB-ready BOM CSV (grouped, naturally sorted, DNP excluded — KICAD-20)
+    bom = out / f"{name}_bom.csv"
+    grouped: Dict[Tuple[str, str, str, str], List[str]] = {}
+    for row in fab.bom_rows:
+        grouped.setdefault((row["value"], row["package"], row["mpn"], row["lcsc"]), []).append(row["ref"])
+    with bom.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["Comment", "Designator", "Footprint", "LCSC Part #", "MPN", "Qty"])
+        for (val, pkg, mpn, lcsc), refs in sorted(grouped.items(), key=lambda kv: _nat_key(sorted(kv[1], key=_nat_key)[0])):
+            rs = sorted(refs, key=_nat_key)
+            w.writerow([val, ",".join(rs), pkg, lcsc, mpn, len(rs)])
+
     pics = {}
     for side, word in (("F", "top"), ("B", "bottom")):
         p = out / f"{name}_{word}.svg"
         p.write_text(fab.picture(side), encoding="utf-8")
         pics[word] = str(p)
-    return {"gerbers_dir": str(gerb), "gerbers_zip": str(zp), "cpl_csv": str(cpl), "picture_top": pics["top"], "picture_bottom": pics["bottom"]}
+    return {
+        "gerbers_dir": str(gerb),
+        "gerbers_zip": str(zp),
+        "gbrjob": str(gbrjob_p),
+        "cpl_csv": str(cpl),
+        "bom_csv": str(bom),
+        "picture_top": pics["top"],
+        "picture_bottom": pics["bottom"],
+    }
 
 
 def view(pcb: Path, project: Path) -> Path:
@@ -482,7 +651,7 @@ def view(pcb: Path, project: Path) -> Path:
         raise ValueError("The board has to be inside the project")
     vid = "board-" + re.sub(r"[^a-z0-9]+", "-", pcb.stem.lower()).strip("-")[:30]
     f = project / "views" / f"{vid}.yaml"
-    if not f.is_file() or "kind: board" not in f.read_text(encoding="utf-8"):  # one that's here may hold a person's own numbers
+    if not f.is_file() or "kind: board" not in f.read_text(encoding="utf-8"):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(f"title: {pcb.stem.replace('_', ' ').capitalize()} board\narea: Electrical\nkind: board\nboard: {pcb.relative_to(project).as_posix()}\ntab: boards\norder: 5\n", encoding="utf-8")
     return f
@@ -492,7 +661,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     import argparse
     import sys
 
-    ap = argparse.ArgumentParser(prog="env-pcb-export", description="Gerbers, drill files, placement list and pictures from a KiCad board, without KiCad.")
+    ap = argparse.ArgumentParser(prog="env-pcb-export", description="Gerbers, drill files, placement list, BOM and pictures from a KiCad board, without KiCad.")
     ap.add_argument("board", type=Path)
     ap.add_argument("-o", "--out", type=Path)
     ap.add_argument("--anyway", action="store_true", help="export even if the board check finds errors")

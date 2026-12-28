@@ -6,11 +6,13 @@ survive cloning and copying. Older results have none, so they are compared by da
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import yaml
 
@@ -22,9 +24,6 @@ NO_CAD_PREFIXES = ("sw.", "elec.")
 NO_CAD = {"sys.requirements_integrity", "sys.adversarial_stress_suite"}
 CAD_ANYWAY = {"elec.thermal_enclosure", "elec.harness_power_flow", "elec.pcb_mechanical_envelope"}
 
-_sha_cache: Dict[Tuple[str, int, int], str] = {}
-_link_cache: Dict[Tuple[str, int, int], List[str]] = {}
-
 
 def uses_cad(check_id: str) -> bool:
     return check_id in CAD_ANYWAY or not (check_id in NO_CAD or check_id.startswith(NO_CAD_PREFIXES))
@@ -35,33 +34,66 @@ def _key(p: Path) -> Tuple[str, int, int]:
     return str(p), st.st_size, st.st_mtime_ns
 
 
+@lru_cache(maxsize=2048)
+def _sha_cached(path_str: str, size: int, mtime_ns: int) -> str:
+    h = hashlib.sha256()
+    with open(path_str, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+@lru_cache(maxsize=2048)
+def _links_cached(path_str: str, size: int, mtime_ns: int) -> Tuple[str, ...]:
+    links = cad_context._document(Path(path_str)).get("links")
+    if not isinstance(links, dict):
+        return ()
+    return tuple(str(v["path"]) for v in links.values() if isinstance(v, dict) and v.get("path"))
+
+
 def _sha(p: Path) -> str:
-    k = _key(p)
-    if k not in _sha_cache:
-        h = hashlib.sha256()
-        with open(p, "rb") as f:
-            while chunk := f.read(1 << 20):
-                h.update(chunk)
-        _sha_cache[k] = h.hexdigest()
-    return _sha_cache[k]
+    return _sha_cached(*_key(p))
 
 
 def cad_files(root: Path) -> Dict[str, Path]:
-    """The assemblies and part files named in `system.yaml`, and every part those assemblies link."""
+    """The assemblies and part files named in `system.yaml`, plus every recursively linked `.sc` part."""
     root = Path(root).resolve()
-    files: Set[Path] = {m["path"] for m in cad_model.find_models(root)}
+    seed: Set[Path] = {Path(m["path"]).resolve() for m in cad_model.find_models(root)}
     try:
-        mech = (yaml.safe_load((root / "system.yaml").read_text(encoding="utf-8")) or {}).get("mechanical") or {}
-        files |= {(root / str(p)).resolve() for p in mech.get("part_files") or []}
+        raw_sys = yaml.safe_load((root / "system.yaml").read_text(encoding="utf-8")) or {}
+        if isinstance(raw_sys, dict):
+            mech = raw_sys.get("mechanical")
+            if isinstance(mech, dict):
+                seed |= {(root / str(p)).resolve() for p in mech.get("part_files") or [] if p}
     except (OSError, AttributeError, TypeError, yaml.YAMLError, UnicodeDecodeError):
         pass
-    for asm in [p for p in files if p.is_file()]:
-        k = _key(asm)
-        if k not in _link_cache:
-            links = cad_context._document(asm).get("links")
-            _link_cache[k] = [str(v["path"]) for v in links.values() if isinstance(v, dict) and v.get("path")] if isinstance(links, dict) else []
-        files |= {(asm.parent / rel).resolve() for rel in _link_cache[k]}
-    return {p.relative_to(root).as_posix(): p for p in sorted(files) if p.is_relative_to(root) and p.is_file()}
+
+    visited: Set[Path] = set()
+    queue: deque[Path] = deque(sorted(seed))
+    while queue:
+        cur = queue.popleft()
+        if cur in visited or not cur.is_file():
+            continue
+        visited.add(cur)
+        if cur.suffix.lower() != ".sc":
+            continue
+        try:
+            rels = _links_cached(*_key(cur))
+        except (OSError, ValueError, TypeError):
+            rels = ()
+        for rel in rels:
+            child = (cur.parent / rel).resolve()
+            if child not in visited and child.is_file():
+                queue.append(child)
+
+    out: Dict[str, Path] = {}
+    for p in sorted(visited):
+        if p.is_relative_to(root):
+            key = p.relative_to(root).as_posix()
+        else:
+            key = f"ext:{p.as_posix()}"
+        out[key] = p
+    return out
 
 
 def fingerprint(root: Path) -> Dict[str, str]:
@@ -86,15 +118,15 @@ def record(out_dir: Path, seen: Dict[str, str], fresh_check_ids: Iterable[str]) 
     (Path(out_dir) / FILE).write_text(json.dumps(d, indent=1), encoding="utf-8")
 
 
-def outdated(root: Path, cards: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def outdated(root: Path, cards: Iterable[Dict[str, Any]], *, out_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
     """Results to run again: `check_id`, `title`, the `changed` files, and `sure` (False when judged by date)."""
     cards = [c for c in cards if uses_cad(str(c.get("check_id"))) and c.get("status") not in ("UNVERIFIED", "SKIPPED", "NOT_CHECKED")]
     if not cards:
         return []
     root = Path(root).resolve()
     files = cad_files(root)
-    d = _load(root / "reports" / "env_dossier")
-    now = fingerprint(root) if d["checks"] else {}
+    d = _load(Path(out_dir).resolve() if out_dir is not None else (root / "reports" / "env_dossier"))
+    now = {rel: _sha(p) for rel, p in files.items()} if d["checks"] else {}
     out = []
     for c in cards:
         seen = d["runs"].get(d["checks"].get(c.get("check_id")))

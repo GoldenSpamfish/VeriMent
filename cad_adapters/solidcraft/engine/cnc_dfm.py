@@ -32,18 +32,15 @@ from dataclasses import dataclass
 import json
 import math
 import re
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, Rectangle
 import numpy as np
 import trimesh
 
-from cad_adapters.solidcraft.engine.sheetmetal_dfm import (
+from .sheetmetal_dfm import (
     INCH_TO_MM,
     StepBRep,
     _parse_float_tuple,
@@ -457,7 +454,15 @@ class CncStepBRep(StepBRep):
 
         # Compute exact shared-edge adjacency, dihedral angle & orientation-invariant concavity
         shared_edges: List[Dict[str, Any]] = []
-        vertex_concave_edges: Dict[int, List[int]] = {}
+        vertex_concave_edges: Dict[Tuple[int, int, int], List[int]] = {}
+
+        def _spatial_vkey(pt: np.ndarray) -> Tuple[int, int, int]:
+            """Quantize 3D vertex coordinate to 0.05 mm spatial bucket so coincident STEP vertices merge."""
+            return (
+                int(round(float(pt[0]) * 20.0)),
+                int(round(float(pt[1]) * 20.0)),
+                int(round(float(pt[2]) * 20.0)),
+            )
 
         def _face_interior_dir(face: Dict[str, Any], p_mid: np.ndarray, n_f: np.ndarray, t_e: np.ndarray) -> np.ndarray:
             """Return unit vector lying in face tangent plane pointing from `p_mid` into face interior."""
@@ -510,9 +515,11 @@ class CncStepBRep(StepBRep):
             else:
                 kind = "tangent"
 
-            # Canonical vertex IDs (spatial hash fallback so coincident vertices merge cleanly)
+            # Canonical vertex IDs (0.05 mm 3D spatial hash so coincident STEP VERTEX_POINTs merge cleanly)
             vs_id = ma["v_start_id"]
             ve_id = ma["v_end_id"]
+            vs_key = _spatial_vkey(ma["p_start"])
+            ve_key = _spatial_vkey(ma["p_end"])
             e_rec = {
                 "ec_id": ec_id,
                 "fa_idx": fa_i,
@@ -532,14 +539,15 @@ class CncStepBRep(StepBRep):
                 "kind": kind,
                 "v_start_id": vs_id,
                 "v_end_id": ve_id,
+                "v_start_key": vs_key,
+                "v_end_key": ve_key,
             }
             se_idx = len(shared_edges)
             shared_edges.append(e_rec)
             if kind == "concave" and bend_deg >= 18.0 and ma["length_mm"] >= 0.25:
-                if vs_id is not None:
-                    vertex_concave_edges.setdefault(vs_id, []).append(se_idx)
-                if ve_id is not None and ve_id != vs_id:
-                    vertex_concave_edges.setdefault(ve_id, []).append(se_idx)
+                vertex_concave_edges.setdefault(vs_key, []).append(se_idx)
+                if ve_key != vs_key:
+                    vertex_concave_edges.setdefault(ve_key, []).append(se_idx)
 
         all_pts = np.vstack(all_pts_accum) if all_pts_accum else np.zeros((0, 3))
         bb_min = all_pts.min(axis=0) if len(all_pts) else np.zeros(3)
@@ -1272,10 +1280,10 @@ def _detect_sharp_internal_corners(
         # Find the shortest / pocket-depth edge at this vertex to report recommended minimum endmill radius
         v_pt = None
         for ev in edges_v:
-            if ev["v_start_id"] == vid:
+            if ev.get("v_start_key") == vid or ev["v_start_id"] == vid:
                 v_pt = ev["p_start"]
                 break
-            if ev["v_end_id"] == vid:
+            if ev.get("v_end_key") == vid or ev["v_end_id"] == vid:
                 v_pt = ev["p_end"]
                 break
         if v_pt is None:
@@ -1285,7 +1293,7 @@ def _detect_sharp_internal_corners(
         rec_r = max(1.0, round(depth_est / 6.0, 2))
         unmachinable_corners.append({
             "kind": "3WAY_SHARP_POCKET_CORNER",
-            "vertex_id": vid,
+            "vertex_id": list(vid) if isinstance(vid, tuple) else vid,
             "xyz": [round(float(c), 2) for c in v_pt],
             "n_concave_edges": len(edges_v),
             "edge_lengths_mm": [round(x, 2) for x in lens[:4]],
@@ -1364,7 +1372,16 @@ def _detect_deep_pockets_and_slots(faces: List[Dict[str, Any]], topo: Dict[str, 
         pa = fa["points"]
         if len(pa) < 3:
             continue
-        amin, amax = pa.min(axis=0), pa.max(axis=0)
+        # Local orthonormal (u_w, v_w) tangent frame perpendicular to `na` so angled pockets/slots are caught too!
+        ref_v = np.array([1.0, 0.0, 0.0]) if abs(float(na[0])) < 0.85 else np.array([0.0, 1.0, 0.0])
+        u_w = np.cross(na, ref_v)
+        u_w /= max(float(np.linalg.norm(u_w)), 1e-12)
+        v_w = np.cross(na, u_w)
+        v_w /= max(float(np.linalg.norm(v_w)), 1e-12)
+        au = (pa - oa) @ u_w
+        av = (pa - oa) @ v_w
+        au_min, au_max = float(au.min()), float(au.max())
+        av_min, av_max = float(av.min()), float(av.max())
         for j in range(i + 1, len(planes)):
             fb = planes[j]
             nb, ob = fb["surface"]["normal"], fb["surface"]["origin"]
@@ -1377,19 +1394,14 @@ def _detect_deep_pockets_and_slots(faces: List[Dict[str, Any]], topo: Dict[str, 
             pb = fb["points"]
             if len(pb) < 3:
                 continue
-            bmin, bmax = pb.min(axis=0), pb.max(axis=0)
-            # Check 2D overlap perpendicular to `na`
-            ov = np.minimum(amax, bmax) - np.maximum(amin, bmin)
-            # Exclude the axis along `na`
-            axis_i = int(np.argmax(np.abs(na)))
-            other_axes = [k for k in range(3) if k != axis_i]
-            ov_other = [float(ov[k]) for k in other_axes]
-            if min(ov_other) < 1.5:
+            bu = (pb - oa) @ u_w
+            bv = (pb - oa) @ v_w
+            ov_u = min(au_max, float(bu.max())) - max(au_min, float(bu.min()))
+            ov_v = min(av_max, float(bv.max())) - max(av_min, float(bv.min()))
+            if min(ov_u, ov_v) < 1.5:
                 continue
-            # Estimate slot depth = smaller overlapping span if recessed from bbox boundary
-            # Check whether at least one of the two other axes is recessed inside the part
-            depth = min(ov_other)
-            length = max(ov_other)
+            depth = min(ov_u, ov_v)
+            length = max(ov_u, ov_v)
             # Ensure this isn't just two outer faces of an L-bracket facing open exterior across the whole part:
             # A true pocket/slot has a floor face connecting the two opposing walls!
             has_floor = False
@@ -1404,14 +1416,26 @@ def _detect_deep_pockets_and_slots(faces: List[Dict[str, Any]], topo: Dict[str, 
                     continue
                 c_proj = (c_pts - oa) @ na
                 if float(c_proj.min()) <= 0.3 and float(c_proj.max()) >= sep - 0.3:
-                    # Also check overlap with slot footprint
-                    cmin, cmax = c_pts.min(axis=0), c_pts.max(axis=0)
-                    c_ov = np.minimum(np.minimum(amax, bmax), cmax) - np.maximum(np.maximum(amin, bmin), cmin)
-                    if any(float(c_ov[k]) > 1.0 for k in other_axes):
+                    # Check overlap in local (u_w, v_w) tangent frame
+                    cu = (c_pts - oa) @ u_w
+                    cv = (c_pts - oa) @ v_w
+                    c_ov_u = min(min(au_max, float(bu.max())), float(cu.max())) - max(max(au_min, float(bu.min())), float(cu.min()))
+                    c_ov_v = min(min(av_max, float(bv.max())), float(cv.max())) - max(max(av_min, float(bv.min())), float(cv.min()))
+                    if max(c_ov_u, c_ov_v) > 1.0:
                         has_floor = True
-                        # True pocket depth is the span along the floor normal `nc`!
-                        fl_ax = int(np.argmax(np.abs(nc)))
-                        depth = max(0.5, float(ov[fl_ax]))
+                        # True pocket depth is the wall overlap span along the floor normal `nc`!
+                        pa_nc = (pa - oa) @ nc
+                        pb_nc = (pb - oa) @ nc
+                        ov_nc = min(float(pa_nc.max()), float(pb_nc.max())) - max(float(pa_nc.min()), float(pb_nc.min()))
+                        depth = max(0.5, float(ov_nc))
+                        # And pocket length is overlap along axis perpendicular to both `na` and `nc`
+                        t_ax = np.cross(na, nc)
+                        tn = float(np.linalg.norm(t_ax))
+                        if tn > 1e-6:
+                            t_ax /= tn
+                            pa_t = (pa - oa) @ t_ax
+                            pb_t = (pb - oa) @ t_ax
+                            length = max(0.5, min(float(pa_t.max()), float(pb_t.max())) - max(float(pa_t.min()), float(pb_t.min())))
                         break
             if not has_floor:
                 continue
@@ -1433,23 +1457,23 @@ def _detect_deep_pockets_and_slots(faces: List[Dict[str, Any]], topo: Dict[str, 
 
 
 def _try_solidcraft_export(src_path: Path, out_files: Sequence[Path]) -> bool:
-    """Export STEP and/or STL from a `.sc` or `.step` file via `solidcraft-cli run --in` if available."""
-    import os
-    import shutil
-    import subprocess
-    exe = os.environ.get("SOLIDCRAFT_EXE") or shutil.which("solidcraft-cli") or shutil.which("solidcraft-cli.exe")
-    if not exe:
-        cand = Path.home() / "AppData" / "Local" / "Programs" / "SolidCraft" / "solidcraft-cli.exe"
-        if cand.exists():
-            exe = str(cand)
+    """Export STEP and/or STL from a `.sc` or `.step` file via `sc_client.run_script` if available."""
+    from . import sc_client as SC
+
+    exe = SC.resolve_solidcraft_exe()
     if not exe or not Path(exe).exists():
         return False
-    cmd = [exe, "run", "--in", str(src_path), "--quiet"]
-    for of in out_files:
-        cmd.extend(["--out", str(of)])
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-        return r.returncode == 0 and all(Path(of).exists() and Path(of).stat().st_size > 0 for of in out_files)
+        SC.run_script(
+            [],
+            in_file=src_path,
+            out_files=out_files,
+            backup=False,
+            track_baseline=False,
+            timeout=60,
+            sc_exe=exe,
+        )
+        return all(Path(of).exists() and Path(of).stat().st_size > 0 for of in out_files)
     except Exception:
         return False
 
@@ -1468,23 +1492,23 @@ def audit_cnc_dfm(
     spec = lookup_cnc_material(material)
     tmp_dir: Optional[tempfile.TemporaryDirectory] = None
 
-    # Auto-export STEP + STL from SolidCraft `.sc` (or high-res watertight STL from `.step`) when solidcraft-cli is present!
-    if sc_path is not None and step_path is None:
-        tmp_dir = tempfile.TemporaryDirectory(prefix="ag_cnc_sc_")
-        td = Path(tmp_dir.name)
-        step_out = td / f"{Path(sc_path).stem}.step"
-        stl_out = td / f"{Path(sc_path).stem}.stl"
-        if not _try_solidcraft_export(Path(sc_path), [step_out, stl_out]):
-            raise RuntimeError(f"Failed to export STEP+STL from {sc_path} via solidcraft-cli.")
-        step_path = step_out
-        stl_path = stl_out
-    elif step_path is not None and stl_path is None:
-        tmp_dir = tempfile.TemporaryDirectory(prefix="ag_cnc_stp_")
-        stl_cand = Path(tmp_dir.name) / f"{Path(step_path).stem}.stl"
-        if _try_solidcraft_export(Path(step_path), [stl_cand]):
-            stl_path = stl_cand
-
     try:
+        # Auto-export STEP + STL from SolidCraft `.sc` (or high-res watertight STL from `.step`) when solidcraft-cli is present!
+        if sc_path is not None and step_path is None:
+            tmp_dir = tempfile.TemporaryDirectory(prefix="ag_cnc_sc_")
+            td = Path(tmp_dir.name)
+            step_out = td / f"{Path(sc_path).stem}.step"
+            stl_out = td / f"{Path(sc_path).stem}.stl"
+            if not _try_solidcraft_export(Path(sc_path), [step_out, stl_out]):
+                raise RuntimeError(f"Failed to export STEP+STL from {sc_path} via solidcraft-cli.")
+            step_path = step_out
+            stl_path = stl_out
+        elif step_path is not None and stl_path is None:
+            tmp_dir = tempfile.TemporaryDirectory(prefix="ag_cnc_stp_")
+            stl_cand = Path(tmp_dir.name) / f"{Path(step_path).stem}.stl"
+            if _try_solidcraft_export(Path(step_path), [stl_cand]):
+                stl_path = stl_cand
+
         if step_path is None and stl_path is None:
             raise ValueError("Provide at least one of --step, --sc, or --stl.")
 
@@ -2003,6 +2027,11 @@ def render_cnc_dfm_sheet(
     out_png: Path,
 ) -> None:
     """Render a Veriment minimal dark-orange 10-gate CNC DFM pre-flight engineering sheet."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+
     BG = "#121212"
     PANEL = "#1a1a1a"
     BORDER = "#333333"
@@ -2150,6 +2179,16 @@ def render_cnc_dfm_sheet(
 # =============================================================================
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    if hasattr(sys.stderr, "reconfigure"):
+        try:
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description="Veriment 10-Gate CNC Mill DFM Auditor (Analytical STEP B-Rep + Mesh).")
     ap.add_argument("--step", type=Path, default=None, help="Input 3D CNC STEP file (.step/.stp)")
     ap.add_argument("--sc", type=Path, default=None, help="Optional SolidCraft .sc file (auto-exports STEP + STL)")

@@ -1,11 +1,13 @@
 # Verified Multi-Domain Hardware <-> Firmware <-> Sensor Observability Compatibility Database
-# Every claim grounded in official board pinouts, ArduPilot/PX4/Klipper/Zephyr docs, and datasheets.
+# Every claim grounded in official board pinouts, ArduPilot/PX4/Klipper/Marlin/Zephyr docs, and datasheets.
 
 controllers:
   tbs_lucid_h7:
     name: "TBS Lucid H7 Flight Controller (STM32H743)"
     vin_min_v: 6.0
     vin_max_v: 33.6          # 8S LiPo max direct VBAT! 12S (50.4V) MUST NOT touch VBAT pad!
+    logic_v: 3.3
+    current_ma: 180
     buses: [i2c, uart, spi, dshot, pwm, usb, gpio]
     i2c_buses: 2
     onboard_sensors: [imu_icm42688p, internal_baro_dps310]
@@ -31,6 +33,8 @@ controllers:
     name: "Blue Robotics Navigator Flight Controller (Pi 4/5 HAT)"
     vin_min_v: 4.8
     vin_max_v: 5.5
+    logic_v: 3.3
+    current_ma: 200
     buses: [i2c, uart, spi, pwm, gpio]
     i2c_buses: 2
     onboard_sensors: [imu_icm42688p, external_compass_ist8310, internal_baro_dps310]
@@ -49,6 +53,8 @@ controllers:
     name: "Holybro Pixhawk 6C (STM32H743)"
     vin_min_v: 4.75
     vin_max_v: 5.5
+    logic_v: 3.3
+    current_ma: 350
     buses: [i2c, uart, can, spi, dshot, pwm, usb, gpio]
     i2c_buses: 2
     onboard_sensors: [imu_icm42688p, external_compass_ist8310, internal_baro_dps310]
@@ -67,10 +73,60 @@ controllers:
         target_name: "px4_fmu-v6c"
         min_version: "1.14.0"
 
+  cube_orange_plus:
+    name: "CubePilot Cube Orange+ (STM32H757, Triple-Redundant IMU)"
+    vin_min_v: 4.1
+    vin_max_v: 5.7
+    logic_v: 3.3
+    current_ma: 450
+    buses: [i2c, uart, can, spi, dshot, pwm, usb, gpio, adc]
+    i2c_buses: 2
+    onboard_sensors: [imu_icm42688p, internal_baro_dps310]
+    has_onboard_compass: false
+    firmware_targets:
+      ardupilot_copter:
+        supported: true
+        target_name: "CubeOrangePlus"
+        min_version: "4.4.0"
+      ardusub:
+        supported: true
+        target_name: "CubeOrangePlus"
+        min_version: "4.5.0"
+      px4:
+        supported: true
+        target_name: "cubepilot_cubeorangeplus"
+        min_version: "1.14.0"
+
+  matek_h743_wing:
+    name: "Matek Systems H743-WING V3 (STM32H743, 6-36V Dual BEC)"
+    vin_min_v: 6.0
+    vin_max_v: 36.0
+    logic_v: 3.3
+    current_ma: 200
+    buses: [i2c, uart, can, spi, dshot, pwm, usb, gpio, adc]
+    i2c_buses: 2
+    onboard_sensors: [imu_icm42688p, internal_baro_dps310]
+    has_onboard_compass: false
+    firmware_targets:
+      ardupilot_copter:
+        supported: true
+        target_name: "MatekH743"
+        min_version: "4.4.0"
+      ardusub:
+        supported: true
+        target_name: "MatekH743"
+        min_version: "4.5.0"
+      px4:
+        supported: true
+        target_name: "matek_h743"
+        min_version: "1.14.0"
+
   btt_octopus_pro_h723:
     name: "BIGTREETECH Octopus Pro v1.1 (STM32H723, 8-Stepper)"
     vin_min_v: 12.0
     vin_max_v: 28.0
+    logic_v: 3.3
+    current_ma: 250
     buses: [spi, uart, can, i2c, pwm, gpio, usb, adc, stepper_tmc]
     i2c_buses: 1
     onboard_sensors: []
@@ -87,11 +143,35 @@ controllers:
       ardusub:
         supported: false
 
+  btt_manta_m8p:
+    name: "BIGTREETECH Manta M8P V2.0 (STM32H723, 8-Stepper + CB1/CM4 Dock)"
+    vin_min_v: 12.0
+    vin_max_v: 28.0
+    logic_v: 3.3
+    current_ma: 300
+    buses: [spi, uart, can, i2c, pwm, gpio, usb, adc, stepper_tmc]
+    i2c_buses: 1
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      klipper:
+        supported: true
+        target_name: "stm32h723xx"
+        min_version: "0.12.0"
+      marlin:
+        supported: true
+        target_name: "BOARD_BTT_MANTA_M8P_V2_0"
+        min_version: "2.1.2"
+      ardusub:
+        supported: false
+
   btt_skr3_ez:
     # Input 12-24 V, motor supply up to 48 V, STM32H743VI: https://global.bttwiki.com/SKR%203%20EZ.html
     name: "BIGTREETECH SKR 3 EZ (STM32H743, 5-Stepper, 48 V motor supply)"
     vin_min_v: 12.0
     vin_max_v: 24.5
+    logic_v: 3.3
+    current_ma: 220
     buses: [spi, uart, can, i2c, pwm, gpio, usb, adc, stepper_tmc]
     i2c_buses: 1
     onboard_sensors: []
@@ -112,6 +192,8 @@ controllers:
     name: "BIGTREETECH SKR Pico v1.0 (RP2040, 4-Stepper TMC2209)"
     vin_min_v: 12.0
     vin_max_v: 28.0
+    logic_v: 3.3
+    current_ma: 120
     buses: [spi, uart, i2c, pwm, gpio, usb, adc, stepper_tmc]
     i2c_buses: 1
     onboard_sensors: []
@@ -133,6 +215,8 @@ controllers:
     name: "PJRC Teensy 4.1 (i.MX RT1062 — Custom Robotics / Test-Stand Controller)"
     vin_min_v: 3.6
     vin_max_v: 5.5
+    logic_v: 3.3
+    current_ma: 110
     buses: [i2c, uart, spi, can, pwm, gpio, adc, usb, ethernet]
     i2c_buses: 3
     onboard_sensors: []
@@ -147,10 +231,52 @@ controllers:
         target_name: "teensy41"
         min_version: "3.7"
 
+  stm32g474:
+    name: "STMicroelectronics STM32G474 (Cortex-M4F, HRTIM Motor/Power Control MCU)"
+    vin_min_v: 3.0
+    vin_max_v: 5.5
+    logic_v: 3.3
+    current_ma: 60
+    buses: [i2c, uart, spi, can, pwm, gpio, adc, usb]
+    i2c_buses: 3
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      custom_rtos:
+        supported: true
+        target_name: "stm32g474re"
+        min_version: "1.0"
+      zephyr:
+        supported: true
+        target_name: "nucleo_g474re"
+        min_version: "3.5"
+
+  esp32_s3:
+    name: "Espressif ESP32-S3 (Dual-Core LX7 Wi-Fi/BLE MCU)"
+    vin_min_v: 3.0
+    vin_max_v: 5.5
+    logic_v: 3.3
+    current_ma: 120
+    buses: [i2c, uart, spi, pwm, gpio, adc, usb, rs485]
+    i2c_buses: 2
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      custom_rtos:
+        supported: true
+        target_name: "esp32s3_idf"
+        min_version: "5.1"
+      zephyr:
+        supported: true
+        target_name: "esp32s3_devkitm"
+        min_version: "3.6"
+
   arduino_mega2560:
-    name: "Arduino Mega 2560 / ATmega2560 (8-bit AVR Embedded Controller)"
+    name: "Arduino Mega 2560 / ATmega2560 (8-bit AVR Embedded Controller, 5V Logic)"
     vin_min_v: 7.0
     vin_max_v: 12.0
+    logic_v: 5.0
+    current_ma: 80
     buses: [i2c, uart, spi, pwm, gpio, adc, usb]
     i2c_buses: 1
     onboard_sensors: []
@@ -160,11 +286,17 @@ controllers:
         supported: true
         target_name: "BOARD_RAMPS_14_EFB"
         min_version: "2.1"
+      arduino_avr:
+        supported: true
+        target_name: "atmega2560"
+        min_version: "1.8"
 
   rp2040_mcu:
     name: "Raspberry Pi RP2040 Microcontroller (Pico / Custom Supervisor MCU)"
     vin_min_v: 2.7
     vin_max_v: 3.63
+    logic_v: 3.3
+    current_ma: 45
     buses: [i2c, uart, spi, pwm, gpio, adc, usb, dynamixel_ttl]
     i2c_buses: 2
     onboard_sensors: []
@@ -174,6 +306,10 @@ controllers:
         supported: true
         target_name: "rp2040_pico_sdk"
         min_version: "1.5.0"
+      zephyr:
+        supported: true
+        target_name: "rpi_pico"
+        min_version: "3.5"
       klipper:
         supported: true
         target_name: "rp2040"
@@ -181,6 +317,108 @@ controllers:
       arduino_avr:
         supported: false
         note: "ARM Cortex-M0+ (use custom_rtos / pico-sdk or arduino-pico)."
+
+  rp2040:
+    name: "Raspberry Pi RP2040 Microcontroller (Pico / Embedded MCU)"
+    vin_min_v: 2.7
+    vin_max_v: 3.63
+    logic_v: 3.3
+    current_ma: 45
+    buses: [i2c, uart, spi, pwm, gpio, adc, usb, dynamixel_ttl]
+    i2c_buses: 2
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      custom_rtos:
+        supported: true
+        target_name: "rp2040_pico_sdk"
+        min_version: "1.5.0"
+      zephyr:
+        supported: true
+        target_name: "rpi_pico"
+        min_version: "3.5"
+      klipper:
+        supported: true
+        target_name: "rp2040"
+        min_version: "0.11.0"
+      arduino_avr:
+        supported: false
+        note: "ARM Cortex-M0+ (use custom_rtos / pico-sdk or zephyr)."
+
+  raspberry_pi_5:
+    name: "Raspberry Pi 5 (Quad-Core Cortex-A76 Host / Companion SBC)"
+    vin_min_v: 4.75
+    vin_max_v: 5.25
+    logic_v: 3.3
+    current_ma: 1200
+    buses: [usb, ethernet, i2c, uart, spi, gpio, csi, pwm]
+    i2c_buses: 2
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      klipper:
+        supported: true
+        target_name: "linux_host"
+        min_version: "0.12.0"
+      custom_rtos:
+        supported: true
+        target_name: "linux_arm64"
+        min_version: "1.0"
+      ardusub:
+        supported: false
+        note: "Runs BlueOS companion OS; pair with a flight controller (e.g. Navigator HAT or Lucid H7) for ArduSub."
+
+  jetson_orin_nano:
+    name: "NVIDIA Jetson Orin Nano (6-Core ARM64 + Ampere GPU Companion SBC)"
+    vin_min_v: 5.0
+    vin_max_v: 20.0
+    logic_v: 3.3
+    current_ma: 2500
+    buses: [usb, ethernet, i2c, uart, spi, gpio, csi, can, pwm]
+    i2c_buses: 2
+    onboard_sensors: []
+    has_onboard_compass: false
+    firmware_targets:
+      custom_rtos:
+        supported: true
+        target_name: "jetson_orin_nano"
+        min_version: "1.0"
+      klipper:
+        supported: true
+        target_name: "linux_host"
+        min_version: "0.12.0"
+
+companions:
+  raspberry_pi_5:
+    name: "Raspberry Pi 5 Companion SBC"
+    logic_v: 3.3
+    current_ma: 1200
+    buses: [usb, ethernet, i2c, uart, spi, gpio, csi]
+    i2c_buses: 2
+  raspberry_pi_4:
+    name: "Raspberry Pi 4B Companion SBC"
+    logic_v: 3.3
+    current_ma: 900
+    buses: [usb, ethernet, i2c, uart, spi, gpio, csi]
+    i2c_buses: 2
+  raspberry_pi_cm4:
+    name: "Raspberry Pi Compute Module 4"
+    logic_v: 3.3
+    current_ma: 850
+    buses: [usb, ethernet, i2c, uart, spi, gpio, csi]
+    i2c_buses: 2
+  jetson_orin_nano:
+    name: "NVIDIA Jetson Orin Nano Companion SBC"
+    logic_v: 3.3
+    current_ma: 2500
+    buses: [usb, ethernet, i2c, uart, spi, gpio, csi, can]
+    i2c_buses: 2
+  btt_cb1:
+    name: "BIGTREETECH CB1 Host Compute Module"
+    logic_v: 3.3
+    current_ma: 650
+    buses: [usb, ethernet, i2c, uart, spi, gpio]
+    i2c_buses: 1
 
 firmwares:
   ardupilot_copter:
@@ -215,6 +453,19 @@ firmwares:
     stock_multiaxis_5dof: false
     note: "Stock Klipper supports 3-axis + independent multi-Z; true 5-axis simultaneous kinematics require custom kinematics module."
 
+  marlin:
+    name: "Marlin 3D Printer Firmware"
+    sitl_engine: "marlin_sim"
+    stock_frames: [cartesian, corexy, delta, corexz]
+    stock_multiaxis_5dof: false
+    note: "Standard Marlin 2.1+ firmware for Cartesian, CoreXY, Delta, and CoreXZ 3D printers."
+
+  zephyr:
+    name: "Zephyr RTOS Embedded Firmware"
+    sitl_engine: "renode_sitl"
+    stock_frames: [custom, pressure_fed_stand, mechatronic]
+    note: "Portable open-source RTOS supporting STM32, i.MX RT, ESP32, RP2040, and Renode/native_sim emulation."
+
   custom_rtos:
     name: "Custom Embedded C++/FreeRTOS/Zephyr Firmware"
     sitl_engine: "renode_sitl"
@@ -229,6 +480,10 @@ peripherals:
   imu_icm42688p:
     name: "6-Axis IMU (ICM-42688-P / BMI270)"
     bus: spi
+    logic_v: 3.3
+    logic_v_min: 1.71
+    logic_v_max: 3.6
+    current_ma: 2
     observes: [imu_attitude, angular_rates, linear_accel]
     requires_wet_penetrator: false
     drivers:
@@ -236,42 +491,70 @@ peripherals:
       ardupilot_copter: {status: supported}
       px4: {status: supported}
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   internal_baro_dps310:
-    name: "Onboard Internal Barometer (DPS310 inside Sealed WTE)"
+    name: "Onboard Barometer (DPS310)"
     bus: spi
+    logic_v: 3.3
+    logic_v_min: 1.7
+    logic_v_max: 3.6
+    current_ma: 1
     observes: [enclosure_internal_pressure]   # CANNOT observe external water depth inside a rigid sealed WTE!
+    observes_by_domain:
+      rov: [enclosure_internal_pressure]
+      drone: [baro_altitude_m, ambient_pressure_pa]
+      general: [baro_altitude_m, ambient_pressure_pa]
     requires_wet_penetrator: false
     drivers:
       ardusub: {status: supported, note: "Measures sealed hull internal air pressure ONLY — NOT external water depth!"}
+      ardupilot_copter: {status: supported, note: "Native AP_Baro atmospheric altitude barometer on vented aerial frames."}
       px4: {status: supported}
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   ms5837_bar30:
     name: "Blue Robotics Bar30 Wet Depth Sensor (MS5837-30BA)"
     bus: i2c
     i2c_addr: "0x76"
+    logic_v: 3.3
+    logic_v_min: 1.5
+    logic_v_max: 3.6
+    current_ma: 2
     observes: [water_depth_m, water_temp_c]
     requires_wet_penetrator: true
     drivers:
       ardusub: {status: supported, note: "Native auto-probe I2C MS5837; required for ArduSub ALT_HOLD / Depth Hold."}
       px4: {status: supported}
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   external_compass_ist8310:
     name: "External I2C Magnetometer / Compass (IST8310 / RM3100)"
     bus: i2c
     i2c_addr: "0x0E"
+    logic_v: 3.3
+    logic_v_min: 1.8
+    logic_v_max: 3.6
+    current_ma: 1
     observes: [magnetic_heading]
     requires_wet_penetrator: false
     drivers:
       ardusub: {status: supported, note: "Required for magnetic heading hold on compassless FCs like TBS Lucid H7."}
       ardupilot_copter: {status: supported}
       px4: {status: supported}
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   ina238:
     name: "TI INA238 85V I2C Voltage & Current Monitor"
     bus: i2c
     i2c_addr: "0x45"
+    logic_v: 3.3
+    logic_v_min: 2.7
+    logic_v_max: 5.5
+    current_ma: 1
+    pcb_symbol_keyword: "ina238"
     observes: [battery_voltage_v, aux_current_a]
     requires_wet_penetrator: false
     drivers:
@@ -281,41 +564,64 @@ peripherals:
       klipper: {status: supported}
       arduino_avr: {status: supported}
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   lm393_bilge_leak:
     name: "LM393 Bilge Sump Leak Comparator (Digital GPIO)"
     bus: gpio
+    logic_v: 3.3
+    logic_v_min: 2.0
+    logic_v_max: 5.5
+    current_ma: 2
+    pcb_symbol_keyword: "lm393"
     observes: [bilge_leak_flag]
     requires_wet_penetrator: false
     drivers:
       ardusub: {status: supported, note: "Native ArduSub LEAK1_PIN digital input + failsafe trigger."}
       px4: {status: warn, note: "Requires custom GPIO leak monitor module in PX4."}
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   am32_esc_dshot3d:
     name: "AM32 12S 4-in-1 ESC (DShot3D Reversible + Serial ESC_TELEM)"
     bus: dshot
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 40
     observes: [motor_rpm_telem, traction_current_a, esc_temp_c]
     requires_wet_penetrator: false
     drivers:
       ardusub:
         status: warn
         note: "Lucid H7 timers support DShot3D + KISS/AM32 ESC_TELEM, but ArduSub stock AP_Motors6DOF primarily tests bidirectional PWM (1100-1900us). Verify reversible DShot3D neutral/zero-deadband & AM32 current cap on Gate-2 Bench HITL!"
+      ardupilot_copter: {status: supported}
       px4: {status: warn, note: "Verify reversible 3D DShot scaling in PX4."}
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   am32_esc_pwm:
     name: "AM32 12S 4-in-1 ESC (Bidirectional PWM 1100-1900us + Serial ESC_TELEM)"
     bus: pwm
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 40
     observes: [motor_rpm_telem, traction_current_a, esc_temp_c]
     requires_wet_penetrator: false
     drivers:
       ardusub: {status: supported, note: "Standard ArduSub bidirectional thruster interface (1500us neutral) + UART ESC_TELEM."}
+      ardupilot_copter: {status: supported}
       px4: {status: supported}
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   fathom_x_plc:
     name: "Blue Robotics Fathom-X HomePlug AV Tether Interface"
     bus: ethernet
+    logic_v: 3.3
+    current_ma: 180
+    companion_capable: true
     observes: [tether_link_up]
     requires_wet_penetrator: true
     drivers:
@@ -325,6 +631,10 @@ peripherals:
   lumen_r2_pwm:
     name: "Blue Robotics Lumen R2 Subsea Light (PWM Dimming)"
     bus: pwm
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 5
     observes: []
     requires_wet_penetrator: true
     drivers:
@@ -334,6 +644,9 @@ peripherals:
   dvl_a50:
     name: "Water Linked DVL-A50 Doppler Velocity Log"
     bus: ethernet
+    logic_v: 3.3
+    current_ma: 350
+    companion_capable: true
     observes: [velocity_xy_body, position_xy_ned, altitude_above_seabed]
     requires_wet_penetrator: true
     drivers:
@@ -343,25 +656,39 @@ peripherals:
   usb_camera_uvc:
     name: "USB UVC Camera (Companion SBC / Crowsnest / BlueOS)"
     bus: usb
+    logic_v: 3.3
+    current_ma: 250
+    companion_capable: true
     observes: [pilot_video_feed]
     requires_wet_penetrator: false
     drivers:
       ardusub: {status: supported, note: "Native BlueOS video stream over Fathom-X Ethernet."}
       klipper: {status: supported, note: "Native Klipper host / Crowsnest / Moonraker UVC video stream."}
+      custom_rtos: {status: supported}
 
   ads1220_load_cell:
     name: "TI ADS1220 24-bit SPI Load-Cell ADC (Strain-Gauge Bed Z-Probe)"
     bus: spi
+    logic_v: 3.3
+    logic_v_min: 2.3
+    logic_v_max: 5.5
+    current_ma: 2
+    pcb_symbol_keyword: "ads1220"
     observes: [bed_z_height]
     requires_wet_penetrator: false
     drivers:
       klipper: {status: supported, note: "Native Klipper load_cell / load_cell_probe SPI ADS1220 driver."}
       arduino_avr: {status: supported}
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   bltouch_z_probe:
     name: "Bed-Leveling Z Probe (BLTouch / Inductive / Eddy)"
     bus: gpio
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 15
     observes: [bed_z_height]
     requires_wet_penetrator: false
     drivers:
@@ -371,22 +698,38 @@ peripherals:
   adxl345_imu:
     name: "ADXL345 / LIS2DW Resonance Accelerometer"
     bus: spi
+    logic_v: 3.3
+    logic_v_min: 2.0
+    logic_v_max: 3.6
+    current_ma: 1
+    pcb_symbol_keyword: "adxl345"
     observes: [gantry_vibration_fft]
     requires_wet_penetrator: false
     drivers:
       klipper: {status: supported}
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   pt_chamber_analog:
     name: "High-Speed Chamber Pressure Transducer (0-1000 psi, 4-20mA/0-5V)"
     bus: adc
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 20
     observes: [chamber_pressure_pa]
     requires_wet_penetrator: false
     drivers:
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   ntc_thermistor_100k:
     name: "100k NTC Thermistor (Hotend / Heated Bed / Enclosure Temp)"
     bus: adc
+    logic_v: 3.3
+    logic_v_min: 1.8
+    logic_v_max: 5.5
+    current_ma: 1
     observes: [heater_temp_c]
     requires_wet_penetrator: false
     drivers:
@@ -394,15 +737,22 @@ peripherals:
       marlin: {status: supported}
       arduino_avr: {status: supported}
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
 
   ina219_power_monitor:
     name: "TI INA219 26V Bidirectional I2C Power/Current Monitor"
     bus: i2c
     i2c_addr: "0x40"
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 1
+    pcb_symbol_keyword: "ina219"
     observes: [battery_voltage_v, battery_current_a, aux_current_a]
     requires_wet_penetrator: false
     drivers:
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
       arduino_avr: {status: supported}
       klipper: {status: supported}
       ardusub: {status: supported}
@@ -410,23 +760,182 @@ peripherals:
       px4: {status: supported}
 
   xl330_m288_t:
-    name: "ROBOTIS DYNAMIXEL XL330-M288-T (5V, 1 Mbps TTL, AS5601 Encoder + Current Sense)"
+    name: "ROBOTIS DYNAMIXEL XL330-M288-T (5V Power, 3.3V-Tolerant 1 Mbps TTL, AS5601 Encoder + Current Sense)"
     bus: dynamixel_ttl
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 60
     observes: [actuator_pos_deg, actuator_load_pct]
     requires_wet_penetrator: false
     drivers:
       custom_rtos: {status: supported}
+      zephyr: {status: supported}
       arduino_avr: {status: supported}
 
   pi_hq_camera_csi:
     name: "Raspberry Pi HQ Camera (Sony IMX477 12.3 MP, MIPI CSI-2)"
     bus: csi
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 3.6
+    current_ma: 280
+    companion_capable: true
     observes: [pilot_video_feed, camera_video_feed]
     requires_wet_penetrator: false
     drivers:
       custom_rtos: {status: supported}
       klipper: {status: supported}
       ardusub: {status: supported}
+
+  dronecan_gps:
+    name: "DroneCAN GNSS & Compass Module (u-blox M10 / Here3+ CAN)"
+    bus: can
+    logic_v: 3.3
+    current_ma: 90
+    observes: [gps_position_lla, velocity_ned, magnetic_heading]
+    requires_wet_penetrator: false
+    drivers:
+      ardupilot_copter: {status: supported, note: "Native ArduPilot DroneCAN GPS + Compass."}
+      ardusub: {status: supported}
+      px4: {status: supported}
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
+
+  dronecan_esc:
+    name: "DroneCAN Brushless ESC with RPM & Current Telemetry"
+    bus: can
+    logic_v: 3.3
+    current_ma: 50
+    observes: [motor_rpm_telem, traction_current_a, esc_temp_c]
+    requires_wet_penetrator: false
+    drivers:
+      ardupilot_copter: {status: supported, note: "Native ArduPilot DroneCAN ESC command & telemetry."}
+      ardusub: {status: supported}
+      px4: {status: supported}
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
+
+  rs485_transceiver:
+    name: "Isolated RS-485 Half-Duplex Transceiver (ADM2587E / MAX485)"
+    bus: uart
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 25
+    pcb_symbol_keyword: "max485"
+    observes: [fieldbus_telemetry]
+    requires_wet_penetrator: false
+    drivers:
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
+      arduino_avr: {status: supported}
+      klipper: {status: supported}
+      marlin: {status: supported}
+
+  bme280_env:
+    name: "Bosch BME280 Environmental Sensor (Temp / Humidity / Pressure, I2C)"
+    bus: i2c
+    i2c_addr: "0x76"
+    logic_v: 3.3
+    logic_v_min: 1.71
+    logic_v_max: 3.6
+    current_ma: 1
+    pcb_symbol_keyword: "bme280"
+    observes: [ambient_temp_c, ambient_pressure_pa, relative_humidity_pct]
+    requires_wet_penetrator: false
+    drivers:
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
+      arduino_avr: {status: supported}
+      klipper: {status: supported}
+      ardupilot_copter: {status: supported}
+      ardusub: {status: supported}
+      px4: {status: supported}
+
+  vl53l1x_tof:
+    name: "ST VL53L1X Time-of-Flight Laser Rangefinder (4 m, I2C)"
+    bus: i2c
+    i2c_addr: "0x29"
+    logic_v: 3.3
+    logic_v_min: 2.6
+    logic_v_max: 3.5
+    current_ma: 20
+    pcb_symbol_keyword: "vl53l1x"
+    observes: [range_distance_m]
+    requires_wet_penetrator: false
+    drivers:
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
+      arduino_avr: {status: supported}
+      klipper: {status: supported}
+      ardupilot_copter: {status: supported}
+      ardusub: {status: supported}
+      px4: {status: supported}
+
+  as5048a_encoder:
+    name: "ams AS5048A 14-Bit Magnetic Rotary Position Encoder (SPI)"
+    bus: spi
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 15
+    pcb_symbol_keyword: "as5048a"
+    observes: [actuator_pos_deg]
+    requires_wet_penetrator: false
+    drivers:
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
+      arduino_avr: {status: supported}
+      klipper: {status: supported}
+
+  tmc2209_driver:
+    name: "Trinamic TMC2209 SilentStepStick UART Stepper Driver (StallGuard4)"
+    bus: stepper_tmc
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.25
+    current_ma: 15
+    pcb_symbol_keyword: "tmc2209"
+    observes: [stepper_stallguard]
+    requires_wet_penetrator: false
+    drivers:
+      klipper: {status: supported, note: "Native Klipper [tmc2209] UART driver + sensorless homing."}
+      marlin: {status: supported, note: "Native Marlin TMCStepper UART driver."}
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
+
+  optical_endstop:
+    name: "Optical Slot Endstop / Homing Limit Switch (Digital GPIO)"
+    bus: gpio
+    logic_v: 3.3
+    logic_v_min: 3.0
+    logic_v_max: 5.5
+    current_ma: 15
+    observes: [axis_home_switch]
+    requires_wet_penetrator: false
+    drivers:
+      klipper: {status: supported}
+      marlin: {status: supported}
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
+      arduino_avr: {status: supported}
+
+  pt1000_rtd:
+    name: "PT1000 Platinum RTD High-Temperature Sensor (Hotend / Chamber)"
+    bus: adc
+    logic_v: 3.3
+    logic_v_min: 1.8
+    logic_v_max: 5.5
+    current_ma: 2
+    observes: [heater_temp_c]
+    requires_wet_penetrator: false
+    drivers:
+      klipper: {status: supported}
+      marlin: {status: supported}
+      custom_rtos: {status: supported}
+      zephyr: {status: supported}
+      arduino_avr: {status: supported}
 
 # Required physical observable states per closed-loop control / safety mode!
 # Used BOTH by the Tier-0 compatibility gate AND by physics simulators to forbid "god-mode" cheating.
@@ -441,7 +950,7 @@ control_mode_observability:
     title: "Magnetic Heading Hold (Closed-Loop Yaw Reference)"
     domains: [rov, drone]
     required_states: [magnetic_heading]
-    failure_hint: "Add an external I2C compass (e.g. IST8310/RM3100) — TBS Lucid H7 has no onboard magnetometer (gyro-only yaw will drift over time)."
+    failure_hint: "Add an external I2C/DroneCAN compass (e.g. IST8310/RM3100/DroneCAN GPS) — compassless FCs drift over time on gyro-only yaw."
 
   depth_hold:
     title: "Autonomous Depth Hold / Closed-Loop Dive (ALT_HOLD)"
@@ -459,7 +968,7 @@ control_mode_observability:
     title: "Automatic Single-Thruster-Out Detection & Reallocation"
     domains: [rov]
     required_states: [motor_rpm_telem]
-    failure_hint: "Wire ESC telemetry (AM32 serial ESC_TELEM or bidirectional DShot RPM) to the FC so firmware can detect a dead thruster."
+    failure_hint: "Wire ESC telemetry (AM32 serial ESC_TELEM, DroneCAN ESC, or bidirectional DShot RPM) to the FC so firmware can detect a dead thruster."
 
   bilge_leak_failsafe:
     title: "Automatic Bilge-Leak Cutoff & Surface Failsafe"
@@ -471,13 +980,13 @@ control_mode_observability:
     title: "Pack Voltage & Current Failsafe Monitoring"
     domains: [rov, drone, multi_axis_printer, pressure_fed_rocket, general]
     required_states: [battery_voltage_v]
-    failure_hint: "Add a supported voltage/current monitor (e.g. INA238 I2C or analog divider)."
+    failure_hint: "Add a supported voltage/current monitor (e.g. INA238 / INA219 I2C or analog divider)."
 
   bed_mesh_leveling:
     title: "Automated 3D Printer Bed Mesh Leveling"
     domains: [multi_axis_printer]
     required_states: [bed_z_height]
-    failure_hint: "Add a supported Z-probe (BLTouch / Beacon / Eddy)."
+    failure_hint: "Add a supported Z-probe (BLTouch / Load Cell / Inductive / Eddy)."
 
   input_shaping_calibration:
     title: "Automated Input Shaper Resonance Measurement"
@@ -489,7 +998,7 @@ control_mode_observability:
     title: "Closed-Loop Heater PID & Thermal Runaway Watchdog"
     domains: [multi_axis_printer, general]
     required_states: [heater_temp_c]
-    failure_hint: "Add an NTC thermistor or thermocouple wired to controller ADC."
+    failure_hint: "Add an NTC thermistor or PT1000 RTD wired to controller ADC."
 
   rocket_redline_abort:
     title: "Rocket Chamber Over-Pressure / Hard-Start Redline Abort"

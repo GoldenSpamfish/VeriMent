@@ -176,6 +176,11 @@ def test_slice_for_bambu_multi_material_interface_and_wipe_tower(
         pp_arg = cmd[cmd.index("--load-settings") + 1].split(";")[1]
         captured["process_cfg"] = json.loads(pathlib.Path(pp_arg).read_text(encoding="utf-8"))
         captured["filaments_arg"] = cmd[cmd.index("--load-filaments") + 1]
+        with zipfile.ZipFile(out_3mf, "w") as zf:
+            zf.writestr(
+                "Metadata/slice_info.config",
+                '<config><plate><metadata key="printer_model_id" value=""/></plate></config>',
+            )
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(bp.subprocess, "run", fake_run)

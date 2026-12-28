@@ -35,6 +35,29 @@ def infer_missing_specs(item: InventoryItem) -> List[str]:
     return missing
 
 
+def enforce_known_cots_guardrail(item: InventoryItem, *, strict_all_categories: bool = False) -> bool:
+    """Enforce Level-2 anti-scrap guardrail: `known_cots` requires MPN AND (datasheet_url or key_specs).
+
+    Returns True if the item was downgraded to `prototype_only`.
+    """
+    needs_check = strict_all_categories or (item.category in ELEVATION_WORTHY_CATEGORIES)
+    if (
+        item.design_policy == DesignPolicy.KNOWN_COTS.value
+        and needs_check
+        and (not str(item.mpn or "").strip() or (not str(item.datasheet_url or "").strip() and not item.key_specs))
+    ):
+        item.design_policy = DesignPolicy.PROTOTYPE_ONLY.value
+        item.missing_specs = infer_missing_specs(item)
+        item.elevation_status = ElevationStatus.CANDIDATE.value
+        return True
+    if item.design_policy == DesignPolicy.PROTOTYPE_ONLY.value and item.category in ELEVATION_WORTHY_CATEGORIES:
+        if not item.missing_specs:
+            item.missing_specs = infer_missing_specs(item)
+        if item.elevation_status == ElevationStatus.NONE.value:
+            item.elevation_status = ElevationStatus.CANDIDATE.value
+    return False
+
+
 def find_elevation_candidates(store: InventoryStore) -> List[Dict[str, Any]]:
     """Return `prototype_only` items worth elevating to `known_cots` with clear guidance."""
     out: List[Dict[str, Any]] = []

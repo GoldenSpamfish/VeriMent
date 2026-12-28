@@ -28,7 +28,7 @@ import socket
 import struct
 import threading
 import time
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 
 # Standard MAVLink v2 CRC_EXTRA bytes per message ID (verified against mavlink/common.xml)
@@ -69,38 +69,6 @@ PAYLOAD_SIZES: Dict[int, int] = {
     113: 36,
     251: 18,
     253: 54,
-}
-
-ARDUSUB_MODE_NAMES: Dict[int, str] = {
-    0: "STABILIZE",
-    1: "ACRO",
-    2: "ALT_HOLD",
-    3: "AUTO",
-    4: "GUIDED",
-    7: "CIRCLE",
-    9: "SURFACE",
-    16: "POSHOLD",
-    19: "MANUAL",
-    20: "MOTOR_DETECT",
-    21: "SURFTRAK",
-}
-
-LUA_MODE_PWM: Dict[str, int] = {
-    "ANGLE_HOLD": 1100,
-    "DEPTH_CRUISE": 1300,
-    "TRACK_HOLD": 1450,
-    "STABILIZE": 1600,
-    "ACRO": 1750,
-    "MANUAL": 1900,
-}
-
-LUA_ID_TO_MODE: Dict[int, str] = {
-    1: "ANGLE_HOLD",
-    2: "DEPTH_CRUISE",
-    3: "TRACK_HOLD",
-    4: "STABILIZE",
-    5: "ACRO",
-    6: "MANUAL",
 }
 
 MAV_SEVERITY_NAMES: Dict[int, str] = {
@@ -167,10 +135,11 @@ class MavlinkFrame:
 
 
 class MavlinkStreamParser:
-    """Incremental MAVLink v1 (`0xFE`) + v2 (`0xFD`) byte-stream parser."""
+    """Incremental MAVLink v1 (`0xFE`) + v2 (`0xFD`) byte-stream parser with CRC validation."""
 
-    def __init__(self) -> None:
+    def __init__(self, crc_extra: Optional[Dict[int, int]] = None) -> None:
         self._buf = bytearray()
+        self._crc_extra = dict(CRC_EXTRA if crc_extra is None else crc_extra)
 
     def feed(self, data: bytes) -> List[MavlinkFrame]:
         self._buf.extend(data)
@@ -194,21 +163,33 @@ class MavlinkStreamParser:
                 msgid = buf[7] | (buf[8] << 8) | (buf[9] << 16)
                 payload = bytes(buf[10 : 10 + plen])
                 rx_crc = buf[10 + plen] | (buf[11 + plen] << 8)
-                del buf[:total]
-                if msgid in CRC_EXTRA:
-                    if x25_crc(hdr_crc_bytes + payload, CRC_EXTRA[msgid]) != rx_crc:
+                if msgid in self._crc_extra:
+                    if x25_crc(hdr_crc_bytes + payload, self._crc_extra[msgid]) != rx_crc:
+                        # Advance 1 byte to resync instead of dropping the entire candidate window
+                        del buf[:1]
                         continue
+                del buf[:total]
                 frames.append(MavlinkFrame(2, seq, sysid, compid, msgid, payload))
             elif stx == 0xFE:
                 plen = buf[1]
                 total = 6 + plen + 2
                 if len(buf) < total:
                     break
+                hdr_and_payload = bytes(buf[1 : 6 + plen])
                 seq = buf[2]
                 sysid = buf[3]
                 compid = buf[4]
                 msgid = buf[5]
                 payload = bytes(buf[6 : 6 + plen])
+                rx_crc = buf[6 + plen] | (buf[7 + plen] << 8)
+                if msgid in self._crc_extra:
+                    if x25_crc(hdr_and_payload, self._crc_extra[msgid]) != rx_crc:
+                        del buf[:1]
+                        continue
+                else:
+                    # Reject unknown unverified MAVLink v1 frames so stray 0xFE noise cannot inject frames
+                    del buf[:1]
+                    continue
                 del buf[:total]
                 frames.append(MavlinkFrame(1, seq, sysid, compid, msgid, payload))
             else:
@@ -235,7 +216,7 @@ def parse_endpoint(spec: str) -> Tuple[str, str, int]:
 
 
 class MavlinkSitlBridge:
-    """Thread-safe bidirectional MAVLink v2 GCS client for live ArduSub/ArduPilot SITL & HITL."""
+    """Thread-safe bidirectional MAVLink v2 GCS client for ArduPilot & PX4 SITL / HITL."""
 
     def __init__(self, endpoint: str = "udp:0.0.0.0:14550", *, gcs_sysid: int = 255, quiet: bool = False) -> None:
         self.endpoint = endpoint
@@ -246,6 +227,7 @@ class MavlinkSitlBridge:
 
         self._seq = 0
         self._lock = threading.Lock()
+        self._tx_lock = threading.Lock()
         self._stop = threading.Event()
         self._sock: Optional[socket.socket] = None
         self._udp_peer: Optional[Tuple[str, int]] = None
@@ -259,7 +241,7 @@ class MavlinkSitlBridge:
         self.target_compid: int = 1
         self.last_hb_monotonic: float = 0.0
         self.armed: bool = False
-        self.custom_mode: int = 19
+        self.custom_mode: int = 0
         self.base_mode: int = 0
         self.system_status: int = 0
         self.attitude_rad: Tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -275,7 +257,7 @@ class MavlinkSitlBridge:
 
     @property
     def connected(self) -> bool:
-        return (time.monotonic() - self.last_hb_monotonic) < 3.5
+        return self.last_hb_monotonic > 0.0 and (time.monotonic() - self.last_hb_monotonic) < 3.5
 
     def start(self) -> None:
         if self.proto in ("udp", "udpout"):
@@ -311,80 +293,78 @@ class MavlinkSitlBridge:
                 self._sock = None
 
     def _next_seq(self) -> int:
-        s = self._seq
-        self._seq = (self._seq + 1) & 0xFF
-        return s
+        with self._lock:
+            s = self._seq
+            self._seq = (self._seq + 1) & 0xFF
+            return s
+
+    def _close_sock_if_same(self, sock: Optional[socket.socket]) -> None:
+        with self._lock:
+            if sock is not None and self._sock is sock:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+                self._sock = None
 
     def _send_raw(self, pkt: bytes) -> bool:
-        with self._lock:
-            sock = self._sock
-            peer = self._udp_peer
-        if sock is None:
-            return False
-        try:
-            if self.proto in ("udp", "udpout"):
-                if peer is None:
-                    return False
-                sock.sendto(pkt, peer)
-            else:
-                sock.sendall(pkt)
-            self.tx_packets += 1
-            return True
-        except OSError:
-            if self.proto == "tcp":
+        with self._tx_lock:
+            with self._lock:
+                sock = self._sock
+                peer = self._udp_peer
+            if sock is None:
+                return False
+            try:
+                if self.proto in ("udp", "udpout"):
+                    if peer is None:
+                        return False
+                    sock.sendto(pkt, peer)
+                else:
+                    sock.sendall(pkt)
                 with self._lock:
-                    if self._sock is sock:
-                        try:
-                            sock.close()
-                        except OSError:
-                            pass
-                        self._sock = None
-            return False
+                    self.tx_packets += 1
+                return True
+            except OSError:
+                if self.proto == "tcp":
+                    self._close_sock_if_same(sock)
+                return False
 
     def _rx_loop(self) -> None:
         while not self._stop.is_set():
             if self.proto == "tcp":
-                if self._sock is None:
+                with self._lock:
+                    sock = self._sock
+                if sock is None:
                     try:
                         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                         s.settimeout(1.5)
                         s.connect((self.host, self.port))
                         s.settimeout(0.25)
                         with self._lock:
+                            if self._stop.is_set():
+                                s.close()
+                                break
                             self._sock = s
+                            sock = s
                     except OSError:
                         time.sleep(0.3)
                         continue
                 try:
-                    data = self._sock.recv(2048)
+                    data = sock.recv(2048)
                     if not data:
-                        with self._lock:
-                            if self._sock:
-                                self._sock.close()
-                                self._sock = None
+                        self._close_sock_if_same(sock)
                         continue
                     self._handle_bytes(data)
                 except socket.timeout:
                     if self.last_hb_monotonic > 0.0 and (time.monotonic() - self.last_hb_monotonic) > 4.5:
-                        with self._lock:
-                            if self._sock:
-                                try:
-                                    self._sock.close()
-                                except OSError:
-                                    pass
-                                self._sock = None
+                        self._close_sock_if_same(sock)
                     continue
                 except OSError:
-                    with self._lock:
-                        if self._sock:
-                            try:
-                                self._sock.close()
-                            except OSError:
-                                pass
-                            self._sock = None
+                    self._close_sock_if_same(sock)
                     time.sleep(0.3)
             else:
-                sock = self._sock
+                with self._lock:
+                    sock = self._sock
                 if sock is None:
                     break
                 try:
@@ -405,7 +385,8 @@ class MavlinkSitlBridge:
 
     def _handle_bytes(self, data: bytes) -> None:
         for fr in self._parser.feed(data):
-            self.rx_packets += 1
+            with self._lock:
+                self.rx_packets += 1
             pad_len = PAYLOAD_SIZES.get(fr.msgid, len(fr.payload))
             p = fr.payload.ljust(pad_len, b"\x00")
             if fr.msgid == 0:
@@ -425,8 +406,7 @@ class MavlinkSitlBridge:
                     self.last_hb_monotonic = time.monotonic()
                 if not self.quiet:
                     if first_conn:
-                        m_name = ARDUSUB_MODE_NAMES.get(int(custom_mode), str(custom_mode))
-                        print(f"[MAVLink Bridge] Connected to autopilot sysid={fr.sysid} (mode={m_name}, armed={new_armed})")
+                        print(f"[MAVLink Bridge] Connected to autopilot sysid={fr.sysid} (custom_mode={int(custom_mode)}, armed={new_armed})")
                     elif arm_changed:
                         print(f"[MAVLink Bridge] Autopilot state -> {'ARMED' if new_armed else 'DISARMED'}")
             elif fr.msgid == 30:
@@ -510,80 +490,36 @@ class MavlinkSitlBridge:
 
     def send_rc_override(
         self,
-        *,
-        roll: float = 0.0,
-        pitch: float = 0.0,
-        heave: float = 0.0,
-        yaw: float = 0.0,
-        surge: float = 0.0,
-        lateral: float = 0.0,
-        flight_mode: str = "ANGLE_HOLD",
-        level_pitch_pulse: bool = False,
-        target_depth_m: float = 3.5,
-        cav_guard: bool = True,
-        bg_ff: bool = True,
-        teth_ff: bool = True,
-        bank_turn: bool = False,
-        bilge_leak: bool = False,
-        thruster_health: Optional[List[int]] = None,
+        channels: Sequence[int],
     ) -> bool:
-        """Encode normalized pilot controls & auxiliary flags into MAVLink v2 RC_CHANNELS_OVERRIDE (CH1..CH12)."""
-        def _axis_pwm(v: float) -> int:
-            return max(1100, min(1900, int(round(1500.0 + max(-1.0, min(1.0, v)) * 400.0))))
-
-        ch1 = _axis_pwm(roll)
-        ch2 = _axis_pwm(pitch)
-        ch3 = _axis_pwm(heave)
-        ch4 = _axis_pwm(yaw)
-        ch5 = _axis_pwm(surge)
-        ch6 = _axis_pwm(lateral)
-        ch7 = LUA_MODE_PWM.get(flight_mode.upper(), 1100)
-        ch8 = 1900 if level_pitch_pulse else 1000
-        ch9 = max(1000, min(2000, int(round(1000.0 + max(0.0, min(20.0, target_depth_m)) * 50.0))))
-
-        flags = (1 if cav_guard else 0) | (2 if bg_ff else 0) | (4 if teth_ff else 0) | (8 if bank_turn else 0)
-        ch10 = 1050 + flags * 50
-        ch11 = 1900 if bilge_leak else 1000
-
-        h_mask = 15
-        if thruster_health is not None and len(thruster_health) >= 4:
-            h_mask = 0
-            for idx in range(4):
-                if thruster_health[idx]:
-                    h_mask |= (1 << idx)
-        ch12 = 1050 + h_mask * 50
+        """Send domain-agnostic MAVLink v2 RC_CHANNELS_OVERRIDE (up to 18 channels in µs; 0 = ignore)."""
+        ch = [max(0, min(65535, int(v))) for v in list(channels)[:18]]
+        if len(ch) < 18:
+            ch.extend([0] * (18 - len(ch)))
 
         payload = struct.pack(
             "<8HBB10H",
-            ch1, ch2, ch3, ch4, ch5, ch6, ch7, ch8,
+            ch[0], ch[1], ch[2], ch[3], ch[4], ch[5], ch[6], ch[7],
             self.target_sysid,
             self.target_compid,
-            ch9, ch10, ch11, ch12, 0, 0, 0, 0, 0, 0,
+            ch[8], ch[9], ch[10], ch[11], ch[12], ch[13], ch[14], ch[15], ch[16], ch[17],
         )
         pkt = pack_mavlink2(70, payload, seq=self._next_seq(), sysid=self.gcs_sysid, compid=self.gcs_compid)
         return self._send_raw(pkt)
 
-    def _get_named(self, *keys: str, default: Optional[float] = None) -> Optional[float]:
-        for k in keys:
-            if k in self.named_floats:
-                return self.named_floats[k]
-        return default
-
     def status_snapshot(self) -> Dict[str, Any]:
+        """Return a thread-safe, domain-agnostic telemetry snapshot."""
         with self._lock:
-            lua_mode_raw = self._get_named("ROV_MOD", "SQ_MOD", default=0.0) or 0.0
-            lua_mode_id = int(round(lua_mode_raw))
-            hlth_raw = self._get_named("ROV_HLTH", "SQ_HLTH", default=4.0) or 4.0
             return {
                 "mavlink_connected": self.connected,
                 "armed": self.armed,
-                "ardusub_mode": ARDUSUB_MODE_NAMES.get(self.custom_mode, f"MODE_{self.custom_mode}"),
                 "custom_mode": self.custom_mode,
-                "lua_mode": LUA_ID_TO_MODE.get(lua_mode_id, None),
-                "lua_theta_ref_deg": self._get_named("ROV_PIT", "SQ_PIT"),
-                "lua_yaw_ref_deg": self._get_named("ROV_YAW", "SQ_YAW"),
-                "lua_roll_shed": float(self._get_named("ROV_SHED", "SQ_SHED", default=0.0) or 0.0),
-                "lua_healthy_count": int(round(hlth_raw)),
+                "base_mode": self.base_mode,
+                "system_status": self.system_status,
+                "attitude_rad": self.attitude_rad,
+                "attitude_rate_rps": self.attitude_rate_rps,
+                "servo_raw": list(self.servo_raw),
+                "named_floats": dict(self.named_floats),
                 "messages": list(self.statustext_log)[-8:],
                 "rx_packets": self.rx_packets,
                 "tx_packets": self.tx_packets,

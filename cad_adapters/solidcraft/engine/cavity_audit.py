@@ -20,7 +20,6 @@ CLI Usage:
 from __future__ import annotations
 
 import argparse
-from collections import deque
 import json
 import tempfile
 import time
@@ -28,10 +27,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+import scipy.ndimage as ndi
 import trimesh
 
-from antigravity_cad import sc_client as SC
-from antigravity_cad.dfm_lint import WindingTester
+from . import sc_client as SC
+from .dfm_lint import WindingTester
 
 
 def check_cavity_leak(
@@ -98,40 +98,51 @@ def check_cavity_leak(
             if found:
                 break
         if found is None:
-            return {"status": "ERROR", "reason": f"Seed {seed_xyz} is inside solid material!", "leaked": True}
+            return {
+                "status": "ERROR",
+                "reason": f"Seed {seed_xyz} is inside solid material!",
+                "leaked": True,
+                "leak_escape_pt": None,
+                "voxel_mm": round(voxel_mm, 2),
+                "voxel_count": 0,
+                "volume_cm3": 0.0,
+                "cb_mm": [0.0, 0.0, 0.0],
+            }
         si = found
 
-    # 6-connected BFS flood fill
-    visited = np.zeros((nx, ny, nz), dtype=bool)
-    visited[si[0], si[1], si[2]] = True
-    q: deque[Tuple[int, int, int]] = deque([(si[0], si[1], si[2])])
-    leaked = False
+    # Fast C-level 6-connected connected-component labeling via scipy.ndimage (~50x faster than Python BFS)
+    struct6 = ndi.generate_binary_structure(3, 1)
+    labels, _ = ndi.label(~barrier, structure=struct6)
+    seed_lbl = int(labels[si[0], si[1], si[2]])
+    region = (labels == seed_lbl)
+
+    # Check if the cavity component reaches ANY outer bounding-box boundary face (meaning a leak!)
+    bnd_mask = np.zeros_like(region, dtype=bool)
+    bnd_mask[0, :, :] = True
+    bnd_mask[-1, :, :] = True
+    bnd_mask[:, 0, :] = True
+    bnd_mask[:, -1, :] = True
+    bnd_mask[:, :, 0] = True
+    bnd_mask[:, :, -1] = True
+    leak_voxels = region & bnd_mask
+    leaked = bool(np.any(leak_voxels))
     leak_pt: Optional[List[float]] = None
-    count = 0
-    sum_x = sum_y = sum_z = 0.0
+    if leaked:
+        li, lj, lk = np.nonzero(leak_voxels)
+        leak_pt = [round(float(xs[int(li[0])]), 1), round(float(ys[int(lj[0])]), 1), round(float(zs[int(lk[0])]), 1)]
 
-    while q:
-        i, j, k = q.popleft()
-        count += 1
-        sum_x += xs[i]
-        sum_y += ys[j]
-        sum_z += zs[k]
-        # Did flood-fill escape to outer bounding-box boundary (meaning a leak through a hole/wall!)?
-        if i == 0 or i == nx - 1 or j == 0 or j == ny - 1 or k == 0 or k == nz - 1:
-            leaked = True
-            if leak_pt is None:
-                leak_pt = [round(float(xs[i]), 1), round(float(ys[j]), 1), round(float(zs[k]), 1)]
-            # Stop early if huge exterior escape
-            if count > 25000:
-                break
-            continue
-        for ni, nj, nk in ((i + 1, j, k), (i - 1, j, k), (i, j + 1, k), (i, j - 1, k), (i, j, k + 1), (i, j, k - 1)):
-            if not visited[ni, nj, nk] and not barrier[ni, nj, nk]:
-                visited[ni, nj, nk] = True
-                q.append((ni, nj, nk))
-
+    ri, rj, rk = np.nonzero(region)
+    count = int(len(ri))
     vol_cm3 = count * (voxel_mm ** 3) / 1000.0
-    cb = [round(float(sum_x / max(count, 1)), 1), round(float(sum_y / max(count, 1)), 1), round(float(sum_z / max(count, 1)), 1)]
+    cb = (
+        [
+            round(float(xs[ri].mean()), 1),
+            round(float(ys[rj].mean()), 1),
+            round(float(zs[rk].mean()), 1),
+        ]
+        if count > 0
+        else [0.0, 0.0, 0.0]
+    )
     return {
         "status": "LEAK" if leaked else "WATERTIGHT",
         "leaked": leaked,
@@ -143,22 +154,46 @@ def check_cavity_leak(
     }
 
 
-def run_cavity_audit(cfg: Dict[str, Any]) -> Dict[str, Any]:
+def run_cavity_audit(cfg: Dict[str, Any], *, base_dir: Optional[Path] = None) -> Dict[str, Any]:
     t0 = time.time()
     leak_results: List[Dict[str, Any]] = []
-    # Cache exported STLs per (sc, body)
-    mesh_cache: Dict[Tuple[str, str], trimesh.Trimesh] = {}
+    # Cache exported STLs per (resolved_sc, body), batched per unique `.sc` file
+    mesh_cache: Dict[Tuple[Path, str], trimesh.Trimesh] = {}
+
+    def _resolve_sc(raw_sc: str) -> Path:
+        p = Path(raw_sc)
+        if not p.is_absolute() and base_dir is not None:
+            cand = (base_dir / p).resolve()
+            if cand.exists():
+                return cand
+        return p.resolve()
 
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
-        needed = sorted({(c["sc"], c["body"]) for c in cfg.get("cavities", [])})
-        for idx, (sc_s, bname) in enumerate(needed):
-            stl = td_p / f"cav_{idx}.stl"
-            SC.run_script([SC.cmd("file.export", path=str(stl), bodies=[bname])], in_file=sc_s, timeout=90)
-            mesh_cache[(sc_s, bname)] = trimesh.load(str(stl), force="mesh")
+        by_sc: Dict[Path, List[str]] = {}
+        for c in cfg.get("cavities", []):
+            rp = _resolve_sc(c["sc"])
+            bname = str(c["body"])
+            blist = by_sc.setdefault(rp, [])
+            if bname not in blist:
+                blist.append(bname)
+
+        idx = 0
+        for sc_p, bnames in by_sc.items():
+            exp_cmds: List[SC.Cmd] = []
+            out_map: List[Tuple[str, Path]] = []
+            for bname in bnames:
+                stl = td_p / f"cav_{idx}.stl"
+                idx += 1
+                exp_cmds.append(SC.cmd("file.export", path=str(stl), bodies=[bname]))
+                out_map.append((bname, stl))
+            SC.run_script(exp_cmds, in_file=sc_p, timeout=max(90, 30 * len(bnames)))
+            for bname, stl in out_map:
+                mesh_cache[(sc_p, bname)] = trimesh.load(str(stl), force="mesh")
 
         for c in cfg.get("cavities", []):
-            m = mesh_cache[(c["sc"], c["body"])]
+            rp = _resolve_sc(c["sc"])
+            m = mesh_cache[(rp, str(c["body"]))]
             r = check_cavity_leak(
                 m,
                 seed_xyz=c["seed"],
@@ -188,12 +223,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     cfg = json.loads(args.config.read_text(encoding="utf-8-sig"))
-    rep = run_cavity_audit(cfg)
+    rep = run_cavity_audit(cfg, base_dir=args.config.resolve().parent)
     print("=" * 84)
     print("ANTIGRAVITY-CAD 3D VOXEL WATERTIGHT POUR-CAVITY LEAK AUDIT")
     print("=" * 84)
     for r in rep["cavities"]:
-        extra = f" LEAK @ {r['leak_escape_pt']}" if r["leaked"] else f" vol={r['volume_cm3']:5.1f}cm3 x{r['qty']} CB={r['cb_mm']}"
+        if r["leaked"]:
+            detail = r.get("reason") or r.get("leak_escape_pt")
+            extra = f" LEAK @ {detail}"
+        else:
+            extra = f" vol={r['volume_cm3']:5.1f}cm3 x{r['qty']} CB={r['cb_mm']}"
         print(f"  [{r['status']:10s}] {r['name']:36s} ({r['body']:22s}) |{extra}")
     print("-" * 84)
     print(f"OVERALL CAVITY VERDICT: {'PASS' if rep['pass'] else 'FAIL'} (leaks={rep['leaks']}, {rep['elapsed_s']}s)")

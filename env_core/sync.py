@@ -12,6 +12,7 @@ its links are refreshed. Every other overlap stops with an explanation, because 
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 from pathlib import Path
@@ -185,14 +186,35 @@ def _is_mine(lock: Dict[str, Any], me: Dict[str, str]) -> bool:
 
 # --- Asking the remote -------------------------------------------------------
 
+_seen_lock = threading.Lock()
 _seen: Dict[str, Dict[str, Any]] = {}  # per repository: when it was last checked, and any error
-_checking = threading.Lock()
+_checking_meta = threading.Lock()
+_checking_locks: Dict[str, threading.Lock] = {}
+_state_cache_lock = threading.Lock()
+_state_cache: Dict[Tuple[str, str], Tuple[Any, Dict[str, Any]]] = {}
+
+
+def _repo_check_lock(repo_dir: Path) -> threading.Lock:
+    key = os.path.normcase(str(repo_dir))
+    with _checking_meta:
+        lk = _checking_locks.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _checking_locks[key] = lk
+        return lk
+
+
+def _invalidate_state_cache(root: Path) -> None:
+    key_prefix = os.path.normcase(str(Path(root).resolve()))
+    with _state_cache_lock:
+        for k in [k for k in _state_cache if k[0] == key_prefix]:
+            _state_cache.pop(k, None)
 
 
 def refresh(repo: Repo) -> None:
     """Learn what the remote has now. Fetches only this branch and the check-outs, and changes no file."""
     repo.need()
-    note = _seen.setdefault(str(repo.dir), {})
+    key = str(repo.dir)
     try:
         want = {f"refs/heads/{repo.branch}": repo.theirs, REF: REF}
         there = {}
@@ -207,28 +229,41 @@ def refresh(repo: Repo) -> None:
         for n, mine in want.items():
             if n not in there and have[n]:
                 _git(repo.root, "update-ref", "-d", mine)
-        note.update(at=time.time(), error="")
+        with _seen_lock:
+            _seen.setdefault(key, {}).update(at=time.time(), error="")
+        _invalidate_state_cache(repo.root)
         from env_core import cad_repo
 
         cad_repo.protect(repo.root)
     except SyncError as exc:
-        note.update(tried=time.time(), error=str(exc))
+        with _seen_lock:
+            _seen.setdefault(key, {}).update(tried=time.time(), error=str(exc))
+        _invalidate_state_cache(repo.root)
         raise
 
 
 def refresh_soon(repo: Repo) -> None:
-    """The same in the background, at most once a minute."""
-    note = _seen.setdefault(str(repo.dir), {})
-    if repo.why or time.time() - max(note.get("at", 0), note.get("tried", 0)) < CHECK_EVERY_S or not _checking.acquire(blocking=False):
+    """The same in the background, at most once a minute, scoped per repository."""
+    if repo.why:
+        return
+    key = str(repo.dir)
+    with _seen_lock:
+        note = dict(_seen.get(key) or {})
+    if time.time() - max(note.get("at", 0), note.get("tried", 0)) < CHECK_EVERY_S:
+        return
+    lk = _repo_check_lock(repo.dir)
+    if not lk.acquire(blocking=False):
         return
 
     def work() -> None:
         try:
             refresh(repo)
         except Exception as exc:  # noqa: BLE001 - shown with the state
-            note.update(tried=time.time(), error=str(exc)[:300])
+            with _seen_lock:
+                _seen.setdefault(key, {}).update(tried=time.time(), error=str(exc)[:300])
+            _invalidate_state_cache(repo.root)
         finally:
-            _checking.release()
+            lk.release()
 
     threading.Thread(target=work, daemon=True).start()
 
@@ -652,6 +687,7 @@ def check_in(root: Path, live_dir: Path, rels: Sequence[str], message: str = "")
 
 # --- Assemblies that hold older parts ----------------------------------------
 
+_old_lock = threading.Lock()
 _old: Dict[str, Dict[str, Any]] = {}  # per assembly: what SolidCraft said, and about which files
 
 
@@ -666,19 +702,31 @@ def old_links(root: Path) -> List[Dict[str, Any]]:
             key = [(str(p), p.stat().st_mtime_ns) for p in (m["path"], *sorted(set(files.values()))) if p.is_file()]
         except OSError:
             continue
-        known = _old.get(str(m["path"]))
-        if not known or known["key"] != key and known["state"] != "checking":
-            known = _old[str(m["path"])] = {"key": key, "state": "checking", "parts": []}
-
-            def work(known: Dict[str, Any] = known, asm: Path = m["path"], files: Dict[int, Path] = files) -> None:
+        asm_key = str(m["path"])
+        spawn = False
+        with _old_lock:
+            known = _old.get(asm_key)
+            if not known or (known["key"] != key and known["state"] != "checking"):
+                known = _old[asm_key] = {"key": key, "state": "checking", "parts": []}
+                spawn = True
+            snap = {k: (list(v) if isinstance(v, list) else v) for k, v in known.items() if k != "key"}
+        if spawn:
+            def work(asm_key: str = asm_key, expected_key: Any = key, asm: Path = m["path"], files: Dict[int, Path] = files) -> None:
                 try:
                     old = {files[i] for i in part_edit.changed_links(asm) if i in files}
-                    known.update(state="done", parts=sorted(p.relative_to(root).as_posix() for p in old if p.is_relative_to(root)))
+                    parts = sorted(p.relative_to(root).as_posix() for p in old if p.is_relative_to(root))
+                    with _old_lock:
+                        cur = _old.get(asm_key)
+                        if cur is not None and cur.get("key") == expected_key:
+                            cur.update(state="done", parts=parts)
                 except Exception as exc:  # noqa: BLE001 - shown to the user
-                    known.update(state="error", error=str(exc)[:300])
+                    with _old_lock:
+                        cur = _old.get(asm_key)
+                        if cur is not None and cur.get("key") == expected_key:
+                            cur.update(state="error", error=str(exc)[:300])
 
             threading.Thread(target=work, daemon=True).start()
-        out.append({"path": m["path"].relative_to(root).as_posix(), **{k: v for k, v in known.items() if k != "key"}})
+        out.append({"path": m["path"].relative_to(root).as_posix(), **snap})
     return out
 
 
@@ -699,17 +747,91 @@ def refresh_assembly(root: Path, live_dir: Path, rel: str) -> Dict[str, Any]:
 # --- For the workbench and the command line ----------------------------------
 
 
+def _sync_stat_sig(root: Path, live_dir: Path) -> Optional[Tuple[Any, ...]]:
+    """Fast stat-only fingerprint of Git refs/index, CAD files, and live relinks to cache idle sync polls."""
+    root_p = Path(root).resolve()
+    git_dir = root_p / ".git"
+    if git_dir.is_file():
+        try:
+            txt = git_dir.read_text(encoding="utf-8", errors="ignore").strip()
+            if txt.startswith("gitdir:"):
+                raw = txt.split(":", 1)[1].strip()
+                git_dir = (root_p / raw).resolve() if not Path(raw).is_absolute() else Path(raw).resolve()
+        except OSError:
+            return None
+    if not git_dir.is_dir():
+        return None
+    probes = [
+        git_dir / "HEAD",
+        git_dir / "index",
+        git_dir / "packed-refs",
+        git_dir / "config",
+        git_dir / "refs" / "veriment" / "locks",
+        git_dir / "refs" / "heads",
+        git_dir / "refs" / "remotes",
+        Path(live_dir) / "relinks.json",
+        Path(live_dir) / "edits",
+    ]
+    sig: List[Any] = []
+    for p in probes:
+        try:
+            st = p.stat()
+            sig.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((-1, -1))
+    # Include mtimes of .sc files in project (fast shallow scan) so editing a .sc invalidates immediately
+    sc_sig: List[Tuple[str, int, int]] = []
+    for sub in (root_p, root_p / "cad", root_p / "cad" / "parts"):
+        if not sub.is_dir():
+            continue
+        try:
+            with os.scandir(sub) as it:
+                for ent in it:
+                    if ent.is_file(follow_symlinks=False) and ent.name.lower().endswith(".sc"):
+                        st = ent.stat()
+                        sc_sig.append((ent.path, st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    sc_sig.sort()
+    with _seen_lock:
+        note = dict(_seen.get(str(git_dir)) or {})
+    return (tuple(sig), tuple(sc_sig), note.get("at", 0), note.get("error", ""))
+
+
 def state(root: Path, live_dir: Path, ask: bool = True) -> Dict[str, Any]:
     """Everything the workbench shows about sharing. Doesn't wait for the network."""
-    repo = Repo(root)
+    root_p = Path(root).resolve()
+    cache_key = (os.path.normcase(str(root_p)), os.path.normcase(str(Path(live_dir).resolve())))
+    stat_sig = _sync_stat_sig(root_p, Path(live_dir))
+    if stat_sig is not None:
+        with _state_cache_lock:
+            hit = _state_cache.get(cache_key)
+            if hit is not None and hit[0] == stat_sig:
+                if ask:
+                    # Still allow periodic background refresh without rebuilding state synchronously
+                    try:
+                        repo_chk = Repo(root_p)
+                        if not repo_chk.why:
+                            refresh_soon(repo_chk)
+                    except Exception:
+                        pass
+                return copy.deepcopy(hit[1])
+
+    repo = Repo(root_p)
     from env_core import cad_repo
 
     cad = cad_repo.state(repo.root) if repo.top else {}
     if repo.why:
-        return {"shared": False, "why": repo.why, "cad": cad}
+        res = {"shared": False, "why": repo.why, "cad": cad}
+        if stat_sig is not None:
+            with _state_cache_lock:
+                _state_cache[cache_key] = (stat_sig, copy.deepcopy(res))
+        return res
     if ask:
         refresh_soon(repo)
-    note, me, locks, dirty = _seen.get(str(repo.dir), {}), _me(repo), _locks(repo), repo.dirty()
+    with _seen_lock:
+        note = dict(_seen.get(str(repo.dir)) or {})
+    me, locks, dirty = _me(repo), _locks(repo), repo.dirty()
     plan = _plan(repo, live_dir)
     out = []
     for k, v in sorted(locks.items()):
@@ -718,33 +840,43 @@ def state(root: Path, live_dir: Path, ask: bool = True) -> Dict[str, Any]:
         out.append({"path": repo.local(k), "who": v.get("who"), "computer": v.get("computer"), "since": v.get("since"), "note": v.get("note") or "",
                     "mine": mine, "changed": k in dirty if mine else None, "together": together})
     held = {k.casefold() for k in locks}
-    return {
+    res = {
         "shared": True, "branch": repo.branch, "me": {"who": me["who"], "computer": me["computer"]}, "locks": out,
         "loose": sorted(repo.local(k) for k in dirty if k.lower().endswith(".sc") and k.startswith(repo.prefix) and k.casefold() not in held
                         and "/." not in f"/{k}" and _only_links(repo, live_dir, k, "HEAD") is None),
         "update": {"files": [repo.local(k) for k in plan["files"]], "commits": plan["commits"], "blocked": [repo.local(k) for k in plan["blocked"]], "why": plan["why"]},
         "cad": cad, "to_send": plan["ahead"], "checked": note.get("at") or 0, "error": note.get("error") or "",
     }
+    if stat_sig is not None:
+        with _state_cache_lock:
+            if len(_state_cache) >= 32:
+                _state_cache.clear()
+            _state_cache[cache_key] = (stat_sig, copy.deepcopy(res))
+    return res
 
 
 def act(root: Path, live_dir: Path, what: str, paths: Sequence[str] = (), note: str = "") -> Dict[str, Any]:
+    _invalidate_state_cache(root)
     paths = [str(p) for p in paths] if isinstance(paths, (list, tuple)) else []
-    if what == "update":
-        return get_update(root, live_dir)
-    if what == "check_in":
-        return check_in(root, live_dir, paths, str(note or ""))
-    if what == "refresh_links" and len(paths) == 1:
-        return refresh_assembly(root, live_dir, paths[0])
-    if what in ("check_out", "take_over", "release") and len(paths) == 1:
-        return release(root, paths[0]) if what == "release" else check_out(root, paths[0], str(note or ""), take_over=what == "take_over")
-    from env_core import cad_repo
+    try:
+        if what == "update":
+            return get_update(root, live_dir)
+        if what == "check_in":
+            return check_in(root, live_dir, paths, str(note or ""))
+        if what == "refresh_links" and len(paths) == 1:
+            return refresh_assembly(root, live_dir, paths[0])
+        if what in ("check_out", "take_over", "release") and len(paths) == 1:
+            return release(root, paths[0]) if what == "release" else check_out(root, paths[0], str(note or ""), take_over=what == "take_over")
+        from env_core import cad_repo
 
-    if what in cad_repo.ACTIONS:
-        try:
-            return cad_repo.act(root, live_dir, what, paths, str(note or ""))
-        except cad_repo.CadError as exc:
-            raise SyncError(str(exc)) from None
-    raise SyncError("Unknown action")
+        if what in cad_repo.ACTIONS:
+            try:
+                return cad_repo.act(root, live_dir, what, paths, str(note or ""))
+            except cad_repo.CadError as exc:
+                raise SyncError(str(exc)) from None
+        raise SyncError("Unknown action")
+    finally:
+        _invalidate_state_cache(root)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

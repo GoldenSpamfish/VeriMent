@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -22,13 +23,14 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from env_core import cad_context, cad_model, motion, sync, waits
+from env_core import cad_context, cad_model, cad_surface, motion, sync, waits
 from env_core.live_viewer import _atomic_write_json, _safe_read_json, build_cad_scene, write_steer_note
 
 TIMEOUT_S = 300
 _NAME = re.compile(r"[A-Za-z_]\w{0,60}")
 _VALUE = re.compile(r"[\w\s.+\-*/()]{1,80}")
 _write_lock = threading.Lock()  # one apply or undo at a time
+_EXPORT_SNAPSHOT_SUPPORTED: Dict[str, bool] = {}
 
 
 class EditError(ValueError):
@@ -51,6 +53,36 @@ def _released(root: Path, p: Path) -> bool:
     from env_core import cad_repo
 
     return p.is_relative_to(root) and cad_repo.state_of(root, p.relative_to(root).as_posix())["state"] == "released"
+
+
+def _held_by_other(root: Path, p: Path) -> bool:
+    try:
+        sync.refuse_if_held(root, p)
+        return False
+    except sync.SyncError:
+        return True
+
+
+def _replace_file(src: Path, dst: Path) -> None:
+    """Windows-safe `os.replace` with brief retries on transient `PermissionError`."""
+    for attempt in range(6):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt >= 5:
+                raise
+            time.sleep(0.005 * (attempt + 1))
+
+
+def _ensure_writable(p: Path) -> None:
+    try:
+        if p.exists():
+            mode = p.stat().st_mode
+            if not (mode & stat.S_IWUSR):
+                p.chmod(mode | stat.S_IWUSR)
+    except OSError:
+        pass
 
 
 def _sha(p: Path) -> str:
@@ -83,17 +115,67 @@ def _reason(r: subprocess.CompletedProcess, fallback: str) -> str:
     return re.sub(r"^error: (\S.*?\.sc: )?", "", text)[:400]
 
 
+def _snapshot_via_run(exe: str, part: Path, out: Path, flags: List[str]) -> Dict[str, Any]:
+    """Fallback snapshot builder for SolidCraft CLI builds without `export-snapshot` (e.g. 0.52.x)."""
+    glb = out.with_suffix(".glb")
+    jout = out.with_suffix(".eval.json")
+    try:
+        r = subprocess.run(
+            [exe, "run", str(part), "--out", str(glb), "--chord", str(cad_model.CHORD_MM), "--json-out", str(jout), "--quiet", *flags],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
+        )
+        if r.returncode != 0 or not glb.is_file():
+            raise EditError("SolidCraft can't rebuild the part: " + _reason(r, "no reason given"))
+        surfaces = cad_surface.read_glb(glb)
+        ev: Dict[str, Any] = {}
+        if jout.is_file():
+            try:
+                ev = json.loads(jout.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                ev = {}
+        ev_by_name = {
+            str(b["name"]): b
+            for b in (ev.get("bodies") or [])
+            if isinstance(b, dict) and b.get("name")
+        }
+        bodies: List[Dict[str, Any]] = []
+        for bname, surf in surfaces.items():
+            mesh = cad_surface.solid(surf)
+            meta = ev_by_name.get(bname) or {}
+            bodies.append({
+                "name": bname,
+                "positions": mesh.vertices.tolist(),
+                "closed": bool(meta.get("closed", mesh.is_watertight)),
+                "face_count": int(meta.get("faces") or 1),
+                "faces": [{"triangles": mesh.faces.tolist()}],
+            })
+        snap = {"bodies": bodies, "failures": list(ev.get("failures") or [])}
+        out.write_text(json.dumps(snap), encoding="utf-8")
+        return snap
+    finally:
+        glb.unlink(missing_ok=True)
+        jout.unlink(missing_ok=True)
+
+
 def _snapshot(part: Path, out: Path, changes: Dict[str, str]) -> Dict[str, Any]:
     from cad_adapters.solidcraft.engine.sc_client import resolve_solidcraft_exe
 
+    exe = resolve_solidcraft_exe()
     flags = [x for k, v in changes.items() for x in ("--param", f"{k}={v}")]
+    if _EXPORT_SNAPSHOT_SUPPORTED.get(exe) is False:
+        return _snapshot_via_run(exe, part, out, flags)
     r = subprocess.run(
-        [resolve_solidcraft_exe(), "export-snapshot", str(part), "--out", str(out), "--tolerance", str(cad_model.CHORD_MM), *flags],
+        [exe, "export-snapshot", str(part), "--out", str(out), "--tolerance", str(cad_model.CHORD_MM), *flags],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
     )
-    if r.returncode != 0 or not out.is_file():
-        raise EditError("SolidCraft can't rebuild the part: " + _reason(r, "no reason given"))
-    return json.loads(out.read_text(encoding="utf-8"))
+    if r.returncode == 0 and out.is_file():
+        _EXPORT_SNAPSHOT_SUPPORTED[exe] = True
+        return json.loads(out.read_text(encoding="utf-8"))
+    err_low = ((r.stderr or "") + " " + (r.stdout or "")).lower()
+    if "usage:" in err_low or "unrecognized" in err_low or "unknown command" in err_low:
+        _EXPORT_SNAPSHOT_SUPPORTED[exe] = False
+        return _snapshot_via_run(exe, part, out, flags)
+    raise EditError("SolidCraft can't rebuild the part: " + _reason(r, "no reason given"))
 
 
 def _run(sc_in: Path, sc_out: Path, command: str, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -119,10 +201,12 @@ def _measure(snap: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         tris = [t for f in b.get("faces") or [] for t in f.get("triangles") or []]
         m = trimesh.Trimesh(np.asarray(b["positions"], dtype=float), np.asarray(tris, dtype=np.int64), process=False)
         meshes[b["name"]] = m
+        ext = [round(float(x), 3) for x in m.extents] if m.extents is not None else [0.0, 0.0, 0.0]
+        vol = round(abs(float(m.volume)), 1) if m.extents is not None else 0.0
         info[b["name"]] = {
-            "size_mm": [round(float(x), 3) for x in m.extents],
-            "volume_mm3": round(abs(float(m.volume)), 1),
-            "faces": len(b.get("faces") or []),
+            "size_mm": ext,
+            "volume_mm3": vol,
+            "faces": int(b.get("face_count") or len(b.get("faces") or [])),
             "closed": bool(b.get("closed")),
         }
     return info, meshes
@@ -213,12 +297,12 @@ def changed_links(asm: Path) -> List[int]:
 
 def refresh_links(asm: Path, components: Sequence[int]) -> None:
     """Give an assembly the current version of the parts it links."""
-    tmp = asm.with_name(f".{asm.stem}.veriment_edit.sc")  # beside the assembly: its links are paths relative to its own folder
+    tmp = asm.with_name(f".{asm.stem}.{os.getpid()}.{time.time_ns()}.veriment_edit.sc")  # beside the assembly: its links are paths relative to its own folder
     try:
         got = _run(asm, tmp, "component.update_links", {"components": list(components)})
         if got.get("failed"):
             raise EditError(f"{asm.name} could not take the changed part: {str(got['failed'])[:300]}")
-        os.replace(tmp, asm)
+        _replace_file(tmp, asm)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -235,7 +319,8 @@ def apply(root: Path, live_dir: Path, done: Dict[str, Any]) -> Dict[str, Any]:
     with _write_lock:
         if _sha(part) != done["part_sha"]:
             raise EditError("The part file changed after this preview. Preview it again")
-        assemblies = [a for a in _assemblies(root, part) if not _released(root, a)]  # a released assembly keeps the parts it was released with
+        # A released assembly or one held by another user keeps its own copy; leave it to them
+        assemblies = [a for a in _assemblies(root, part) if not _released(root, a) and not _held_by_other(root, a)]
         files = [part, *assemblies]
         drawn = [m for m in cad_model.find_models(root) if cad_model.model_status(live_dir, m)["state"] == "ready"]
         backups = {p: snapshot_design(p, tag="pre_dimension_edit") for p in files}
@@ -245,12 +330,16 @@ def apply(root: Path, live_dir: Path, done: Dict[str, Any]) -> Dict[str, Any]:
                 got = _run(part, tmp, "parameters.change", {"changes": {c["param"]: c["new"] for c in done["changes"]}})
                 if got.get("errors"):
                     raise EditError(f"SolidCraft reported: {str(got['errors'])[:300]}")
-                os.replace(tmp, part)
+                _replace_file(tmp, part)
             for asm in assemblies:
                 refresh_links(asm, cad_context.linked_components(root, asm, part))
         except BaseException:
             for p, b in backups.items():
-                shutil.copy2(b, p)
+                try:
+                    _ensure_writable(p)
+                    shutil.copy2(b, p)
+                except OSError:
+                    pass
             raise
         edit = {
             "id": f"{int(time.time() * 1000)}", "part_file": done["part_file"], "changes": done["changes"], "script": done["script"],
@@ -279,6 +368,8 @@ def undo(root: Path, live_dir: Path, edit_id: str) -> Dict[str, Any]:
             raise EditError("There is no such change to undo")
         _guard(root, root / edit["part_file"])
         pairs = [(root / f["path"], Path(f["backup"]), f["sha_after"]) for f in edit["files"]]
+        for p, _, _ in pairs:
+            _guard(root, p)
         for p, b, sha in pairs:
             if not p.is_file() or _sha(p) != sha:
                 raise EditError(f"{p.name} has changed since then, so undoing would lose that work")
@@ -288,16 +379,20 @@ def undo(root: Path, live_dir: Path, edit_id: str) -> Dict[str, Any]:
         now = {p: p.read_bytes() for p, _, _ in pairs}
         try:
             for p, b, _ in pairs:
-                tmp = p.with_name(f".{p.stem}.veriment_undo.sc")
+                tmp = p.with_name(f".{p.stem}.{os.getpid()}.{time.time_ns()}.veriment_undo.sc")
                 try:
                     shutil.copyfile(b, tmp)  # a fresh file date, so everything that watches the file notices
-                    os.replace(tmp, p)
+                    _replace_file(tmp, p)
                 finally:
                     tmp.unlink(missing_ok=True)
         except BaseException:
             for p, data in now.items():
-                if p.read_bytes() != data:
-                    p.write_bytes(data)
+                try:
+                    if p.read_bytes() != data:
+                        _ensure_writable(p)
+                        p.write_bytes(data)
+                except OSError:
+                    pass
             raise
         old = _safe_read_json(Path(live_dir) / "edits" / "bodies" / f"{edit_id}.json") or {}
         for m in drawn:
@@ -332,7 +427,8 @@ def start(kind: str, root: Path, live_dir: Path, **kw: Any) -> str:
             if _jobs[old]["state"] != "working":
                 del _jobs[old]
         _jobs[jid] = {"state": "working", "kind": kind, "root": str(root)}
-        source: Optional[Dict[str, Any]] = _jobs.get(str(kw.get("preview") or ""))
+        src_entry = _jobs.get(str(kw.get("preview") or ""))
+        source: Optional[Dict[str, Any]] = dict(src_entry) if src_entry is not None else None
 
     def size() -> int:
         """Bytes SolidCraft has to read, which is what the time depends on."""
@@ -359,16 +455,20 @@ def start(kind: str, root: Path, live_dir: Path, **kw: Any) -> str:
                     result = {"ways": motion.check(root, live_dir, kw["model"], kw["axis"])["ways"]}
                 else:
                     result = undo(root, live_dir, kw["edit_id"])
-            _jobs[jid].update(state="done", result=result)
+            with _jobs_lock:
+                _jobs[jid].update(state="done", result=result)
         except subprocess.TimeoutExpired:
-            _jobs[jid].update(state="error", error="SolidCraft took too long, so nothing was changed")
+            with _jobs_lock:
+                _jobs[jid].update(state="error", error="SolidCraft took too long, so nothing was changed")
         except Exception as exc:  # noqa: BLE001 - the reason is shown to the user
-            _jobs[jid].update(state="error", error=str(exc)[:500] or type(exc).__name__)
+            with _jobs_lock:
+                _jobs[jid].update(state="error", error=str(exc)[:500] or type(exc).__name__)
 
     threading.Thread(target=work, daemon=True).start()
     return jid
 
 
 def job(root: Path, jid: str) -> Optional[Dict[str, Any]]:
-    j = _jobs.get(jid)
-    return {k: v for k, v in j.items() if k != "root"} if j and j["root"] == str(root) else None
+    with _jobs_lock:
+        j = _jobs.get(jid)
+        return {k: v for k, v in j.items() if k != "root"} if j and j["root"] == str(root) else None

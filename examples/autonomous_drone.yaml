@@ -45,11 +45,8 @@ software:
     # plant_plugin: "sim/quad_plant.py"
 
 harness:
-  battery_voltage_nom_v: 22.2
-  battery_voltage_sag_v: 20.4
+  copper_temp_c: 55.0
   pack_internal_resistance_ohm: 0.018
-  ambient_temp_c: 25.0
-  operating_temp_c: 55.0
   branches:
     - name: "6S Battery -> 4-in-1 ESC Power Bus"
       nominal_v: 22.2
@@ -58,18 +55,19 @@ harness:
       peak_a: 65.0
       awg: 10
       length_one_way_m: 0.22
-      connector_mohm_total: 2.5
+      connectors: ["xt60", "solder"]
+      include_pack_esr: true
       upstream_fuse_a: 80.0
       insulated_bundle: false
 
 thermal:
-  enclosure_outer_area_m2: 0.045
-  endcap_area_m2: 0.008
-  wall_thickness_m: 0.0025
+  inner_radius_mm: 36.0
+  outer_radius_mm: 38.5
+  length_mm: 185.0
+  endcap_thickness_mm: 3.0
+  n_conductive_endcaps: 2
   wall_k_w_mk: 0.20
   endcap_k_w_mk: 0.20
-  internal_air_volume_m3: 0.0008
-  internal_solid_mass_kg: 0.35
   h_internal_w_m2k: 12.0
   hottest_ic_delta_above_air_c: 15.0
   water_ambient_c: 25.0

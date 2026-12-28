@@ -2,7 +2,8 @@
 
 Reads a JSON layout payload produced by `cad_adapters.kicad.pcb_builder` and writes a
 native, zone-filled KiCad 10 `.kicad_pcb` with exact stackup, netclasses, official
-footprints, custom 3D models, tracks, arcs, vias, teardrops, zones, keepouts, and silkscreen.
+footprints, custom 3D models (with offset/rotate/scale), tracks, arcs, vias, zones,
+keepouts, and silkscreen. Supports up to 32 copper layers (`F.Cu`, `In1.Cu`..`In30.Cu`, `B.Cu`).
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+import re
 import sys
 import pcbnew
 
@@ -24,10 +26,6 @@ def pt(x: float, y: float) -> pcbnew.VECTOR2I:
 
 LAYER_MAP = {
     "F.Cu": pcbnew.F_Cu,
-    "In1.Cu": pcbnew.In1_Cu,
-    "In2.Cu": pcbnew.In2_Cu,
-    "In3.Cu": pcbnew.In3_Cu,
-    "In4.Cu": pcbnew.In4_Cu,
     "B.Cu": pcbnew.B_Cu,
     "F.SilkS": pcbnew.F_SilkS,
     "B.SilkS": pcbnew.B_SilkS,
@@ -38,12 +36,28 @@ LAYER_MAP = {
     "B.Fab": pcbnew.B_Fab,
     "F.CrtYd": pcbnew.F_CrtYd,
     "B.CrtYd": pcbnew.B_CrtYd,
+    "F.Courtyard": pcbnew.F_CrtYd,
+    "B.Courtyard": pcbnew.B_CrtYd,
 }
 
 
 def resolve_layer(name: str) -> int:
+    """Resolve any KiCad copper or technical layer dynamically, including `In1.Cu`..`In30.Cu` (KICAD-28)."""
     if name in LAYER_MAP:
         return LAYER_MAP[name]
+    m = re.fullmatch(r"In(\d+)\.Cu", name)
+    if m:
+        idx = int(m.group(1))
+        attr = f"In{idx}_Cu"
+        if hasattr(pcbnew, attr):
+            return int(getattr(pcbnew, attr))
+    if hasattr(pcbnew, "BOARD") and hasattr(pcbnew.BOARD, "GetLayerID"):
+        try:
+            lid = pcbnew.BOARD().GetLayerID(name)
+            if lid >= 0:
+                return int(lid)
+        except Exception:
+            pass
     raise KeyError(f"Unsupported KiCad layer {name!r}")
 
 
@@ -100,8 +114,8 @@ def add_polygon_outline(board: pcbnew.BOARD, pts: list[list[float]]) -> None:
 def build_board(spec_path: Path) -> None:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     pcb_path = Path(spec["pcb_path"])
-    fp_root = Path(spec["footprint_dir"])
-    extra_fp_dirs = [Path(d) for d in spec.get("extra_footprint_dirs", [])]
+    fp_root = Path(spec["footprint_dir"]) if spec.get("footprint_dir") else None
+    extra_fp_dirs = [Path(d) for d in spec.get("extra_footprint_dirs", []) if d]
 
     board = pcbnew.NewBoard(str(pcb_path))
     n_cu = int(spec.get("copper_layer_count", 4))
@@ -143,6 +157,7 @@ def build_board(spec_path: Path) -> None:
     for item in spec.get("pin_to_net", []):
         pin_to_net[(item[0], item[1])] = item[2]
 
+    search_roots = [d for d in [fp_root, *extra_fp_dirs] if d is not None]
     fps_by_ref: dict[str, pcbnew.FOOTPRINT] = {}
     for comp in spec.get("components", []):
         ref = comp["ref"]
@@ -150,7 +165,7 @@ def build_board(spec_path: Path) -> None:
         lib_name, fp_name = fp_id.split(":", 1)
         pretty = lib_name if lib_name.endswith(".pretty") else f"{lib_name}.pretty"
         loaded_fp = None
-        for base in [fp_root, *extra_fp_dirs]:
+        for base in search_roots:
             cand_dir = base / pretty
             if (cand_dir / f"{fp_name}.kicad_mod").exists():
                 loaded_fp = pcbnew.FootprintLoad(str(cand_dir), fp_name)
@@ -187,9 +202,17 @@ def build_board(spec_path: Path) -> None:
             m3d = pcbnew.FP_3DMODEL()
             m3d.m_Filename = comp["custom_3d_model"]
             m3d.m_Show = True
+            off = comp.get("custom_3d_offset")
+            if off and len(off) == 3 and hasattr(m3d, "m_Offset"):
+                m3d.m_Offset.x, m3d.m_Offset.y, m3d.m_Offset.z = float(off[0]), float(off[1]), float(off[2])
+            rot3 = comp.get("custom_3d_rotate")
+            if rot3 and len(rot3) == 3 and hasattr(m3d, "m_Rotation"):
+                m3d.m_Rotation.x, m3d.m_Rotation.y, m3d.m_Rotation.z = float(rot3[0]), float(rot3[1]), float(rot3[2])
+            sc3 = comp.get("custom_3d_scale")
+            if sc3 and len(sc3) == 3 and hasattr(m3d, "m_Scale"):
+                m3d.m_Scale.x, m3d.m_Scale.y, m3d.m_Scale.z = float(sc3[0]), float(sc3[1]), float(sc3[2])
             loaded_fp.Add3DModel(m3d)
 
-        # Configure RefDes & Value visibility and optionally place RefDes cleanly
         show_ref = bool(comp.get("show_ref_silk", False))
         loaded_fp.Value().SetVisible(False)
         ref_obj = loaded_fp.Reference()
@@ -209,7 +232,6 @@ def build_board(spec_path: Path) -> None:
                 pad.SetNet(net_objs[nname])
         fps_by_ref[ref] = loaded_fp
 
-    # Full-connect overrides (e.g., high-current pads or quiet ground pins on pours)
     for fc in spec.get("full_connect_pads", []):
         fp = fps_by_ref.get(fc["ref"])
         if fp:
@@ -218,7 +240,6 @@ def build_board(spec_path: Path) -> None:
                 if not pnums or pad.GetNumber() in pnums:
                     pad.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
 
-    # Copper zones & keepout rule areas
     for zspec in spec.get("zones", []):
         z = pcbnew.ZONE(board)
         z.SetLayer(resolve_layer(zspec["layer"]))
@@ -249,7 +270,6 @@ def build_board(spec_path: Path) -> None:
             ol.Append(mm(px), mm(py))
         board.Add(z)
 
-    # Tracks
     for tr in spec.get("tracks", []):
         if abs(tr["x1"] - tr["x2"]) < 1e-4 and abs(tr["y1"] - tr["y2"]) < 1e-4:
             continue
@@ -262,7 +282,6 @@ def build_board(spec_path: Path) -> None:
         t.SetEnd(pt(tr["x2"], tr["y2"]))
         board.Add(t)
 
-    # Vias
     for vv in spec.get("vias", []):
         v = pcbnew.PCB_VIA(board)
         v.SetViaType(pcbnew.VIATYPE_THROUGH)
@@ -273,7 +292,6 @@ def build_board(spec_path: Path) -> None:
             v.SetNet(net_objs[vv["net"]])
         board.Add(v)
 
-    # Silkscreen texts
     for st in spec.get("silk_texts", []):
         t = pcbnew.PCB_TEXT(board)
         t.SetText(st["text"])
@@ -288,7 +306,6 @@ def build_board(spec_path: Path) -> None:
         t.SetTextAngleDegrees(float(st.get("rot_deg", 0.0)))
         board.Add(t)
 
-    # Fill all zones natively so filled polygons persist in `.kicad_pcb`
     filler = pcbnew.ZONE_FILLER(board)
     filler.Fill(board.Zones())
     pcbnew.SaveBoard(str(pcb_path), board)

@@ -25,8 +25,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+import threading
+import time
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+import uuid
 
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
@@ -44,10 +48,13 @@ class Recorder:
         self.steps.append({"t": round(float(t), 3), "say": text})
 
     def pose(self, parts: Iterable[str], t: float, m: Any) -> None:
+        parts_t = tuple(parts)
+        if not parts_t:
+            raise ValueError("pose requires at least one part name")
         m = np.asarray(m, float)
-        rows = self.tracks.setdefault(tuple(parts), [])
+        rows = self.tracks.setdefault(parts_t, [])
         if rows and t < rows[-1][0] - 1e-9:
-            raise ValueError(f"{next(iter(parts))}: record poses in order of time")
+            raise ValueError(f"{parts_t[0]}: record poses in order of time")
         rows.append((float(t), m if m.shape == (4, 4) else np.vstack([m, [0, 0, 0, 1]])))
 
     def show(self, parts: Iterable[str], t: float, on: bool) -> None:
@@ -80,7 +87,28 @@ class Recorder:
     def save(self, path: str | Path, *, root: str | Path = ".", made_from: Sequence[str] = (), mm: float = 0.3, deg: float = 0.15) -> Dict[str, Any]:
         d = self.data(mm, deg)
         d["made_from"] = {m: hashlib.sha256((Path(root) / m).read_bytes()).hexdigest() for m in made_from}
-        Path(root, path).write_text(json.dumps(d, separators=(",", ":")), encoding="utf-8")
+        dst = Path(root, path)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.parent / f".{dst.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            tmp.write_text(json.dumps(d, separators=(",", ":")), encoding="utf-8")
+            last_exc: Optional[OSError] = None
+            for attempt in range(6):
+                try:
+                    os.replace(tmp, dst)
+                    return d
+                except PermissionError as exc:
+                    last_exc = exc
+                    time.sleep(0.005 * (attempt + 1))
+            if last_exc is not None:
+                raise last_exc
+        except Exception:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            raise
         return d
 
 

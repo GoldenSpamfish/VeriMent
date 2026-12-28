@@ -32,6 +32,7 @@ from scipy.optimize import minimize
 from scipy.stats import norm, qmc, spearmanr
 import trimesh
 
+from env_core.plot_style import apply_veriment_plot_style, get_palette
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
 
@@ -71,6 +72,8 @@ def perturb_mesh_by_process(
       - Rigid flange rotation + bend-line shift across a sheet-metal bend line
       - Systematic radial contraction on vertices belonging to cylindrical holes
     """
+    if mesh is None or len(getattr(mesh, "vertices", ())) == 0 or len(getattr(mesh, "faces", ())) == 0:
+        return trimesh.Trimesh(), {}
     err = process_card.get("errors", {})
     cat = process_card.get("category", "fdm")
     verts = np.array(mesh.vertices, dtype=np.float64, copy=True)
@@ -112,6 +115,8 @@ def perturb_mesh_by_process(
     elif cat == "sheet_metal":
         dt = rng.normal(0.0, err.get("thickness_std_mm", 0.04))
         realized["thickness_err_mm"] = float(dt)
+        spans_xyz = np.ptp(verts, axis=0)
+        thick_ax = int(np.argmin(spans_xyz))
         if bend_plane_axis is not None and bend_plane_coord_mm is not None:
             dtheta_deg = rng.normal(0.0, err.get("bend_angle_std_deg", 0.38))
             dline_mm = rng.normal(0.0, err.get("bend_line_pos_std_mm", 0.13))
@@ -120,10 +125,13 @@ def perturb_mesh_by_process(
 
             flange_mask = verts[:, bend_plane_axis] > bend_plane_coord_mm
             if np.any(flange_mask):
+                if spans_xyz[thick_ax] > 1e-6 and abs(dt) > 0.0:
+                    rel_t = (verts[flange_mask, thick_ax] - centroid[thick_ax]) / (0.5 * spans_xyz[thick_ax])
+                    verts[flange_mask, thick_ax] += 0.5 * dt * np.clip(rel_t, -1.0, 1.0)
                 rot_ax = np.asarray(bend_rot_axis if bend_rot_axis is not None else [0.0, 1.0, 0.0], dtype=np.float64)
                 rot_ax /= np.linalg.norm(rot_ax)
                 ang = math.radians(dtheta_deg)
-                # Rodrigues rotation about bend line pivot
+                # Rodrigues rotation about bend line pivot (unbent datum side stays rigidly fixed)
                 pivot = centroid.copy()
                 pivot[bend_plane_axis] = bend_plane_coord_mm
                 p = verts[flange_mask] - pivot
@@ -135,6 +143,10 @@ def perturb_mesh_by_process(
                 )
                 p_rot[:, bend_plane_axis] += dline_mm
                 verts[flange_mask] = pivot + p_rot
+        elif spans_xyz[thick_ax] > 1e-6 and abs(dt) > 0.0:
+            # Flat sheet-metal gauge perturbation along thinnest sheet normal axis
+            rel_t = (verts[:, thick_ax] - centroid[thick_ax]) / (0.5 * spans_xyz[thick_ax])
+            verts[:, thick_ax] += 0.5 * dt * np.clip(rel_t, -1.0, 1.0)
 
     elif cat == "cnc":
         d_xy = rng.normal(0.0, err.get("xy_profile_std_mm", 0.035), size=3)
@@ -181,39 +193,66 @@ def _solve_bolt_pattern_seat(
     pts_b: np.ndarray,
     rad_clearances: np.ndarray,
     slot_half_xy: Optional[np.ndarray] = None,
-) -> Tuple[float, np.ndarray]:
+    *,
+    return_residual_diff: bool = False,
+) -> Tuple[Any, ...]:
     """Float-and-seat rigid 2D pose (dx, dy, dtheta) maximizing worst-case bolt clearance.
 
+    Initializes from analytical 2D Kabsch/Procrustes alignment and normalizes rotation by pattern RMS
+    radius (`s_rot = th * r_rms`) so Nelder-Mead operates in well-scaled mm units.
+
     Returns:
-      min_clearance_mm (>0 fits cleanly, <0 interferes/jams by |min_clearance_mm|),
-      and per-bolt residual radial errors at the optimal seated pose.
+      `(min_clearance_mm, margins)` by default, or `(min_clearance_mm, margins, seated_diff)` when
+      `return_residual_diff=True`.
     """
     n = len(pts_a)
     if n == 0:
+        if return_residual_diff:
+            return 1.0, np.zeros(0), np.zeros((0, 2))
         return 1.0, np.zeros(0)
 
-    def _bolt_margin(pose: np.ndarray) -> np.ndarray:
-        dx, dy, th = pose
+    # Analytical 2D Kabsch / Procrustes initial guess
+    ca = pts_a.mean(axis=0)
+    cb = pts_b.mean(axis=0)
+    qa = pts_a - ca
+    qb = pts_b - cb
+    r_rms = max(float(np.sqrt(np.mean(np.sum(qb * qb, axis=1)))), 1.0)
+    c_sum = float(np.sum(qb[:, 0] * qa[:, 0] + qb[:, 1] * qa[:, 1]))
+    s_sum = float(np.sum(qb[:, 0] * qa[:, 1] - qb[:, 1] * qa[:, 0]))
+    th0 = math.atan2(s_sum, c_sum) if (abs(c_sum) + abs(s_sum)) > 1e-12 else 0.0
+    c0, s0 = math.cos(th0), math.sin(th0)
+    rot0 = np.array([[c0, -s0], [s0, c0]])
+    t0 = ca - (cb @ rot0.T)
+    x0 = np.array([t0[0], t0[1], th0 * r_rms], dtype=np.float64)
+
+    def _seated_diff(pose_mm: np.ndarray) -> np.ndarray:
+        dx, dy, s_rot = pose_mm
+        th = s_rot / r_rms
         c, s = math.cos(th), math.sin(th)
         rot = np.array([[c, -s], [s, c]])
         pb = (pts_b @ rot.T) + np.array([dx, dy])
-        diff = pb - pts_a
+        return pb - pts_a
+
+    def _bolt_margin(pose_mm: np.ndarray) -> np.ndarray:
+        diff = _seated_diff(pose_mm)
         if slot_half_xy is not None:
-            # Capsule/slot clearance: subtract allowable slot half-travel along X/Y
             eff = np.maximum(0.0, np.abs(diff) - slot_half_xy)
             dist = np.linalg.norm(eff, axis=1)
         else:
             dist = np.linalg.norm(diff, axis=1)
         return rad_clearances - dist
 
-    # Minimize worst violation (equivalently maximize min bolt margin)
+    # Minimize worst violation (equivalently maximize min bolt margin) from Kabsch seed
     res = minimize(
         lambda x: float(-np.min(_bolt_margin(x))),
-        x0=np.zeros(3),
+        x0=x0,
         method="Nelder-Mead",
-        options={"xatol": 1e-4, "fatol": 1e-4, "maxiter": 400},
+        options={"xatol": 1e-4, "fatol": 1e-4, "maxiter": 250},
     )
-    margins = _bolt_margin(res.x)
+    best_x = res.x if float(np.min(_bolt_margin(res.x))) >= float(np.min(_bolt_margin(x0))) else x0
+    margins = _bolt_margin(best_x)
+    if return_residual_diff:
+        return float(np.min(margins)), margins, _seated_diff(best_x)
     return float(np.min(margins)), margins
 
 
@@ -242,6 +281,15 @@ def _eval_bolt_pattern_interface(iface: Dict[str, Any], n_samples: int, seed: in
     bend_arm_a = float(iface.get("bend_lever_arm_a_mm", 0.0))
     bend_arm_b = float(iface.get("bend_lever_arm_b_mm", 0.0))
 
+    # Optional explicit flange bolt indices & bend drift axis (default: second half along X)
+    flange_indices = iface.get("flange_bolt_indices")
+    raw_bax = iface.get("bend_drift_axis", 0)
+    if isinstance(raw_bax, str):
+        bend_ax = 1 if raw_bax.strip().upper().endswith("Y") else 0
+    else:
+        bend_ax = 1 if int(raw_bax) == 1 else 0
+    orth_ax = 1 - bend_ax
+
     # Build named factor table for LHS + Spearman Pareto attribution
     factor_names = [
         f"{iface['part_a']} scale/shrink X",
@@ -256,7 +304,9 @@ def _eval_bolt_pattern_interface(iface: Dict[str, Any], n_samples: int, seed: in
         f"{iface['part_a']} setup/pos jitter",
         f"{iface['part_b']} hole pos jitter",
     ]
-    z = _lhs_normal(n_samples, len(factor_names) + 2 * n_bolts, seed=seed) * float(sigma_scale)
+    # 9 global columns + 4*n_bolts independent per-hole columns (2 for Part A, 2 for Part B) — zero wasted columns!
+    n_global = 9
+    z = _lhs_normal(n_samples, n_global + 4 * n_bolts, seed=seed) * float(sigma_scale)
 
     min_clearances = np.zeros(n_samples)
     bind_forces = np.zeros(n_samples)
@@ -275,41 +325,49 @@ def _eval_bolt_pattern_interface(iface: Dict[str, Any], n_samples: int, seed: in
         eff_hole_dia = hole_dia + h_dia_err
         rad_clr = np.full(n_bolts, 0.5 * (eff_hole_dia - bolt_dia))
 
-        # Sheet-metal bend propagation (if flange has a bend lever arm, bend angle drifts hole Y relative to datum!)
+        # Sheet-metal bend propagation with rigid rotation foreshortening L*(1 - cos(theta))
         bend_ang_a = z[k, 5] * ea.get("bend_angle_std_deg", 0.0) if bend_arm_a > 0 else 0.0
         bend_pos_a = z[k, 6] * ea.get("bend_line_pos_std_mm", 0.0) if bend_arm_a > 0 else 0.0
         bend_ang_b = z[k, 7] * eb.get("bend_angle_std_deg", 0.0) if bend_arm_b > 0 else 0.0
         bend_pos_b = z[k, 8] * eb.get("bend_line_pos_std_mm", 0.0) if bend_arm_b > 0 else 0.0
 
-        # For a multi-flange or cantilevered bracket, bend drift pushes flange holes relative to fixed datum holes!
-        # Model worst realistic coupling: half the bolts sit on the bent flange (or relative to an opposing flange)
         flange_mask = np.zeros(n_bolts, dtype=bool)
         if bend_arm_a > 0 or bend_arm_b > 0:
-            flange_mask[n_bolts // 2:] = True
+            if flange_indices is not None:
+                for fi in flange_indices:
+                    if 0 <= int(fi) < n_bolts:
+                        flange_mask[int(fi)] = True
+            else:
+                flange_mask[n_bolts // 2:] = True
 
         pts_a = nom_pts * np.array([1.0 + s_ax, 1.0 + s_ay])
         pts_b = nom_pts * np.array([1.0 + s_bx, 1.0 + s_by])
 
-        # Apply bend displacement to flange bolt group
-        if bend_arm_a > 0:
-            drift_a = bend_arm_a * math.sin(math.radians(bend_ang_a)) + bend_pos_a
-            pts_a[flange_mask, 0] += drift_a
-        if bend_arm_b > 0:
-            drift_b = bend_arm_b * math.sin(math.radians(bend_ang_b)) + bend_pos_b
-            pts_b[flange_mask, 0] += drift_b
+        # Apply exact rigid bend displacement (lateral + cosine foreshortening) to flange bolt group
+        if bend_arm_a > 0 and np.any(flange_mask):
+            th_a = math.radians(bend_ang_a)
+            pts_a[flange_mask, bend_ax] += bend_arm_a * math.sin(th_a) + bend_pos_a
+            pts_a[flange_mask, orth_ax] -= bend_arm_a * (1.0 - math.cos(th_a))
+        if bend_arm_b > 0 and np.any(flange_mask):
+            th_b = math.radians(bend_ang_b)
+            pts_b[flange_mask, bend_ax] += bend_arm_b * math.sin(th_b) + bend_pos_b
+            pts_b[flange_mask, orth_ax] -= bend_arm_b * (1.0 - math.cos(th_b))
 
-        # Per-hole true position scatter
-        pos_std_a = ea.get("hole_pos_std_mm", 0.03)
-        pos_std_b = eb.get("hole_pos_std_mm", 0.04)
-        jitter_mag_a = 0.0
-        jitter_mag_b = 0.0
+        # Independent per-hole true position scatter for Part A and Part B (NO shared RNG, NO arbitrary 0.5x!)
+        pos_std_a = float(ea.get("hole_pos_std_mm", 0.03))
+        pos_std_b = float(eb.get("hole_pos_std_mm", 0.04))
+        jitter_sq_a = 0.0
+        jitter_sq_b = 0.0
         for i in range(n_bolts):
-            jx = z[k, len(factor_names) + 2 * i]
-            jy = z[k, len(factor_names) + 2 * i + 1]
-            pts_a[i] += np.array([jx * pos_std_a * 0.5, jy * pos_std_a * 0.5])
-            pts_b[i] += np.array([jx * pos_std_b, jy * pos_std_b])
-            jitter_mag_a += abs(jx) * pos_std_a
-            jitter_mag_b += math.hypot(jx, jy) * pos_std_b
+            base_i = n_global + 4 * i
+            jxa, jya = float(z[k, base_i]), float(z[k, base_i + 1])
+            jxb, jyb = float(z[k, base_i + 2]), float(z[k, base_i + 3])
+            da_x, da_y = jxa * pos_std_a, jya * pos_std_a
+            db_x, db_y = jxb * pos_std_b, jyb * pos_std_b
+            pts_a[i] += np.array([da_x, da_y])
+            pts_b[i] += np.array([db_x, db_y])
+            jitter_sq_a += da_x * da_x + da_y * da_y
+            jitter_sq_b += db_x * db_x + db_y * db_y
 
         # Store realized magnitudes for Spearman sensitivity
         factor_vals[k] = [
@@ -322,16 +380,19 @@ def _eval_bolt_pattern_interface(iface: Dict[str, Any], n_samples: int, seed: in
             abs(bend_pos_a),
             abs(bend_ang_b),
             abs(bend_pos_b),
-            jitter_mag_a / max(n_bolts, 1),
-            jitter_mag_b / max(n_bolts, 1),
+            math.sqrt(jitter_sq_a / max(n_bolts, 1)),
+            math.sqrt(jitter_sq_b / max(n_bolts, 1)),
         ]
 
-        mc, _ = _solve_bolt_pattern_seat(pts_a, pts_b, rad_clr, slot_half_xy=slot_arr)
+        mc, margins, seated_diff = _solve_bolt_pattern_seat(
+            pts_a, pts_b, rad_clr, slot_half_xy=slot_arr, return_residual_diff=True
+        )
         min_clearances[k] = mc
         bind_forces[k] = max(0.0, -mc) * stiff
 
-        # Record representative bolt-0 relative drift for scatter plot
-        d0 = pts_b[-1] - pts_a[-1]
+        # Record post-seat residual drift of the governing worst-margin bolt for scatter plot!
+        worst_b = int(np.argmin(margins)) if len(margins) > 0 else -1
+        d0 = seated_diff[worst_b] if len(seated_diff) > 0 else np.zeros(2)
         worst_drift_cloud.append((float(d0[0]), float(d0[1])))
 
     yield_pct = 100.0 * float(np.mean(min_clearances >= 0.0))
@@ -369,6 +430,7 @@ def _eval_bolt_pattern_interface(iface: Dict[str, Any], n_samples: int, seed: in
         "p50_clearance_mm": round(p50_clr, 3),
         "p95_bind_force_n": round(p95_bind, 1),
         "nominal_rad_clr_mm": round(0.5 * (hole_dia - bolt_dia), 3),
+        "min_working_clearance_mm": 0.0,
         "pareto": pareto,
         "suggested_fix": rec,
         "clearances": min_clearances.tolist(),
@@ -394,6 +456,7 @@ def _eval_cylindrical_slide_interface(iface: Dict[str, Any], n_samples: int, see
         f"{iface['inner_part']} thermal bow/warp",
         f"{iface['inner_part']} elephant's foot",
         f"{iface['outer_part']} ID bore tol",
+        f"{iface['outer_part']} XY scale/shrink",
     ]
     z = _lhs_normal(n_samples, len(factor_names), seed=seed) * float(sigma_scale)
 
@@ -404,18 +467,19 @@ def _eval_cylindrical_slide_interface(iface: Dict[str, Any], n_samples: int, see
     for k in range(n_samples):
         s_in = (ei.get("xy_scale_mean_pct", 0.0) + z[k, 0] * ei.get("xy_scale_std_pct", 0.05)) / 100.0
         prof_in = ei.get("boss_dia_bias_mm", 0.0) + z[k, 1] * ei.get("xy_profile_std_mm", 0.05) * 2.0
-        # Full-length quadratic thermal bow consumes radial slide clearance!
-        bow_mm = abs(z[k, 2] * ei.get("warp_bow_std_mm_per_100mm", 0.08)) * (span_mm / 100.0)
+        # Full-length quadratic thermal bow consumes radial slide clearance (matches perturb_mesh_by_process!)
+        bow_mm = abs(z[k, 2] * ei.get("warp_bow_std_mm_per_100mm", 0.08)) * ((span_mm / 100.0) ** 2)
         ef_mm = max(0.0, ei.get("elephant_foot_mean_mm", 0.0) + z[k, 3] * ei.get("elephant_foot_std_mm", 0.0))
         id_err = eo.get("hole_dia_bias_mm", 0.0) + z[k, 4] * eo.get("hole_dia_std_mm", 0.04)
+        s_out = (eo.get("xy_scale_mean_pct", 0.0) + z[k, 5] * eo.get("xy_scale_std_pct", 0.0)) / 100.0
 
         eff_od = d_in_nom * (1.0 + s_in) + prof_in + ef_mm
-        eff_id = d_out_nom + id_err
-        # Effective radial clearance after accounting for bow across tube length
+        eff_id = d_out_nom * (1.0 + s_out) + id_err
+        # Effective radial clearance after accounting for quadratic bow across tube length
         rad_clr = 0.5 * (eff_id - eff_od) - 0.5 * bow_mm
         clearances[k] = rad_clr
         bind_forces[k] = max(0.0, -rad_clr) * stiff
-        fvals[k] = [s_in * 100.0, prof_in, bow_mm, ef_mm, -id_err]
+        fvals[k] = [s_in * 100.0, prof_in, bow_mm, ef_mm, -id_err, -s_out * 100.0]
 
     yield_pct = 100.0 * float(np.mean(clearances >= min_req_clr))
     p05 = float(np.percentile(clearances, 5))
@@ -445,6 +509,7 @@ def _eval_cylindrical_slide_interface(iface: Dict[str, Any], n_samples: int, see
         "p50_clearance_mm": round(p50, 3),
         "p95_bind_force_n": round(p95_bind, 1),
         "nominal_rad_clr_mm": round(0.5 * (d_out_nom - d_in_nom), 3),
+        "min_working_clearance_mm": round(min_req_clr, 3),
         "pareto": pareto,
         "suggested_fix": rec,
         "clearances": clearances.tolist(),
@@ -511,6 +576,7 @@ def _eval_compliant_pad_preload_interface(
         f"{iface.get('outer_part', 'Outer')} bore/wall tol",
         "Pad thickness tol",
         "Pad friction μ",
+        f"{iface.get('outer_part', 'Outer')} XY scale",
     ]
     z = _lhs_normal(n_samples, len(factor_names), seed) * float(sigma_scale)
 
@@ -529,19 +595,20 @@ def _eval_compliant_pad_preload_interface(
     for k in range(n_samples):
         s_in = (ei.get("xy_scale_mean_pct", 0.0) + z[k, 0] * ei.get("xy_scale_std_pct", 0.05)) / 100.0
         prof_in = ei.get("boss_dia_bias_mm", 0.0) + z[k, 1] * ei.get("xy_profile_std_mm", 0.05) * (2.0 if is_cyl else 1.0)
-        bow_mm = abs(z[k, 2] * ei.get("warp_bow_std_mm_per_100mm", 0.08)) * (span_mm / 100.0)
+        bow_mm = abs(z[k, 2] * ei.get("warp_bow_std_mm_per_100mm", 0.08)) * ((span_mm / 100.0) ** 2)
         ef_mm = max(0.0, ei.get("elephant_foot_mean_mm", 0.0) + z[k, 3] * ei.get("elephant_foot_std_mm", 0.0))
         out_err = eo.get("hole_dia_bias_mm", 0.0) + z[k, 4] * eo.get("hole_dia_std_mm", 0.05)
         pad_t = max(0.3, pad_t_nom + z[k, 5] * pad_t_std)
         mu_k = max(0.15, mu_nom + z[k, 6] * mu_std)
+        s_out = (eo.get("xy_scale_mean_pct", 0.0) + z[k, 7] * eo.get("xy_scale_std_pct", 0.0)) / 100.0
 
         if is_cyl:
             eff_od = d_in_nom * (1.0 + s_in) + prof_in + ef_mm
-            eff_id = (d_in_nom + 2.0 * gap_nom) + out_err
-            # Radial gap shrunk by radial OD growth & partial bow across tube span
+            eff_id = (d_in_nom + 2.0 * gap_nom) * (1.0 + s_out) + out_err
+            # Radial gap shrunk by radial OD growth & quadratic bow across tube span
             gap_k = 0.5 * (eff_id - eff_od) - 0.25 * bow_mm
         else:
-            gap_k = gap_nom - (d_in_nom * s_in * 0.5 + prof_in + ef_mm + 0.25 * bow_mm) + out_err
+            gap_k = gap_nom - (d_in_nom * s_in * 0.5 + prof_in + ef_mm + 0.25 * bow_mm) + (d_in_nom * s_out * 0.5 + out_err)
 
         comp_mm = pad_t - gap_k
         comp_pct = 100.0 * comp_mm / pad_t
@@ -576,7 +643,7 @@ def _eval_compliant_pad_preload_interface(
         m_hold_mm = ((f_hold - req_hold_n) / max(req_hold_n, 1.0)) * pad_t * 0.5
         m_ins_mm = ((max_insert_n - f_ins) / max(max_insert_n, 1.0)) * pad_t * 0.5
         margins_mm[k] = min(m_lo_mm, m_hi_mm, m_hold_mm, m_ins_mm)
-        fvals[k] = [s_in * 100.0, prof_in, bow_mm, ef_mm, out_err, pad_t - pad_t_nom, mu_k - mu_nom]
+        fvals[k] = [s_in * 100.0, prof_in, bow_mm, ef_mm, out_err, pad_t - pad_t_nom, mu_k - mu_nom, s_out * 100.0]
 
     yield_pct = 100.0 * float(np.mean(passed))
     p05_margin = float(np.percentile(margins_mm, 5))
@@ -626,6 +693,7 @@ def _eval_compliant_pad_preload_interface(
         "p95_insert_force_n": round(p95_ins, 1),
         "max_insert_force_n": round(max_insert_n, 1),
         "nominal_rad_clr_mm": round(gap_nom, 3),
+        "min_working_clearance_mm": 0.0,
         "pareto": pareto,
         "suggested_fix": rec,
         "clearances": margins_mm.tolist(),
@@ -643,8 +711,8 @@ def run_mujoco_stroke_bind_check(
     """Run a live MuJoCo 1-DOF sliding-carriage motion check under worst-case tolerance misalignment."""
     try:
         import mujoco  # type: ignore
-    except ImportError:
-        return {"ran": False, "reason": "mujoco not installed"}
+    except Exception as exc:
+        return {"ran": False, "reason": f"mujoco unavailable: {exc}"}
 
     bind_normal_n = max(0.0, misalignment_mm) * stiffness_n_per_mm
     friction_drag_n = mu_slide * bind_normal_n
@@ -663,8 +731,11 @@ def run_mujoco_stroke_bind_check(
       </actuator>
     </mujoco>
     """
-    model = mujoco.MjModel.from_xml_string(xml)
-    data = mujoco.MjData(model)
+    try:
+        model = mujoco.MjModel.from_xml_string(xml)
+        data = mujoco.MjData(model)
+    except Exception as exc:
+        return {"ran": False, "reason": f"mujoco init failed: {exc}"}
 
     # Drive with available stepper/actuator force for 0.8 seconds and check if carriage achieves full stroke
     for _ in range(400):
@@ -721,6 +792,19 @@ def run_tolerance_sim(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     stroke_m=float(iface["stroke_mm"]) / 1000.0,
                 )
                 res["mujoco_stroke"] = mj
+                if mj.get("stalled"):
+                    culprits.append(
+                        Culprit(
+                            entity=f"{res['title']} (MuJoCo Stroke)",
+                            message=(
+                                f"MuJoCo stroke-bind check STALLED: carriage reached {float(mj.get('reached_m', 0.0)) * 1000.0:.1f} mm / "
+                                f"{float(iface['stroke_mm']):.1f} mm target stroke under {float(mj.get('drive_force_n', 0.0)):.1f} N drive force "
+                                f"(friction drag={float(mj.get('friction_drag_n', 0.0)):.1f} N)."
+                            ),
+                            severity=Status.FAIL,
+                            suggested_fix=res.get("suggested_fix") or "Increase radial clearance, reduce misalignment, or raise actuator drive force.",
+                        )
+                    )
         elif kind == "compliant_pad_preload":
             res = _eval_compliant_pad_preload_interface(iface, n_samples, base_seed + idx * 17)
         else:
@@ -747,108 +831,172 @@ def run_tolerance_sim(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 )
             )
 
-    # Render crisp 4-panel diagnostic sheet (minimal dark-orange style guide)
-    plot_path = out_dir / "tolerance_sim.png"
-    fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(12.2, 8.2), dpi=140)
-    fig.patch.set_facecolor("#121212")
-    for ax in (ax1, ax2, ax3, ax4):
-        ax.set_facecolor("#1a1a1a")
-        ax.tick_params(colors="#d4d4d4", labelsize=8.3)
-        for sp in ax.spines.values():
-            sp.set_color("#333333")
-
+    # Render standalone Veriment `plot_style` charts (strictly 1 chart per image)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    theme = str(tcfg.get("plot_theme", "dark"))
+    pal = get_palette(theme)
     short_labels = [r["id"] for r in results]
     y_idx = np.arange(len(results))
-
-    # Panel 1: Yield % per interface
     yields = [r["yield_pct"] for r in results]
-    cols = ["#e05252" if y < 85.0 else ("#e5b53a" if y < target_yield else "#4ec968") for y in yields]
-    ax1.barh(y_idx, yields, color=cols, alpha=0.92)
-    ax1.axvline(target_yield, color="#f26c1d", ls="--", lw=1.4, label=f"Target ({target_yield:.0f}%)")
-    ax1.set_yticks(y_idx)
-    ax1.set_yticklabels(short_labels)
-    ax1.invert_yaxis()
-    ax1.set_xlim(0, 112)
-    ax1.set_xlabel("Clean Assembly Yield (%)", color="#d4d4d4")
-    ax1.set_title(f"Monte Carlo Assembly Yield (N={n_samples} LHS Trials)", color="#f26c1d", fontsize=10, fontweight="bold")
-    ax1.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=8)
-    for i, yv in enumerate(yields):
-        ax1.text(yv + 1.2, i, f"{yv:.1f}%", va="center", color="#e6e6e6", fontsize=8.5, fontweight="bold")
+    fig_h = max(4.2, 0.55 * len(results) + 1.8)
+    artifacts: List[ArtifactRef] = []
 
-    # Panel 2: Clearance / dual-bound margin distributions
-    clr_data = [r["clearances"] for r in results]
-    bp = ax2.boxplot(clr_data, orientation="horizontal", patch_artist=True, widths=0.55)
+    # Chart 1 (primary `tolerance_sim.png`): Clean Assembly Yield % per interface
+    plot_path = out_dir / "tolerance_sim.png"
+    fig, ax1 = plt.subplots(figsize=(6.8, fig_h), dpi=150)
+    apply_veriment_plot_style(
+        fig,
+        ax1,
+        theme=theme,
+        title=f"Monte Carlo Assembly Yield (N={n_samples} LHS Trials)",
+        xlabel="Clean Assembly Yield (%)",
+        grid_axis="x",
+        despine_top_right=True,
+    )
+    cols = ["#e05252" if y < 85.0 else ("#f2a93b" if y < target_yield else pal["tertiary"]) for y in yields]
+    ax1.barh(y_idx, yields, color=cols, height=0.58, alpha=0.92, edgecolor="none")
+    ax1.axvline(target_yield, color=pal["primary"], ls="--", lw=1.4, label=f"Target ({target_yield:.0f}%)")
+    ax1.set_yticks(y_idx)
+    ax1.set_yticklabels(short_labels, fontsize=9.0, color=pal["fg"])
+    ax1.invert_yaxis()
+    ax1.set_xlim(0.0, 118.0)
+    ax1.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
+    for i, yv in enumerate(yields):
+        ax1.text(yv + 1.5, i, f"{yv:.1f}%", va="center", ha="left", color=pal["fg"], fontsize=8.6, fontweight="bold")
+    fig.tight_layout()
+    fig.savefig(plot_path, dpi=150, facecolor=pal["fig_bg"])
+    plt.close(fig)
+    artifacts.append(ArtifactRef("Tolerance Monte Carlo Assembly Yield", str(plot_path), "image"))
+
+    # Chart 2: Clearance / dual-bound margin distributions with per-interface working-clearance threshold
+    clr_path = out_dir / "tolerance_sim_clearance.png"
+    fig2, ax2 = plt.subplots(figsize=(6.8, fig_h), dpi=150)
+    apply_veriment_plot_style(
+        fig2,
+        ax2,
+        theme=theme,
+        title="Float-&-Seat / Preload Margin Distribution",
+        xlabel="Clearance Margin vs Requirement (mm)  [< 0 = Violation]",
+        grid_axis="x",
+        despine_top_right=True,
+    )
+    clr_shifted = [
+        [float(v) - float(r.get("min_working_clearance_mm", 0.0)) for v in r["clearances"]]
+        for r in results
+    ]
+    bp = ax2.boxplot(clr_shifted, orientation="horizontal", patch_artist=True, widths=0.52)
     for patch, yv in zip(bp["boxes"], yields):
-        patch.set_facecolor("#4ec968" if yv >= target_yield else ("#e5b53a" if yv >= 85 else "#e05252"))
-        patch.set_alpha(0.65)
-        patch.set_edgecolor("#d4d4d4")
+        patch.set_facecolor(pal["tertiary"] if yv >= target_yield else ("#f2a93b" if yv >= 85 else "#e05252"))
+        patch.set_alpha(0.68)
+        patch.set_edgecolor(pal["fg"])
     for elem in ("whiskers", "caps", "medians"):
         for line in bp[elem]:
-            line.set_color("#e6e6e6")
-    ax2.axvline(0.0, color="#e05252", ls="--", lw=1.4, label="Limit Threshold (0 mm)")
-    ax2.set_yticklabels(short_labels)
+            line.set_color(pal["fg"])
+    ax2.axvline(0.0, color="#e05252", ls="--", lw=1.4, label="Required Working Clearance Limit (0 mm)")
+    ax2.set_yticklabels(short_labels, fontsize=9.0, color=pal["fg"])
     ax2.invert_yaxis()
-    ax2.set_xlabel("Margin (mm)  [< 0 = Violation]", color="#d4d4d4")
-    ax2.set_title("Float-&-Seat / Preload Margin Distribution", color="#f26c1d", fontsize=10, fontweight="bold")
-    ax2.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=8)
+    ax2.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
+    fig2.tight_layout()
+    fig2.savefig(clr_path, dpi=150, facecolor=pal["fig_bg"])
+    plt.close(fig2)
+    artifacts.append(ArtifactRef("Tolerance Margin Distribution", str(clr_path), "image"))
 
-    # Panel 3: Top culprit sensitivity Pareto (worst interface)
-    worst_res = min(results, key=lambda r: (r["yield_pct"], r["p05_clearance_mm"]))
+    # Chart 3: Top culprit sensitivity Pareto (governing interface, explicit xlim padding!)
+    worst_res = min(results, key=lambda r: (r["yield_pct"], r["p05_clearance_mm"] - float(r.get("min_working_clearance_mm", 0.0))))
     par = worst_res.get("pareto", [])
     if par:
+        pareto_path = out_dir / "tolerance_sim_pareto.png"
         pnames = [p[0] for p in par]
         pvals = [p[1] for p in par]
         py = np.arange(len(pnames))
-        ax3.barh(py, pvals, color="#f26c1d", alpha=0.9)
+        fig3, ax3 = plt.subplots(figsize=(6.8, max(3.6, 0.55 * len(pnames) + 1.6)), dpi=150)
+        apply_veriment_plot_style(
+            fig3,
+            ax3,
+            theme=theme,
+            title=f"Culprit Sensitivity Pareto — {worst_res['id']}",
+            xlabel="Variance Attribution (%)",
+            grid_axis="x",
+            despine_top_right=True,
+        )
+        ax3.barh(py, pvals, color=pal["primary"], height=0.55, alpha=0.92, edgecolor="none")
         ax3.set_yticks(py)
-        ax3.set_yticklabels(pnames)
+        ax3.set_yticklabels(pnames, fontsize=8.8, color=pal["fg"])
         ax3.invert_yaxis()
-        ax3.set_xlabel("Variance Attribution (%)", color="#d4d4d4")
-        ax3.set_title(f"Culprit Pareto — Governing: {worst_res['id']}", color="#f26c1d", fontsize=10, fontweight="bold")
+        pmax = max(pvals + [10.0]) * 1.25
+        ax3.set_xlim(0.0, pmax)
         for i, pv in enumerate(pvals):
-            ax3.text(pv + 1.0, i, f"{pv:.0f}%", va="center", color="#e6e6e6", fontsize=8.5)
-    else:
-        ax3.text(0.5, 0.5, "No dominant variance drivers", ha="center", va="center", color="#9a9a9a")
+            ax3.text(pv + pmax * 0.02, i, f"{pv:.0f}%", va="center", ha="left", color=pal["fg"], fontsize=8.6)
+        fig3.tight_layout()
+        fig3.savefig(pareto_path, dpi=150, facecolor=pal["fig_bg"])
+        plt.close(fig3)
+        artifacts.append(ArtifactRef(f"Sensitivity Pareto ({worst_res['id']})", str(pareto_path), "image"))
 
-    # Panel 4: Bolt-hole drift cloud vs clearance circle (governing bolt interface)
+    # Chart 4: Post-seat bolt-hole residual drift cloud (governing bolt interface)
     bolt_res = next((r for r in sorted(results, key=lambda x: x["yield_pct"]) if r.get("drift_cloud")), None)
     if bolt_res:
-        pts = np.asarray(bolt_res["drift_cloud"])
-        r_clr = bolt_res["nominal_rad_clr_mm"]
+        drift_path = out_dir / "tolerance_sim_drift.png"
+        pts = np.asarray(bolt_res["drift_cloud"], dtype=np.float64)
+        r_clr = float(bolt_res["nominal_rad_clr_mm"])
         th = np.linspace(0.0, 2.0 * math.pi, 120)
-        ax4.plot(r_clr * np.cos(th), r_clr * np.sin(th), color="#4ec968", lw=2.0, label=f"Nominal Clearance R={r_clr:.2f} mm")
-        dist = np.linalg.norm(pts, axis=1)
-        ax4.scatter(pts[:, 0], pts[:, 1], c=np.where(dist <= r_clr, "#f26c1d", "#e05252"), s=18, alpha=0.8)
-        lim = max(r_clr * 1.8, float(np.max(np.abs(pts))) * 1.2, 0.35)
+        fig4, ax4 = plt.subplots(figsize=(5.6, 5.4), dpi=150)
+        apply_veriment_plot_style(
+            fig4,
+            ax4,
+            theme=theme,
+            title=f"Post-Seat Residual Bolt Drift ({bolt_res['id']})",
+            xlabel="Seated Residual ΔX (mm)",
+            ylabel="Seated Residual ΔY (mm)",
+            grid_axis="both",
+        )
+        ax4.plot(r_clr * np.cos(th), r_clr * np.sin(th), color=pal["tertiary"], lw=2.0, label=f"Nominal Clearance R={r_clr:.2f} mm")
+        c_arr = np.asarray(bolt_res["clearances"], dtype=np.float64)
+        ax4.scatter(pts[:, 0], pts[:, 1], c=np.where(c_arr >= 0.0, pal["primary"], "#e05252"), s=20, alpha=0.82)
+        lim = max(r_clr * 1.8, float(np.max(np.abs(pts))) * 1.25, 0.35)
         ax4.set_xlim(-lim, lim)
         ax4.set_ylim(-lim, lim)
         ax4.set_aspect("equal", "box")
-        ax4.axhline(0, color="#333333", lw=0.8)
-        ax4.axvline(0, color="#333333", lw=0.8)
-        ax4.set_xlabel("Relative Bolt-Hole Drift ΔX (mm)", color="#d4d4d4")
-        ax4.set_ylabel("Relative Bolt-Hole Drift ΔY (mm)", color="#d4d4d4")
-        ax4.set_title(f"Bolt-Hole Drift Cloud ({bolt_res['id']})", color="#f26c1d", fontsize=10, fontweight="bold")
-        ax4.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=8)
-    else:
-        ax4.axis("off")
-
-    fig.tight_layout()
-    fig.savefig(plot_path, facecolor=fig.get_facecolor())
-    plt.close(fig)
+        ax4.axhline(0, color=pal["spine"], lw=0.8)
+        ax4.axvline(0, color=pal["spine"], lw=0.8)
+        ax4.legend(loc="upper right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.0)
+        fig4.tight_layout()
+        fig4.savefig(drift_path, dpi=150, facecolor=pal["fig_bg"])
+        plt.close(fig4)
+        artifacts.append(ArtifactRef(f"Post-Seat Bolt Drift ({bolt_res['id']})", str(drift_path), "image"))
 
     has_fail = any(c.severity == Status.FAIL for c in culprits)
     has_marg = any(c.severity in (Status.MARGINAL, Status.WARN) for c in culprits)
     overall = Status.FAIL if has_fail else (Status.MARGINAL if has_marg else Status.PASS)
 
+    # Evaluate worst 5th-pct clearance against each interface's own min_working_clearance_mm threshold!
+    worst_p05_margin_res = min(results, key=lambda r: r["p05_clearance_mm"] - float(r.get("min_working_clearance_mm", 0.0)))
+    worst_p05_req = float(worst_p05_margin_res.get("min_working_clearance_mm", 0.0))
+    worst_p05_val = float(worst_p05_margin_res["p05_clearance_mm"])
+    worst_p05_margin = round(worst_p05_val - worst_p05_req, 3)
+
     metrics = [
         Metric("Interfaces Simulated", len(results)),
         Metric("LHS Monte Carlo Trials", n_samples),
         Metric("Worst Assembly Yield", round(worst_yield, 1), "%", f">= {target_yield:.0f}%", round((worst_yield - target_yield) / 10.0, 2), overall),
-        Metric("Worst 5th-Pct Clearance", round(worst_p05, 3), "mm", ">= 0.00 mm", round(worst_p05, 3), Status.PASS if worst_p05 >= 0 else Status.FAIL),
+        Metric(
+            "Worst 5th-Pct Clearance",
+            round(worst_p05_val, 3),
+            "mm",
+            f">= {worst_p05_req:.2f} mm",
+            worst_p05_margin,
+            Status.PASS if worst_p05_margin >= 0.0 else Status.FAIL,
+        ),
     ]
+    any_mujoco_stalled = any((r.get("mujoco_stroke") or {}).get("stalled") for r in results)
     for r in results:
         st_r = Status.PASS if r["yield_pct"] >= target_yield else (Status.MARGINAL if r["yield_pct"] >= 85 else Status.FAIL)
+        if (r.get("mujoco_stroke") or {}).get("stalled"):
+            st_r = Status.FAIL
         metrics.append(Metric(f"Yield: {r['id']}", r["yield_pct"], "%", f"p05={r['p05_clearance_mm']:+.2f}mm", round((r["yield_pct"] - target_yield) / 10.0, 2), st_r))
+
+    card_margin = round((worst_yield - target_yield) / 10.0, 2)
+    if any_mujoco_stalled:
+        card_margin = min(card_margin, -1.0)
 
     return [
         GradeCard(
@@ -859,14 +1007,15 @@ def run_tolerance_sim(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             status=overall,
             summary=(
                 f"Simulated {len(results)} critical interfaces × {n_samples} LHS trials using published process cards: "
-                f"worst yield={worst_yield:.1f}% (governing: {worst_res['id']}, p05 clearance={worst_res['p05_clearance_mm']:+.3f} mm)."
+                f"worst yield={worst_yield:.1f}% (governing: {worst_res['id']}, p05 clearance={worst_res['p05_clearance_mm']:+.3f} mm)"
+                + ("; MuJoCo stroke-bind STALLED!" if any_mujoco_stalled else ".")
             ),
             solver="env.tolerance_sim",
-            margin=round((worst_yield - target_yield) / 10.0, 2),
+            margin=card_margin,
             confidence_note="Published Bambu ASA/PETG, SendCutSend laser/bend (±1°), and ISO 2768-m CNC distributions — zero manual CMM needed.",
             metrics=metrics,
             culprits=culprits,
-            artifacts=[ArtifactRef("Tolerance Yield, Clearance & Culprit Pareto", str(plot_path), "image")],
+            artifacts=artifacts,
             raw={"interfaces": [{k: v for k, v in r.items() if k not in ("clearances", "drift_cloud")} for r in results]},
         )
     ]

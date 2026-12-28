@@ -14,8 +14,12 @@ Supports parallel multi-agent hardware engineering without silent cross-boundary
 
 from __future__ import annotations
 
+import argparse
+import inspect
+import json
 import os
 from pathlib import Path
+import secrets
 from typing import Any, Dict, List, Optional, Sequence
 import yaml
 
@@ -216,22 +220,26 @@ def run_pairwise_boundary_suite(
             if not assemblies:
                 raise ValueError(f"Pair {pid!r} must provide either `sc_path` or `assemblies`.")
             work_dir.mkdir(parents=True, exist_ok=True)
-            target_sc = work_dir / f"check_pair_{pid}_tmp.sc"
+            nonce = f"{os.getpid()}_{secrets.token_hex(4)}"
+            target_sc = work_dir / f".check_pair_{pid}_{nonce}_tmp.sc"
             cleanup_sc = target_sc
             cmds = [SC.cmd("file.new", name=f"Check_Pair_{pid}")]
             for a in assemblies:
-                apath = str(a["path"])
+                raw_apath = Path(str(a["path"]))
+                apath = str(raw_apath if raw_apath.is_absolute() else (work_dir / raw_apath).resolve())
                 kwargs: Dict[str, Any] = {"name": str(a.get("name") or Path(apath).stem), "parent": str(a.get("parent") or "root")}
                 for opt_k in ("translate", "axis", "angle", "matrix", "reuse"):
                     if opt_k in a and a[opt_k] is not None:
                         kwargs[opt_k] = a[opt_k]
                 cmds.append(SC.insert_design(apath, **kwargs))
-            old_cwd = os.getcwd()
+            run_kwargs: Dict[str, Any] = {"save_file": target_sc, "param_check": "strict", "force_overwrite": True}
             try:
-                os.chdir(work_dir)
-                SC.run_script(cmds, save_file=target_sc, param_check="strict", force_overwrite=True)
-            finally:
-                os.chdir(old_cwd)
+                sig = inspect.signature(SC.run_script)
+                if "cwd" in sig.parameters:
+                    run_kwargs["cwd"] = work_dir
+            except (TypeError, ValueError):
+                pass
+            SC.run_script(cmds, **run_kwargs)
 
         try:
             ev = SC.eval_design(target_sc)
@@ -278,3 +286,64 @@ def run_pairwise_boundary_suite(
         "results": results,
         "icrs": icrs,
     }
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """CLI entrypoint for `python -m env_core.multi_agent_icd` (`validate` | `check-pairs`)."""
+    ap = argparse.ArgumentParser(
+        prog="env-icd",
+        description="Validate frozen interfaces.yaml ICDs and run pairwise boundary interference smoke-tests.",
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_val = sub.add_parser("validate", help="Validate an interfaces.yaml Frozen ICD manifest.")
+    p_val.add_argument("icd", nargs="?", default="interfaces.yaml", help="Path to interfaces.yaml.")
+    p_val.add_argument("--min-clearance", type=float, default=0.0, help="Minimum allowed seam clearance (mm).")
+    p_val.add_argument("--json", action="store_true", help="Emit JSON output.")
+
+    p_chk = sub.add_parser("check-pairs", help="Run pairwise boundary interference checks from a JSON pair manifest.")
+    p_chk.add_argument("pairs_json", help="Path to JSON file containing a list of pair specs.")
+    p_chk.add_argument("--base-dir", default=".", help="Project base directory.")
+    p_chk.add_argument("--sc-dir", default=None, help="Directory for temporary pair .sc files.")
+    p_chk.add_argument("--budget-s", type=float, default=180.0, help="Per-pair interference time budget (s).")
+    p_chk.add_argument("--max-bodies", type=int, default=40, help="Target max bodies per pair.")
+    p_chk.add_argument("--no-canary", action="store_true", help="Skip positive-control interference canary.")
+    p_chk.add_argument("--json", action="store_true", help="Emit JSON output.")
+
+    args = ap.parse_args(list(argv) if argv is not None else None)
+    if args.cmd == "validate":
+        res = validate_icd(Path(args.icd), min_seam_clearance_mm=args.min_clearance)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            status = "PASS" if res["valid"] else "FAIL"
+            print(f"ICD validate [{status}]: {res['subsystem_count']} subsystems, {res['owned_cad_files']} CAD files, {res['seam_count']} seams")
+            for e in res["errors"]:
+                print(f"  ERROR [{e['code']}]: {e['message']}")
+            for w in res["warnings"]:
+                print(f"  WARN  [{w['code']}]: {w['message']}")
+        return 0 if res["valid"] else 1
+
+    raw = json.loads(Path(args.pairs_json).read_text(encoding="utf-8"))
+    pairs = raw if isinstance(raw, list) else (raw.get("pairs") if isinstance(raw, dict) else [])
+    rep = run_pairwise_boundary_suite(
+        pairs,
+        base_dir=Path(args.base_dir),
+        sc_dir=Path(args.sc_dir) if args.sc_dir else None,
+        budget_s=args.budget_s,
+        max_bodies_per_pair=args.max_bodies,
+        run_canary=not args.no_canary,
+    )
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        status = "PASS" if rep["all_pass"] else "FAIL"
+        print(f"Pairwise boundary check [{status}]: {rep['pairs_checked']} pair(s) checked, {len(rep['failed_pairs'])} failed")
+        for r in rep["results"]:
+            tag = "PASS" if r["pass"] else "FAIL"
+            print(f"  [{tag}] {r['pair_id']}: bodies={r['bodies']} hits={r['filtered_hits']} budget_exceeded={r['budget_exceeded']}")
+    return 0 if rep["all_pass"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,15 +8,22 @@ from dataclasses import dataclass, field
 import json
 import math
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import uuid
 
+from cad_adapters.kicad import catalog as _catalog
 from cad_adapters.kicad.libraries import SymbolDef, SymbolLibraryCache
 from cad_adapters.kicad.sexpr import escape_str
 
 
 def _u() -> str:
     return str(uuid.uuid4())
+
+
+def _nat_key(ref: str) -> Tuple[Any, ...]:
+    """Natural designator sort key: R1, R2, R10 (instead of R1, R10, R2)."""
+    return tuple(int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", str(ref)))
 
 
 def snap_grid(v: float, grid: float = 1.27) -> float:
@@ -34,27 +41,29 @@ def sym_pin_world(
     py: float,
     mirror: str = "",
 ) -> Tuple[float, float]:
-    """Convert symbol-local pin `(px, py)` [Y-up] to schematic canvas `(x, y)` [Y-down]."""
+    """Convert symbol-local pin `(px, py)` [Y-up] to schematic canvas `(x, y)` [Y-down].
+
+    Matches KiCad eeschema transform order: rotate CCW first, then mirror (`x` flips Y, `y` flips X).
+    """
     x, y = float(px), float(py)
-    if mirror == "x":
-        y = -y
-    elif mirror == "y":
-        x = -x
     r = rot_deg % 360.0
     if abs(r) < 1e-6:
-        wx, wy = sx + x, sy - y
+        rx, ry = x, y
     elif abs(r - 90.0) < 1e-6:
-        wx, wy = sx - y, sy - x
+        rx, ry = -y, x
     elif abs(r - 180.0) < 1e-6:
-        wx, wy = sx - x, sy + y
+        rx, ry = -x, -y
     elif abs(r - 270.0) < 1e-6:
-        wx, wy = sx + y, sy + x
+        rx, ry = y, -x
     else:
         rad = math.radians(r)
         rx = x * math.cos(rad) - y * math.sin(rad)
         ry = x * math.sin(rad) + y * math.cos(rad)
-        wx, wy = sx + rx, sy - ry
-    return round(wx, 4), round(wy, 4)
+    if mirror == "x":
+        ry = -ry
+    elif mirror == "y":
+        rx = -rx
+    return round(sx + rx, 4), round(sy - ry, 4)
 
 
 @dataclass
@@ -91,10 +100,38 @@ class PlacedComponent:
     pins: Dict[str, Tuple[float, float]]
     elec_types: Dict[str, str]
     pin_out_dirs: Dict[str, Tuple[float, float]] = field(default_factory=dict)
+    pin_names: Dict[str, str] = field(default_factory=dict)
     fields: Dict[str, str] = field(default_factory=dict)
     dnp: bool = False
     in_bom: bool = True
     on_board: bool = True
+
+    def pin_number(self, pin_or_name: str) -> str:
+        """Resolve a pin number OR semantic pin name (e.g., `'G'`, `'GATE'`, `'K'`, `'VBUS'`) to its pin number."""
+        key = str(pin_or_name)
+        if key in self.pins:
+            return key
+        kl = key.strip().lower()
+        # Exact pin name match (case-insensitive)
+        for pnum, pname in self.pin_names.items():
+            if pname and pname.strip().lower() == kl:
+                return pnum
+        # Common semantic aliases (MOSFET G/S/D, Diode A/K, Regulator VI/VO)
+        aliases = {
+            "gate": "g", "source": "s", "drain": "d",
+            "anode": "a", "cathode": "k",
+            "vin": "vi", "vout": "vo", "in": "vi", "out": "vo",
+        }
+        alt = aliases.get(kl)
+        if alt:
+            for pnum, pname in self.pin_names.items():
+                if pname and pname.strip().lower() == alt:
+                    return pnum
+        raise KeyError(f"Pin {pin_or_name!r} not found on {self.ref} (pins: {self.pin_names or list(self.pins)})")
+
+    def pin(self, pin_or_name: str) -> Tuple[float, float]:
+        """Return world `(x, y)` schematic coordinates of a pin by number or semantic name."""
+        return self.pins[self.pin_number(pin_or_name)]
 
 
 class SchematicBuilder:
@@ -137,6 +174,7 @@ class SchematicBuilder:
         self.labels: List[Tuple[str, float, float]] = []
         self.ncs: List[Tuple[float, float]] = []
         self.pwr_pins: List[Tuple[str, float, float]] = []
+        self.sub_sheets: Dict[str, "SchematicBuilder"] = {}
 
         self.netclasses: List[NetClassSpec] = [
             NetClassSpec("Default", clearance=0.15, track_width=0.25, via_diameter=0.55, via_drill=0.25, priority=2147483647),
@@ -161,7 +199,8 @@ class SchematicBuilder:
         if lib_id not in self.sym_defs:
             sdef = self.sym_cache.load(lib_id)
             self.sym_defs[lib_id] = sdef
-            self.lib_symbols[lib_id] = sdef.qualified_sexpr
+            self.sym_defs[sdef.lib_id] = sdef
+            self.lib_symbols[sdef.lib_id] = sdef.qualified_sexpr
         return self.sym_defs[lib_id]
 
     def add_netclass(self, spec: NetClassSpec) -> None:
@@ -270,6 +309,61 @@ class SchematicBuilder:
             f'(effects (font (size 1.27 1.27)) (justify {just})) (uuid "{_u()}"))'
         )
 
+    def add_hierarchical_label(
+        self,
+        name: str,
+        x: float,
+        y: float,
+        rot: int = 0,
+        shape: str = "bidirectional",
+        just: Optional[str] = None,
+    ) -> None:
+        """Add a hierarchical sheet port label to this schematic sheet."""
+        if just is None:
+            just = "right" if rot in (180, 270) else "left"
+        px, py = self._snap_pt(x, y)
+        self.labels.append((name, px, py))
+        self.items.append(
+            f'\t(hierarchical_label "{escape_str(name)}" (shape {shape}) (at {px:.4f} {py:.4f} {rot}) (fields_autoplaced yes) '
+            f'(effects (font (size 1.27 1.27)) (justify {just})) (uuid "{_u()}"))'
+        )
+
+    def add_sheet(
+        self,
+        name: str,
+        filename: str,
+        x: float,
+        y: float,
+        w: float = 25.4,
+        h: float = 15.24,
+        pins: Sequence[Tuple[str, str, float, float, int]] = (),
+        sub_builder: Optional["SchematicBuilder"] = None,
+    ) -> Dict[str, Tuple[float, float]]:
+        """Add a hierarchical sub-sheet block with pins `(pin_name, shape, px, py, rot)`."""
+        sx, sy = self._snap_pt(x, y)
+        uid = _u()
+        pin_lines: List[str] = []
+        pin_pts: Dict[str, Tuple[float, float]] = {}
+        for pname, shape, px, py, prot in pins:
+            ppx, ppy = self._snap_pt(px, py)
+            pin_pts[pname] = (ppx, ppy)
+            pin_lines.append(
+                f'\t\t(pin "{escape_str(pname)}" {shape} (at {ppx:.4f} {ppy:.4f} {prot}) '
+                f'(effects (font (size 1.27 1.27))) (uuid "{_u()}"))'
+            )
+        self.items.append(
+            f'\t(sheet (at {sx:.4f} {sy:.4f}) (size {w:.4f} {h:.4f})\n'
+            f'\t\t(stroke (width 0.1524) (type solid)) (fill (color 0 0 0 0.0000))\n'
+            f'\t\t(uuid "{uid}")\n'
+            f'\t\t(property "Sheetname" "{escape_str(name)}" (at {sx:.4f} {sy - 0.7:.4f} 0) (effects (font (size 1.27 1.27)) (justify left bottom)))\n'
+            f'\t\t(property "Sheetfile" "{escape_str(filename)}" (at {sx:.4f} {sy + h + 0.6:.4f} 0) (effects (font (size 1.27 1.27)) (justify left top)))\n'
+            + ("\n".join(pin_lines) + "\n" if pin_lines else "")
+            + f'\t)'
+        )
+        if sub_builder is not None:
+            self.sub_sheets[filename] = sub_builder
+        return pin_pts
+
     def add_pwr(self, sym_name: str, x: float, y: float, rot: int = 0) -> None:
         lib_id = f"power:{sym_name}"
         self.ensure_sym(lib_id)
@@ -296,6 +390,28 @@ class SchematicBuilder:
             f'\t)'
         )
 
+    def place_catalog(
+        self,
+        part_alias: str,
+        ref: str,
+        val: str,
+        x: float,
+        y: float,
+        rot: int = 0,
+        **kw: Any,
+    ) -> PlacedComponent:
+        """Place a part using a concise `catalog.py` alias (e.g., `'usb-c-16p'`, `'jst-xh-2'`, `'r-0603'`, `'sot-23'`)."""
+        part = _catalog.lookup_part(part_alias)
+        if part is None:
+            raise KeyError(f"Unknown catalog part alias {part_alias!r}")
+        kw.setdefault("mpn", part.default_mpn)
+        kw.setdefault("lcsc", part.default_lcsc)
+        kw.setdefault("desc", part.description)
+        if part.category == "mechanical" and part.pin_count == 0:
+            kw.setdefault("in_bom", False)
+        self.place(part.symbol_id, ref, val, part.footprint_id, x, y, rot=rot, **kw)
+        return self.components[-1]
+
     def place(
         self,
         lib_id: str,
@@ -319,14 +435,27 @@ class SchematicBuilder:
         in_bom: bool = True,
         on_board: bool = True,
     ) -> Dict[str, Tuple[float, float]]:
+        # Resolve catalog aliases for `lib_id` or `fp` transparently
+        if ":" not in lib_id:
+            cp = _catalog.lookup_part(lib_id)
+            if cp is not None:
+                lib_id = cp.symbol_id
+        if fp and ":" not in fp:
+            cp = _catalog.lookup_part(fp)
+            if cp is not None:
+                fp = cp.footprint_id
+
         sdef = self.ensure_sym(lib_id)
+        lib_id = sdef.lib_id
         x, y = self._snap_pt(x, y)
         uid = _u()
         unit_pins = sdef.pins_for_unit(unit)
+        cat_pin_names = _catalog.pin_names_for_part(fp or lib_id)
 
         world_pins: Dict[str, Tuple[float, float]] = {}
         elec_types: Dict[str, str] = {}
         pin_out_dirs: Dict[str, Tuple[float, float]] = {}
+        pin_names: Dict[str, str] = {}
         pin_lines: List[str] = []
         for pnum, sp in unit_pins.items():
             world_pins[pnum] = sym_pin_world(x, y, rot, sp.x, sp.y, mirror)
@@ -334,6 +463,9 @@ class SchematicBuilder:
             ang_rad = math.radians(sp.angle)
             ox, oy = sym_pin_world(0.0, 0.0, rot, -math.cos(ang_rad), -math.sin(ang_rad), mirror)
             pin_out_dirs[pnum] = (round(ox, 4), round(oy, 4))
+            pname = sp.name if sp.name and sp.name != "~" else cat_pin_names.get(pnum, "")
+            if pname:
+                pin_names[pnum] = pname
             pin_lines.append(f'\t\t(pin "{escape_str(pnum)}" (uuid "{_u()}"))')
 
         mir_s = f" (mirror {mirror})" if mirror else ""
@@ -379,6 +511,7 @@ class SchematicBuilder:
                 pins=world_pins,
                 elec_types=elec_types,
                 pin_out_dirs=pin_out_dirs,
+                pin_names=pin_names,
                 fields=merged_fields,
                 dnp=dnp,
                 in_bom=in_bom,
@@ -391,12 +524,17 @@ class SchematicBuilder:
         x1, y1 = self._snap_pt(pt[0], pt[1])
         x2, y2 = self._snap_pt(x1 + dx, y1 + dy)
         self.add_wire(x1, y1, x2, y2)
-        rot = 180 if (x2 - x1) < 0 else 0
-        just = "right" if (x2 - x1) < 0 else "left"
+        ddx, ddy = x2 - x1, y2 - y1
+        if abs(ddx) >= abs(ddy):
+            rot = 180 if ddx < 0 else 0
+            just = "right" if ddx < 0 else "left"
+        else:
+            rot = 270 if ddy > 0 else 90
+            just = "right" if ddy > 0 else "left"
         if global_label:
             self.add_global_label(name, x2, y2, rot=rot, just=just)
         else:
-            self.add_label(name, x2, y2, rot=rot)
+            self.add_label(name, x2, y2, rot=rot, just=just)
         return (x2, y2)
 
     def stub_pwr(self, pt: Tuple[float, float], dx: float, dy: float, sym_name: str, rot: int = 0) -> Tuple[float, float]:
@@ -413,15 +551,25 @@ class SchematicBuilder:
         unit: Optional[int] = None,
     ) -> Tuple[PlacedComponent, Tuple[float, float], Tuple[float, float]]:
         pkey = str(pin)
+        # First pass: exact pin number match
         for comp in self.components:
             if comp.ref != comp_ref:
                 continue
             if unit is not None and comp.unit != unit:
                 continue
             if pkey in comp.pins:
-                pt = comp.pins[pkey]
-                odir = comp.pin_out_dirs.get(pkey, (1.0, 0.0))
-                return comp, pt, odir
+                return comp, comp.pins[pkey], comp.pin_out_dirs.get(pkey, (1.0, 0.0))
+        # Second pass: pin-by-name lookup (`"G"`, `"GATE"`, `"D"`, `"S"`, `"A"`, `"K"`, `"VBUS"`, etc.)
+        for comp in self.components:
+            if comp.ref != comp_ref:
+                continue
+            if unit is not None and comp.unit != unit:
+                continue
+            try:
+                resolved = comp.pin_number(pkey)
+                return comp, comp.pins[resolved], comp.pin_out_dirs.get(resolved, (1.0, 0.0))
+            except KeyError:
+                continue
         raise KeyError(f"Component pin not found: {comp_ref}.{pkey} (unit={unit})")
 
     def auto_stub_label(
@@ -434,12 +582,13 @@ class SchematicBuilder:
         unit: Optional[int] = None,
         global_label: bool = True,
     ) -> Tuple[float, float]:
-        """Extend a wire strictly outward along the symbol pin vector and terminate with a net label."""
+        """Extend a wire strictly outward along the symbol pin vector and terminate with a net label.
+
+        Accepts either pin number (`"1"`) OR semantic pin name (`"GATE"`, `"CC1"`, `"VBUS"`).
+        """
         _, (x1, y1), (ox, oy) = self._find_comp_pin(comp_ref, pin, unit=unit)
         x1s, y1s = self._snap_pt(x1, y1)
-        dx = ox * length
-        dy = oy * length
-        x2s, y2s = self._snap_pt(x1s + dx, y1s + dy)
+        x2s, y2s = self._snap_pt(x1s + ox * length, y1s + oy * length)
         if abs(x2s - x1s) < 1e-4 and abs(y2s - y1s) < 1e-4:
             step = self.grid_mm if self.snap_to_grid else 2.54
             x2s, y2s = self._snap_pt(x1s + (step if ox >= 0 else -step), y1s)
@@ -474,20 +623,14 @@ class SchematicBuilder:
         if rot is None:
             is_gnd = sym_name in ("GND", "GNDPWR", "AGND", "DGND", "PGND", "Earth", "Protective_Earth")
             if abs(ox) >= abs(oy):
-                if is_gnd:
-                    rot = 90 if ox >= 0 else 270
-                else:
-                    rot = 270 if ox >= 0 else 90
+                rot = (90 if ox >= 0 else 270) if is_gnd else (270 if ox >= 0 else 90)
             else:
-                if is_gnd:
-                    rot = 0 if oy >= 0 else 180
-                else:
-                    rot = 180 if oy >= 0 else 0
+                rot = (0 if oy >= 0 else 180) if is_gnd else (180 if oy >= 0 else 0)
         self.add_pwr(sym_name, x2s, y2s, rot=rot)
         return (x2s, y2s)
 
-    def auto_nc_unused(self, comp_ref: str, *, unit: Optional[int] = None) -> List[str]:
-        """Place `(no_connect ...)` markers on all unconnected pins of `comp_ref` and return their pin numbers."""
+    def _connected_point_set(self) -> Tuple[set[Tuple[float, float]], Dict[Tuple[float, float], int]]:
+        """Collect all explicitly terminated points AND pin-to-pin abutting counts."""
         conn_pts: set[Tuple[float, float]] = set()
         for p1, p2 in self.wires:
             conn_pts.add((round(p1[0], 2), round(p1[1], 2)))
@@ -498,7 +641,24 @@ class SchematicBuilder:
             conn_pts.add((round(nx, 2), round(ny, 2)))
         for _, px, py in self.pwr_pins:
             conn_pts.add((round(px, 2), round(py, 2)))
+        for jx, jy in self.junctions:
+            conn_pts.add((round(jx, 2), round(jy, 2)))
+        pin_counts: Dict[Tuple[float, float], int] = {}
+        for comp in self.components:
+            for _, (px, py) in comp.pins.items():
+                k = (round(px, 2), round(py, 2))
+                pin_counts[k] = pin_counts.get(k, 0) + 1
+        return conn_pts, pin_counts
 
+    def _is_pin_connected(self, pt_k: Tuple[float, float], conn_pts: set[Tuple[float, float]], pin_counts: Dict[Tuple[float, float], int]) -> bool:
+        if pt_k in conn_pts or pin_counts.get(pt_k, 0) >= 2:
+            return True
+        # Also connected if a junction sits on a wire passing through pt_k (already in conn_pts via junctions)
+        return False
+
+    def auto_nc_unused(self, comp_ref: str, *, unit: Optional[int] = None) -> List[str]:
+        """Place `(no_connect ...)` markers on all unconnected pins of `comp_ref` and return their pin numbers."""
+        conn_pts, pin_counts = self._connected_point_set()
         marked: List[str] = []
         for comp in self.components:
             if comp.ref != comp_ref:
@@ -507,7 +667,7 @@ class SchematicBuilder:
                 continue
             for pnum, (px, py) in comp.pins.items():
                 pt_k = (round(px, 2), round(py, 2))
-                if pt_k not in conn_pts:
+                if not self._is_pin_connected(pt_k, conn_pts, pin_counts):
                     self.add_nc(px, py)
                     conn_pts.add(pt_k)
                     marked.append(pnum)
@@ -517,17 +677,7 @@ class SchematicBuilder:
         """Fast static pre-ERC validation before invoking `kicad-cli`."""
         issues: List[str] = []
         seen_ref_unit: set[Tuple[str, int]] = set()
-        # Track all connected/terminated endpoints
-        conn_pts: set[Tuple[float, float]] = set()
-        for p1, p2 in self.wires:
-            conn_pts.add((round(p1[0], 2), round(p1[1], 2)))
-            conn_pts.add((round(p2[0], 2), round(p2[1], 2)))
-        for _, lx, ly in self.labels:
-            conn_pts.add((round(lx, 2), round(ly, 2)))
-        for nx, ny in self.ncs:
-            conn_pts.add((round(nx, 2), round(ny, 2)))
-        for _, px, py in self.pwr_pins:
-            conn_pts.add((round(px, 2), round(py, 2)))
+        conn_pts, pin_counts = self._connected_point_set()
 
         all_pins: List[Tuple[str, str, Tuple[float, float]]] = []
         for comp in self.components:
@@ -540,10 +690,10 @@ class SchematicBuilder:
             for pnum, (px, py) in comp.pins.items():
                 pt_k = (round(px, 2), round(py, 2))
                 all_pins.append((comp.ref, pnum, pt_k))
-                if pt_k not in conn_pts:
+                if not self._is_pin_connected(pt_k, conn_pts, pin_counts):
                     issues.append(f"Unconnected pin: {comp.ref}.{pnum} at ({px:.2f}, {py:.2f})")
 
-        # Union-find over wire endpoints + touched pins to catch wires passing through pins or shorting nets
+        # Union-find over wire endpoints + junctions + labels to catch wires passing through pins or shorting nets
         parent: Dict[Tuple[float, float], Tuple[float, float]] = {}
 
         def find(pt: Tuple[float, float]) -> Tuple[float, float]:
@@ -796,11 +946,14 @@ class SchematicBuilder:
             lines.append(")")
         return "\n".join(lines) + "\n"
 
-    def export_bom_csv(self, out_csv: Path) -> Path:
+    def export_bom_csv(self, out_csv: Path, *, include_dnp: bool = False, jlcpcb: bool = False) -> Path:
+        """Write naturally sorted BOM CSV (excludes DNP parts by default; supports JLCPCB column format)."""
         grouped: Dict[Tuple[str, str, str, str, bool], List[str]] = {}
         seen_refs: set[str] = set()
         for comp in self.components:
             if not comp.in_bom or comp.ref in seen_refs:
+                continue
+            if comp.dnp and not include_dnp:
                 continue
             seen_refs.add(comp.ref)
             key = (
@@ -815,10 +968,16 @@ class SchematicBuilder:
         out_csv.parent.mkdir(parents=True, exist_ok=True)
         with out_csv.open("w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow(["Designator", "Qty", "Value", "Footprint", "MPN", "LCSC", "DNP"])
-            for (val, fp, mpn, lcsc, dnp), refs in sorted(grouped.items(), key=lambda kv: sorted(kv[1])[0]):
-                refs_sorted = sorted(refs)
-                w.writerow([", ".join(refs_sorted), len(refs_sorted), val, fp, mpn, lcsc, "YES" if dnp else "NO"])
+            if jlcpcb:
+                w.writerow(["Comment", "Designator", "Footprint", "LCSC Part #", "MPN", "Qty"])
+                for (val, fp, mpn, lcsc, _dnp), refs in sorted(grouped.items(), key=lambda kv: _nat_key(sorted(kv[1], key=_nat_key)[0])):
+                    refs_sorted = sorted(refs, key=_nat_key)
+                    w.writerow([val, ",".join(refs_sorted), fp.split(":", 1)[-1], lcsc, mpn, len(refs_sorted)])
+            else:
+                w.writerow(["Designator", "Qty", "Value", "Footprint", "MPN", "LCSC", "DNP"])
+                for (val, fp, mpn, lcsc, dnp), refs in sorted(grouped.items(), key=lambda kv: _nat_key(sorted(kv[1], key=_nat_key)[0])):
+                    refs_sorted = sorted(refs, key=_nat_key)
+                    w.writerow([", ".join(refs_sorted), len(refs_sorted), val, fp, mpn, lcsc, "YES" if dnp else "NO"])
         return out_csv
 
     def write(self, out_dir: Path) -> Dict[str, Path]:
@@ -831,7 +990,12 @@ class SchematicBuilder:
 
         pro_p.write_text(json.dumps(self.build_project_dict(), indent=2), encoding="utf-8")
         sch_p.write_text(self.render_schematic(), encoding="utf-8")
+        for fname, sub in self.sub_sheets.items():
+            (out_dir / fname).write_text(sub.render_schematic(), encoding="utf-8")
         if self.custom_drc_rules:
             dru_p.write_text(self.render_drc_rules(), encoding="utf-8")
+        elif dru_p.exists():
+            # Remove stale .kicad_dru left from earlier builds when rules are cleared (KICAD-31)
+            dru_p.unlink()
         self.export_bom_csv(bom_p)
         return {"pro": pro_p, "sch": sch_p, "dru": dru_p, "bom": bom_p}

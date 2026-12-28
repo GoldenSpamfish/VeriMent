@@ -49,12 +49,14 @@ can pass both to `write_values`. Fields and helpers: `env_core/method.py`. A pag
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 from pathlib import Path
 import re
 import sys
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+import threading
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import yaml
 
@@ -79,8 +81,42 @@ def _names(v: Any) -> List[str]:
     return [str(x) for x in v if isinstance(x, (str, int))][:200] if isinstance(v, list) else [v] if isinstance(v, str) else []
 
 
+_CACHE_LOCK = threading.Lock()
+_SHA_CACHE: Dict[str, Tuple[int, int, str]] = {}
+_VIEW_CACHE: Dict[Tuple[str, str], Tuple[List[Tuple[str, int, int]], Dict[str, Any]]] = {}
+_ASSET_CACHE: Dict[str, Tuple[int, int, str]] = {}
+
+
+def _stat_sig(p: Path) -> Tuple[int, int]:
+    try:
+        st = p.stat()
+        return (int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return (-1, -1)
+
+
 def _sha(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+    key = str(p)
+    mt, sz = _stat_sig(p)
+    if mt >= 0:
+        with _CACHE_LOCK:
+            hit = _SHA_CACHE.get(key)
+            if hit is not None and hit[0] == mt and hit[1] == sz:
+                return hit[2]
+    h = hashlib.sha256()
+    with p.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    digest = h.hexdigest()
+    if mt >= 0:
+        with _CACHE_LOCK:
+            if len(_SHA_CACHE) >= 1024:
+                _SHA_CACHE.clear()
+            _SHA_CACHE[key] = (mt, sz, digest)
+    return digest
 
 
 def _inside(root: Path, rel: str) -> Optional[Path]:
@@ -93,7 +129,10 @@ def _inside(root: Path, rel: str) -> Optional[Path]:
     return p if p.is_file() else None
 
 
-def _values(root: Path, vid: str) -> Dict[str, Any]:
+def _values(root: Path, vid: str, deps: Optional[List[Tuple[str, int, int]]] = None) -> Dict[str, Any]:
+    val_path = root / DIR / f"{vid}.values.json"
+    if deps is not None:
+        deps.append((str(val_path), *_stat_sig(val_path)))
     p = _inside(root, f"{DIR}/{vid}.values.json")
     if p is None:
         return {}
@@ -103,12 +142,31 @@ def _values(root: Path, vid: str) -> Dict[str, Any]:
         return {"problem": f"{p.name} can't be read"}
     if not isinstance(d, dict):
         return {"problem": f"{p.name} can't be read"}
-    old = [rel for rel, sha in (d.get("made_from") or {}).items() if (f := _inside(root, str(rel))) is None or _sha(f) != sha]
+    old = []
+    for rel, sha in (d.get("made_from") or {}).items():
+        f = _inside(root, str(rel))
+        if deps is not None:
+            cand = f if f is not None else (root / str(rel))
+            deps.append((str(cand), *_stat_sig(cand)))
+        if f is None or _sha(f) != sha:
+            old.append(rel)
     return {"items": d.get("items") if isinstance(d.get("items"), dict) else {}, "headline": d.get("headline") if isinstance(d.get("headline"), dict) else None, "made_by": _text(d.get("made_by")), "old": old, "method": how.clean(d.get("method")), "hand": how.clean_hand(d.get("hand"))}
 
 
 def read(root: Path, path: Path) -> Dict[str, Any]:
     """One view, checked. Problems are listed for the page to show, and what is usable is still drawn."""
+    root = Path(root).resolve()
+    path = Path(path).resolve()
+    cache_key = (str(root), str(path))
+    with _CACHE_LOCK:
+        cached = _VIEW_CACHE.get(cache_key)
+    if cached is not None:
+        deps_prev, out_prev = cached
+        if all(_stat_sig(Path(dp)) == (mt, sz) for dp, mt, sz in deps_prev):
+            return copy.deepcopy(out_prev)
+
+    deps: List[Tuple[str, int, int]] = [(str(path), *_stat_sig(path))]
+    views_root = (root / DIR).resolve()
     vid = path.stem
     out: Dict[str, Any] = {"id": vid, "title": vid.replace("-", " ").capitalize(), "area": WHOLE, "kind": "diagram", "tab": vid, "group": "", "folder": "", "order": 50, "summary": "", "nodes": [], "links": [], "problems": []}
     bad = out["problems"].append
@@ -187,36 +245,54 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
             out["board"] = _text(d["board"])
             out.update({k: d[k] for k in ("power_w", "volts", "amps", "plugs", "air_c", "limit_c") if k in d})
             for f in (pcb, *(pcb.with_suffix(e) for e in (".kicad_sch", ".kicad_pro", ".kicad_dru")), root / "system.yaml"):
-                stamp.update(f.read_bytes() if f.is_file() else b"-")
+                deps.append((str(f), *_stat_sig(f)))
+                stamp.update(_sha(f).encode("ascii") if f.is_file() else b"-")
     elif out["kind"] == "harness":
         _harness(root, d, out, items)
+        for im in (out.get("images") or {}).values():
+            if im.get("file"):
+                fp = views_root / im["file"]
+                deps.append((str(fp), *_stat_sig(fp)))
     elif out["kind"] == "play":
         from env_core import play
 
-        run = _inside(root / DIR, _text(d.get("play")) or f"{vid}.play.json")
+        play_rel = _text(d.get("play")) or f"{vid}.play.json"
+        run = _inside(views_root, play_rel)
         if run is None or run.suffix != ".json":
+            deps.append((str(views_root / play_rel), *_stat_sig(views_root / play_rel)))
             bad("The run is missing. `play:` is a file in the views folder, written with env_core.play")
         else:
+            run_sig = _stat_sig(run)
+            deps.append((str(run), *run_sig))
             got, wrong = play.read(run)
             if wrong:
                 bad(wrong)
+                stamp.update(f"bad:{run_sig[0]}:{run_sig[1]}".encode("ascii"))
             else:
-                out.update(play=run.name, layout="card", speed=d["speed"] if type(d.get("speed")) is int else 10)
+                out.update(play=run.relative_to(views_root).as_posix(), layout="card", speed=d["speed"] if type(d.get("speed")) is int else 10)
                 cam = d.get("camera") if isinstance(d.get("camera"), dict) else {}
                 if all(isinstance(cam.get(k), list) and len(cam[k]) == 3 and all(type(x) in (int, float) for x in cam[k]) for k in ("from", "at")):
                     out["camera"] = {k: cam[k] for k in ("from", "at")}
-                old = [r for r, sha in (got.get("made_from") or {}).items() if (f := _inside(root, str(r))) is None or _sha(f) != sha]
+                old = []
+                for r, sha in (got.get("made_from") or {}).items():
+                    f = _inside(root, str(r))
+                    deps.append((str(f if f is not None else (root / str(r))), *_stat_sig(f if f is not None else (root / str(r)))))
+                    if f is None or _sha(f) != sha:
+                        old.append(r)
                 if old:
                     bad(f"This run is out of date: {', '.join(old)} changed since it was made")
-            stamp.update(run.read_bytes())
+                stamp.update(_sha(run).encode("ascii"))
     else:
-        page = _inside(root / DIR, _text(d.get("page")) or f"{vid}.html")
+        page_rel = _text(d.get("page")) or f"{vid}.html"
+        page = _inside(views_root, page_rel)
         if page is None or page.suffix.lower() not in (".html", ".htm"):
+            deps.append((str(views_root / page_rel), *_stat_sig(views_root / page_rel)))
             bad("The page file is missing. It has to be an HTML file in the views folder")
         else:
-            out["page"] = page.name
-            stamp.update(page.read_bytes())
-    vals = _values(root, vid)
+            deps.append((str(page), *_stat_sig(page)))
+            out["page"] = page.relative_to(views_root).as_posix()
+            stamp.update(_sha(page).encode("ascii"))
+    vals = _values(root, vid, deps=deps)
     if vals.get("problem"):
         bad(vals["problem"])
     for x in how.problems(d.get("method"), d.get("hand")):
@@ -226,7 +302,21 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
     out["hand"] = (vals.get("hand") or []) or how.clean_hand(d.get("hand"))
     out["values"] = vals
     stamp.update(json.dumps([vals.get("items"), vals.get("headline"), vals.get("method"), vals.get("hand")], sort_keys=True).encode())
-    return {**out, "stamp": stamp.hexdigest()[:16]}
+    result = {**out, "stamp": stamp.hexdigest()[:16]}
+    with _CACHE_LOCK:
+        if len(_VIEW_CACHE) >= 256:
+            _VIEW_CACHE.clear()
+        _VIEW_CACHE[cache_key] = (deps, copy.deepcopy(result))
+    return result
+
+
+def read_one(root: Path, vid: str) -> Optional[Dict[str, Any]]:
+    """Read a single view by ID without scanning the whole views/ directory."""
+    if not ID.fullmatch(str(vid or "")):
+        return None
+    root = Path(root).resolve()
+    p = _inside(root, f"{DIR}/{vid}.yaml")
+    return read(root, p) if p is not None else None
 
 
 def _list(v: Any) -> List[Any]:
@@ -387,22 +477,48 @@ addEventListener('message',(e)=>{if(e.source!==parent||!e.data)return;if(e.data.
 PAGE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:"
 
 
-def page_html(root: Path, vid: str) -> Optional[str]:
-    """A page view with the workbench's colors, controls and `window.veriment` put in front of its own code."""
+def _cached_asset_text(path: Path, transform: Any = None) -> Tuple[str, Tuple[int, int]]:
+    key = f"{path}:{id(transform) if transform else 0}"
+    mt, sz = _stat_sig(path)
+    with _CACHE_LOCK:
+        hit = _ASSET_CACHE.get(key)
+        if hit is not None and hit[0] == mt and hit[1] == sz:
+            return hit[2], (mt, sz)
+    raw = path.read_text(encoding="utf-8")
+    val = transform(raw) if transform else raw
+    with _CACHE_LOCK:
+        _ASSET_CACHE[key] = (mt, sz, val)
+    return val, (mt, sz)
+
+
+def page_html_with_etag(root: Path, vid: str) -> Optional[Tuple[str, str]]:
+    """Like `page_html`, returning `(html, etag)` with cached workbench tokens/method.js."""
     root = Path(root).resolve()
-    p = _inside(root, f"{DIR}/{vid}.yaml") if ID.fullmatch(vid) else None
-    v = read(root, p) if p else {}
+    v = read_one(root, vid) or {}
     f = _inside(root / DIR, v["page"]) if v.get("page") else None
     if f is None:
         return None
-    tokens = "\n".join(_TOKENS.findall((Path(__file__).with_name("workbench.html")).read_text(encoding="utf-8")))
+    wb_path = Path(__file__).with_name("workbench.html")
+    tokens, wb_sig = _cached_asset_text(wb_path, lambda s: "\n".join(_TOKENS.findall(s)))
     data = json.dumps({**(v.get("values") or {}), "method": v.get("method"), "hand": v.get("hand")}).replace("<", "\\u003c")
     block = ""
+    mjs_sig = (0, 0)
     if v.get("method") or v.get("hand"):
-        block = f"<script>{(Path(__file__).with_name('assets') / 'method.js').read_text(encoding='utf-8')}addEventListener('DOMContentLoaded',()=>{{const m=VMMethod.make(veriment.values);if(m)(document.querySelector('[data-method]')||document.body).append(m)}});</script>"
+        mjs_path = Path(__file__).with_name("assets") / "method.js"
+        mjs, mjs_sig = _cached_asset_text(mjs_path)
+        block = f"<script>{mjs}addEventListener('DOMContentLoaded',()=>{{const m=VMMethod.make(veriment.values);if(m)(document.querySelector('[data-method]')||document.body).append(m)}});</script>"
     card = "body{padding:16px 18px;min-height:0;background:transparent}html{background:transparent}h1{padding-right:0}" if v.get("layout") == "card" else ""
     head = f"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><style>{tokens}\n{KIT}{card}</style><script>{BRIDGE}window.veriment.values={data};</script>{block}</head>"
-    return head + re.sub(r"(?is)^\s*<!doctype[^>]*>", "", f.read_text(encoding="utf-8", errors="replace"))
+    body = re.sub(r"(?is)^\s*<!doctype[^>]*>", "", f.read_text(encoding="utf-8", errors="replace"))
+    etag_src = f"{v.get('stamp','')}:{wb_sig[0]}:{wb_sig[1]}:{mjs_sig[0]}:{mjs_sig[1]}"
+    etag = f'"{hashlib.sha256(etag_src.encode()).hexdigest()[:16]}"'
+    return head + body, etag
+
+
+def page_html(root: Path, vid: str) -> Optional[str]:
+    """A page view with the workbench's colors, controls and `window.veriment` put in front of its own code."""
+    got = page_html_with_etag(root, vid)
+    return got[0] if got is not None else None
 
 
 STARTER = {

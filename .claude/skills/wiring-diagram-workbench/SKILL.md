@@ -3,16 +3,13 @@ name: wiring-diagram-workbench
 description: >-
   MANDATORY whenever creating, updating, or reviewing a system wiring diagram,
   electrical interconnection diagram, or harness build guide in any Veriment
-  hardware project. Standard: HyDraw CAD 3-Pane Industrial Wiring Workbench —
-  calm dark docked CAD shell (#232323 top bar, #1E1E1E left Harness Tree + Wire
-  Key, #1E1E1E right Properties inspector with zoomed vector connector pinout
-  diagrams, specs, physical CAD routing thumbnail & 3-line pre-power checks,
-  28px bottom status strip) framing an airy, uncluttered pure white (#FFFFFF)
-  CAD-backed schematic canvas with dashed subsystem enclosures, pin-exact real
-  SolidCraft CAD cutouts (wiring_cutout.py), pure 90° orthogonal solid trunks
-  (zero noisy zebra striping, zero banners pasted on PCBs, zero orange chrome),
-  active #3B82F6 CAD selection box, 100% inline WebP data URIs, mandatory
-  0-error wiring_lint.py gate, and headless Edge visual QA.
+  hardware project. Primary workflow: author data-driven `views/wiring.yaml`
+  (`kind: harness`, `tab: wiring`, `folder: design`) with pin-exact SolidCraft
+  CAD cutouts (`wiring_cutout.py`), canonical connector types (`env_core/connectors.py`),
+  and `env-view check` so the Veriment Workbench renders and checks the harness
+  live (linked to 3D wire bodies). Also covers optional standalone print/bench
+  HyDraw CAD 3-Pane HTML sheets (`#232323`/`#1E1E1E` chrome, `#FFFFFF` canvas,
+  4-color orthogonal trunks, 0-error `wiring_lint.py` gate).
 ---
 
 # Veriment Industrial Wire Harness Workbench Standard
@@ -46,7 +43,7 @@ Use this skill whenever designing, documenting, or updating system or subsystem 
 
 ### Rule 1 — HyDraw CAD 3-Pane Docked Shell + Airy Pure-White Schematic Canvas
 - **Outer Docked CAD Shell (`100vw × 100vh`, `0px` panel corners, `1px solid #2F2F2F` splitters):**
-  - **Top bar (`36px`, `#232323`):** Plain project title (`Quadrinator Harness`), clean sheet tabs (`Overview`, subsystem sheets, `Wire Schedule`), and restrained right controls (`+`/`−`/`Fit`, `SVG`, `Print` or build-phase switch). **NO bright orange chrome bar, NO KPI stat pills, NO monospace headers.**
+  - **Top bar (`36px`, `#232323`):** Plain project title (e.g. `Machine Harness`), clean sheet tabs (`Overview`, subsystem sheets, `Wire Schedule`), and restrained right controls (`+`/`−`/`Fit`, `SVG`, `Print` or build-phase switch). **NO bright orange chrome bar, NO KPI stat pills, NO monospace headers.**
   - **Left Docked Pane (`225px`, `#1E1E1E`):** Hierarchical **`HARNESS TREE`** (`Controllers`, `Harnesses`, `Loads & Sensors`) synced bidirectionally with the schematic (`#2A3441` selected row + `#3B82F6` `2px` left bar), plus a compact **`WIRE KEY`** docked at the bottom (`#1B1B1B`).
   - **Center Schematic Viewport (Pure `#FFFFFF` paper, faint `20px` dot grid):** Generous whitespace! Group hardware inside clean dashed subsystem enclosures (`class="subsys-box"`, `#CBD5E1`, `stroke-dasharray="6 4"`) with quiet uppercase titles above the box. Highlight the active harness/node with a crisp `#3B82F6` CAD selection frame (`class="cad-sel"`) + 4 square grip handles, and place one compact hairline `class="title-block"` in the bottom-right corner.
   - **Right Docked Pane (`285px`, `#1E1E1E`):** **`PROPERTIES`** inspector for the selected harness — holds the high-effort bench depth so the white schematic never gets crowded:
@@ -81,9 +78,7 @@ Use this skill whenever designing, documenting, or updating system or subsystem 
 ### Rule 5 — 100% Self-Contained Offline & Mobile Delivery
 - **Inline EVERY image as `data:image/webp;base64,...`** via `to_webp_data_uri(...)` (NEVER relative `src="assets/..."` paths, which break in mobile and sandboxed HTML artifact viewers!).
 - Scope all custom CSS properties onto `.app` (`--vm-*`, zero `:root` overrides) and include zero external CDN scripts so the workbench works 100% offline at the bench.
-- Save both:
-  1. Permanent project file: `<project>/docs/<project>_wiring_allcad.html`
-  2. Registered standalone HTML artifact via `write_file` (`ArtifactMetadata: { UserFacing: true, RequestFeedback: false }`), plus for quick mobile chat review emit a compact inline `<agent-embed>` preview (`env_core.review_widget`) of the key sheet + zoomed pinout.
+- Save the standalone print/bench export to `<project>/docs/<project>_wiring_allcad.html` (and, if your host supports user-facing HTML review artifacts or `veriment_review:open_review_summary`, present the rendered sheet alongside a concise 4-line mobile briefing via `env_core.briefing.build_static_briefing`).
 
 ### Rule 6 — Mandatory Two-Stage Verification Gate (`wiring_lint.py` = `0` Errors + Visual QA)
 1. **Browser-Exact Automated Linter (`0` Errors Required):**

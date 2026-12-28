@@ -179,8 +179,14 @@ def _detect_regressions(prev_rec: Optional[Dict[str, Any]], cur_rep: Dict[str, A
 
     p_wall = float(pm.get("min_wall_mm", 99.0))
     c_wall = float(cm.get("min_wall_mm", 99.0))
-    if c_wall < 1.55 and (p_wall - c_wall) > 0.12:
+    rel_drop = ((p_wall - c_wall) / p_wall) if (0.0 < p_wall < 90.0 and c_wall < 90.0) else 0.0
+    if (c_wall < 1.55 and (p_wall - c_wall) > 0.12) or (rel_drop >= 0.15 and (p_wall - c_wall) > 0.12):
         regs.append(f"min_wall REGRESSED: {p_wall:.2f} mm -> {c_wall:.2f} mm")
+
+    p_knife = float(pm.get("knife_edge_mm", 0.0))
+    c_knife = float(cm.get("knife_edge_mm", 0.0))
+    if c_knife > 2.0 and (c_knife - p_knife) >= 1.5:
+        regs.append(f"knife_edge_mm REGRESSED: {p_knife:.1f} mm -> {c_knife:.1f} mm")
 
     prev_crit_codes = {f["code"] for f in prev.get("findings", []) if f.get("severity") == "CRITICAL"}
     cur_crit_codes = {f["code"] for f in cur_rep.get("findings", []) if f.get("severity") == "CRITICAL"}
@@ -211,20 +217,56 @@ def _compute_part_status(rec: Dict[str, Any], max_retries: int, frozen_set: Opti
     vis = rec.get("vision_review")
     vis_fresh = bool(vis and vis.get("sc_sha256") == rec.get("sc_sha256"))
 
-    if gdec == "RETRY_REQUIRED":
+    if gdec == "RETRY_REQUIRED" or bool(rec.get("last_regressions")):
         return "ESCALATE_TO_HUMAN" if attempts >= max_retries else "RETRY_FIX"
 
-    # Math QA passed hard blockers — check Vision Critic gate (sheet-metal PASS auto-approves if clean)
-    if rep.get("is_sheetmetal") and gdec == "PASS":
-        return "APPROVED"
-
+    # Require fresh Vision Critic review for ALL parts (including CNC and sheet-metal) on first pass or shape change
     if not vis_fresh:
         return "DISPATCH_VISION_CRITIC"
 
-    v_verdict = str(vis.get("verdict", "")).upper()
-    if v_verdict == "APPROVE":
+    v_verdict = str(vis.get("verdict", "")).strip().upper()
+    if v_verdict in ("APPROVE", "APPROVED"):
         return "APPROVED"
     return "ESCALATE_TO_HUMAN" if attempts >= max_retries else "RETRY_FIX"
+
+
+def _resolve_requested_parts(project_root: Path, stems: Sequence[str]) -> List[Path]:
+    """Resolve requested `--parts` stems via `system.yaml` `mechanical.part_files` as well as `cad/parts/*.sc`."""
+    by_stem: Dict[str, Path] = {}
+    sy = project_root / "system.yaml"
+    if sy.exists():
+        try:
+            import yaml
+
+            data = yaml.safe_load(sy.read_text(encoding="utf-8")) or {}
+            for rel in (data.get("mechanical") or {}).get("part_files") or []:
+                cand = (project_root / str(rel)).resolve()
+                if cand.exists() and cand.suffix.lower() == ".sc":
+                    by_stem[cand.stem] = cand
+        except Exception:
+            pass
+    parts_dir = project_root / "cad" / "parts"
+    if parts_dir.exists():
+        for cand in parts_dir.glob("*.sc"):
+            by_stem.setdefault(cand.stem, cand)
+
+    out: List[Path] = []
+    for raw in stems:
+        s = raw.strip()
+        if not s:
+            continue
+        p_direct = Path(s)
+        if p_direct.exists() and p_direct.suffix.lower() == ".sc":
+            out.append(p_direct)
+            continue
+        stem = s[:-3] if s.lower().endswith(".sc") else s
+        if stem in by_stem:
+            out.append(by_stem[stem])
+        else:
+            cand = parts_dir / f"{stem}.sc"
+            if cand.exists():
+                out.append(cand)
+    return out
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -243,11 +285,16 @@ def cmd_check(args: argparse.Namespace) -> int:
 
     if args.parts:
         stems = [s.strip() for s in args.parts.split(",") if s.strip()]
-        part_paths = [args.project / "cad" / "parts" / f"{s}.sc" for s in stems]
-        part_paths = [p for p in part_paths if p.exists()]
+        part_paths = _resolve_requested_parts(args.project, stems)
+        if not part_paths:
+            print(f"ERROR: None of the requested --parts ({args.parts}) matched any .sc file in {args.project}", file=sys.stderr, flush=True)
+            return 1
     else:
         prefs = tuple(s.strip() for s in args.include_prefixes.split(",") if s.strip())
         part_paths = VQA.discover_project_parts(args.project, include_prefixes=prefs)
+        if not part_paths:
+            print(f"ERROR: No .sc parts discovered under {args.project} (include_prefixes={prefs})", file=sys.stderr, flush=True)
+            return 1
 
     print(f"=== Unsupervised CAD QA Gate: {args.project.name} ({len(part_paths)} parts, max_retries={args.max_retries}) ===", flush=True)
     action_queue: List[Dict[str, Any]] = []
@@ -366,7 +413,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         "action_queue": action_queue,
     }
     queue_path.write_text(json.dumps(summary_payload, indent=2), encoding="utf-8")
-    _write_loop_report(out_dir, state, [p.stem for p in part_paths], args.max_retries)
+    _write_loop_report(out_dir, state, sorted(state["parts"].keys()), args.max_retries)
 
     c = summary_payload["counts"]
     print(
@@ -431,11 +478,15 @@ def cmd_record_vision(args: argparse.Namespace) -> int:
     state = _load_state(state_path)
     steering = _load_steering(args.out_dir)
     frozen_set = set(steering.get("freeze_parts") or [])
+    if not args.verdicts_json and not args.json:
+        print("ERROR: record-vision requires either --verdicts-json FILE or --json JSON_STR", file=sys.stderr, flush=True)
+        return 1
     raw = Path(args.verdicts_json).read_text(encoding="utf-8") if args.verdicts_json else args.json
     verdicts = json.loads(raw)
     if isinstance(verdicts, dict):
         verdicts = [verdicts]
 
+    valid_verdicts = {"APPROVE", "APPROVED", "REVISE_GEOMETRY", "REVISE_AESTHETICS", "REJECT", "FAIL"}
     updated = 0
     for v in verdicts:
         stem = str(v["part"]).replace(".sc", "").strip()
@@ -443,7 +494,12 @@ def cmd_record_vision(args: argparse.Namespace) -> int:
         if not rec:
             print(f"  [WARN] Part '{stem}' not in qa_state.json — skipped.", flush=True)
             continue
-        verdict_u = str(v.get("verdict", "REVISE_AESTHETICS")).upper()
+        verdict_u = str(v.get("verdict", "REVISE_AESTHETICS")).strip().upper()
+        if verdict_u not in valid_verdicts:
+            print(f"ERROR: Invalid Vision verdict '{verdict_u}' for '{stem}' (expected one of {sorted(valid_verdicts)})", file=sys.stderr, flush=True)
+            return 1
+        if verdict_u == "APPROVED":
+            verdict_u = "APPROVE"
         rec["vision_review"] = {
             "sc_sha256": rec["sc_sha256"],
             "reviewed_utc": _utc_now(),

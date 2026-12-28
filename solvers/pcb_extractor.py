@@ -60,7 +60,6 @@ class ViaGeom:
     layers: Tuple[str, ...]
     net_name: str
     net_id: int = 0
-    roundrect_rratio: float = 0.25
     via_type: str = "through"  # "through" | "blind_buried" | "micro"
 
     @property
@@ -75,6 +74,7 @@ class ZoneGeom:
     layer: str
     net_name: str
     net_id: int = 0
+    layers: Tuple[str, ...] = ()
     is_keepout: bool = False
     keepout_copper: bool = False
     keepout_tracks: bool = False
@@ -90,9 +90,6 @@ class ZoneGeom:
         if layer in self._paths_cache:
             return self._paths_cache[layer]
         polys = self.filled_polygons.get(layer, [])
-        if not polys and self.layer == layer and len(self.outline_pts) >= 3 and self.net_name:
-            # Fallback to outline only if board zones have not been filled at all
-            polys = []
         paths = [MplPath(np.asarray(p, dtype=float)) for p in polys if len(p) >= 3]
         self._paths_cache[layer] = paths
         return paths
@@ -115,6 +112,8 @@ class PadGeom:
     net_name: str
     net_id: int = 0
     roundrect_rratio: float = 0.25
+    offset_x: float = 0.0
+    offset_y: float = 0.0
 
     @property
     def drill_mm(self) -> float:
@@ -153,6 +152,26 @@ class PCBGeometry:
     footprints: List[FootprintGeom]
     zones_filled: bool = True
     cutouts_mm: List[List[Tuple[float, float]]] = field(default_factory=list)
+    _tracks_by_net_layer: Optional[Dict[Tuple[str, str], List[TrackSeg]]] = field(default=None, init=False, repr=False)
+    _smd_pads_by_net_layer: Optional[Dict[Tuple[str, str], List[PadGeom]]] = field(default=None, init=False, repr=False)
+
+    def _ensure_spatial_indices(self) -> None:
+        if self._tracks_by_net_layer is None:
+            t_idx: Dict[Tuple[str, str], List[TrackSeg]] = {}
+            for t in self.tracks:
+                t_idx.setdefault((t.net_name, t.layer), []).append(t)
+            self._tracks_by_net_layer = t_idx
+        if self._smd_pads_by_net_layer is None:
+            p_idx: Dict[Tuple[str, str], List[PadGeom]] = {}
+            cu_set = set(self.copper_layer_names)
+            for fp in self.footprints:
+                for p in fp.pads:
+                    if p.is_tht:
+                        continue
+                    for ly in p.layers:
+                        if ly in cu_set:
+                            p_idx.setdefault((p.net_name, ly), []).append(p)
+            self._smd_pads_by_net_layer = p_idx
 
     @property
     def width_mm(self) -> float:
@@ -222,50 +241,98 @@ class PCBGeometry:
     def trace_layers_for_net(self, net_name: str) -> List[str]:
         return sorted({t.layer for t in self.tracks if t.net_name == net_name})
 
+    def via_spanned_layers(self, via: ViaGeom) -> Tuple[str, ...]:
+        """Return copper layers physically spanned by `via` (restricting blind/buried/microvias to their barrel)."""
+        if not self.copper_layer_names:
+            return ()
+        if via.is_through:
+            return self.copper_layer_names
+        idxs = [i for i, ly in enumerate(self.copper_layer_names) if ly in via.layers]
+        if not idxs:
+            return ()
+        return self.copper_layer_names[min(idxs) : max(idxs) + 1]
+
     def via_connected_layers(self, via: ViaGeom, tol_mm: float = 0.15) -> List[str]:
-        """Determine which copper layers actually connect to `via` via tracks, zones, or SMD pads."""
+        """Determine which physically spanned copper layers actually connect to `via` via tracks, zones, or SMD pads."""
+        self._ensure_spatial_indices()
+        assert self._tracks_by_net_layer is not None
+        assert self._smd_pads_by_net_layer is not None
+
+        spanned = self.via_spanned_layers(via)
+        if not spanned:
+            return []
         conn: set[str] = set()
         r_chk = via.size_mm * 0.5 + tol_mm
-        # Check tracks touching via
-        for t in self.tracks:
-            if t.net_name != via.net_name:
+        pt_arr: Optional[np.ndarray] = None
+
+        for ly in spanned:
+            # 1. Check indexed tracks on (net, layer)
+            for t in self._tracks_by_net_layer.get((via.net_name, ly), ()):
+                if _point_to_seg_dist(via.x, via.y, t.x1, t.y1, t.x2, t.y2) <= r_chk + t.width_mm * 0.5:
+                    conn.add(ly)
+                    break
+            if ly in conn:
                 continue
-            if _point_to_seg_dist(via.x, via.y, t.x1, t.y1, t.x2, t.y2) <= r_chk + t.width_mm * 0.5:
-                conn.add(t.layer)
-        # Check filled zones containing via
-        pt_arr = np.array([[via.x, via.y]], dtype=float)
-        for cu in self.copper_layer_names:
-            if self.points_in_filled_zone(pt_arr, cu, via.net_name)[0]:
-                conn.add(cu)
-        # Check SMD pads overlapping via
-        for fp in self.footprints:
-            for p in fp.pads:
-                if p.net_name == via.net_name and not p.is_tht:
-                    if math.hypot(p.x - via.x, p.y - via.y) <= max(p.size_x, p.size_y) * 0.5 + r_chk:
-                        for ly in p.layers:
-                            if ly in self.copper_layer_names:
-                                conn.add(ly)
+            # 2. Check filled zones on layer (only allocate point array if layer has matching filled zone)
+            if self.filled_zones_for(ly, via.net_name):
+                if pt_arr is None:
+                    pt_arr = np.array([[via.x, via.y]], dtype=float)
+                if self.points_in_filled_zone(pt_arr, ly, via.net_name)[0]:
+                    conn.add(ly)
+                    continue
+            # 3. Check indexed SMD pads on (net, layer)
+            for p in self._smd_pads_by_net_layer.get((via.net_name, ly), ()):
+                if math.hypot(p.x - via.x, p.y - via.y) <= max(p.size_x, p.size_y) * 0.5 + r_chk:
+                    conn.add(ly)
+                    break
+
         if not conn:
-            conn.update(ly for ly in via.layers if ly in self.copper_layer_names)
+            spanned_set = set(spanned)
+            conn.update(ly for ly in via.layers if ly in spanned_set)
         return sorted(conn)
 
-    def via_stub_length_mm(self, via: ViaGeom, connected_layers: Optional[Sequence[str]] = None) -> float:
-        """Compute exact physical open via stub (mm) from KiCad stackup Z-coordinates."""
+    def via_open_stubs_mm(self, via: ViaGeom, connected_layers: Optional[Sequence[str]] = None) -> List[float]:
+        """Compute ALL physical open via stubs (mm) from KiCad stackup Z-coordinates.
+
+        Returns both `(stub_top, stub_bot)` (filtered to `> 0.02 mm`) when a through-hole via
+        connects only inner layers, creating two independently resonating open stubs.
+        For blind/buried/microvias, measures unused barrel only within the via's physical layer span.
+        """
+        spans = self.stackup.copper_z_spans_mm()
+        if not spans:
+            return []
+        spanned = self.via_spanned_layers(via)
         if not via.is_through and len(via.layers) >= 2:
-            # Blind/buried/microvia spans only its declared layer interval -> no unbridged open barrel tail
-            return 0.0
+            sp_z = [spans[ly] for ly in spanned if ly in spans]
+            if len(sp_z) <= 2:
+                return []
+            used = list(connected_layers) if connected_layers is not None else self.via_connected_layers(via)
+            z_mins = [spans[ly][0] for ly in used if ly in spans]
+            z_maxs = [spans[ly][1] for ly in used if ly in spans]
+            if not z_mins:
+                return []
+            barrel_top = min(z0 for z0, _ in sp_z)
+            barrel_bot = max(z1 for _, z1 in sp_z)
+            stub_top = max(0.0, min(z_mins) - barrel_top)
+            stub_bot = max(0.0, barrel_bot - max(z_maxs))
+            return [s for s in (stub_top, stub_bot) if s > 0.02]
+
         used = list(connected_layers) if connected_layers is not None else self.via_connected_layers(via)
         if len(used) < 1:
-            return 0.0
-        spans = self.stackup.copper_z_spans_mm()
+            return []
         z_mins = [spans[ly][0] for ly in used if ly in spans]
         z_maxs = [spans[ly][1] for ly in used if ly in spans]
         if not z_mins:
-            return 0.0
+            return []
         board_bot = max(v[1] for v in spans.values())
-        stub_top = min(z_mins)
+        stub_top = max(0.0, min(z_mins))
         stub_bot = max(0.0, board_bot - max(z_maxs))
-        return max(stub_top, stub_bot)
+        return [s for s in (stub_top, stub_bot) if s > 0.02]
+
+    def via_stub_length_mm(self, via: ViaGeom, connected_layers: Optional[Sequence[str]] = None) -> float:
+        """Compute worst physical open via stub (mm) from KiCad stackup Z-coordinates."""
+        stubs = self.via_open_stubs_mm(via, connected_layers=connected_layers)
+        return max(stubs, default=0.0)
 
 
 # ==============================================================================
@@ -291,6 +358,16 @@ def _tessellate_arc_3pt(
     x1, y1 = p_start
     x2, y2 = p_mid
     x3, y3 = p_end
+    # Full-circle (360-degree) arc where start == end and mid is diametrically opposite
+    if math.hypot(x3 - x1, y3 - y1) < 1e-6 and math.hypot(x2 - x1, y2 - y1) > 1e-6:
+        ux, uy = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+        r = 0.5 * math.hypot(x2 - x1, y2 - y1)
+        a1 = math.atan2(y1 - uy, x1 - ux)
+        n_full = max(16, segments * 2)
+        pts = [(ux + r * math.cos(a1 + 2.0 * math.pi * k / n_full), uy + r * math.sin(a1 + 2.0 * math.pi * k / n_full)) for k in range(n_full)]
+        pts.append(p_start)
+        return pts
+
     d = 2.0 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
     if abs(d) < 1e-9:
         return [p_start, p_mid, p_end]
@@ -320,7 +397,11 @@ def _tessellate_arc_3pt(
     return pts
 
 
-def _parse_net_field(node: List[Any], net_id_to_name: Dict[int, str]) -> Tuple[int, str]:
+def _parse_net_field(
+    node: List[Any],
+    net_id_to_name: Dict[int, str],
+    name_to_net_id: Optional[Dict[str, int]] = None,
+) -> Tuple[int, str]:
     """Handle both `(net 1 "GND")` and KiCad 10 `(net "GND")` or `(net 1)`."""
     n = None
     for ch in iter_children(node, "net"):
@@ -336,7 +417,8 @@ def _parse_net_field(node: List[Any], net_id_to_name: Dict[int, str]) -> Tuple[i
         nid = int(v)
         return nid, net_id_to_name.get(nid, "")
     name = str(v)
-    return 0, name
+    nid = name_to_net_id.get(name, 0) if name_to_net_id else 0
+    return nid, name
 
 
 def _extract_pts(pts_node: List[Any]) -> List[Tuple[float, float]]:
@@ -370,14 +452,16 @@ def _parse_stackup(
     setup = next(iter_children(tree, "setup"), None)
     su_node = next(iter_children(setup, "stackup"), None) if setup else None
     if su_node is not None:
-        layers: List[StackupLayer] = []
+        raw_layers: List[Tuple[str, str, Optional[float], float, float, str, str]] = []
         copper_set = set(copper_names)
+        outer_cu = {copper_names[0], copper_names[-1]} if copper_names else {"F.Cu", "B.Cu"}
         for ch in iter_children(su_node, "layer"):
             if len(ch) < 2:
                 continue
             lname = str(ch[1])
             ltype = str(child_val(ch, "type", "")).lower()
-            thick = float(child_val(ch, "thickness", 0.035) or 0.035)
+            raw_thick = child_val(ch, "thickness", None)
+            thick_opt = float(raw_thick) if (raw_thick is not None and float(raw_thick) > 0.0) else None
             er = float(child_val(ch, "epsilon_r", 4.5) or 4.5)
             tand = float(child_val(ch, "loss_tangent", 0.02) or 0.02)
             mat = str(child_val(ch, "material", "FR4") or "FR4")
@@ -386,36 +470,138 @@ def _parse_stackup(
                     role = copper_roles[lname]
                 else:
                     role = "signal" if lname in ("F.Cu", "B.Cu") else "plane"
-                r_um = rough_map.get(lname, 1.0 if thick >= 0.06 else 0.7)
-                layers.append(StackupLayer(lname, "copper", thick, roughness_um=r_um, role=role, material="Copper"))
+                thick_cu = thick_opt if thick_opt is not None else (0.035 if lname in outer_cu else 0.0175)
+                raw_layers.append((lname, "copper", thick_cu, er, tand, "Copper", role))
             elif ltype in ("core", "prepreg"):
-                layers.append(StackupLayer(lname, ltype, thick, er=er, tan_d=tand, material=mat))
+                raw_layers.append((lname, ltype, thick_opt, er, tand, mat, ""))
             elif "solder mask" in ltype:
-                layers.append(StackupLayer(lname, "mask", thick, er=er, tan_d=tand, material=mat))
+                thick_m = thick_opt if thick_opt is not None else 0.020
+                raw_layers.append((lname, "mask", thick_m, er, tand, mat, ""))
+
+        # Fill any missing core/prepreg dielectric thicknesses from residual nominal board thickness
+        n_miss_diel = sum(1 for _, kind, th, *_ in raw_layers if kind in ("core", "prepreg") and th is None)
+        if n_miss_diel > 0:
+            known_sum = sum(th for _, kind, th, *_ in raw_layers if kind in ("copper", "core", "prepreg") and th is not None)
+            fill_diel = max(0.05, (max(float(nominal_thickness), 0.2) - known_sum) / n_miss_diel)
+        else:
+            fill_diel = 0.20
+
+        layers: List[StackupLayer] = []
+        for lname, kind, th, er, tand, mat, role in raw_layers:
+            if kind == "copper":
+                t_val = float(th if th is not None else 0.035)
+                r_um = rough_map.get(lname, 1.0 if t_val >= 0.06 else 0.7)
+                layers.append(StackupLayer(lname, "copper", t_val, roughness_um=r_um, role=role, material="Copper"))
+            elif kind in ("core", "prepreg"):
+                t_val = float(th if th is not None else fill_diel)
+                layers.append(StackupLayer(lname, kind, t_val, er=er, tan_d=tand, material=mat))
+            elif kind == "mask":
+                t_val = float(th if th is not None else 0.020)
+                layers.append(StackupLayer(lname, "mask", t_val, er=er, tan_d=tand, material=mat))
         if any(ly.kind == "copper" for ly in layers):
             finish = str(child_val(su_node, "copper_finish", "ENIG") or "ENIG")
             return StackupSpec("ExtractedStackup", "Parsed from .kicad_pcb (setup (stackup ...))", tuple(layers), finish, nominal_thickness), False
 
-    # Fallback heuristic from copper layer count
+    # Fallback heuristic from copper layer count and declared `(general (thickness ...))`
     n_cu = len(copper_names)
-    if n_cu <= 2:
-        preset = STACKUP_PRESETS["JLC_2L_1OZ"]
-    elif n_cu == 4:
-        preset = STACKUP_PRESETS["JLC_4L_7628_1OZ"]
+    nom_t = max(float(nominal_thickness), 0.2)
+
+    if n_cu in (2, 4, 6):
+        if n_cu == 2:
+            preset = STACKUP_PRESETS["JLC_2L_1OZ"]
+        elif n_cu == 4:
+            preset = STACKUP_PRESETS["JLC_4L_7628_1OZ"]
+        else:
+            preset = STACKUP_PRESETS["JLC_6L_3313_HS"]
+
+        cu_sum = sum(ly.thickness_mm for ly in preset.layers if ly.kind == "copper")
+        diel_sum = sum(ly.thickness_mm for ly in preset.layers if ly.kind in ("core", "prepreg"))
+        scale_diel = 1.0
+        if abs(nom_t - preset.board_thickness_nominal_mm) > 0.05 and diel_sum > 1e-6:
+            target_diel = max(0.10, nom_t - cu_sum)
+            scale_diel = target_diel / diel_sum
+
+        cu_iter = iter(copper_names)
+        adj_layers_list: List[StackupLayer] = []
+        for ly in preset.layers:
+            if ly.kind == "copper":
+                actual_name = next(cu_iter, ly.name)
+                if copper_roles and n_cu > 2 and actual_name not in ("F.Cu", "B.Cu"):
+                    role = copper_roles.get(actual_name, ly.role)
+                else:
+                    role = ly.role
+                adj_layers_list.append(
+                    StackupLayer(
+                        actual_name, ly.kind, ly.thickness_mm, er=ly.er, tan_d=ly.tan_d,
+                        material=ly.material, roughness_um=ly.roughness_um, role=role, color=ly.color,
+                    )
+                )
+            elif ly.kind in ("core", "prepreg"):
+                adj_layers_list.append(
+                    StackupLayer(
+                        ly.name, ly.kind, max(0.05, ly.thickness_mm * scale_diel), er=ly.er, tan_d=ly.tan_d,
+                        material=ly.material, roughness_um=ly.roughness_um, role=ly.role, color=ly.color,
+                    )
+                )
+            else:
+                adj_layers_list.append(ly)
+        return StackupSpec(preset.name, preset.description, tuple(adj_layers_list), preset.copper_finish, nom_t), True
+
+    # Synthetic symmetric N-layer stackup (1L, 3L, 8L, 10L, 12L, ...) preserving ALL copper layers and board thickness
+    synth_layers: List[StackupLayer] = [
+        StackupLayer("F.Mask", "mask", 0.020, er=3.5, tan_d=0.025, material="Solder Resist", color="Green")
+    ]
+    cu_thicks = [0.035 if i in (0, n_cu - 1) else 0.0175 for i in range(n_cu)]
+    n_diel = max(0, n_cu - 1)
+    rem_diel = max(0.05 * max(n_diel, 1), nom_t - sum(cu_thicks))
+    if n_diel == 0:
+        diel_thicks: List[float] = []
+    elif n_diel == 1:
+        diel_thicks = [rem_diel]
+    elif n_diel == 2:
+        diel_thicks = [0.5 * rem_diel, 0.5 * rem_diel]
     else:
-        preset = STACKUP_PRESETS["JLC_6L_3313_HS"]
-    if copper_roles and n_cu > 2:
-        adj_layers = tuple(
+        # Thin outer prepregs + symmetric balanced inner core/prepreg stack
+        outer_pp = min(0.12, rem_diel / (n_diel * 1.5))
+        inner_each = max(0.05, (rem_diel - 2.0 * outer_pp) / (n_diel - 2))
+        diel_thicks = [outer_pp] + [inner_each] * (n_diel - 2) + [outer_pp]
+
+    for idx_c, cname in enumerate(copper_names):
+        if copper_roles and cname in copper_roles:
+            role = copper_roles[cname]
+        elif idx_c in (0, n_cu - 1):
+            role = "mixed" if n_cu <= 2 else "signal"
+        else:
+            role = "plane" if (idx_c % 2 == 1 or idx_c == n_cu - 2) else "signal"
+        synth_layers.append(
             StackupLayer(
-                ly.name, ly.kind, ly.thickness_mm, er=ly.er, tan_d=ly.tan_d,
-                material=ly.material, roughness_um=ly.roughness_um,
-                role=copper_roles.get(ly.name, ly.role) if ly.kind == "copper" and ly.name not in ("F.Cu", "B.Cu") else ly.role,
-                color=ly.color,
+                cname, "copper", cu_thicks[idx_c],
+                roughness_um=rough_map.get(cname, 0.7), role=role, material="Copper",
             )
-            for ly in preset.layers
         )
-        return StackupSpec(preset.name, preset.description, adj_layers, preset.copper_finish, preset.board_thickness_nominal_mm), True
-    return preset, True
+        if idx_c < n_diel:
+            dkind = "prepreg" if (idx_c % 2 == 0) else "core"
+            synth_layers.append(
+                StackupLayer(
+                    f"dielectric {idx_c + 1}", dkind, diel_thicks[idx_c],
+                    er=4.3 if dkind == "prepreg" else 4.5,
+                    tan_d=0.018 if dkind == "prepreg" else 0.020,
+                    material="FR4",
+                )
+            )
+    synth_layers.append(
+        StackupLayer("B.Mask", "mask", 0.020, er=3.5, tan_d=0.025, material="Solder Resist", color="Green")
+    )
+    return (
+        StackupSpec(
+            f"Synthetic_{n_cu}L_{nom_t:.2f}mm",
+            f"Inferred symmetric {n_cu}-layer {nom_t:.2f} mm FR-4 stackup",
+            tuple(synth_layers),
+            "ENIG",
+            nom_t,
+        ),
+        True,
+    )
 
 
 def _poly_abs_area(poly: Sequence[Tuple[float, float]]) -> float:
@@ -456,7 +642,7 @@ def _stitch_outline_chains(chains: List[List[Tuple[float, float]]]) -> List[List
                     best_d, best_i, best_rev = d0, idx, False
                 if d1 < best_d:
                     best_d, best_i, best_rev = d1, idx, True
-            if best_i < 0 or best_d > 5.0:
+            if best_i < 0 or best_d > 0.15:
                 break
             nxt = pool.pop(best_i)
             if best_rev:
@@ -525,11 +711,16 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
     stackup, stackup_inferred = _parse_stackup(tree, copper_names, thick, copper_roles=copper_roles)
     copper_names = [ly.name for ly in stackup.copper_layers] or copper_names
 
-    # 2. Top-level net table (for older KiCad integer-id files too)
+    # 2. Top-level net table (for older KiCad integer-id files and KiCad 10 name-only lookups)
     net_map: Dict[int, str] = {}
+    name_to_net_id: Dict[str, int] = {}
     for ch in iter_children(tree, "net"):
         if len(ch) >= 3 and isinstance(ch[1], (int, float)):
-            net_map[int(ch[1])] = str(ch[2])
+            nid_i = int(ch[1])
+            nstr = str(ch[2])
+            net_map[nid_i] = nstr
+            if nstr and nstr not in name_to_net_id:
+                name_to_net_id[nstr] = nid_i
 
     # 3. Traverse items
     outline_chains: List[List[Tuple[float, float]]] = []
@@ -597,7 +788,7 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
             en = next(iter_children(item, "end"), None)
             w = float(child_val(item, "width", 0.25) or 0.25)
             ly = str(child_val(item, "layer", "F.Cu"))
-            nid, nname = _parse_net_field(item, net_map)
+            nid, nname = _parse_net_field(item, net_map, name_to_net_id)
             if st and en and len(st) >= 3 and len(en) >= 3:
                 tracks.append(TrackSeg(float(st[1]), float(st[2]), float(en[1]), float(en[2]), w, ly, nname, nid))
 
@@ -607,7 +798,7 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
             en = next(iter_children(item, "end"), None)
             w = float(child_val(item, "width", 0.25) or 0.25)
             ly = str(child_val(item, "layer", "F.Cu"))
-            nid, nname = _parse_net_field(item, net_map)
+            nid, nname = _parse_net_field(item, net_map, name_to_net_id)
             if st and md and en and len(st) >= 3 and len(md) >= 3 and len(en) >= 3:
                 pts = _tessellate_arc_3pt(
                     (float(st[1]), float(st[2])),
@@ -624,26 +815,50 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
             dr = float(child_val(item, "drill", 0.3) or 0.3)
             ly_n = next(iter_children(item, "layers"), None)
             lys = tuple(str(v) for v in ly_n[1:]) if ly_n else ("F.Cu", "B.Cu")
-            nid, nname = _parse_net_field(item, net_map)
+            nid, nname = _parse_net_field(item, net_map, name_to_net_id)
             vtype = "through"
             if any(isinstance(a, Sym) and a.name in ("blind", "buried") for a in item[1:3]):
                 vtype = "blind_buried"
             elif any(isinstance(a, Sym) and a.name == "micro" for a in item[1:3]):
                 vtype = "micro"
+            elif (
+                len(lys) == 2
+                and len(copper_names) > 2
+                and not ({copper_names[0], copper_names[-1]}.issubset(set(lys)))
+            ):
+                vtype = "blind_buried"
             if at and len(at) >= 3:
-                vias.append(ViaGeom(float(at[1]), float(at[2]), sz, dr, lys, nname, nid, vtype))
+                vias.append(ViaGeom(float(at[1]), float(at[2]), sz, dr, lys, nname, nid, via_type=vtype))
 
         elif t == "zone":
-            nid, nname = _parse_net_field(item, net_map)
+            nid, nname = _parse_net_field(item, net_map, name_to_net_id)
             if not nname:
                 nn_s = child_val(item, "net_name", "")
                 if nn_s:
                     nname = str(nn_s)
+                    if nid == 0:
+                        nid = name_to_net_id.get(nname, 0)
             ly = str(child_val(item, "layer", ""))
-            if not ly:
-                lys_n = next(iter_children(item, "layers"), None)
-                if lys_n and len(lys_n) >= 2:
-                    ly = str(lys_n[1])
+            raw_z_lys: List[str] = []
+            if ly:
+                raw_z_lys.append(ly)
+            lys_n = next(iter_children(item, "layers"), None)
+            if lys_n and len(lys_n) >= 2:
+                raw_z_lys.extend(str(v) for v in lys_n[1:])
+            exp_z_lys: List[str] = []
+            for rly in raw_z_lys:
+                if rly == "*.Cu":
+                    exp_z_lys.extend(copper_names)
+                elif rly == "F&B.Cu":
+                    outer = [cly for cly in ("F.Cu", "B.Cu") if cly in copper_names]
+                    if not outer and len(copper_names) >= 2:
+                        outer = [copper_names[0], copper_names[-1]]
+                    exp_z_lys.extend(outer or ["F.Cu", "B.Cu"])
+                else:
+                    exp_z_lys.append(rly)
+            zone_layers = tuple(dict.fromkeys(exp_z_lys))
+            if not ly and zone_layers:
+                ly = zone_layers[0]
             ko_n = next(iter_children(item, "keepout"), None)
             is_ko = ko_n is not None
             ko_cu = ko_tr = ko_vi = ko_pa = ko_fp = False
@@ -680,6 +895,7 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                     layer=ly,
                     net_name=nname,
                     net_id=nid,
+                    layers=zone_layers or ((ly,) if ly else ()),
                     is_keepout=is_ko,
                     keepout_copper=ko_cu,
                     keepout_tracks=ko_tr,
@@ -752,8 +968,11 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                         exp_lys.extend(outer or ["F.Cu", "B.Cu"])
                     elif rly in copper_names or rly.endswith(".Cu"):
                         exp_lys.append(rly)
-                pnid, pnname = _parse_net_field(pd, net_map)
+                pnid, pnname = _parse_net_field(pd, net_map, name_to_net_id)
                 rr_val = float(child_val(pd, "roundrect_rratio", 0.25) or 0.25)
+                off_n = next(iter_children(pd, "offset"), None)
+                off_x = float(off_n[1]) if off_n and len(off_n) >= 3 and isinstance(off_n[1], (int, float)) else 0.0
+                off_y = float(off_n[2]) if off_n and len(off_n) >= 3 and isinstance(off_n[2], (int, float)) else 0.0
                 pads.append(
                     PadGeom(
                         ref=ref,
@@ -771,6 +990,8 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                         net_name=pnname,
                         net_id=pnid,
                         roundrect_rratio=rr_val,
+                        offset_x=off_x,
+                        offset_y=off_y,
                     )
                 )
 

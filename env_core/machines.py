@@ -34,8 +34,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence
+import uuid
 
 import yaml
 
@@ -43,7 +45,9 @@ IMAGE = "ag-env-tier2:latest"
 HERE = "here"
 SEND_S = 1800  # extra time for sending and fetching files
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,40}")
-_seen: Dict[str, tuple[float, Dict[str, Any]]] = {}
+_seen_lock = threading.Lock()
+_seen: Dict[str, tuple[Any, ...]] = {}
+_NEG_CACHE_S = 30.0
 
 
 class MachineError(RuntimeError):
@@ -87,9 +91,26 @@ def save(cfg: Dict[str, Any]) -> None:
     p = config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     data = {"use": cfg["use"], "machines": {n: {k: v for k, v in m.items() if k != "name"} for n, m in cfg["machines"].items()}}
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-    os.replace(tmp, p)
+    tmp = p.parent / f".{p.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        last_exc: Optional[OSError] = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp, p)
+                return
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.005 * (attempt + 1))
+        if last_exc is not None:
+            raise last_exc
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def get(name: str) -> Dict[str, str]:
@@ -146,12 +167,27 @@ def _quick(m: Dict[str, str], lines: str, timeout: float) -> str:
 _LAYERS = "docker image inspect -f '{{range .RootFS.Layers}}{{.}} {{end}}' %s 2>/dev/null"
 
 
+def _first_int(raw: Any) -> int:
+    m = re.search(r"\d+", str(raw or ""))
+    return int(m.group(0)) if m else 0
+
+
 def describe(m: Dict[str, str], image: str = IMAGE, max_age_s: float = 0) -> Dict[str, Any]:
     """Whether the machine can run jobs, and what it has. `solvers` identifies the image's contents."""
     key = json.dumps([m, image], sort_keys=True)
-    if key in _seen and time.time() - _seen[key][0] < max_age_s:
-        return _seen[key][1]
-    text = _quick(m, f"""
+    now = time.time()
+    if max_age_s > 0:
+        with _seen_lock:
+            hit = _seen.get(key)
+        if hit is not None:
+            ts = hit[0]
+            if len(hit) == 3 and hit[1] is None:
+                if now - ts < min(max_age_s, _NEG_CACHE_S):
+                    raise MachineError(str(hit[2]))
+            elif now - ts < max_age_s:
+                return dict(hit[1])
+    try:
+        text = _quick(m, f"""
 printf 'docker='; docker version -f '{{{{.Server.Version}}}}' 2>&1 | tr '\\n' ' '; echo
 printf 'layers='; {_LAYERS % shlex.quote(image)} | tr -d '\\n'; echo
 echo "native=$(grep -c '^solvers=here' /opt/veriment/machine 2>/dev/null)"
@@ -160,6 +196,10 @@ echo "cores=$(nproc 2>/dev/null)"
 echo "memory_kb=$(sed -n 's/^MemTotal: *\\([0-9]*\\).*/\\1/p' /proc/meminfo 2>/dev/null)"
 echo "gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n1)"
 """, 40)
+    except MachineError as exc:
+        with _seen_lock:
+            _seen[key] = (time.time(), None, str(exc))
+        raise
     got = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
     docker = got.get("docker", "").strip()
     layers = got.get("layers", "").split()
@@ -167,10 +207,11 @@ echo "gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head
         "docker": docker if re.match(r"\d", docker) else "", "docker_error": "" if re.match(r"\d", docker) else docker[:200] or "Docker is not installed",
         "native": got.get("native", "").strip() == "1", "airflow": bool(got.get("airflow", "").strip()),
         "solvers": hashlib.sha256(" ".join(layers).encode()).hexdigest()[:12] if layers else "",
-        "cores": int(got.get("cores") or 0), "memory_gb": round(int(got.get("memory_kb") or 0) / 1048576), "gpu": got.get("gpu", "").strip(),
+        "cores": _first_int(got.get("cores")), "memory_gb": round(_first_int(got.get("memory_kb")) / 1048576), "gpu": got.get("gpu", "").strip(),
     }
-    _seen[key] = (time.time(), out)
-    return out
+    with _seen_lock:
+        _seen[key] = (time.time(), out)
+    return dict(out)
 
 
 def ready(m: Dict[str, str], image: str = IMAGE) -> tuple[bool, str]:
@@ -259,37 +300,55 @@ def _unpack(archive: Path, folder: Path, sent: Sequence[str]) -> tuple[int, bool
     """Make `folder` what it is on the other machine. Nothing is written until the whole archive has been read."""
     meta: Dict[str, bytes] = {}
     files: List[tarfile.TarInfo] = []
+    root_resolved = folder.resolve()
     try:
         with tarfile.open(archive, "r:gz") as t:
             for i in t:
                 parts = PurePosixPath(i.name).parts
                 if i.name in ("all", "out", "err", "rc"):
-                    meta[i.name] = t.extractfile(i).read()  # type: ignore[union-attr]
-                elif len(parts) > 1 and parts[0] == "w" and ".." not in parts and not re.search(r'[\\:]', i.name) and (i.isfile() or i.isdir() or i.islnk()):
+                    if not i.isfile():
+                        raise MachineError(f"The answer has an invalid metadata entry: {i.name[:120]}")
+                    fh = t.extractfile(i)
+                    if fh is None:
+                        raise MachineError(f"The answer metadata can't be read: {i.name[:120]}")
+                    meta[i.name] = fh.read()
+                elif len(parts) > 1 and parts[0] == "w" and ".." not in parts and not re.search(r'[\\:]', i.name) and (i.isfile() or i.isdir()) and not (i.islnk() or i.issym()):
+                    cand = root_resolved.joinpath(*parts[1:]).resolve()
+                    if not cand.is_relative_to(root_resolved):
+                        raise MachineError(f"The answer has a file that can't be stored here: {i.name[:120]}")
                     if i.isfile():
-                        shutil.copyfileobj(t.extractfile(i), _Nowhere())  # type: ignore[arg-type]
+                        fh = t.extractfile(i)
+                        if fh is None:
+                            raise MachineError(f"The answer has an unreadable file: {i.name[:120]}")
+                        shutil.copyfileobj(fh, _Nowhere())
                     files.append(i)
                 else:
                     raise MachineError(f"The answer has a file that can't be stored here: {i.name[:120]}")
-            if "rc" not in meta:
+            if not all(k in meta for k in ("rc", "all", "out", "err")):
                 raise MachineError("The answer was cut short")
+            rc_tok, late = meta["rc"].split()
+            rc_val = int(rc_tok)
             there = {x[2:] for x in meta["all"].decode("utf-8", "surrogateescape").split("\0") if x}
             for rel in sorted(sent, reverse=True):  # what the job deleted must not be read as its result
                 if rel not in there:
                     p = folder / rel
                     shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
             for i in files:
-                p = folder.joinpath(*PurePosixPath(i.name).parts[1:])
+                p = root_resolved.joinpath(*PurePosixPath(i.name).parts[1:]).resolve()
+                if not p.is_relative_to(root_resolved):
+                    raise MachineError(f"The answer has a file that can't be stored here: {i.name[:120]}")
                 if i.isdir():
                     p.mkdir(parents=True, exist_ok=True)
                     continue
                 p.parent.mkdir(parents=True, exist_ok=True)
+                fh = t.extractfile(i)
+                if fh is None:
+                    raise MachineError(f"The answer has an unreadable file: {i.name[:120]}")
                 with p.open("wb") as f:
-                    shutil.copyfileobj(t.extractfile(i), f)  # type: ignore[arg-type]
+                    shutil.copyfileobj(fh, f)
     except (tarfile.TarError, EOFError, OSError, ValueError) as exc:
         raise MachineError(f"The answer can't be read: {exc}") from exc
-    rc, late = meta["rc"].split()
-    return int(rc), late == b"1", meta["out"].decode("utf-8", "replace"), meta["err"].decode("utf-8", "replace")
+    return rc_val, late == b"1", meta["out"].decode("utf-8", "replace"), meta["err"].decode("utf-8", "replace")
 
 
 class _Nowhere(io.RawIOBase):
@@ -378,7 +437,8 @@ bash "$HOME/VeriMent/scripts/setup_cloud.sh" {"--cfd" if airflow else ""} 2>&1 <
     for ln in p.stdout:  # type: ignore[union-attr]
         say(ln.decode("utf-8", "replace").rstrip())
     err = p.stderr.read().decode("utf-8", "replace")  # type: ignore[union-attr]
-    _seen.clear()
+    with _seen_lock:
+        _seen.clear()
     if p.wait():
         raise MachineError(f"Setting up {m['name']} didn't finish: {_why(err)}" if err.strip() else f"Setting up {m['name']} didn't finish. The lines above say what is missing")
 
@@ -406,19 +466,43 @@ def _local_solvers(image: str = IMAGE) -> str:
 
 def copy_image(m: Dict[str, str], image: str = IMAGE) -> None:
     """Send this computer's solver image, so both run exactly the same programs."""
-    save_p = subprocess.Popen([*_local_docker(), "save", image], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    load_p = subprocess.Popen(_connect(m), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    try:
-        load_p.stdin.write(_script("gzip -d | docker load"))  # type: ignore[union-attr]
-        with gzip.GzipFile(fileobj=load_p.stdin, mode="wb", compresslevel=1) as z:  # type: ignore[arg-type]
-            shutil.copyfileobj(save_p.stdout, z, 1 << 20)  # type: ignore[arg-type]
-        load_p.stdin.close()  # type: ignore[union-attr]
-    except OSError:
-        save_p.kill()
-    err = load_p.stderr.read().decode("utf-8", "replace")  # type: ignore[union-attr]
-    if load_p.wait() or save_p.wait():
-        raise MachineError(f"Sending the image to {m['name']} failed: {_why(err)}")
-    _seen.clear()
+    with tempfile.TemporaryFile() as save_err_f:
+        save_p = subprocess.Popen([*_local_docker(), "save", image], stdout=subprocess.PIPE, stderr=save_err_f)
+        load_p = subprocess.Popen(_connect(m), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            try:
+                load_p.stdin.write(_script("gzip -d | docker load"))  # type: ignore[union-attr]
+                with gzip.GzipFile(fileobj=load_p.stdin, mode="wb", compresslevel=1) as z:  # type: ignore[arg-type]
+                    shutil.copyfileobj(save_p.stdout, z, 1 << 20)  # type: ignore[arg-type]
+            except OSError:
+                save_p.kill()
+            finally:
+                try:
+                    if load_p.stdin is not None:
+                        load_p.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    if save_p.stdout is not None:
+                        save_p.stdout.close()
+                except OSError:
+                    pass
+            err = load_p.stderr.read().decode("utf-8", "replace")  # type: ignore[union-attr]
+            load_rc = load_p.wait()
+            save_rc = save_p.wait()
+        except BaseException:
+            save_p.kill()
+            load_p.kill()
+            save_p.wait()
+            load_p.wait()
+            raise
+        save_err_f.seek(0)
+        save_err = save_err_f.read().decode("utf-8", "replace")
+    if load_rc or save_rc:
+        combined = "\n".join(x for x in (save_err.strip(), err.strip()) if x)
+        raise MachineError(f"Sending the image to {m['name']} failed: {_why(combined)}")
+    with _seen_lock:
+        _seen.clear()
 
 
 COMPARED = ("n_nodes", "n_elements", "u_max_mm", "vm_max_MPa", "vm_p99_MPa", "first_mode_hz")

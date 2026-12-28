@@ -7,8 +7,11 @@ of a guess from the angle between triangles.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -17,28 +20,63 @@ import trimesh
 
 from env_core.live_viewer import _pack_q16_soa_gz_b64, _pack_u16_shuf_gz_b64, _u32_gz_b64
 
+_LOG = logging.getLogger(__name__)
+
 SMOOTH_DEG = 12.0  # neighbors closer than this meet smoothly, like a fillet and its flat
 Surface = Tuple[np.ndarray, np.ndarray, np.ndarray]  # points, surface directions, triangles
 
 _TYPES = {5126: "<f4", 5125: "<u4", 5123: "<u2", 5121: "u1"}
+_COUNTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
 
 def read_glb(path: Path) -> Dict[str, Surface]:
     """Every body in a GLB, by name, placed as in the assembly, in mm."""
     raw = Path(path).read_bytes()
-    if raw[:4] != b"glTF":
+    if len(raw) < 20 or raw[:4] != b"glTF":
         raise ValueError(f"{path} is not a GLB file")
     n = struct.unpack("<I", raw[12:16])[0]
-    doc, blob = json.loads(raw[20 : 20 + n]), raw[28 + n :]
+    if 20 + n > len(raw):
+        raise ValueError(f"{path} has truncated JSON chunk")
+    doc = json.loads(raw[20 : 20 + n])
+    bin_off = 20 + n
+    if bin_off + 8 <= len(raw):
+        bin_len, bin_type = struct.unpack("<II", raw[bin_off : bin_off + 8])
+        if bin_type != 0x004E4942:  # 'BIN\0'
+            raise ValueError(f"{path} has unexpected secondary chunk type 0x{bin_type:08x}")
+        blob = raw[bin_off + 8 : bin_off + 8 + bin_len]
+    else:
+        blob = b""
 
     def values(i: int) -> np.ndarray:
         a = doc["accessors"][i]
-        view, k = doc["bufferViews"][a["bufferView"]], {"VEC3": 3, "SCALAR": 1}[a["type"]]
-        x = np.frombuffer(blob, _TYPES[a["componentType"]], a["count"] * k, view.get("byteOffset", 0) + a.get("byteOffset", 0))
-        return x.reshape(-1, 3) if k == 3 else x
+        view = doc["bufferViews"][a["bufferView"]]
+        k = _COUNTS[a["type"]]
+        dtype = np.dtype(_TYPES[a["componentType"]])
+        count = int(a["count"])
+        offset = int(view.get("byteOffset", 0)) + int(a.get("byteOffset", 0))
+        stride = int(view.get("byteStride") or 0)
+        elem_bytes = k * dtype.itemsize
+        if stride and stride > elem_bytes:
+            if count == 0:
+                return np.zeros((0, k) if k > 1 else (0,), dtype=dtype)
+            raw_slice = np.frombuffer(blob, dtype=np.uint8, count=(count - 1) * stride + elem_bytes, offset=offset)
+            strided = np.lib.stride_tricks.as_strided(raw_slice, shape=(count, elem_bytes), strides=(stride, 1))
+            x = np.ascontiguousarray(strided).view(dtype).reshape(count, k)
+            return x if k > 1 else x.reshape(-1)
+        x = np.frombuffer(blob, dtype, count * k, offset)
+        return x.reshape(-1, k) if k > 1 else x
 
     out: Dict[str, Surface] = {}
-    nodes = doc["nodes"]
+    nodes = doc.get("nodes") or []
+
+    def _unique_name(raw_name: Optional[str], node_idx: int) -> str:
+        base = str(raw_name or f"body_{node_idx}").strip() or f"body_{node_idx}"
+        if base not in out:
+            return base
+        suffix = 2
+        while f"{base}_{suffix}" in out:
+            suffix += 1
+        return f"{base}_{suffix}"
 
     def walk(i: int, m: np.ndarray, top: bool) -> None:
         q = nodes[i]
@@ -47,22 +85,44 @@ def read_glb(path: Path) -> Dict[str, Surface]:
         if "mesh" in q:
             mesh = doc["meshes"][q["mesh"]]
             P, N, F, at = [], [], [], 0
-            for pr in mesh["primitives"]:
-                p = values(pr["attributes"]["POSITION"]).astype(np.float64)
+            inv_rot = np.linalg.inv(m[:3, :3])
+            for pr in mesh.get("primitives") or []:
+                attrs = pr.get("attributes") or {}
+                if "POSITION" not in attrs:
+                    continue
+                p = values(attrs["POSITION"]).astype(np.float64)
+                if len(p) == 0:
+                    continue
                 P.append(p @ m[:3, :3].T + m[:3, 3])
-                N.append(values(pr["attributes"]["NORMAL"]).astype(np.float64) @ np.linalg.inv(m[:3, :3]))
-                F.append(values(pr["indices"]).reshape(-1, 3).astype(np.int64) + at)
+                if "NORMAL" in attrs:
+                    N.append(values(attrs["NORMAL"]).astype(np.float64) @ inv_rot)
+                else:
+                    N.append(np.zeros_like(p))
+                if "indices" in pr:
+                    F.append(values(pr["indices"]).reshape(-1, 3).astype(np.int64) + at)
+                else:
+                    tri_n = (len(p) // 3) * 3
+                    F.append(np.arange(tri_n, dtype=np.int64).reshape(-1, 3) + at)
                 at += len(p)
-            f = np.concatenate(F)
-            if np.linalg.det(m[:3, :3]) < 0:  # a mirrored copy turns its triangles inside out
-                f = f[:, ::-1]
-            v = np.concatenate(N)
-            out[mesh.get("name") or q.get("name")] = (np.concatenate(P), v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12), f)
+            if P and F:
+                f = np.concatenate(F)
+                if len(f):
+                    if np.linalg.det(m[:3, :3]) < 0:  # a mirrored copy turns its triangles inside out
+                        f = f[:, ::-1]
+                    v = np.concatenate(N)
+                    name = _unique_name(q.get("name") or mesh.get("name"), i)
+                    out[name] = (
+                        np.concatenate(P),
+                        v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12),
+                        f,
+                    )
         for c in q.get("children", []):
             walk(c, m, False)
 
-    for i in doc["scenes"][doc.get("scene", 0)]["nodes"]:
-        walk(i, np.eye(4), True)
+    scenes = doc.get("scenes") or []
+    if scenes:
+        for i in scenes[doc.get("scene", 0)].get("nodes", []):
+            walk(i, np.eye(4), True)
     return out
 
 
@@ -83,12 +143,30 @@ def export(sc: Path, out: Path, *, chord: float, timeout: float = 900) -> Dict[s
     cli = find_solidcraft_cli()
     if not cli:
         return {}
-    glb = Path(out) / "surface.glb"
+    out_dir = Path(out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".surface_", suffix=".glb", dir=str(out_dir))
+    os.close(fd)
+    glb = Path(tmp_name)
     try:
-        done = subprocess.run([cli, "run", "--in", str(sc), "--out", str(glb), "--chord", f"{chord:g}", "--quiet"], capture_output=True, timeout=timeout)
-        return read_glb(glb) if done.returncode == 0 and glb.is_file() else {}
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, struct.error):
+        done = subprocess.run(
+            [cli, "run", "--in", str(sc), "--out", str(glb), "--chord", f"{chord:g}", "--quiet"],
+            capture_output=True,
+            timeout=timeout,
+        )
+        if done.returncode != 0:
+            err = (done.stderr or b"").decode("utf-8", errors="replace").strip()
+            _LOG.debug("solidcraft GLB export failed for %s (rc=%s): %s", sc, done.returncode, err[:300])
+            return {}
+        return read_glb(glb) if glb.is_file() else {}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, struct.error) as exc:
+        _LOG.debug("cad_surface.export failed for %s: %s", sc, exc)
         return {}
+    finally:
+        try:
+            glb.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def solid(s: Surface) -> trimesh.Trimesh:

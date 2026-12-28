@@ -5,16 +5,16 @@
   const CSS = `
 #mdView{position:absolute;left:0;top:0;right:0;bottom:0;background:var(--view);z-index:4;overflow:hidden;touch-action:none}#mdView[hidden]{display:none}#mdView iframe{width:100%;height:100%;border:0;display:block}
 #mdView svg.vw{width:100%;height:100%;display:block;cursor:grab;user-select:none;-webkit-user-select:none}#mdView svg.vw.drag{cursor:grabbing}
-.vwBar{position:absolute;top:12px;left:12px;z-index:2;display:flex;gap:2px;align-items:center;background:var(--glass);border:1px solid var(--line);border-radius:9px;padding:3px}.vwBar .fl{position:static;border:0;background:none;border-radius:6px;height:30px;padding:0 10px;color:var(--ink);font-size:13px}.vwBar .fl:hover{background:var(--raise)}
+.vwBar{position:absolute;top:12px;left:12px;z-index:2;display:flex;gap:2px;align-items:center;max-width:calc(100% - 24px);background:var(--glass);border:1px solid var(--line);border-radius:9px;padding:3px}.vwBar .fl{position:static;border:0;background:none;border-radius:6px;height:30px;padding:0 10px;color:var(--ink);font-size:13px;white-space:nowrap;flex-shrink:0}.vwBar .fl:hover{background:var(--raise)}
 .vwN{cursor:pointer}.vwN rect{fill:var(--panel);stroke:var(--line);stroke-width:1.2}.vwN:hover rect,.vwN.on rect{stroke:var(--accent);stroke-width:2}.vwN.bad rect{stroke:var(--bad);stroke-width:2}.vwN .t{fill:var(--ink);font-size:16px;font-weight:600}.vwN .s{fill:var(--ink2);font-size:14px}.vwN .g{stroke:var(--ink2);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.vwN .v{fill:var(--ink);font-size:15px;font-weight:600}.vwN .v.bad{fill:var(--bad)}.vwN .v.warn{fill:var(--warn)}
 .vwL{cursor:pointer}.vwL .hit{stroke:transparent;stroke-width:16;fill:none}.vwL .edge{stroke:light-dark(rgba(0,0,0,.28),rgba(255,255,255,.62));fill:none}.vwL .ln{fill:none}.vwL text{font-size:14px;fill:var(--ink2);paint-order:stroke;stroke:var(--view);stroke-width:4px;stroke-linejoin:round}.vwL:hover text,.vwL.on text{fill:var(--ink);font-weight:600}.vwL .nm{opacity:0}.vwL:hover .nm,.vwL.on .nm,.vwL:focus-visible .nm{opacity:1}.vwL .bad{fill:var(--bad)}.vwL .warn{fill:var(--warn)}.vwL .glow{stroke:var(--accent);opacity:0;fill:none}.vwL:hover .glow{opacity:.25}.vwL.on .glow{opacity:.5}
 .vwL,.vwN{transition:opacity .15s}svg.vw.pick .vwL:not(.on){opacity:.12}svg.vw.pick .vwN:not(.on){opacity:.35}.vwL:focus-visible,.vwN:focus-visible{outline:none}.vwL:focus-visible .glow{opacity:.5}.vwN:focus-visible rect{stroke:var(--accent);stroke-width:3}
-.vwBar select{height:30px;max-width:190px;border:0;border-radius:6px;background:none;color:var(--ink);font-size:13px;padding:0 6px}.vwBar select:hover{background:var(--raise)}@media (max-width:640px){.vwBar [data-zoom]{display:none}.vwBar .fl{padding:0 8px}.vwBar select{max-width:104px}}.vwBar .fl.on{background:var(--pick)}
+.vwBar select{height:30px;line-height:30px;max-width:190px;min-width:0;flex:0 1 auto;border:0;border-radius:6px;background:none;color:var(--ink);font-size:13px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vwBar select:hover{background:var(--raise)}@media (max-width:640px){.vwBar{top:10px;left:8px;max-width:calc(100% - 92px);gap:1px}.vwBar [data-zoom]{display:none}.vwBar .fl{padding:0 7px;font-size:12.5px}.vwBar select{max-width:118px;font-size:12.5px;padding:0 4px}}.vwBar .fl.on{background:var(--pick)}
 svg.hn text{font-size:calc(var(--fs,14)*1px);paint-order:stroke;stroke:var(--view);stroke-width:calc(var(--fs,14)*.28px);stroke-linejoin:round}svg.hn .vwN .t{font-size:calc(var(--fs,14)*1px);font-weight:600}svg.hn .vwN .s{font-size:calc(var(--fs,14)*.92px);fill:var(--ink3)}svg.hn.far .vwN .s,svg.hn .vwN .s[hidden]{display:none}
 .wmap{width:100%;height:auto;display:block;margin:10px 0 4px}.wmap text,.pface text{font:11.5px system-ui,sans-serif;fill:var(--ink)}.wmap .h{font-weight:650}.wmap .q{fill:var(--ink3);font-size:10.5px}.wmap .m{fill:var(--bad)}.wmap .c,.pface .c{fill:var(--raise);stroke:var(--line)}.wmap .p{stroke:var(--ink3);stroke-width:.7}.wmap .p.e,.pface .v.e{fill:none;stroke:var(--ink3);stroke-dasharray:2 2}.wmap .n,.pface .n{font-size:10px;font-weight:650}.wmap .w{fill:none;stroke-width:3}.wmap .o{fill:none;stroke:var(--ink3);stroke-width:4.4}.pface .v{stroke:var(--ink3);stroke-width:.7}.pface .k{fill:var(--ink)}
 svg.hn .plate{fill:light-dark(#fff,#a3aab4);stroke:light-dark(#d5d9df,#c5cad2);stroke-width:.8}svg.hn .cn .fit{transform:scale(min(1,calc(15 / (var(--s) * var(--k,1)))))}svg.hn .cn.port .fit{transform:scale(min(1,calc(17 / (var(--s) * var(--k,1)))))}svg.hn .cn{display:none;pointer-events:none}svg.hn .cn.see{display:inline}svg.hn .cn text{paint-order:normal;stroke:none;font-size:inherit;fill:var(--ink)}svg.hn .cn rect{fill:var(--panel);stroke:var(--line);stroke-width:.4;opacity:.95}svg.hn .cn.port text{font-weight:700}svg.hn .cn.port rect{fill:var(--ink);stroke:none}svg.hn .cn.port text{fill:var(--view)}svg.hn.pick .cn:not(.on){display:none}svg.hn image{filter:saturate(.5) brightness(var(--dim,1));transition:filter .15s}svg.hn .vwN:hover image{filter:saturate(.75) brightness(var(--dim,1))}svg.hn .aim{fill:transparent;stroke:transparent}svg.hn .vwN .body{fill:var(--panel);stroke:var(--ink3);stroke-width:1.2}svg.hn .plug{fill:var(--raise);stroke:var(--ink3);stroke-width:.8}
 svg.hn.simple .vwN text{stroke:var(--panel)}svg.hn .pin{stroke:var(--view);stroke-width:.8;pointer-events:none}svg.hn .dot{stroke:var(--panel);stroke-width:1.4}svg.hn .boot{fill:#1d1f22;stroke:light-dark(rgba(0,0,0,.4),rgba(255,255,255,.6));stroke-width:.8}
-svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{font-weight:600;fill:var(--ink);font-size:calc(var(--fs,14)*.95px)}svg.hn .nm{font-weight:600;opacity:0;pointer-events:none}svg.hn:not(.far) .nm.room{opacity:.9}.vwN.words{pointer-events:none}svg.hn .vwL:hover .nm,svg.hn .vwL.on .nm{opacity:1}svg.hn.pick .pin{opacity:.25}svg.hn.pick .vwL:not(.on) .nm.room{opacity:0}
+svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{font-weight:600;fill:var(--ink);font-size:calc(var(--fs,14)*.95px)}svg.hn .nm{font-weight:600;opacity:0;pointer-events:none}svg.hn .nm rect.pill{fill:var(--panel);fill-opacity:.92;stroke:var(--line);stroke-width:.8}svg.hn .vwL:hover .nm rect.pill,svg.hn .vwL.on .nm rect.pill{stroke:var(--accent);fill-opacity:.98}svg.hn .nm text{fill:var(--ink);paint-order:normal;stroke:none;font-weight:600}svg.hn .vwN.words rect.pill{fill:var(--view);fill-opacity:.88;stroke:none}svg.hn:not(.far) .nm.room{opacity:.95}.vwN.words{pointer-events:none}svg.hn .vwL:hover .nm,svg.hn .vwL.on .nm{opacity:1}svg.hn.pick .pin{opacity:.25}svg.hn.pick .vwL:not(.on) .nm.room{opacity:0}
 .modes.page #mdView,.modes.page #mdInfoV,.modes.hasView.quiet:not(.swap) #pane3d{display:none!important}
 .modes.hasView:not(.swap) #mdTree{display:none}
 .modes.hasView:not(.swap) #pane3d{top:auto;right:auto;left:12px;bottom:12px;width:min(300px,34%);height:min(230px,36%);z-index:6;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.22)}
@@ -36,18 +36,23 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
 
   /** Columns, order and port positions. Long links pass through free slots, so they go round boxes and not under them. */
   function layout(view) {
-    const N = new Map(view.nodes.map((n) => [n.id, { ...n, ins: [], outs: [] }]));
+    const rawNodes = Array.isArray(view && view.nodes) ? view.nodes : [];
+    const N = new Map(rawNodes.map((n) => [n.id, { ...n, ins: [], outs: [] }]));
+    const rawLinks = (Array.isArray(view && view.links) ? view.links : []).filter((l) => l && N.has(l.from) && N.has(l.to));
     // Where the author gave no column, a box goes one to the right of whatever feeds it
-    const col = new Map(view.nodes.map((n) => [n.id, n.col || 1]));
-    for (let i = 0; i < view.nodes.length; i++) {
+    const col = new Map(rawNodes.map((n) => [n.id, n.col || 1]));
+    for (let i = 0; i < rawNodes.length; i++) {
       let moved = false;
-      for (const l of view.links) if (l.from !== l.to && !N.get(l.to).col && col.get(l.to) <= col.get(l.from) && col.get(l.from) < 12) { col.set(l.to, col.get(l.from) + 1); moved = true; }
+      for (const l of rawLinks) {
+        const toNode = N.get(l.to);
+        if (l.from !== l.to && toNode && !toNode.col && col.get(l.to) <= col.get(l.from) && col.get(l.from) < 12) { col.set(l.to, col.get(l.from) + 1); moved = true; }
+      }
       if (!moved) break;
     }
     const used = [...new Set(col.values())].sort((a, b) => a - b);
     const cols = used.map(() => []);
     for (const n of N.values()) { n.c = used.indexOf(col.get(n.id)); cols[n.c].push(n); }
-    const links = view.links.map((l) => {
+    const links = rawLinks.map((l) => {
       let a = N.get(l.from); let b = N.get(l.to); const back = a.c > b.c; if (back) [a, b] = [b, a];
       const path = [a];
       for (let c = a.c + 1; c < b.c; c++) { const d = { dummy: true, c, ins: [], outs: [] }; cols[c].push(d); path.push(d); }
@@ -105,10 +110,13 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     let k = 1; let px = 0; let py = 0; let moved = false;
     const put = () => { root.setAttribute('transform', `translate(${px} ${py}) scale(${k})`); if (onZoom) onZoom(k); };
     function fit() {
-      const r = host.getBoundingClientRect(); if (!r.width) return;
+      const r = host.getBoundingClientRect(); if (!r.width || !r.height) return;
       const [x0, y0, x1, y1] = bounds(); if (!Number.isFinite(x0 + y0 + x1 + y1)) return;
       const card = document.querySelector('#mdSide'); const cr = card && r.width > 860 ? card.getBoundingClientRect() : null; const w = r.width - (cr && cr.width ? cr.width + 12 : 0); // leave room for the floating card
-      k = Math.min(most, (w - 40) / (x1 - x0), (r.height - 84) / (y1 - y0)); px = (w - (x1 - x0) * k) / 2 - x0 * k; py = 58 + (r.height - 76 - (y1 - y0) * k) / 2 - y0 * k; put();
+      if (w <= 40 || r.height <= 84) return;
+      const spanX = Math.max(1, x1 - x0); const spanY = Math.max(1, y1 - y0);
+      k = Math.max(0.1, Math.min(most, (w - 40) / spanX, (r.height - 84) / spanY));
+      px = (w - spanX * k) / 2 - x0 * k; py = 58 + (r.height - 76 - spanY * k) / 2 - y0 * k; put();
     }
     function zoom(f, x, y) { const r = host.getBoundingClientRect(); const cx = x == null ? r.width / 2 : x - r.left; const cy = y == null ? r.height / 2 : y - r.top; const n = Math.min(closest || 5, Math.max(0.1, k * f)); px = cx - ((cx - px) * n) / k; py = cy - ((cy - py) * n) / k; k = n; put(); }
     svg.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX, e.clientY); }, { passive: false });
@@ -133,6 +141,15 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       let [left, right] = span(); if (right <= c.left - 24 && left >= r.left) return; if (right - left > room) { zoom(room / (right - left)); l = now(); [left, right] = span(); }
       px -= right > c.left - 24 ? Math.min(right - (c.left - 24), Math.max(0, left - r.left - 12)) : left - r.left - 12; put();
     }
+    if (host._vwKey) removeEventListener('keydown', host._vwKey);
+    host._vwKey = (e) => {
+      if (!svg.isConnected || host.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) return;
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); zoom(1.25); }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoom(0.8); }
+      else if (e.key === '0') { e.preventDefault(); fit(); }
+    };
+    addEventListener('keydown', host._vwKey);
     const button = (text, label, run) => { const b = document.createElement('button'); b.className = 'fl'; b.textContent = text; b.title = label; b.setAttribute('aria-label', label); if (text === '−' || text === '+') b.setAttribute('data-zoom', ''); b.onclick = run; return b; };
     return { fit, zoom, reveal, button, moved: () => moved, buttons: () => [button('Fit', 'See the whole drawing', fit), button('−', 'Zoom out', () => zoom(0.8)), button('+', 'Zoom in', () => zoom(1.25))] };
   }
@@ -160,7 +177,8 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
    * Detailed shows the board pictures, every wire to its pin, and what each bundle is made of. Both share one layout.
    */
   function harness(host, view, opts, onPick) {
-    const sheet = view.sheets[opts.sheet] || view.sheets[0];
+    const sheet = (view.sheets || [])[opts.sheet] || (view.sheets || [])[0];
+    if (!sheet) return { fit: () => {}, reveal: () => {}, has: () => false, pick: () => {} };
     const root = s('g', {}); const svg = s('svg', { class: `vw hn ${opts.simple ? 'simple' : 'full'}`, role: 'group', 'aria-label': `${view.title}, ${sheet.title}` }, root);
     /** Loose ends can be drawn a little shorter or longer, so their label has room. `opts.ends` says by how much. */
     const ends = opts.ends || new Map(); const endKey = (r, side, p) => `${r.harness}|${side}|${p}`;
@@ -168,19 +186,38 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     const trunkOf = (r) => pulled(r.trunk, [[0, r.a ? 0 : ends.get(endKey(r, 0, r.trunk[0]))], [1, r.b ? 0 : ends.get(endKey(r, 1, r.trunk[r.trunk.length - 1]))]]);
     const pathOf = (w) => pulled(w.path, [0, 1].map((k) => [k, ends.get(endKey(w, k, w.path[k ? w.path.length - 1 : 0]))]));
     const low = s('g', {}); const mid = s('g', {}); const top = s('g', {}); const words = s('g', {}); root.append(low, mid, top);
-    const B = new Map(sheet.boxes.map((b) => [b.id, b])); const H = new Map(view.links.map((h) => [h.id, h]));
+    const B = new Map((sheet.boxes || []).map((b) => [b.id, b])); const H = new Map((view.links || []).map((h) => [h.id, h]));
     const L = new Map(); const N = new Map(); const joins = new Map(); // harness id -> boxes it lands on
-    const where = (to) => { if (Array.isArray(to)) return to; const [id, ...p] = to.split('.'); const b = B.get(id); const [u, v] = view.images[b.image].pins[p.join('.')]; return [b.at[0] + u * b.at[2], b.at[1] + v * b.at[3]]; };
-    const lands = (id, p) => { for (const b of sheet.boxes) if (p[0] >= b.at[0] - 3 && p[0] <= b.at[0] + b.at[2] + 3 && p[1] >= b.at[1] - 3 && p[1] <= b.at[1] + b.at[3] + 3) { if (!joins.has(id)) joins.set(id, new Set()); joins.get(id).add(b.id); } };
+    const where = (to) => {
+      if (Array.isArray(to)) return to;
+      if (typeof to !== 'string') return null;
+      const [id, ...p] = to.split('.');
+      const b = B.get(id);
+      const im = b && view.images && view.images[b.image];
+      const uv = im && im.pins && im.pins[p.join('.')];
+      if (!b || !uv) return null;
+      return [b.at[0] + uv[0] * b.at[2], b.at[1] + uv[1] * b.at[3]];
+    };
+    const lands = (id, p) => { if (!p) return; for (const b of sheet.boxes) if (p[0] >= b.at[0] - 3 && p[0] <= b.at[0] + b.at[2] + 3 && p[1] >= b.at[1] - 3 && p[1] <= b.at[1] + b.at[3] + 3) { if (!joins.has(id)) joins.set(id, new Set()); joins.get(id).add(b.id); } };
     const act = (n, label, run) => { n.setAttribute('tabindex', '0'); n.setAttribute('role', 'button'); n.setAttribute('aria-label', label); n.addEventListener('click', (e) => { e.stopPropagation(); if (!pz.moved()) run(); }); n.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(); } }); };
     const group = (id) => {
       if (L.has(id)) return L.get(id);
-      const h = H.get(id); const n = s('g', { class: 'vwL' }); const o = { n, h, under: s('g', {}), over: s('g', {}), long: 0, at: null };
+      const h = H.get(id) || { id, label: '', type: 'plain', colors: [] }; const n = s('g', { class: 'vwL' }); const o = { n, h, under: s('g', {}), over: s('g', {}), long: 0, at: null, segs: [] };
       n.append(o.under, o.over); act(n, `${id}${h.label ? `, ${h.label}` : ''}`, () => pick('link', id, true)); L.set(id, o); low.append(n); return o;
     };
     const line = (o, d, stroke, w, dash, cls) => o.push(s('path', { d, stroke, 'stroke-width': w, class: cls || 'ln', ...(dash ? { 'stroke-dasharray': dash } : {}) }));
     const run = (g, d, w) => { g.under.append(s('path', { class: 'hit', d }), s('path', { class: 'glow', d, 'stroke-width': w + 9 }), s('path', { class: 'edge', d, 'stroke-width': w + 1.8 })); };
-    const label = (g, pts) => { for (let i = 1; i < pts.length; i++) { const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (len > g.long) { g.long = len; g.at = [(pts[i][0] + pts[i - 1][0]) / 2, (pts[i][1] + pts[i - 1][1]) / 2, Math.abs(pts[i][0] - pts[i - 1][0]) < 1]; } } };
+    const label = (g, pts) => {
+      for (let i = 1; i < pts.length; i++) {
+        const dx = pts[i][0] - pts[i - 1][0]; const dy = pts[i][1] - pts[i - 1][1];
+        const len = Math.hypot(dx, dy);
+        if (len < 12) continue;
+        const up = Math.abs(dx) < Math.abs(dy);
+        const mx = (pts[i][0] + pts[i - 1][0]) / 2; const my = (pts[i][1] + pts[i - 1][1]) / 2;
+        if (Math.abs(dx) < 1 || Math.abs(dy) < 1) g.segs.push({ len, x: mx, y: my, up });
+        if (len > g.long) { g.long = len; g.at = [mx, my, up]; }
+      }
+    };
     /** Simple: one line per harness that leaves each connector square, and splits into its wires at the end. */
     /** Ends that leave this sheet: where, which way, and what is on the far side. */
     const portOf = (sh, p) => { let best = null; for (const b of sh.boxes) { const im = view.images[b.image]; if (p[0] < b.at[0] - 3 || p[0] > b.at[0] + b.at[2] + 3 || p[1] < b.at[1] - 3 || p[1] > b.at[1] + b.at[3] + 3) continue; let port = ''; let d = 30; for (const [k, uv] of Object.entries((im && im.pins) || {})) { const q = Math.hypot(b.at[0] + uv[0] * b.at[2] - p[0], b.at[1] + uv[1] * b.at[3] - p[1]); if (q < d) { d = q; port = k.replace(/_[^_]*$/, ''); } } best = `${b.id}.${port}`; } return best; };
@@ -228,7 +265,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
         const key = `r${i}`; extra.set(key, []); const ends = [];
         for (const e of [r.a, r.b]) {
           if (!e) continue; const by = new Map();
-          for (const q of e.wires) { const p = where(q.to); lands(r.harness, p); const k = Array.isArray(q.to) ? `${Math.round(p[0] / 40)},${Math.round(p[1] / 40)}` : `${q.to.replace(/_[^_]*$/, '')}|${q.dir}`; if (!by.has(k)) by.set(k, []); by.get(k).push({ p, color: q.color, dir: q.dir, via: q.via }); }
+          for (const q of e.wires) { const p = where(q.to); if (!p) continue; lands(r.harness, p); const k = Array.isArray(q.to) ? `${Math.round(p[0] / 40)},${Math.round(p[1] / 40)}` : `${q.to.replace(/_[^_]*$/, '')}|${q.dir}`; if (!by.has(k)) by.set(k, []); by.get(k).push({ p, color: q.color, dir: q.dir, via: q.via }); }
           for (const pins of by.values()) { ends.push(end(key, pins, wayOut(pins, DIR[pins[0].dir] ? pins[0].dir : e.at[2]))); }
         }
         const Z = (p) => p.map(Math.round); if (!r.a) ends.push({ at: Z(r.trunk[0]), dir: heading(r.trunk[0], r.trunk[1]) }); if (!r.b) ends.push({ at: Z(r.trunk[r.trunk.length - 1]), dir: heading(r.trunk[r.trunk.length - 1], r.trunk[r.trunk.length - 2]) });
@@ -262,20 +299,21 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     /** One end of a bundle: every wire curves from where the bundle opens to its own pin. */
     const open = (g, e, w) => {
       if (!e) return;
-      const [x, y, side] = e.at; const v = DIR[side]; const pts = e.wires.map((q) => where(q.to)); pts.forEach((p) => lands(g.h.id, p));
+      const [x, y, side] = e.at; const v = DIR[side]; const valid = e.wires.map((q) => [q, where(q.to)]).filter(([, p]) => !!p); if (!valid.length) return;
+      const pts = valid.map(([, p]) => p); pts.forEach((p) => lands(g.h.id, p));
       if (opts.simple) {
-        const by = new Map(); e.wires.forEach((q, k) => { const key = typeof q.to === 'string' ? q.to.replace(/_[^_]*$/, '') : `${Math.round(pts[k][0] / 60)},${Math.round(pts[k][1] / 60)}`; if (!by.has(key)) by.set(key, []); by.get(key).push(k); });
+        const by = new Map(); valid.forEach(([q], k) => { const key = typeof q.to === 'string' ? q.to.replace(/_[^_]*$/, '') : `${Math.round(pts[k][0] / 60)},${Math.round(pts[k][1] / 60)}`; if (!by.has(key)) by.set(key, []); by.get(key).push(k); });
         for (const l of by.values()) {
-          const c = [0, 1].map((n) => l.reduce((a, k) => a + pts[k][n], 0) / l.length); const pd = DIR[e.wires[l[0]].dir] || [0, 0]; const q = [c[0] + pd[0] * 10, c[1] + pd[1] * 10]; const m = Math.max(12, Math.hypot(q[0] - x, q[1] - y) * 0.45);
-          const via = e.wires[l[0]].via; // a wire drawn around a board stays around it here too
+          const c = [0, 1].map((n) => l.reduce((a, k) => a + pts[k][n], 0) / l.length); const pd = DIR[valid[l[0]][0].dir] || [0, 0]; const q = [c[0] + pd[0] * 10, c[1] + pd[1] * 10]; const m = Math.max(12, Math.hypot(q[0] - x, q[1] - y) * 0.45);
+          const via = valid[l[0]][0].via || []; // a wire drawn around a board stays around it here too
           const d = via.length ? `${bends([c, ...via], 6)}L${x} ${y}` : `M${x} ${y}C${x + v[0] * m} ${y + v[1] * m} ${q[0] + pd[0] * m} ${q[1] + pd[1] * m} ${q}L${c}`; run(g, d, 3.4); g.over.append(s('path', { class: 'ln', d, stroke: lead(g.h), 'stroke-width': 3.4 }), s('circle', { class: 'dot', cx: c[0], cy: c[1], r: 4.5, fill: lead(g.h) }));
         }
         return;
       }
-      e.wires.forEach((q, i) => {
-        const p = pts[i]; const pd = DIR[q.dir] || [0, 0]; const off = (i - (e.wires.length - 1) / 2) * Math.min(1.7, w / Math.max(1, e.wires.length)); const end = v[0] ? [x, y + off] : [x + off, y];
+      valid.forEach(([q, p], i) => {
+        const pd = DIR[q.dir] || [0, 0]; const off = (i - (valid.length - 1) / 2) * Math.min(1.7, w / Math.max(1, valid.length)); const end = v[0] ? [x, y + off] : [x + off, y];
         let from = p; let head = '';
-        if (q.via.length) { head = bends([p, ...q.via], 5); from = q.via[q.via.length - 1]; } else { from = [p[0] + pd[0] * 9, p[1] + pd[1] * 9]; head = `M${p}L${from}`; }
+        if (q.via && q.via.length) { head = bends([p, ...q.via], 5); from = q.via[q.via.length - 1]; } else { from = [p[0] + pd[0] * 9, p[1] + pd[1] * 9]; head = `M${p}L${from}`; }
         const m = Math.max(9, Math.min(46, Math.hypot(end[0] - from[0], end[1] - from[1]) * 0.5));
         const d = `${head}C${from[0] + pd[0] * m} ${from[1] + pd[1] * m} ${end[0] + v[0] * m} ${end[1] + v[1] * m} ${end}`;
         const c = INK[q.color] || INK.GRY;
@@ -304,6 +342,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     }
     drawLeaving();
     const names = [];
+    const plugBoxes = [];
     for (const b of sheet.boxes) {
       const [x, y, w, h] = b.at; const im = view.images[b.image]; const n = s('g', { class: 'vwN' });
       n.append(s('title', {}, [b.label, b.note].filter(Boolean).join('. ')));
@@ -311,21 +350,60 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       else {
         n.append(s('rect', { class: 'body', x, y, width: w, height: h, rx: 6 }));
         const by = new Map(); for (const [p, uv] of Object.entries((im && im.pins) || {})) { const key = p.replace(/_[^_]*$/, '') || p; if (!by.has(key)) by.set(key, []); by.get(key).push(uv); }
-        for (const [key, l] of by) { const X = l.map((q) => x + q[0] * w); const Y = l.map((q) => y + q[1] * h); const x0 = Math.min(...X) - 5; const y0 = Math.min(...Y) - 5; n.append(s('rect', { class: 'plug', x: x0, y: y0, width: Math.max(...X) - x0 + 5, height: Math.max(...Y) - y0 + 5, rx: 2 }, s('title', {}, key.replace(/_/g, ' ')))); }
+        for (const [key, l] of by) { const X = l.map((q) => x + q[0] * w); const Y = l.map((q) => y + q[1] * h); const x0 = Math.min(...X) - 5; const y0 = Math.min(...Y) - 5; const pw = Math.max(...X) - x0 + 5; const ph = Math.max(...Y) - y0 + 5; n.append(s('rect', { class: 'plug', x: x0, y: y0, width: pw, height: ph, rx: 2 }, s('title', {}, key.replace(/_/g, ' ')))); plugBoxes.push([x0 - 2, y0 - 2, x0 + pw + 2, y0 + ph + 2]); }
       }
       const inside = opts.simple && h > 40 && w > b.label.length * 12.5; let [tx, ty, al] = !inside && b.text ? b.text : [x + w / 2, inside ? y + h / 2 : y - 8, 'middle'];
       if (!inside && b.note && ty < y && ty > y - 30) ty = y - 30; // the note goes under the name, not onto the picture
-      const w1 = s('g', { class: 'vwN words' }, s('text', { class: 't', x: tx, y: ty, 'text-anchor': al }, b.label)); if (b.note) w1.append(s('text', { class: 's', x: tx, y: ty, dy: '1.25em', 'text-anchor': al }, b.note)); names.push({ b, w1, inside, first: [tx, ty, al] });
+      const pill = s('rect', { class: 'pill', rx: 4, width: 0, height: 0 });
+      const w1 = s('g', { class: 'vwN words' }, pill, s('text', { class: 't', x: tx, y: ty, 'text-anchor': al }, b.label)); if (b.note) w1.append(s('text', { class: 's', x: tx, y: ty, dy: '1.25em', 'text-anchor': al }, b.note)); names.push({ b, w1, pill, inside, first: [tx, ty, al] });
       act(n, b.label, () => pick('node', b.id, true)); mid.append(n); words.append(w1); N.set(b.id, { classList: { add: (c) => { n.classList.add(c); w1.classList.add(c); } } });
     }
     // Wires are drawn over the boards, because that is where they end
     root.append(mid, low, top, words);
-    for (const g of L.values()) if (g.at) { const [x, y, up] = g.at; g.name = s('text', { class: 'nm', x, y, 'text-anchor': 'middle', dy: '-0.8em', ...(up ? { transform: `rotate(-90 ${x} ${y})` } : {}) }, `${g.h.id}${g.h.length ? `  ${g.h.length}` : ''}`); g.n.append(g.name); }
-    const ruler = document.createElement('canvas').getContext('2d'); const wide = (t, fs, bold) => { ruler.font = `${bold ? 600 : 400} 20px ${getComputedStyle(host).fontFamily}`; return (ruler.measureText(t).width / 20) * fs; };
+    const fontFamily = getComputedStyle(host).fontFamily || 'system-ui,sans-serif';
+    const ruler = document.createElement('canvas').getContext('2d');
+    const wide = (t, fs, bold) => { ruler.font = `${bold ? 600 : 400} 20px ${fontFamily}`; return (ruler.measureText(t).width / 20) * fs; };
+    for (const g of L.values()) if (g.at) {
+      const [x, y, up] = g.at;
+      const txt = `${g.h.id}${g.h.length ? `  ${g.h.length}` : ''}`;
+      const pill = s('rect', { class: 'pill', rx: 3.5, width: 0, height: 0 });
+      const lbl = s('text', { x: 0, y: 0, dy: '.35em', 'text-anchor': 'middle' }, txt);
+      g.name = s('g', { class: 'nm', transform: `translate(${x} ${y})${up ? ' rotate(-90)' : ''}` }, pill, lbl);
+      g.namePill = pill; g.nameText = lbl; g.labelStr = txt;
+      g.n.append(g.name);
+    }
+    // Connector names, then pin numbers and signals, built before plan() so device/harness labels avoid port badges (e.g. LEADS)
+    const tags = []; const portBoxes = []; const tagBox = s('g', {}); root.append(tagBox);
+    const facing = new Map(); for (const q of sheet.runs) for (const e of [q.a, q.b]) for (const w of (e && e.wires) || []) if (typeof w.to === 'string' && w.dir) facing.set(w.to.replace(/_[^_]*$/, ''), w.dir);
+    const users = new Map(); for (const q of sheet.runs) for (const e of [q.a, q.b]) for (const w of (e && e.wires) || []) if (typeof w.to === 'string') { const k = w.to.replace(/_[^_]*$/, ''); if (!users.has(k)) users.set(k, new Set()); users.get(k).add(q.harness); }
+    const chip = (x, y, text, size, turn, side, cls) => { const w = text.length * size * 0.56 + size * 0.7; const h = size * 1.35; const x0 = side < 0 ? -w : side > 0 ? 0 : -w / 2; const g = s('g', { transform: `translate(${x} ${y})${turn ? ' rotate(-90)' : ''}`, 'font-size': size, class: cls || '' }, s('g', { class: 'fit', style: `--s:${size}` }, s('rect', { x: x0, y: -h / 2, width: w, height: h, rx: size * 0.25 }), s('text', { x: x0 + w / 2, y: size * 0.35, 'text-anchor': 'middle', style: `font-size:${size}px` }, text))); g._box = [x + x0, y - h / 2, x + x0 + w, y + h / 2]; return g; };
+    for (const b of sheet.boxes) {
+      const im = view.images[b.image]; if (!im || !Object.keys(im.pins || {}).length) continue;
+      const dev = (view.devices || {})[b.device] || { ports: {} }; const by = new Map();
+      for (const [name, uv] of Object.entries(im.pins)) { const i = name.lastIndexOf('_'); const port = i > 0 ? name.slice(0, i) : name; if (!by.has(port)) by.set(port, []); by.get(port).push([i > 0 ? name.slice(i + 1) : '', b.at[0] + uv[0] * b.at[2], b.at[1] + uv[1] * b.at[3]]); }
+      for (const [port, pins] of by) {
+        const P = dev.ports[port]; const X = pins.map((q) => q[1]); const Y = pins.map((q) => q[2]); const x0 = Math.min(...X); const x1 = Math.max(...X); const y0 = Math.min(...Y); const y1 = Math.max(...Y); const cx = (x0 + x1) / 2; const cy = (y0 + y1) / 2; const [bx, by1, bw, bh] = b.at;
+        const sides = [['L', cx - bx], ['R', bx + bw - cx], ['U', cy - by1], ['D', by1 + bh - cy]].sort((p, q) => p[1] - q[1]); let d = facing.get(`${b.id}.${port}`) || sides[0][0];
+        if (pins.length > 1 && (x1 - x0 < 0.8 || y1 - y0 < 0.8) && (x1 - x0 > y1 - y0) !== 'UD'.includes(d)) d = sides.find((q) => 'UD'.includes(q[0]) !== 'UD'.includes(d))[0]; // pins in a line are labeled across the line, whichever way the wires leave
+        const v = DIR[d]; const wide1 = d === 'U' || d === 'D';
+        let gap = 14; for (let i = 0; i < pins.length; i++) for (let j = 0; j < i; j++) { const a = Math.abs(pins[i][1] - pins[j][1]); const c = Math.abs(pins[i][2] - pins[j][2]); const k = wide1 ? a : c; if (k > 0.8) gap = Math.min(gap, k); }
+        const size = Math.max(1.6, Math.min(8, gap * 0.68)); const two = pins.some((p) => pins.some((q) => p !== q && Math.abs(wide1 ? p[1] - q[1] : p[2] - q[2]) < 0.8));
+        const who = users.get(`${b.id}.${port}`) || new Set(); const g = s('g', { class: 'cn' }); let longest = 0;
+        for (const [n, x, y] of pins) { const sig = P && P.pins[n]; const text = `${n}${sig ? ` ${sig.split(/[,(]/)[0].trim()}` : ''}`; let deep = 0; if (two) { const same = pins.filter((q) => Math.abs(wide1 ? q[1] - x : q[2] - y) < 0.8).sort((p, q) => (q[1] - p[1]) * v[0] + (q[2] - p[2]) * v[1]); deep = same.findIndex((q) => q[1] === x && q[2] === y); } // two rows: the back row's label goes the other way
+          const out = two && deep === 0 ? 1 : -1; const off = 3.4 + (two ? 1 : 0); longest = Math.max(longest, out < 0 ? text.length * size * 0.56 : 0); g.append(chip(x + v[0] * off * out, y + v[1] * off * out, text, size, wide1, wide1 ? (v[1] * out > 0 ? -1 : 1) : v[0] * out > 0 ? 1 : -1)); }
+        const fs = Math.min(9, Math.max(5, gap * 0.9)); const mates = [...by.values()].filter((q) => q !== pins).map((q) => { const a = q.reduce((n, z) => n + z[1], 0) / q.length; const c = q.reduce((n, z) => n + z[2], 0) / q.length; return Math.abs(c - cy) < 26 ? Math.abs(a - cx) : 999; }); const free = Math.min(999, ...mates);
+        const kind = `  ${P && P.type ? `${P.label.replace(/^(JST|Molex) /, '').replace(', one row', '')} ${P.count}` : ''}`; const name = `${port.replace(/_/g, ' ')}${(port.length + kind.length) * fs * 0.6 < free && P && P.type && !/^(lead|solder|plug|screw|stud|lever|spade)/.test(P.type) ? kind : ''}`;
+        const p = s('g', { class: 'cn port' });
+        const pc = wide1 ? chip(cx, v[1] < 0 ? y1 + 9 + longest : y0 - 9 - longest, name, fs, false, 0) : chip(v[0] < 0 ? x0 - 4 : x1 + 4, y0 - fs * 1.15 - 2, name, fs, false, v[0] < 0 ? 1 : -1);
+        p.append(pc);
+        if (pc._box) portBoxes.push([pc._box[0] - 4, pc._box[1] - 4, pc._box[2] + 4, pc._box[3] + 4]);
+        tagBox.append(g, p); tags.push([g, size, who, 7.4, b.id], [p, fs, who, 7.6, b.id]);
+      }
+    }
     const legend = s('g', { class: 'vwN words' }); words.append(legend); let samples = null; let extent = [];
     /** Lines of text hung on a point: `above` ends there, `below` starts there, `mid` is centered on it, `on` has its first line there. */
     const first = (v, n) => (v === 'above' ? -0.24 - (n - 1) * 1.2 : v === 'below' ? 0.82 : v === 'mid' ? 0.3 - (n - 1) * 0.6 : 0);
-    const block = (x, y, al, v, w, n, fs) => { const top1 = y + (first(v, n) - 0.82) * fs; const x0 = al === 'middle' ? x - w / 2 : al === 'end' ? x - w : x; return [x0 - 4, top1 - fs * 0.12, x0 + w + 4, top1 + (1.18 + (n - 1) * 1.2) * fs]; };
+    const block = (x, y, al, v, w, n, fs) => { const top1 = y + (first(v, n) - 0.82) * fs; const x0 = al === 'middle' ? x - w / 2 : al === 'end' ? x - w : x; return [x0 - 6, top1 - fs * 0.22, x0 + w + 6, top1 + (1.24 + (n - 1) * 1.2) * fs]; };
     const write = (t, lines, q) => { t.setAttribute('x', q.x); t.setAttribute('y', q.y); t.setAttribute('text-anchor', q.al); t.replaceChildren(...lines.map((l, i) => s('tspan', { x: q.x, dy: `${i ? 1.2 : first(q.v, lines.length)}em` }, l))); };
     /** Every point of every wire, and which loose end it belongs to. */
     const sample = () => { const out = []; for (const g of L.values()) for (const e of g.n.querySelectorAll('path.edge:not(.head)')) { const n = e.getTotalLength(); const mine = loose.filter((q) => q.g === g.n); for (let l = 0; l <= n; l += 4) { const q = e.getPointAtLength(l); let tail; let back; for (const z of mine) { const u = (z.p[0] - q.x) * z.v[0] + (z.p[1] - q.y) * z.v[1]; const o = Math.abs((z.p[0] - q.x) * z.v[1]) + Math.abs((z.p[1] - q.y) * z.v[0]); if (o < 7 && u > -3 && u < z.room) { tail = z.key; back = u; } } out.push([q.x, q.y, tail, back]); } } return out; };
@@ -353,7 +431,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
         const add = (x1, y1, a, v, cost, own) => out.push({ x: x1, y: y1, al: a, v, n, lines, note, cost: cost + more, inside: own ? b.id : undefined, box: block(x1, y1, a, v, W, n, fs) });
         const fits = opts.simple && w > W + 12 && h > n * fs * 1.25 + 8; const c0 = inside ? 0 : 14; if (fits) for (const [u, c] of [[0.5, 0], [0.35, 6], [0.65, 6], [0.22, 12], [0.8, 12]]) for (const [q, c2] of [[0.5, 0], [0.38, 5], [0.62, 5], [0.28, 11], [0.72, 11]]) if (Math.min(q, 1 - q) * w > W / 2 + 5 && Math.min(u, 1 - u) * h > n * fs * 0.62 + 3) add(x + q * w, y + u * h, 'middle', 'mid', c0 + c + c2, true);
         if (!inside && lines.length === 1) add(tx, ty, al, 'on', 0);
-        const c1 = inside && fits ? 40 : 0; const up = y - 9; const dn = y + h + 9;
+        const c1 = inside && fits ? 28 : 0; const up = y - 10; const dn = y + h + 10;
         for (const gap of [0, fs * 1.3, fs * 2.8]) { const c = c1 + gap * 0.9; for (const [px, a, k] of [[x + w / 2, 'middle', 0], [x, 'start', 4], [x + w, 'end', 5], [x + w * 0.3, 'middle', 6], [x + w * 0.7, 'middle', 6], [x, 'middle', 9], [x + w, 'middle', 9]]) { add(px, up - gap, a, 'above', 8 + c + k); add(px, dn + gap, a, 'below', 11 + c + k); } }
         for (const gap of [10, 10 + fs * 1.4]) for (const [u, vv, c] of [[y, 'below', 17], [y + h * 0.25, 'mid', 17], [y + h / 2, 'mid', 15], [y + h * 0.75, 'mid', 17], [y + h, 'above', 18]]) { add(x + w + gap, u, 'start', vv, c + c1 + gap - 10); add(x - gap, u, 'end', vv, c + c1 + gap - 9); }
         add(x - 10, up + 2, 'end', 'mid', 26 + c1); add(x + w + 10, up + 2, 'start', 'mid', 26 + c1);
@@ -363,42 +441,75 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     /** Choose a spot for every label, now that the wires are where they are. Returns the loose ends that should be longer or shorter. */
     const plan = (fs, far, mayMove) => {
       if (!window.VMLabels) return new Map(); samples = samples || sample(); const items = []; const l2 = bunches();
-      const parts = sheet.boxes.map((b) => ({ id: b.id, box: [b.at[0] - 4, b.at[1] - 4, b.at[0] + b.at[2] + 4, b.at[1] + b.at[3] + 4] }));
+      const parts = [
+        ...sheet.boxes.map((b) => ({ id: b.id, box: [b.at[0] - 5, b.at[1] - 5, b.at[0] + b.at[2] + 5, b.at[1] + b.at[3] + 5] })),
+        ...portBoxes.map((pb) => ({ id: '', box: pb })),
+        ...(opts.simple ? plugBoxes.map((pb) => ({ id: '', box: pb })) : []),
+      ];
       names.forEach((q, i) => items.push({ id: `n${i}`, spots: nameSpots(q, fs, far) }));
       l2.forEach((l, i) => { const room = Math.min(...l.map((q) => q.room)) - 40; const back = room > 0 ? [0.25, 0.5, 0.75, 1].map((u) => -Math.min(room, 260) * u) : []; items.push({ id: `e${i}`, spots: endSpots(l, fs, mayMove ? [0, ...back, 18, 36, 60, 90, 130] : [0]) }); });
-      if (!far) for (const [id, g] of L) if (g.at && !g.at[2]) { const w = wide(g.name.textContent, fs, true); if (g.long > w + 20) items.push({ id: `h${id}`, optional: true, spots: [0, -0.2, 0.2, -0.36, 0.36].flatMap((u) => { const x = g.at[0] + u * (g.long - w); return [[g.at[1] - 0.8 * fs, 'on', 0], [g.at[1] + 7, 'below', 6]].map(([y, v, c]) => ({ x, y, al: 'middle', v, cost: Math.abs(u) * 10 + c, box: block(x, y, 'middle', v, w, 1, fs) })); }) }); }
+      if (!far) {
+        let hIdx = 0;
+        for (const [id, g] of L) {
+          if (!g.at) continue;
+          const w = wide(g.labelStr, fs, true); const pillH = fs * 1.38; const padX = Math.max(5, fs * 0.42); const pillW = w + padX * 2;
+          const candSegs = (g.segs && g.segs.length ? [...g.segs].sort((a, b) => b.len - a.len).slice(0, 3) : [{ len: g.long, x: g.at[0], y: g.at[1], up: g.at[2] }]);
+          const spots = [];
+          const phase = [0, -0.22, 0.22][hIdx++ % 3];
+          for (const seg of candSegs) {
+            if (seg.len < pillW + 12) continue;
+            const span = Math.max(0, seg.len - pillW - 8);
+            const shifts = [phase, 0, -0.22, 0.22, -0.38, 0.38];
+            const off = pillH * 0.5 + 9;
+            for (const u of shifts) {
+              if (!seg.up) {
+                const cx = seg.x + u * span;
+                for (const [side, sc] of [[-1, 0], [1, 5]]) {
+                  const cy = seg.y + side * off;
+                  spots.push({ x: cx, y: cy, up: false, pillW, pillH, cost: Math.abs(u) * 10 + sc, box: [cx - pillW / 2 - 4, cy - pillH / 2 - 4, cx + pillW / 2 + 4, cy + pillH / 2 + 4] });
+                }
+              } else {
+                const cy = seg.y + u * span;
+                for (const [side, sc] of [[-1, 0], [1, 4]]) {
+                  const cx = seg.x + side * off;
+                  spots.push({ x: cx, y: cy, up: true, pillW, pillH, cost: Math.abs(u) * 10 + sc + 2, box: [cx - pillH / 2 - 4, cy - pillW / 2 - 4, cx + pillH / 2 + 4, cy + pillW / 2 + 4] });
+                }
+              }
+            }
+          }
+          if (spots.length) items.push({ id: `h${id}`, optional: true, spots });
+        }
+      }
       const got = window.VMLabels.place(samples, parts, items); const move = new Map(); l2.forEach((l, i) => { const { spot } = got.get(`e${i}`); if (spot.by) for (const e of l) move.set(e.key, spot.by); }); if (move.size) return move;
-      extent = []; names.forEach((q, i) => { const { spot } = got.get(`n${i}`); extent.push(spot.box); const [t, note] = q.w1.children; const d = spot.v === 'on' ? 0 : first(spot.v, spot.n); for (const z of [t, note]) if (z) { z.setAttribute('x', spot.x); z.setAttribute('y', spot.y); z.setAttribute('text-anchor', spot.al); } t.removeAttribute('dy'); t.replaceChildren(...spot.lines.map((l, k) => s('tspan', { x: spot.x, dy: `${k ? 1.2 : d}em` }, l))); if (note) { note.setAttribute('dy', `${(d + spot.lines.length * 1.2) / 0.92}em`); note.toggleAttribute('hidden', !spot.note); } });
-      const tags = []; l2.forEach((l, i) => { const { spot } = got.get(`e${i}`); extent.push(spot.box); l.forEach((e) => { e.t.replaceChildren(); if (e.tag) e.tag.remove(); }); if (!spot.tag) { write(l[0].t, spot.lines, spot); return; } let k = tags.indexOf(l[0].text); if (k < 0) k = tags.push(l[0].text) - 1; const e = l[0]; e.tag = s('g', { class: 'tag' }, s('circle', { cx: spot.tag[0], cy: spot.tag[1], r: fs * 0.78 }), s('text', { class: 'to', x: spot.tag[0], y: spot.tag[1], dy: '.35em', 'text-anchor': 'middle' }, String(k + 1))); e.g.append(e.tag); });
-      const all = [...parts.map((p) => p.box), ...extent, ...samples.map((q) => [q[0], q[1], q[0], q[1]])]; const x0 = all.reduce((m, q) => Math.min(m, q[0]), 1e9); const y1 = all.reduce((m, q) => Math.max(m, q[3]), -1e9); legend.replaceChildren(...tags.map((t, i) => s('text', { class: 't', x: x0, y: y1 + fs * (1.9 + i * 1.35) }, `${i + 1}   ${t}`))); tags.forEach((t, i) => extent.push([x0, y1, x0 + wide(t, fs, true) + 3 * fs, y1 + fs * (2.2 + i * 1.35)]));
-      for (const [id, g] of L) if (g.name) { const o = got.get(`h${id}`); const q = o && o.spot; g.name.classList.toggle('room', !!q); if (q) { extent.push(q.box); g.name.setAttribute('x', q.x); g.name.setAttribute('y', q.y); g.name.setAttribute('dy', `${first(q.v, 1)}em`); } }
+      extent = [];
+      names.forEach((q, i) => {
+        const { spot } = got.get(`n${i}`); extent.push(spot.box);
+        const [, t, note] = q.w1.children;
+        const d = spot.v === 'on' ? 0 : first(spot.v, spot.n);
+        for (const z of [t, note]) if (z) { z.setAttribute('x', spot.x); z.setAttribute('y', spot.y); z.setAttribute('text-anchor', spot.al); }
+        t.removeAttribute('dy'); t.replaceChildren(...spot.lines.map((l, k) => s('tspan', { x: spot.x, dy: `${k ? 1.2 : d}em` }, l)));
+        if (note) { note.setAttribute('dy', `${(d + spot.lines.length * 1.2) / 0.92}em`); note.toggleAttribute('hidden', !spot.note); }
+        if (q.pill) {
+          if (spot.inside) { q.pill.setAttribute('width', 0); q.pill.setAttribute('height', 0); }
+          else { q.pill.setAttribute('x', spot.box[0] + 2); q.pill.setAttribute('y', spot.box[1] + 1); q.pill.setAttribute('width', Math.max(0, spot.box[2] - spot.box[0] - 4)); q.pill.setAttribute('height', Math.max(0, spot.box[3] - spot.box[1] - 2)); }
+        }
+      });
+      const tags2 = []; l2.forEach((l, i) => { const { spot } = got.get(`e${i}`); extent.push(spot.box); l.forEach((e) => { e.t.replaceChildren(); if (e.tag) e.tag.remove(); }); if (!spot.tag) { write(l[0].t, spot.lines, spot); return; } let k = tags2.indexOf(l[0].text); if (k < 0) k = tags2.push(l[0].text) - 1; const e = l[0]; e.tag = s('g', { class: 'tag' }, s('circle', { cx: spot.tag[0], cy: spot.tag[1], r: fs * 0.78 }), s('text', { class: 'to', x: spot.tag[0], y: spot.tag[1], dy: '.35em', 'text-anchor': 'middle' }, String(k + 1))); e.g.append(e.tag); });
+      const all = [...parts.map((p) => p.box), ...extent, ...samples.map((q) => [q[0], q[1], q[0], q[1]])]; const x0 = all.reduce((m, q) => Math.min(m, q[0]), 1e9); const y1 = all.reduce((m, q) => Math.max(m, q[3]), -1e9); legend.replaceChildren(...tags2.map((t, i) => s('text', { class: 't', x: x0, y: y1 + fs * (1.9 + i * 1.35) }, `${i + 1}   ${t}`))); tags2.forEach((t, i) => extent.push([x0, y1, x0 + wide(t, fs, true) + 3 * fs, y1 + fs * (2.2 + i * 1.35)]));
+      for (const [id, g] of L) if (g.name) {
+        const o = got.get(`h${id}`); const q = o && o.spot;
+        g.name.classList.toggle('room', !!q);
+        const w = q ? q.pillW : wide(g.labelStr, fs, true) + Math.max(5, fs * 0.42) * 2;
+        const h = q ? q.pillH : fs * 1.38;
+        g.namePill.setAttribute('x', -w / 2); g.namePill.setAttribute('y', -h / 2);
+        g.namePill.setAttribute('width', w); g.namePill.setAttribute('height', h);
+        if (q) {
+          extent.push(q.box);
+          g.name.setAttribute('transform', `translate(${q.x} ${q.y})${q.up ? ' rotate(-90)' : ''}`);
+        }
+      }
       return move;
     };
-    // Connector names, then pin numbers and signals, each as soon as there is room to read it
-    const tags = []; const tagBox = s('g', {}); root.append(tagBox);
-    const facing = new Map(); for (const q of sheet.runs) for (const e of [q.a, q.b]) for (const w of (e && e.wires) || []) if (typeof w.to === 'string' && w.dir) facing.set(w.to.replace(/_[^_]*$/, ''), w.dir);
-    const users = new Map(); for (const q of sheet.runs) for (const e of [q.a, q.b]) for (const w of (e && e.wires) || []) if (typeof w.to === 'string') { const k = w.to.replace(/_[^_]*$/, ''); if (!users.has(k)) users.set(k, new Set()); users.get(k).add(q.harness); }
-    const chip = (x, y, text, size, turn, side, cls) => { const w = text.length * size * 0.56 + size * 0.7; const h = size * 1.35; const x0 = side < 0 ? -w : side > 0 ? 0 : -w / 2; const g = s('g', { transform: `translate(${x} ${y})${turn ? ' rotate(-90)' : ''}`, 'font-size': size, class: cls || '' }, s('g', { class: 'fit', style: `--s:${size}` }, s('rect', { x: x0, y: -h / 2, width: w, height: h, rx: size * 0.25 }), s('text', { x: x0 + w / 2, y: size * 0.35, 'text-anchor': 'middle', style: `font-size:${size}px` }, text))); return g; };
-    for (const b of sheet.boxes) {
-      const im = view.images[b.image]; if (!im || !Object.keys(im.pins || {}).length) continue;
-      const dev = (view.devices || {})[b.device] || { ports: {} }; const by = new Map();
-      for (const [name, uv] of Object.entries(im.pins)) { const i = name.lastIndexOf('_'); const port = i > 0 ? name.slice(0, i) : name; if (!by.has(port)) by.set(port, []); by.get(port).push([i > 0 ? name.slice(i + 1) : '', b.at[0] + uv[0] * b.at[2], b.at[1] + uv[1] * b.at[3]]); }
-      for (const [port, pins] of by) {
-        const P = dev.ports[port]; const X = pins.map((q) => q[1]); const Y = pins.map((q) => q[2]); const x0 = Math.min(...X); const x1 = Math.max(...X); const y0 = Math.min(...Y); const y1 = Math.max(...Y); const cx = (x0 + x1) / 2; const cy = (y0 + y1) / 2; const [bx, by1, bw, bh] = b.at;
-        const sides = [['L', cx - bx], ['R', bx + bw - cx], ['U', cy - by1], ['D', by1 + bh - cy]].sort((p, q) => p[1] - q[1]); let d = facing.get(`${b.id}.${port}`) || sides[0][0];
-        if (pins.length > 1 && (x1 - x0 < 0.8 || y1 - y0 < 0.8) && (x1 - x0 > y1 - y0) !== 'UD'.includes(d)) d = sides.find((q) => 'UD'.includes(q[0]) !== 'UD'.includes(d))[0]; // pins in a line are labeled across the line, whichever way the wires leave
-         const v = DIR[d]; const wide = d === 'U' || d === 'D';
-        let gap = 14; for (let i = 0; i < pins.length; i++) for (let j = 0; j < i; j++) { const a = Math.abs(pins[i][1] - pins[j][1]); const c = Math.abs(pins[i][2] - pins[j][2]); const k = wide ? a : c; if (k > 0.8) gap = Math.min(gap, k); }
-        const size = Math.max(1.6, Math.min(8, gap * 0.68)); const two = pins.some((p) => pins.some((q) => p !== q && Math.abs(wide ? p[1] - q[1] : p[2] - q[2]) < 0.8));
-        const who = users.get(`${b.id}.${port}`) || new Set(); const g = s('g', { class: 'cn' }); let longest = 0;
-        for (const [n, x, y] of pins) { const sig = P && P.pins[n]; const text = `${n}${sig ? ` ${sig.split(/[,(]/)[0].trim()}` : ''}`; let deep = 0; if (two) { const same = pins.filter((q) => Math.abs(wide ? q[1] - x : q[2] - y) < 0.8).sort((p, q) => (q[1] - p[1]) * v[0] + (q[2] - p[2]) * v[1]); deep = same.findIndex((q) => q[1] === x && q[2] === y); } // two rows: the back row's label goes the other way
-          const out = two && deep === 0 ? 1 : -1; const off = 3.4 + (two ? 1 : 0); longest = Math.max(longest, out < 0 ? text.length * size * 0.56 : 0); g.append(chip(x + v[0] * off * out, y + v[1] * off * out, text, size, wide, wide ? (v[1] * out > 0 ? -1 : 1) : v[0] * out > 0 ? 1 : -1)); }
-        const fs = Math.min(9, Math.max(5, gap * 0.9)); const mates = [...by.values()].filter((q) => q !== pins).map((q) => { const a = q.reduce((n, z) => n + z[1], 0) / q.length; const c = q.reduce((n, z) => n + z[2], 0) / q.length; return Math.abs(c - cy) < 26 ? Math.abs(a - cx) : 999; }); const free = Math.min(999, ...mates);
-        const kind = `  ${P && P.type ? `${P.label.replace(/^(JST|Molex) /, '').replace(', one row', '')} ${P.count}` : ''}`; const name = `${port.replace(/_/g, ' ')}${(port.length + kind.length) * fs * 0.6 < free && P && P.type && !/^(lead|solder|plug|screw|stud|lever|spade)/.test(P.type) ? kind : ''}`;
-        const p = s('g', { class: 'cn port' }); p.append(wide ? chip(cx, v[1] < 0 ? y1 + 9 + longest : y0 - 9 - longest, name, fs, false, 0) : chip(v[0] < 0 ? x0 - 4 : x1 + 4, y0 - fs * 1.15 - 2, name, fs, false, v[0] < 0 ? 1 : -1));
-        tagBox.append(g, p); tags.push([g, size, who, 7.4, b.id], [p, fs, who, 7.6, b.id]);
-      }
-    }
     const level = (k) => { for (const [g, size, , min] of tags) g.classList.toggle('see', size * k >= (svg.classList.contains('pick') ? 5.4 : min) * (opts.simple ? 1.7 : 1)); };
     let zoomed = 1;
 
@@ -409,7 +520,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       for (const [g, , who, , box1] of tags) g.classList.toggle('on', kind === 'link' ? who.has(id) : kind === 'node' && box1 === id);
       for (const n of svg.querySelectorAll('.vwL.on,.vwN.on')) n.classList.remove('on');
       const hit = kind === 'link' ? L.get(id) : kind === 'node' ? N.get(id) : null; svg.classList.toggle('pick', !!hit);
-      if (hit) for (const [h, g] of L) { const at = joins.get(h) || new Set(); if (kind === 'link' ? h === id : at.has(id)) { g.n.classList.add('on'); low.append(g.n); if (kind === 'link') for (const b of at) N.get(b).classList.add('on'); } }
+      if (hit) for (const [h, g] of L) { const at = joins.get(h) || new Set(); if (kind === 'link' ? h === id : at.has(id)) { g.n.classList.add('on'); low.append(g.n); if (kind === 'link') for (const b of at) { const nb = N.get(b); if (nb) nb.classList.add('on'); } } }
       if (hit && kind === 'node') hit.classList.add('on');
       level(zoomed); if (tell) onPick(hit ? kind : null, hit ? id : null);
     }
@@ -440,14 +551,27 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
   const shade = (c) => (c === 'PE' ? '#2f9e4f' : INK[c] || INK.GRY);
   /** Every wire of a harness from pin to pin, with both plugs as they are numbered. */
   function wiremap(h) {
-    const W1 = 340; const row = 19; const left = h.plugs.filter((p) => p.end === 'a'); const right = h.plugs.filter((p) => p.end === 'b'); const at = new Map(); const g = s('g', {});
+    const W1 = 360; const BW = 136; const row = 19; const left = h.plugs.filter((p) => p.end === 'a'); const right = h.plugs.filter((p) => p.end === 'b'); const at = new Map(); const g = s('g', {});
     const col = (list, side) => {
-      let y = 0; const x = side ? W1 - 128 : 0;
+      let y = 0; const x = side ? W1 - BW : 0;
       for (const p of list) {
-        g.append(s('text', { x: side ? W1 : 0, y: y + 12, class: 'h', 'text-anchor': side ? 'end' : 'start' }, clip(`${p.on}: ${p.name}`, 27)), s('text', { x: side ? W1 : 0, y: y + 26, class: 'q', 'text-anchor': side ? 'end' : 'start' }, clip(p.part ? `${p.label}, ${p.part}` : p.label, 30))); y += 33;
+        const hdr = `${p.on}: ${p.name}`; const sub = p.part ? `${p.label}, ${p.part}` : p.label;
+        g.append(
+          s('text', { x: side ? W1 : 0, y: y + 12, class: 'h', 'text-anchor': side ? 'end' : 'start' }, clip(hdr, 22), s('title', {}, hdr)),
+          s('text', { x: side ? W1 : 0, y: y + 26, class: 'q', 'text-anchor': side ? 'end' : 'start' }, clip(sub, 25), s('title', {}, sub)),
+        ); y += 33;
         const used = new Map(p.pins.map((q) => [q.n, q])); const all = p.bare || p.count > 14 ? p.pins.map((q) => q.n) : Array.from({ length: p.count }, (_, i) => String(i + 1)); for (const q of p.pins) if (!all.includes(q.n)) all.push(q.n);
-        g.append(s('rect', { x, y, width: 128, height: all.length * row + 6, rx: 6, class: 'c' }));
-        for (const n of all) { const q = used.get(n); const cy = y + 3 + row / 2; const px = side ? x + 11 : x + 117; const must = p.leave.includes(n); g.append(s('circle', { cx: px, cy, r: 7.2, class: `p${q ? '' : ' e'}`, ...(q ? { style: `fill:${shade(q.color)}` } : {}) }), s('text', { x: px, y: cy + 3.6, class: 'n', 'text-anchor': 'middle', ...(q ? { style: `fill:${/^(WHT|YLW)$/.test(q.color) ? '#111' : '#fff'}` } : {}) }, clip(n, 3)), s('text', { x: side ? x + 24 : x + 104, y: cy + 4, class: q ? 't' : must ? 'm' : 'q', 'text-anchor': side ? 'start' : 'end' }, clip(q ? q.signal || p.signals[n] || '' : must ? `leave empty${p.signals[n] ? `, ${p.signals[n]}` : ''}` : 'empty', 17))); at.set(`${p.end}/${p.device}/${p.ports.join('|')}/${n}`, [side ? x + 3 : x + 125, cy]); y += row; }
+        g.append(s('rect', { x, y, width: BW, height: all.length * row + 6, rx: 6, class: 'c' }));
+        for (const n of all) {
+          const q = used.get(n); const cy = y + 3 + row / 2; const px = side ? x + 11 : x + BW - 11; const must = p.leave.includes(n);
+          const sigFull = q ? q.signal || p.signals[n] || '' : must ? `leave empty${p.signals[n] ? `, ${p.signals[n]}` : ''}` : 'empty';
+          g.append(
+            s('circle', { cx: px, cy, r: 7.2, class: `p${q ? '' : ' e'}`, ...(q ? { style: `fill:${shade(q.color)}` } : {}) }),
+            s('text', { x: px, y: cy + 3.6, class: 'n', 'text-anchor': 'middle', ...(q ? { style: `fill:${/^(WHT|YLW)$/.test(q.color) ? '#111' : '#fff'}` } : {}) }, clip(n, 3)),
+            s('text', { x: side ? x + 24 : x + BW - 24, y: cy + 4, class: q ? 't' : must ? 'm' : 'q', 'text-anchor': side ? 'start' : 'end' }, clip(sigFull, 14), s('title', {}, sigFull)),
+          );
+          at.set(`${p.end}/${p.device}/${p.ports.join('|')}/${n}`, [side ? x + 3 : x + BW - 3, cy]); y += row;
+        }
         y += 16;
       }
       return y;
@@ -472,7 +596,8 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     const g = layout(view);
     const vals = (view.values && view.values.items) || {};
     const root = s('g', {});
-    const svg = s('svg', { class: 'vw', role: 'group', 'aria-label': view.title }, root);
+    const defs = s('defs', {});
+    const svg = s('svg', { class: 'vw', role: 'group', 'aria-label': view.title }, defs, root);
     const under = s('g', {}); const over = s('g', {}); root.append(under, over);
     const L = new Map(); const N = new Map();
     const act = (n, label, run) => { n.setAttribute('tabindex', '0'); n.setAttribute('role', 'button'); n.setAttribute('aria-label', label); n.addEventListener('click', (e) => { e.stopPropagation(); if (!view1.moved()) run(); }); n.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(); } }); };
@@ -480,26 +605,32 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       const d = curve(l); const n = s('g', { class: 'vwL' });
       const colors = l.colors.length ? l.colors : ['GRY']; const w = colors.length > 1 ? 2.6 : 3.4; const all = colors.length * w;
       n.append(s('path', { class: 'hit', d }), s('path', { class: 'glow', d, 'stroke-width': all + 9 }), s('path', { class: 'edge', d, 'stroke-width': all + 1.8 }));
-      colors.forEach((c, i) => n.append(s('path', { class: 'ln', d, stroke: INK[c], 'stroke-width': w, transform: `translate(0 ${(i - (colors.length - 1) / 2) * w})` })));
+      colors.forEach((c, i) => n.append(s('path', { class: 'ln', d, stroke: INK[c] || INK.GRY, 'stroke-width': w, transform: `translate(0 ${(i - (colors.length - 1) / 2) * w})` })));
       const v = vals[l.id]; const [x, y] = l.back && !l.loop ? l.pts[l.pts.length - 1] : l.pts[0];
       const t = s('text', { x: x + (l.back && !l.loop ? -8 : 8), y: y - all / 2 - 4, 'text-anchor': l.back && !l.loop ? 'end' : 'start', class: 'nm' }, cut(l.label || l.id, 21) + (l.count ? ` ${l.count}` : ''));
       n.append(t);
       if (v && v.text) { const [vx, vy] = l.back && !l.loop ? l.pts[0] : l.pts[l.pts.length - 1]; n.append(s('text', { x: vx - 8, y: vy - all / 2 - 4, 'text-anchor': 'end', class: v.state === 'bad' || v.state === 'warn' ? v.state : '' }, cut(String(v.text), 12))); }
-      act(n, `${l.label || l.id}, from ${view.nodes.find((q) => q.id === l.from).label} to ${view.nodes.find((q) => q.id === l.to).label}`, () => pick('link', l.id, true));
+      const fn = (view.nodes || []).find((q) => q.id === l.from);
+      const tn = (view.nodes || []).find((q) => q.id === l.to);
+      act(n, `${l.label || l.id}, from ${(fn && fn.label) || l.from} to ${(tn && tn.label) || l.to}`, () => pick('link', l.id, true));
       under.append(n); L.set(l.id, [n, l]);
     }
-    for (const b of g.nodes) {
+    g.nodes.forEach((b, ni) => {
       const v = vals[b.id];
+      const clipId = `vwc_${ni}_${Math.round(b.h)}`;
+      defs.append(s('clipPath', { id: clipId }, s('rect', { x: 4, y: 0, width: W - 8, height: b.h, rx: 6 })));
       const n = s('g', { class: `vwN${v && v.state === 'bad' ? ' bad' : ''}`, transform: `translate(${b.x} ${b.y})` });
       n.append(s('rect', { width: W, height: b.h, rx: 9 }));
       if (GLYPH[b.symbol]) n.append(s('path', { class: 'g', d: GLYPH[b.symbol], transform: 'translate(12 11)' }));
       const tx = GLYPH[b.symbol] ? 44 : 14;
-      n.append(s('title', {}, [b.label, b.note].filter(Boolean).join('. ')), s('text', { class: 't', x: tx, y: 28 }, cut(b.label, (GLYPH[b.symbol] ? 17 : 21) - (b.count ? b.count.length + 1 : 0)) + (b.count ? ` ${b.count}` : '')));
-      if (b.note) n.append(s('text', { class: 's', x: 14, y: 50 }, cut(b.note, 25)));
-      if (v && v.text) n.append(s('text', { class: `v ${v.state || ''}`, x: W / 2, y: b.h - 13, 'text-anchor': 'middle' }, cut(String(v.text), 24)));
+      const bodyG = s('g', { 'clip-path': `url(#${clipId})` });
+      bodyG.append(s('text', { class: 't', x: tx, y: 28 }, cut(b.label, (GLYPH[b.symbol] ? 17 : 21) - (b.count ? b.count.length + 1 : 0)) + (b.count ? ` ${b.count}` : '')));
+      if (b.note) bodyG.append(s('text', { class: 's', x: 14, y: 50 }, cut(b.note, 25)));
+      if (v && v.text) bodyG.append(s('text', { class: `v ${v.state || ''}`, x: W / 2, y: b.h - 13, 'text-anchor': 'middle' }, cut(String(v.text), 24)));
+      n.append(s('title', {}, [b.label, b.note].filter(Boolean).join('. ')), bodyG);
       act(n, b.label, () => pick('node', b.id, true));
       over.append(n); N.set(b.id, [n, b]);
-    }
+    });
     let on = '';
     function pick(kind, id, tell) {
       if (tell && on === `${kind}:${id}`) { kind = null; id = null; }
@@ -509,11 +640,11 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       svg.classList.toggle('pick', !!hit);
       if (hit) {
         hit[0].classList.add('on');
-        for (const [k, [n, l]] of L) if (kind === 'node' ? l.from === id || l.to === id : k === id) { n.classList.add('on'); N.get(l.from)[0].classList.add('on'); N.get(l.to)[0].classList.add('on'); }
+        for (const [k, [n, l]] of L) if (kind === 'node' ? l.from === id || l.to === id : k === id) { n.classList.add('on'); const nf = N.get(l.from); const nt = N.get(l.to); if (nf) nf[0].classList.add('on'); if (nt) nt[0].classList.add('on'); }
       }
       if (tell) onPick(hit ? kind : null, hit ? id : null);
     }
-    const view1 = panzoom(host, svg, root, () => { const x1 = Math.max(...g.nodes.map((n) => n.x)) + W; const y0 = Math.min(...g.nodes.map((n) => n.y), ...g.links.flatMap((l) => l.pts.map((p) => p[1] - 20))); return [0, y0, x1, Math.max(...g.nodes.map((n) => n.y + n.h))]; }, 1.15);
+    const view1 = panzoom(host, svg, root, () => { if (!g.nodes.length) return [0, 0, W, 100]; const x1 = Math.max(...g.nodes.map((n) => n.x)) + W; const y0 = Math.min(...g.nodes.map((n) => n.y), ...g.links.flatMap((l) => l.pts.map((p) => p[1] - 20))); return [0, y0, x1, Math.max(...g.nodes.map((n) => n.y + n.h))]; }, 1.15);
     svg.addEventListener('click', () => { if (!view1.moved() && on) pick(null, null, true); });
     const bar = document.createElement('div'); bar.className = 'vwBar'; bar.append(...view1.buttons());
     host.replaceChildren(svg, bar);

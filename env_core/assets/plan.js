@@ -9,14 +9,14 @@
 .plW{max-width:900px;margin:0 auto;padding:26px 24px 64px}#plan h1{font-size:20px;line-height:1.3;margin:0 0 4px;font-weight:600}#plan h2{font-size:15px;margin:28px 0 8px;font-weight:600}.plN{color:var(--ink3);font-size:13px}
 #plan input,#plan select,#plan textarea{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;min-height:34px;padding:6px 10px;min-width:0}#plan textarea{width:100%;resize:none;display:block;line-height:1.4}
 .plGoal{font-size:20px!important;font-weight:600;border-color:transparent!important;background:none!important;padding:4px 8px!important;margin-left:-9px}.plGoal.long{font-size:16px!important;overflow:hidden!important;mask-image:linear-gradient(#000 60%,transparent)}.plGoal:hover{border-color:var(--line)!important}.plGoal:focus,.plGoal:placeholder-shown{border-color:var(--line)!important;background:var(--panel)!important}
-.plBox{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}.plRow{display:grid;grid-template-columns:minmax(0,1fr) auto 122px 30px;gap:12px;align-items:center;padding:9px 8px 9px 14px;border-top:1px solid var(--line)}.plRow:first-child{border-top:0}
+.plBox{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}.plRow{display:grid;grid-template-columns:minmax(0,1fr) auto 122px 30px;gap:12px;align-items:center;padding:9px 8px 9px 14px;border-top:1px solid var(--line)}.plRow:first-child{border-top:0}.plRow>div:first-child{min-width:0;overflow-wrap:anywhere}
 .plV{display:flex;align-items:center;gap:7px;color:var(--ink2);white-space:nowrap}.plV input{width:84px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600}.plV span:last-child{min-width:34px}.plRow.guess{background:var(--warnbg)}
 .plOk{color:var(--ink3);font-size:13px;display:flex;gap:6px;align-items:center}.plOk svg{width:14px;height:14px;color:var(--ok)}.plX{border:0;background:none;color:var(--ink3);cursor:pointer;width:30px;height:30px;border-radius:6px;font-size:17px;line-height:1}.plX:hover{background:var(--raise);color:var(--ink)}
 .plRow.words{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 122px 30px}.plRow.words .plV input{width:100%;text-align:left;font-weight:400}.plG{padding:14px 14px 6px;border-top:1px solid var(--line);font-weight:600;color:var(--ink2);font-size:13px}.plG:first-child{border-top:0}.plG+.plRow{border-top:0}.plAdd.words{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto!important}.plAdd input[hidden]{display:none}.plAdd{display:grid;grid-template-columns:minmax(0,1fr) auto 90px 80px auto;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}.plBox>.plAdd:first-child{border-top:0}
-.plQ{padding:14px;border-top:1px solid var(--line)}.plQ:first-child{border-top:0}.plQ b{font-weight:600}.plQ form,.plOpts{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}.plQ form input{flex:1;min-width:160px}
+.plQ{padding:14px;border-top:1px solid var(--line);overflow-wrap:anywhere}.plQ:first-child{border-top:0}.plQ b{font-weight:600}.plQ form,.plOpts{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}.plQ form input{flex:1;min-width:160px}
 .plTo{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}.plTo s{color:var(--ink3)}.plFact{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;margin-top:6px}.plFact span{color:var(--ink3)}.plLock{display:flex;align-items:center;gap:14px;margin-top:20px;flex-wrap:wrap}.plLock>div{flex:1;min-width:220px}#plan .bt.pri[disabled]{opacity:.45;cursor:default}#plan details{margin-top:22px}#plan summary{cursor:pointer;color:var(--ink2)}#plan details .plBox{margin-top:10px}.plErr{color:var(--bad);margin:8px 0}
 #plan .plW::after{content:'';display:block;height:80px}#plan.split{left:auto;width:56%;border-left:1px solid var(--line);background:var(--panel)}#plan.split .plW{max-width:none;padding:18px 18px 40px}.modes.planSplit #stage3dMount{right:56%!important;width:44%!important}.modes.planSplit #mdLoad{right:56%}
-.plC{overflow-x:auto;margin:14px -18px 0;padding:0 18px}.plC table{border-collapse:separate;border-spacing:0;width:100%}.plC th,.plC td{text-align:left;vertical-align:top;padding:9px 12px;border-top:1px solid var(--line);font-weight:400;min-width:138px}.plC tr>:first-child{padding-left:0;min-width:116px;color:var(--ink2)}.plC thead th{border-top:0;padding-top:12px}
+.plC{overflow-x:auto;margin:14px -18px 0;padding:0 18px}.plC table{border-collapse:separate;border-spacing:0;width:100%}.plC th,.plC td{text-align:left;vertical-align:top;padding:9px 12px;border-top:1px solid var(--line);font-weight:400;min-width:138px;max-width:280px;overflow-wrap:anywhere}.plC tr>:first-child{padding-left:0;min-width:116px;color:var(--ink2)}.plC thead th{border-top:0;padding-top:12px}
 .plC [data-col]{cursor:pointer;transition:background .12s}.plC [data-col].hov{background:color-mix(in srgb,var(--pick) 45%,transparent)}.plC .sel,.plC .sel.hov{background:var(--pick)}.plC thead [data-col]{border-radius:10px 10px 0 0}.plC tbody tr:last-child [data-col]{border-radius:0 0 10px 10px}.plC thead .sel{border-radius:10px 10px 0 0}.plC tbody tr:last-child .sel{border-radius:0 0 10px 10px}.plC .off{opacity:.55}.plC thead button.plT{border:0;background:none;color:var(--ink);font:inherit;font-weight:600;font-size:15px;text-align:left;padding:0;cursor:pointer;line-height:1.3}
 .plC .bad{color:var(--bad);font-weight:600}.plC .gap{color:var(--ink3)}.plC ul{margin:0;padding:0;list-style:none}.plC li+li{margin-top:3px}.plTag{display:inline-block;font-size:12px;font-weight:600;padding:1px 7px;border-radius:5px;background:var(--okbg);color:var(--ok);margin-top:5px}.plTag.dropped{background:var(--raise);color:var(--ink3)}.plC img{width:100%;border-radius:7px;margin-bottom:8px;display:block}.plBtns{display:flex;gap:6px;flex-wrap:wrap}
 .plNone{max-width:52ch;padding:8vh 0 0}.plNone p{color:var(--ink2)}.plSay{display:flex;gap:8px;margin-top:10px}.plSay input{flex:1}
@@ -27,14 +27,31 @@
     const css = el('style'); css.textContent = CSS; document.head.append(css);
     const pane = el('div'); pane.id = 'plan'; pane.hidden = true; bridge.host.parentElement.append(pane);
     const shut = !!window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__;
-    let kind = ''; let goals = null; let block = null; let sel = ''; let error = ''; let asking = ''; const drafts = {};
+    let kind = ''; let goals = null; let block = null; let sel = ''; let error = ''; let asking = null; const drafts = {}; let projectGen = 0;
     const get = async (p) => { try { return await bridge.api(p); } catch (_) { return null; } };
-    async function send(path, body) {
+    async function send(path, body, quiet) {
       if (shut) { bridge.toast('This is a copy to look at. Changes are made in the project.'); return false; }
+      const pid = bridge.pid(); const gen = projectGen;
       error = '';
-      try { const r = await bridge.api(path, body); if (path === '/goals') goals = r; else block = await get('/blockouts'); on.changed(); draw(); return true; } catch (e) { error = String((e && e.message) || e).replace(/^Error:\s*/, ''); draw(); return false; }
+      try {
+        const r = await bridge.api(path, body);
+        if (pid !== bridge.pid() || gen !== projectGen) return false;
+        if (path === '/goals') goals = r;
+        else {
+          const next = await get('/blockouts');
+          if (pid !== bridge.pid() || gen !== projectGen) return false;
+          block = next;
+        }
+        if (!quiet) { on.changed(); draw(); }
+        return true;
+      } catch (e) {
+        if (pid !== bridge.pid() || gen !== projectGen) return false;
+        error = String((e && e.message) || e).replace(/^Error:\s*/, '');
+        draw();
+        return false;
+      }
     }
-    const change = (op, a = {}) => send('/goals', { op, ...a });
+    const change = (op, a = {}, quiet = false) => send('/goals', { op, ...a }, quiet);
 
     function answerForm(q) {
       const f = el('form'); const i = el('input'); i.placeholder = 'Your answer'; i.setAttribute('aria-label', `Answer: ${q.ask}`); i.value = drafts[q.id] || ''; i.oninput = () => { drafts[q.id] = i.value; };
@@ -78,7 +95,21 @@
         w.append(box);
       }
       const guess = g.rows.filter((r) => !r.agreed && !r.open); w.append(el('h2', '', 'Requirements'));
-      if (guess.length) { const n = el('div', 'plLock'); n.style.margin = '0 0 10px'; n.append(el('div', 'plN', guess.length === 1 ? 'One is your AI’s guess. Change it or agree to it.' : `${guess.length} are your AI’s guesses. Change them or agree to them.`)); if (guess.length > 1) n.append(btn('Agree to all', async () => { for (const r of guess) if (!await change('agree', { id: r.id })) break; })); w.append(n); }
+      if (guess.length) {
+        const n = el('div', 'plLock'); n.style.margin = '0 0 10px';
+        n.append(el('div', 'plN', guess.length === 1 ? 'One is your AI’s guess. Change it or agree to it.' : `${guess.length} are your AI’s guesses. Change them or agree to them.`));
+        if (guess.length > 1) {
+          const allB = btn('Agree to all', async () => {
+            allB.disabled = true; allB.textContent = 'Agreeing…';
+            const pid = bridge.pid(); const gen = projectGen;
+            let ok = true;
+            for (const r of guess) { if (!(await change('agree', { id: r.id }, true))) { ok = false; break; } }
+            if (pid === bridge.pid() && gen === projectGen) { on.changed(); draw(); if (!ok && allB.isConnected) { allB.disabled = false; allB.textContent = 'Agree to all'; } }
+          });
+          n.append(allB);
+        }
+        w.append(n);
+      }
       const box = el('div', 'plBox'); const nice = (t) => (/^(mission)?$/i.test(t) ? 'General' : t[0].toUpperCase() + t.slice(1)); const groups = [...new Set(g.rows.map((r) => nice(r.group)))]; for (const x of groups) { if (groups.length > 1) box.append(el('div', 'plG', x)); for (const r of g.rows) if (nice(r.group) === x) box.append(reqRow(r)); }
       if (!shut) {
         const f = el('form', 'plAdd'); const d = drafts.add || (drafts.add = {}); const field = (k, p) => { const i = el('input'); i.placeholder = p; i.setAttribute('aria-label', p); i.value = d[k] || ''; i.oninput = () => { d[k] = i.value; }; return i; };
@@ -92,15 +123,15 @@
       const k = g.lock; const bar = el('div', 'plLock'); const say = el('div'); const names = k.changed.map((c) => (g.rows.find((r) => r.id === c) || {}).name || c.replace(/_/g, ' '));
       say.append(el('b', '', !k.locked ? 'Not locked yet' : names.length ? 'Changed since you locked them' : `Locked on ${k.on}`), el('div', 'plN', !k.locked ? 'Once you lock them, a check fails if anyone loosens one.' : names.length ? names.join(', ') : 'A check fails if anyone loosens one.'));
       bar.append(say); if (!k.locked || names.length) { const b = btn(k.locked ? 'Lock them again' : 'Lock requirements', () => change('lock'), 'bt pri'); b.disabled = shut || !g.rows.length || guess.length > 0; if (guess.length) b.title = 'Agree to every one first'; bar.append(b); } if (g.rows.length) w.append(bar);
-      if (did.length) { const d = el('details'); d.append(el('summary', '', `Answered questions (${did.length})`)); const b3 = el('div', 'plBox'); for (const q of did) { const r = el('div', 'plQ'); r.append(el('b', '', q.ask), el('div', '', q.answer)); b3.append(r); } d.append(b3); w.append(d); }
-      if (was.length) { const d = el('details'); d.append(el('summary', '', `Proposed changes so far (${was.length})`)); const b5 = el('div', 'plBox'); for (const c of [...was].reverse()) { const r = el('div', 'plQ'); r.append(el('b', '', c.state === 'changed' ? `${c.name}: ${c.was}, now ${c.becomes}` : `${c.name}: kept at ${c.was}`), el('div', 'plN', [c.because, c.said, c.on && `Decided ${c.on}`].filter(Boolean).map((t) => t.replace(/\.?$/, '.')).join(' '))); b5.append(r); } d.append(b5); w.append(d); }
-      if (g.rules.length) { const d = el('details'); d.append(el('summary', '', `Limits the built-in checks use (${g.rules.length})`)); const b4 = el('div', 'plBox'); for (const r of g.rules) b4.append(reqRow(r)); d.append(b4); w.append(d); }
+      if (did.length) { const d = el('details'); d.dataset.k = 'answered'; d.append(el('summary', '', `Answered questions (${did.length})`)); const b3 = el('div', 'plBox'); for (const q of did) { const r = el('div', 'plQ'); r.append(el('b', '', q.ask), el('div', '', q.answer)); b3.append(r); } d.append(b3); w.append(d); }
+      if (was.length) { const d = el('details'); d.dataset.k = 'changes'; d.append(el('summary', '', `Proposed changes so far (${was.length})`)); const b5 = el('div', 'plBox'); for (const c of [...was].reverse()) { const r = el('div', 'plQ'); r.append(el('b', '', c.state === 'changed' ? `${c.name}: ${c.was}, now ${c.becomes}` : `${c.name}: kept at ${c.was}`), el('div', 'plN', [c.because, c.said, c.on && `Decided ${c.on}`].filter(Boolean).map((t) => t.replace(/\.?$/, '.')).join(' '))); b5.append(r); } d.append(b5); w.append(d); }
+      if (g.rules.length) { const d = el('details'); d.dataset.k = 'rules'; d.append(el('summary', '', `Limits the built-in checks use (${g.rules.length})`)); const b4 = el('div', 'plBox'); for (const r of g.rules) b4.append(reqRow(r)); d.append(b4); w.append(d); }
       return w;
     }
 
     /** Draw the option's CAD in the 3D view beside the table. */
     function open3d(o) { const i = o && o.model_id ? bridge.scenes().findIndex((s) => s.scene_id === o.model_id) : -1; if (i >= 0 && (bridge.scene() || {}).scene_id !== o.model_id) { on.loading(); bridge.openScene(i); } else if (i < 0 && o && o.model_id) bridge.reload().then(() => { const j = bridge.scenes().findIndex((s) => s.scene_id === o.model_id); if (j >= 0) bridge.openScene(j); }); }
-    async function decide(o, op, because = '') { asking = ''; await send('/blockouts', { op, id: o.id, because }); }
+    async function decide(o, op, because = '') { asking = null; await send('/blockouts', { op, id: o.id, because }); }
     function drawBlock() {
       const w = el('div', 'plW'); const b = block; if (!b) { w.append(el('div', 'plN', 'Loading')); return w; }
       if (!b.options.length) {
@@ -118,17 +149,17 @@
       let over = ''; const light = (id) => { if (id === over) return; over = id; for (const c of t.querySelectorAll('[data-col]')) c.classList.toggle('hov', c.dataset.col === id); }; t.onpointermove = (e) => { if (e.pointerType === 'mouse') light(colOf(e)); }; t.onpointerleave = () => light('');
       const th = el('thead'); th.append(head); const tb = el('tbody'); const row = (label, note, cell) => { const r = el('tr'); const h = el('th', '', label); h.scope = 'row'; if (note) h.append(el('div', 'plN', note)); r.append(h); for (const o of O) { const c = el('td', cls(o)); c.dataset.col = o.id; cell(o, c); r.append(c); } tb.append(r); };
       row('How it works', '', (o, c) => c.append(o.idea || ''));
-      const best = (id, way) => { const v = O.filter((o) => o.state !== 'dropped').map((o) => o.scores[id].value).filter((x) => x != null); return v.length > 1 ? Math[way === 'lower' ? 'min' : 'max'](...v) : null; };
-      const score = (r, o, c, top) => { const s = o.scores[r.id]; if (s.value == null) { c.append(el('span', 'gap', 'Not known')); return; } c.append(el('span', s.ok === false ? 'bad' : '', `${num(s.value)} ${r.unit}`)); if (s.ok === false) c.append(el('div', 'bad', 'Misses it')); if (top != null && s.value === top) c.append(el('div', 'plN', 'Best')); if (s.how) c.append(el('div', 'plN', s.how)); };
+      const best = (id, way) => { const v = O.filter((o) => o.state !== 'dropped').map((o) => ((o.scores || {})[id] || {}).value).filter((x) => x != null); return v.length > 1 ? Math[way === 'lower' ? 'min' : 'max'](...v) : null; };
+      const score = (r, o, c, top) => { const s = (o.scores || {})[r.id] || {}; if (s.value == null) { c.append(el('span', 'gap', 'Not known')); return; } c.append(el('span', s.ok === false ? 'bad' : '', `${num(s.value)} ${r.unit}`)); if (s.ok === false) c.append(el('div', 'bad', 'Misses it')); if (top != null && s.value === top) c.append(el('div', 'plN', 'Best')); if (s.how) c.append(el('div', 'plN', s.how)); };
       for (const r of b.rows) row(r.name, `${SIGN[r.op]} ${num(r.value)} ${r.unit}`, (o, c) => score(r, o, c));
       for (const p of b.push) { const top = best(p.id, p.way); row(p.name, `the ${p.way} the better`, (o, c) => score(p, o, c, top)); }
       const list = (k) => (o, c) => { const u = el('ul'); for (const x of o[k]) u.append(el('li', '', x)); c.append(u); }; if (O.some((o) => o.good.length)) row('Good', '', list('good')); if (O.some((o) => o.bad.length)) row('Bad', '', list('bad'));
       if (O.some((o) => o.problems.length)) row('To fix', '', (o, c) => { for (const x of o.problems) c.append(el('div', 'plN', x)); });
-      if (!shut) row('', '', (o, c) => { const d = el('div', 'plBtns'); if (o.state !== 'picked') d.append(btn('Pick', () => { asking = `picked ${o.id}`; draw(); }, 'bt pri')); if (o.state === 'open') d.append(btn('Drop', () => { asking = `dropped ${o.id}`; draw(); })); if (o.state === 'dropped') d.append(btn('Bring back', () => decide(o, 'open'))); if (o.state === 'dropped' && o.because) c.append(el('div', 'plN', o.because)); c.append(d); });
+      if (!shut) row('', '', (o, c) => { const d = el('div', 'plBtns'); if (o.state !== 'picked') d.append(btn('Pick', () => { asking = { op: 'picked', id: o.id }; draw(); }, 'bt pri')); if (o.state === 'open') d.append(btn('Drop', () => { asking = { op: 'dropped', id: o.id }; draw(); })); if (o.state === 'dropped') d.append(btn('Bring back', () => decide(o, 'open'))); if (o.state === 'dropped' && o.because) c.append(el('div', 'plN', o.because)); c.append(d); });
       t.append(th, tb); box.append(t); w.append(box);
       if (asking) {
-        const [op, id] = asking.split(' '); const o = O.find((x) => x.id === id);
-        if (o) { const f = el('form', 'plSay'); const i = el('input'); i.placeholder = op === 'picked' ? `Why ${o.title}? (optional)` : `Why drop ${o.title}? (optional)`; i.setAttribute('aria-label', i.placeholder); const y = btn(op === 'picked' ? `Pick ${o.title}` : `Drop ${o.title}`, null, 'bt pri'); y.type = 'submit'; f.append(i, y, btn('Cancel', () => { asking = ''; draw(); })); f.onsubmit = (e) => { e.preventDefault(); if (op === 'picked' && sel !== o.id) { sel = o.id; open3d(o); } decide(o, op, i.value.trim()); }; w.append(f); requestAnimationFrame(() => { i.focus(); f.scrollIntoView({ block: 'center' }); }); }
+        const { op, id } = asking; const o = O.find((x) => x.id === id);
+        if (o) { const f = el('form', 'plSay'); const i = el('input'); i.placeholder = op === 'picked' ? `Why ${o.title}? (optional)` : `Why drop ${o.title}? (optional)`; i.setAttribute('aria-label', i.placeholder); const y = btn(op === 'picked' ? `Pick ${o.title}` : `Drop ${o.title}`, null, 'bt pri'); y.type = 'submit'; f.append(i, y, btn('Cancel', () => { asking = null; draw(); })); f.onsubmit = (e) => { e.preventDefault(); if (op === 'picked' && sel !== o.id) { sel = o.id; open3d(o); } decide(o, op, i.value.trim()); }; w.append(f); requestAnimationFrame(() => { i.focus(); f.scrollIntoView({ block: 'center' }); }); }
       }
       return w;
     }
@@ -136,19 +167,24 @@
       if (!kind) return;
       const split = kind === 'blockouts' && !!block && block.options.some((o) => o.model_id); const was = bridge.shell.classList.contains('planSplit');
       pane.classList.toggle('split', split); bridge.shell.classList.toggle('planSplit', split); if (split !== was) requestAnimationFrame(() => on.fit());
-      const at = pane.scrollTop; const side = pane.querySelector('.plC'); const x = side ? side.scrollLeft : 0; const open = [...pane.querySelectorAll('details')].map((d) => d.open);
-      pane.replaceChildren(kind === 'goals' ? drawGoals() : drawBlock()); pane.scrollTop = at; const s2 = pane.querySelector('.plC'); if (s2) s2.scrollLeft = x; [...pane.querySelectorAll('details')].forEach((d, i) => { d.open = !!open[i]; });
+      const at = pane.scrollTop; const side = pane.querySelector('.plC'); const x = side ? side.scrollLeft : 0; const openKeys = new Set([...pane.querySelectorAll('details[open]')].map((d) => d.dataset.k).filter(Boolean));
+      pane.replaceChildren(kind === 'goals' ? drawGoals() : drawBlock()); pane.scrollTop = at; const s2 = pane.querySelector('.plC'); if (s2) s2.scrollLeft = x;
+      for (const d of pane.querySelectorAll('details')) d.open = !!d.dataset.k && openKeys.has(d.dataset.k);
     }
     async function load(first) {
-      const k = kind; const d = await get(k === 'goals' ? '/goals' : '/blockouts'); if (!d || k !== kind) return; const old = k === 'goals' ? goals : block; if (JSON.stringify(d) === JSON.stringify(old) && !first) return;
+      const k = kind; const pid = bridge.pid(); const gen = projectGen;
+      if (!k || !pid) return;
+      const d = await get(k === 'goals' ? '/goals' : '/blockouts');
+      if (!d || k !== kind || pid !== bridge.pid() || gen !== projectGen) return;
+      const old = k === 'goals' ? goals : block; if (JSON.stringify(d) === JSON.stringify(old) && !first) return;
       const a = document.activeElement; if (!first && a && pane.contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; // someone is typing
       if (k === 'goals') goals = d; else block = d; draw(); if (k === 'blockouts' && first) open3d(d.options.find((o) => o.id === sel));
       if (!first) on.changed();
     }
-    setInterval(() => { if (kind && !document.hidden && !asking) load(false); }, 4000);
+    if (!shut) setInterval(() => { if (kind && !document.hidden && !asking) load(false); }, 4000);
     return {
-      show(k) { if (k === kind) return; kind = k; error = ''; asking = ''; pane.hidden = !k; pane.scrollTop = 0; if (!k) { bridge.shell.classList.remove('planSplit'); return; } draw(); load(true); },
-      reset() { goals = null; block = null; sel = ''; for (const x of Object.keys(drafts)) delete drafts[x]; if (kind) { draw(); load(true); } },
+      show(k) { if (k === kind) return; kind = k; error = ''; asking = null; pane.hidden = !k; pane.scrollTop = 0; if (!k) { bridge.shell.classList.remove('planSplit'); return; } draw(); load(true); },
+      reset() { projectGen++; goals = null; block = null; sel = ''; error = ''; asking = null; for (const x of Object.keys(drafts)) delete drafts[x]; if (kind) { draw(); load(true); } },
     };
   }
   window.__VERIMENT_PLAN__ = { init };

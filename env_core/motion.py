@@ -352,8 +352,11 @@ def _one_way(asm: Path, axis: Dict[str, Any], tris: Dict[str, np.ndarray], fixed
     pairs = candidates(tris, axis["bodies"], fixed, axis, reach)
     radius = 0.0
     if axis["type"] == "turn":
-        p = np.concatenate([tris[b].reshape(-1, 3) for b in axis["bodies"]]) - np.asarray(axis["point"], dtype=float)
-        radius = float(np.linalg.norm(np.cross(p, np.asarray(axis["direction"], dtype=float)), axis=1).max())
+        pts_list = [tris[b].reshape(-1, 3) for b in axis["bodies"] if b in tris and len(tris[b])]
+        if pts_list:
+            p = np.concatenate(pts_list) - np.asarray(axis["point"], dtype=float)
+            if len(p):
+                radius = float(np.linalg.norm(np.cross(p, np.asarray(axis["direction"], dtype=float)), axis=1).max())
     step = _step(reach, radius)
     out: Dict[str, Any] = {"want": want, "looked_to": round(reach, 2), "stop": None, "hits": [], "at": None, "step": round(step, 3)}
     if not pairs:
@@ -395,7 +398,10 @@ def _rows(pose: Dict[str, Any]) -> np.ndarray:
 
 def _check_joint(asm: Path, axis: Dict[str, Any]) -> Dict[str, Any]:
     """A joint made in SolidCraft: solve it, with its links and loops, and let SolidCraft find the stops."""
-    listed, comps = _solidcraft(asm, [("joint.list", {"moving_only": True, "quiet": True}), ("component.list", {})])
+    init = _solidcraft(asm, [("joint.list", {"moving_only": True, "quiet": True}), ("component.list", {})])
+    if len(init) < 2 or not isinstance(init[0], dict) or not isinstance(init[1], dict) or "joints" not in init[0] or "components" not in init[1]:
+        raise MotionError("SolidCraft returned an incomplete response while listing joints")
+    listed, comps = init[0], init[1]
     j = next((x for x in listed["joints"] if f"j{x['id']}" == axis["id"]), None)
     if j is None:
         raise MotionError("That joint is not in the assembly any more")
@@ -413,7 +419,9 @@ def _check_joint(asm: Path, axis: Dict[str, Any]) -> Dict[str, Any]:
     ways = [w for w in limits if abs(w - now) > 1e-9]
     cmds += [("joint.sweep", {"joint": j["id"], "from": now, "to": w, "refine": 0.05, "budget_s": (TIMEOUT_S - 60) / 2}) for w in ways]  # SolidCraft picks a safe step
     got = _solidcraft(asm, cmds)
-    if any(g.get("budget_exceeded") for g in got[2:]):
+    if len(got) < 2 or not isinstance(got[1], dict) or "samples" not in got[1]:
+        raise MotionError("SolidCraft returned an incomplete response while exporting motion samples")
+    if any(isinstance(g, dict) and g.get("budget_exceeded") for g in got[2:]):
         raise MotionError("SolidCraft ran out of time on this joint, so its stops are unknown")
     bodies: Dict[str, List[str]] = {}
     where = {}
@@ -426,7 +434,12 @@ def _check_joint(asm: Path, axis: Dict[str, Any]) -> Dict[str, Any]:
     for i, s in enumerate(got[1]["samples"]):
         moves = {}
         for p in s["positions"]:
-            m = _rows(p["pose"]) @ np.linalg.inv(where.get(p["occurrence"], np.eye(4)))
+            base_tf = where.get(p["occurrence"], np.eye(4))
+            try:
+                base_inv = np.linalg.inv(base_tf)
+            except np.linalg.LinAlgError:
+                base_inv = np.eye(4)
+            m = _rows(p["pose"]) @ base_inv
             if not np.allclose(m, np.eye(4), atol=1e-6):
                 if not bodies.get(p["occurrence"]):
                     unseen.add(p["occurrence"])
@@ -460,9 +473,10 @@ def state(root: Path, live_dir: Path, model: Dict[str, Any], tree: List[Dict[str
     out = axes(root, model, tree)
     for a in out:
         kept = _safe_read_json(_file(live_dir, model, a))
-        a["result"] = kept["result"] if kept else None
-        a["old"] = bool(kept) and kept["key"] != _key(model, {k: v for k, v in a.items() if k != "result"})
-        if a["old"]:
+        res = dict(kept["result"]) if isinstance(kept, dict) and isinstance(kept.get("result"), dict) else None
+        a["result"] = res
+        a["old"] = bool(res is not None) and kept.get("key") != _key(model, {k: v for k, v in a.items() if k != "result"})
+        if a["old"] and isinstance(a["result"], dict):
             a["result"].pop("poses", None)
     return out
 

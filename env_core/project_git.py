@@ -7,6 +7,7 @@ excluding transient CAD locks/history, STL/FEA/CFD caches, SITL EEPROM/logs, and
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -48,13 +49,29 @@ def home_of(project_root: Path) -> Path:
     return root.parent if (root.parent / "interfaces.yaml").is_file() else root
 
 
+def _escape_gitignore_path(rel: str) -> str:
+    escaped = re.sub(r"([\\*?\[]|])", r"\\\1", rel)
+    if escaped.startswith(("#", "!")):
+        escaped = "\\" + escaped
+    return f"/{escaped}"
+
+
 def first_version(at: Path) -> List[str]:
     """Save everything as it is now. A large project can take a minute, so PENDING stays until this is done."""
     notes = []
-    big = [f for f in (_git(at, "ls-files", "-o", "--exclude-standard", "-z") or "").split("\0") if f and not f.lower().endswith(".sc") and (at / f).is_file() and (at / f).stat().st_size > BIG]
+    big: List[str] = []
+    for f in (_git(at, "ls-files", "-o", "--exclude-standard", "-z") or "").split("\0"):
+        if not f or f.lower().endswith(".sc"):
+            continue
+        fp = at / f
+        try:
+            if fp.is_file() and fp.stat().st_size > BIG:
+                big.append(f)
+        except OSError:
+            continue
     if big:
         with open(at / ".gitignore", "a", encoding="utf-8") as g:
-            g.write("\n# Too big for GitHub\n" + "".join(f"/{f}\n" for f in big))
+            g.write("\n# Too big for GitHub\n" + "".join(f"{_escape_gitignore_path(f)}\n" for f in big))
         notes.append(f"Left out because GitHub takes no file over 100 MB: {', '.join(big[:5])}")
     who = [] if _git(at, "config", "user.email") else ["-c", "user.name=Veriment", "-c", "user.email=veriment@localhost"]
     if _git(at, "add", "-A", timeout=900) is None or _git(at, *who, "commit", "-q", "-m", "Start the project", timeout=900) is None:
@@ -171,8 +188,30 @@ def ensure_project_git(
                 cwd=str(root),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=15,
             )
+            if proc.returncode != 0:
+                proc = subprocess.run(
+                    [git_exe, "init"],
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=15,
+                )
+                if proc.returncode == 0:
+                    subprocess.run(
+                        [git_exe, "symbolic-ref", "HEAD", "refs/heads/main"],
+                        cwd=str(root),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=10,
+                    )
             if proc.returncode == 0 and (root / ".git").exists():
                 result["git_initialized"] = True
                 result["has_git"] = True
@@ -195,6 +234,8 @@ def check_project_git_hygiene(project_root: Path) -> Dict[str, Any]:
                 cwd=str(root),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=10,
             )
             has_remote = bool(proc.stdout.strip())
@@ -225,8 +266,8 @@ def bootstrap_new_project(
         starter = ENV_ROOT / "examples" / "general_starter.yaml"
         txt = starter.read_text(encoding="utf-8")
         txt = txt.replace("id: my_hardware_project", f"id: {pid}")
-        txt = txt.replace('name: "My Hardware Project"', f'name: "{name}"')
-        txt = txt.replace("domain: general", f"domain: {domain}")
+        txt = txt.replace('name: "My Hardware Project"', f"name: {json.dumps(name)}")
+        txt = txt.replace("domain: general", f"domain: {json.dumps(domain)}")
         try:
             from env_core.user_profile import load_profile
 

@@ -5,14 +5,18 @@
 
   function inline(raw, imageUrl) {
     const code = [];
+    const html = [];
+    const stash = (h) => `\u0001${html.push(h) - 1}\u0001`;
+    const fmt = (t) => t.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
     let s = esc(raw).replace(/`([^`]+)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`);
     s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, alt, src) => {
       const url = imageUrl(src.replace(/&amp;/g, '&'));
-      return url ? `<img src="${esc(url)}" alt="${alt}" loading="lazy">` : alt;
+      return url && !/^\s*(?:javascript|vbscript|data:(?!image\/))/i.test(url) ? stash(`<img src="${esc(url)}" alt="${alt}" loading="lazy">`) : alt;
     });
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, href) => stash(`<a href="${href}" target="_blank" rel="noopener noreferrer">${fmt(text)}</a>`));
     s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
+    s = fmt(s);
+    s = s.replace(/\u0001(\d+)\u0001/g, (_, i) => html[+i]);
     return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${code[+i]}</code>`);
   }
 
@@ -54,8 +58,9 @@
         const tag = /\d/.test(m[2]) ? 'ol' : 'ul';
         closeLists(indent);
         const top = lists[lists.length - 1];
-        if (top && top.indent === indent) out.push('</li><li>');
+        if (top && top.indent === indent && top.tag === tag) out.push('</li><li>');
         else {
+          if (top && top.indent === indent) out.push(`</li></${lists.pop().tag}>`);
           lists.push({ indent, tag });
           out.push(tag === 'ol' ? `<ol start="${parseInt(m[2], 10)}"><li>` : '<ul><li>');
         }

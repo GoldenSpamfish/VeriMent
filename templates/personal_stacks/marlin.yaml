@@ -2,7 +2,7 @@
 # Stored in your personal Veriment workspace (`software_stacks/marlin.yaml`).
 
 firmwares:
-  marlin_2x:
+  marlin:
     name: "Marlin 2.x Motion & Extruder Firmware"
     sitl_engine: "mcu_sim"
     stock_frames: [cartesian, corexy, delta, custom]

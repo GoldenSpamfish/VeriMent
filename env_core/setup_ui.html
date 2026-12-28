@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,21 +7,25 @@
 <link rel="icon" type="image/svg+xml" href="/docs_assets/veriment_logo.svg" />
 <link rel="stylesheet" href="/theme.css" />
 <style>
-  html { scroll-behavior: smooth; }
+  html { color-scheme: light; scroll-behavior: smooth; }
   html, body {
-    background: #ffffff;
-    color: #111317;
+    background: var(--bg, #ffffff);
+    color: var(--text, #111317);
     font-family: var(--font-sans);
     overflow-x: clip;
   }
   main { overflow-x: clip; }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
+    outline: 2px solid #3b82f6;
+    outline-offset: 2px;
+  }
 
   img, pre, table { max-width: 100%; }
 
   /* ---------------- Global Minimal Header & Mobile Drawer ---------------- */
   .corp-header {
-    background: #ffffff;
-    border-bottom: 1px solid #e5e7eb;
+    background: var(--surface, #ffffff);
+    border-bottom: 1px solid var(--border, #e5e7eb);
     position: sticky;
     top: 0;
     z-index: 60;
@@ -51,15 +55,15 @@
     font-size: 17px;
     font-weight: 700;
     letter-spacing: -0.02em;
-    color: #111317;
+    color: var(--text, #111317);
     text-decoration: none;
     cursor: pointer;
   }
   .corp-sub {
     font-size: 13px;
-    color: #68707d;
+    color: var(--text-muted, #68707d);
     padding-left: 14px;
-    border-left: 1px solid #e5e7eb;
+    border-left: 1px solid var(--border, #e5e7eb);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -68,14 +72,14 @@
   .corp-back-link {
     font-size: 13px;
     font-weight: 550;
-    color: #484f5c;
+    color: var(--text-secondary, #484f5c);
     text-decoration: none;
     padding-left: 14px;
-    border-left: 1px solid #e5e7eb;
+    border-left: 1px solid var(--border, #e5e7eb);
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .corp-back-link:hover { color: #111317; }
+  .corp-back-link:hover { color: var(--text, #111317); }
   .corp-actions {
     display: flex;
     align-items: center;
@@ -180,7 +184,7 @@
     vertical-align: -2px;
   }
   .dash-tab .cat-icon { margin-right: 6px; width: 14px; height: 14px; color: currentColor; opacity: 0.78; }
-  .vm-chip.on .cat-icon { color: #ffffff; }
+  .vm-chip.on .cat-icon { color: currentColor; }
 
   .brand-badge {
     width: 24px;
@@ -341,7 +345,7 @@
     pointer-events: none;
   }
   @media (max-width: 960px) {
-    .hero-action-img { margin-bottom: -32px; max-height: 360px; }
+    .hero-action-img { margin-top: 0; margin-bottom: 0; max-height: 360px; }
   }
 
   /* Quiet Ecosystem Logo Bar Beneath Overhanging Hero */
@@ -517,10 +521,10 @@
     position: relative;
     z-index: 8;
     pointer-events: none;
-    width: 108%;
-    max-width: none;
+    width: 100%;
+    max-width: 100%;
     max-height: 490px;
-    margin: -52px 0 -54px;
+    margin: -28px 0 -28px;
   }
   .band-visual img.framed-render {
     width: auto;
@@ -537,21 +541,21 @@
   }
   .band-is-floating .band-visual img.tall-render {
     width: auto;
-    max-width: 106%;
-    max-height: 550px;
-    margin: -64px 0 -66px;
+    max-width: 100%;
+    max-height: 530px;
+    margin: -32px 0 -32px;
   }
   .band-is-floating.band-first-landing .band-visual img.floating-render {
-    margin-top: -18px;
-    margin-bottom: -58px;
+    margin-top: -12px;
+    margin-bottom: -28px;
   }
   .band-is-floating.band-first-subpage .band-visual img.floating-render {
-    margin-top: -22px;
-    margin-bottom: -52px;
+    margin-top: -12px;
+    margin-bottom: -28px;
   }
   .band-is-floating.band-soft-bottom .band-visual img.floating-render,
   .band-is-floating.band-soft-bottom .band-visual img.tall-render {
-    margin-bottom: -36px;
+    margin-bottom: -20px;
   }
   .band-wide .band-visual img,
   .band-wide .band-visual img.framed-render {
@@ -573,14 +577,14 @@
   .band-is-floating .band-visual-dual img.dual-primary {
     width: auto;
     max-width: 100%;
-    max-height: 500px;
-    margin: -56px 0 -58px;
+    max-height: 480px;
+    margin: -24px 0 -24px;
   }
   .band-is-floating .band-visual-dual img.dual-secondary {
-    width: 108%;
-    max-width: none;
+    width: 100%;
+    max-width: 100%;
     max-height: 430px;
-    margin: -28px 0 -30px;
+    margin: -16px 0 -16px;
   }
   @media (max-width: 920px) {
     .band-grid, .band-grid.flip, .band-grid.is-tall, .band-grid.is-dual { grid-template-columns: 1fr; gap: 28px; }
@@ -1372,8 +1376,8 @@
 
   /* Dashboard Settings Top Nav */
   .dash-nav {
-    background: #ffffff;
-    border-bottom: 1px solid #e5e7eb;
+    background: var(--surface, #ffffff);
+    border-bottom: 1px solid var(--border, #e5e7eb);
   }
   .dash-nav-inner {
     max-width: 1280px;
@@ -1392,17 +1396,48 @@
     font-family: var(--font-sans);
     font-size: 13.5px;
     font-weight: 550;
-    color: #5b6370;
+    color: var(--text-muted, #5b6370);
     cursor: pointer;
     white-space: nowrap;
     display: inline-flex;
     align-items: center;
   }
-  .dash-tab:hover { color: #111317; }
+  .dash-tab:hover { color: var(--text, #111317); }
   .dash-tab.active {
-    color: #111317;
+    color: var(--text, #111317);
     font-weight: 650;
-    border-bottom-color: #d95a11;
+    border-bottom-color: var(--accent, #3b82f6);
+  }
+  .dirty-pill {
+    font-size: 12px;
+    font-weight: 600;
+    color: #9a3412;
+    background: #fff7ed;
+    border: 1px solid #fdba74;
+    border-radius: 4px;
+    padding: 3px 8px;
+    white-space: nowrap;
+  }
+  .boot-err-box {
+    max-width: 560px;
+    margin: 64px auto;
+    padding: 24px;
+    border: 1px solid var(--border, #e5e7eb);
+    border-radius: 6px;
+    background: var(--surface, #ffffff);
+    color: var(--text, #111317);
+  }
+  @media (max-width: 720px) {
+    .dash-nav-inner {
+      padding: 6px 14px;
+      gap: 4px 10px;
+      flex-wrap: wrap;
+      overflow-x: visible;
+    }
+    .dash-tab {
+      padding: 8px 6px;
+      font-size: 13px;
+    }
   }
 
   /* Responsive Mobile Layout & Stacked Tables */
@@ -1419,8 +1454,20 @@
       border-bottom: 1px solid #e5e7eb;
     }
     .vm-table td, .maturity-table td, .build-upgrades-table td {
-      padding: 3px 0;
+      padding: 4px 0;
       border-bottom: none;
+    }
+    .vm-table td[data-label]::before,
+    .maturity-table td[data-label]::before,
+    .build-upgrades-table td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #68707d;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 2px;
     }
     .vm-table .vm-seg {
       display: flex;
@@ -1442,8 +1489,8 @@
     .hero-h2-compact { font-size: 26px; }
     .hero-lead { font-size: 15.5px; margin-bottom: 20px; }
     .hero-visual-stage { min-height: 0; padding-top: 4px; }
-    .hero-action-img { margin-top: 0; margin-bottom: -22px; max-height: 250px; }
-    .eco-strip-band { padding: 34px 16px 18px; }
+    .hero-action-img { margin-top: 0; margin-bottom: 0; max-height: 250px; }
+    .eco-strip-band { padding: 26px 16px 18px; }
     .eco-strip-lbl { white-space: normal; line-height: 1.4; }
     .band-dark, .band-light, .band-white, .band-is-floating,
     .band-section-wide, .band-section-wide.band-after-break,
@@ -1475,8 +1522,6 @@
     .skill-add-input { flex: 1; width: auto; min-width: 0; }
     .out-bias-select, .ws-path-wrap, .eq-add-input, .eq-add-meta { width: 100%; min-width: 0; }
     .vm-chip { max-width: 100%; }
-    .dash-nav-inner { padding: 0 14px; gap: 16px; scrollbar-width: none; }
-    .dash-nav-inner::-webkit-scrollbar { display: none; }
     .wt-footer { padding: 0 14px; gap: 8px; }
     .wt-footer-step { font-size: 12px; }
     .vm-toast { left: 16px; right: 16px; bottom: 16px; text-align: center; }
@@ -1509,7 +1554,24 @@ let SETUP_STEP = 1;
 let DASH_TAB = 'tour';
 let SW_CAT_FILTER = 'all';
 let INV_PANEL_OPEN = false;
+let STACKS_PANEL_OPEN = false;
 let MOBILE_MENU_OPEN = false;
+let IS_DIRTY = false;
+
+function markDirty() {
+  if (!IS_STATIC_MODE) {
+    IS_DIRTY = true;
+    const pill = document.getElementById('dirtyIndicator');
+    if (pill) pill.style.display = '';
+  }
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (!IS_STATIC_MODE && IS_DIRTY) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 
 function toggleMobileMenu() {
   MOBILE_MENU_OPEN = !MOBILE_MENU_OPEN;
@@ -1535,10 +1597,10 @@ function renderCorpHeaderHtml(opts) {
     <header class="corp-header">
       <div class="corp-header-inner">
         <div class="corp-brand">
-          <a class="corp-wordmark" href="./" onclick="event.preventDefault();goLanding();">
+          <a class="corp-wordmark" href="?" onclick="event.preventDefault();goLanding();">
             <img class="vm-brand-logo" src="/docs_assets/veriment_logo.svg" alt="Veriment" />Veriment
           </a>
-          ${o.showBackLink ? `<a class="corp-back-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>` : ''}
+          ${o.showBackLink ? `<a class="corp-back-link" href="?" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>` : ''}
           ${o.subText ? `<span class="corp-sub ${o.subHideMobile ? 'hide-mobile' : ''}" ${o.subId ? `id="${esc(o.subId)}"` : ''}>${esc(o.subText)}</span>` : ''}
         </div>
         <div class="corp-actions">
@@ -1626,7 +1688,12 @@ async function copyToClipboard(txt) {
 }
 
 function esc(s) {
-  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s ?? '')
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;')
+    .replace(/'/g,'&#39;');
 }
 
 function showToast(msg) {
@@ -1673,7 +1740,7 @@ function renderBrandLogo(logoUrl, label, size) {
   if (!logoUrl) {
     return `<span class="${cls}" aria-hidden="true"><span class="brand-mono">${mono}</span></span>`;
   }
-  return `<span class="${cls}" aria-hidden="true"><img src="${esc(logoUrl)}" alt="" loading="lazy" onerror="this.parentNode.innerHTML='<span class=\\'brand-mono\\'>${mono}</span>'" /></span>`;
+  return `<span class="${cls}" aria-hidden="true"><img src="${esc(logoUrl)}" alt="" loading="lazy" data-brand-mono="${mono}" /></span>`;
 }
 
 /* ---------------- Profile Helpers ---------------- */
@@ -1686,7 +1753,24 @@ function setField(dotted, value) {
     cur = cur[parts[i]];
   }
   cur[parts[parts.length - 1]] = value;
+  markDirty();
   persistStaticDraft();
+}
+
+function setPrimarySoftware(kind, value) {
+  const primMap = { cad: 'software.cad_primary', eda: 'software.eda_primary', ide: 'software.ide_primary' };
+  const famMap = { cad: 'cad_familiar', eda: 'eda_familiar', ide: 'ide_familiar' };
+  setField(primMap[kind], value);
+  if (value && famMap[kind]) {
+    PROFILE.software = PROFILE.software || {};
+    const key = famMap[kind];
+    const arr = Array.isArray(PROFILE.software[key]) ? [...PROFILE.software[key]] : [];
+    if (!arr.includes(value)) {
+      arr.push(value);
+      PROFILE.software[key] = arr;
+      renderApp();
+    }
+  }
 }
 
 function getFastenerNotes() {
@@ -1730,6 +1814,7 @@ function getCollaborationObj() {
 
 function setAreaAutonomy(aid, level) {
   getCollaborationObj().area_autonomy[aid] = level;
+  markDirty();
   renderApp();
 }
 
@@ -1787,11 +1872,14 @@ function toggleInArray(dotted, val) {
   if (idx >= 0) arr.splice(idx, 1);
   else arr.push(val);
   cur[parts[parts.length - 1]] = arr;
+  markDirty();
   renderApp();
 }
 
 function setSkillLevel(sid, level) {
+  if (!PROFILE.skills || !PROFILE.skills[sid]) return;
   PROFILE.skills[sid].level = level;
+  markDirty();
   renderApp();
 }
 
@@ -1801,6 +1889,7 @@ function addCustomSkill() {
   if (!label) return;
   const sid = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || ('skill_' + Date.now());
   PROFILE.skills[sid] = { label, category: 'Custom', level: 'comfortable', custom: true };
+  markDirty();
   renderApp();
 }
 
@@ -1826,6 +1915,7 @@ function addCustomInCategory(domain, catId) {
   const list = Array.isArray(mapObj[catId]) ? [...mapObj[catId]] : [];
   if (!list.includes(val)) list.push(val);
   mapObj[catId] = list;
+  markDirty();
   renderApp();
 }
 
@@ -1834,16 +1924,19 @@ function removeCustomInCategory(domain, catId, idx) {
     : domain === 'vendors' ? getVendorObj().custom_by_category
     : getOutsourcingObj().custom_by_category;
   if (Array.isArray(mapObj[catId])) mapObj[catId].splice(idx, 1);
+  markDirty();
   renderApp();
 }
 
 function removeLegacyCustomVendor(idx) {
   getVendorObj().custom_vendors.splice(idx, 1);
+  markDirty();
   renderApp();
 }
 
 function removeLegacyCustomOut(idx) {
   getOutsourcingObj().custom.splice(idx, 1);
+  markDirty();
   renderApp();
 }
 
@@ -1870,6 +1963,7 @@ function toggleEquipCategory(cid) {
   if (idx >= 0) arr.splice(idx, 1);
   else arr.push(cid);
   PROFILE.manufacturing.equipment_categories = arr;
+  markDirty();
   renderApp();
 }
 
@@ -1889,11 +1983,13 @@ function togglePresetEquip(eid, catId) {
     }
   }
   PROFILE.manufacturing.in_house_equipment = arr;
+  markDirty();
   renderApp();
 }
 
 function removeEquipByIdx(idx) {
   PROFILE.manufacturing.in_house_equipment.splice(idx, 1);
+  markDirty();
   renderApp();
 }
 
@@ -1918,6 +2014,7 @@ function addCustomEquipInCategory(catId) {
   const cats = new Set(PROFILE.manufacturing.equipment_categories || []);
   cats.add(catId);
   PROFILE.manufacturing.equipment_categories = [...cats];
+  markDirty();
   renderApp();
 }
 
@@ -1944,7 +2041,7 @@ function renderAlternatingBandHtml(item, idx, showLearnMore, items = []) {
 
   const learnMoreHtml = showLearnMore && item.feature_id ? `
     <a class="learn-more-link" href="?feature=${encodeURIComponent(item.feature_id)}"
-       onclick="event.preventDefault();openFeaturePage('${esc(item.feature_id)}');">
+       data-act="open-feature" data-fid="${esc(item.feature_id)}">
       Learn more &rarr;
     </a>` : '';
 
@@ -2061,10 +2158,10 @@ function buildScrollLandingHtml(isDashboard) {
           <div>
             <h3 style="margin:0; font-size:24px; font-weight:650; letter-spacing:-0.02em;">See how the loop works, then configure your workstation.</h3>
             <div class="closing-quick-links">
-              <a href="?step=6" onclick="event.preventDefault();goSetup(1);">Profile &amp; Bio</a>
-              <a href="?step=7" onclick="event.preventDefault();goSetup(2);">Software &amp; IDEs</a>
-              <a href="?step=8" onclick="event.preventDefault();goSetup(3);">Suppliers &amp; Machines</a>
-              <a href="?step=9" onclick="event.preventDefault();goSetup(4);">Workspace &amp; Inventory</a>
+              <a href="?step=1" onclick="event.preventDefault();goSetup(1);">Profile &amp; Bio</a>
+              <a href="?step=2" onclick="event.preventDefault();goSetup(2);">Software &amp; IDEs</a>
+              <a href="?step=3" onclick="event.preventDefault();goSetup(3);">Suppliers &amp; Machines</a>
+              <a href="?step=4" onclick="event.preventDefault();goSetup(4);">Workspace &amp; Inventory</a>
             </div>
           </div>
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
@@ -2111,11 +2208,11 @@ function renderFeatureSubpageApp() {
 
       <section class="subpage-foot-band">
         <div class="subpage-foot-inner">
-          <a class="subpage-nav-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
+          <a class="subpage-nav-link" href="?" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
           <div style="display:flex; align-items:center; gap:20px; flex-wrap:wrap;">
             ${nextPage ? `
               <a class="subpage-nav-link" href="?feature=${encodeURIComponent(nextPage.id)}"
-                 onclick="event.preventDefault();openFeaturePage('${esc(nextPage.id)}');">
+                 data-act="open-feature" data-fid="${esc(nextPage.id)}">
                 Next: ${esc(nextPage.title)} &rarr;
               </a>` : ''}
             <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>
@@ -2154,11 +2251,10 @@ function buildWorkstationRowsHtml() {
   const rows = backendVals.map(b => `
     <div class="ed-list-row">
       <div>
-        <span class="vm-status-dot ${b.available ? 'ready' : ''}"></span>
         <strong>${esc(b.name)}</strong>
-        <div class="vm-meta-note" style="margin-left:12px;">${esc(b.detail)}</div>
+        <div class="vm-meta-note">${esc(b.detail)}</div>
       </div>
-      <span class="vm-meta-note" style="font-weight:600; color:${b.available ? '#111317' : '#68707d'};">
+      <span class="vm-meta-note" style="font-weight:600; color:${b.available ? '#166534' : '#68707d'};">
         ${b.available ? 'Ready' : 'Optional'}
       </span>
     </div>`).join('');
@@ -2199,10 +2295,10 @@ function buildProfileFastenersSkillsHtml() {
   const levels = STATE.catalogs.skill_levels;
   const skillRows = Object.entries(skills).map(([sid, sk]) => `
     <tr>
-      <td><strong>${esc(sk.label || sid)}</strong> <span class="vm-meta-note">· ${esc(sk.category || 'Custom')}</span></td>
-      <td>
+      <td data-label="Skill"><strong>${esc(sk.label || sid)}</strong> <span class="vm-meta-note">· ${esc(sk.category || 'Custom')}</span></td>
+      <td data-label="Level">
         <div class="vm-seg">
-          ${levels.map(lv => `<button class="${(sk.level || 'unset') === lv.id ? 'on' : ''}" onclick="setSkillLevel('${esc(sid)}','${esc(lv.id)}')">${esc(lv.label)}</button>`).join('')}
+          ${levels.map(lv => `<button type="button" class="${(sk.level || 'unset') === lv.id ? 'on' : ''}" data-act="skill-lvl" data-sid="${esc(sid)}" data-lvl="${esc(lv.id)}" data-focus-key="sk:${esc(sid)}:${esc(lv.id)}">${esc(lv.label)}</button>`).join('')}
         </div>
       </td>
     </tr>`).join('');
@@ -2218,7 +2314,7 @@ function buildProfileFastenersSkillsHtml() {
         <div class="vm-field">
           <label class="vm-label">Roles</label>
           <div class="vm-chip-group">
-            ${STATE.catalogs.backgrounds.map(b => `<button class="vm-chip ${bgs.includes(b.id) ? 'on' : ''}" onclick="toggleInArray('identity.backgrounds', '${esc(b.id)}')">${esc(b.label)}</button>`).join('')}
+            ${STATE.catalogs.backgrounds.map(b => `<button type="button" class="vm-chip ${bgs.includes(b.id) ? 'on' : ''}" data-act="toggle-arr" data-path="identity.backgrounds" data-val="${esc(b.id)}" data-focus-key="bg:${esc(b.id)}">${esc(b.label)}</button>`).join('')}
           </div>
         </div>
         <div class="vm-field">
@@ -2300,10 +2396,10 @@ function buildProfileFastenersSkillsHtml() {
             const curLv = (getCollaborationObj().area_autonomy && getCollaborationObj().area_autonomy[ar.id]) || 'unset';
             return `
               <tr>
-                <td><strong>${esc(ar.label)}</strong></td>
-                <td>
+                <td data-label="Workflow Area"><strong>${esc(ar.label)}</strong></td>
+                <td data-label="Ownership">
                   <div class="vm-seg">
-                    ${(STATE.catalogs.autonomy_levels || []).map(lv => `<button class="${curLv === lv.id ? 'on' : ''}" onclick="setAreaAutonomy('${esc(ar.id)}','${esc(lv.id)}')">${esc(lv.label)}</button>`).join('')}
+                    ${(STATE.catalogs.autonomy_levels || []).map(lv => `<button type="button" class="${curLv === lv.id ? 'on' : ''}" data-act="area-aut" data-aid="${esc(ar.id)}" data-lvl="${esc(lv.id)}" data-focus-key="aut:${esc(ar.id)}:${esc(lv.id)}">${esc(lv.label)}</button>`).join('')}
                   </div>
                 </td>
               </tr>`;
@@ -2318,8 +2414,8 @@ function buildProfileFastenersSkillsHtml() {
       <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:12px;">
         <h3 class="ed-block-title" style="margin:0;">Practical Skills</h3>
         <div class="skill-add-row">
-          <input class="vm-input skill-add-input" id="newSkillLabel" placeholder="Add custom skill" />
-          <button class="eng-btn eng-btn-sm" onclick="addCustomSkill()">Add</button>
+          <input class="vm-input skill-add-input" id="newSkillLabel" placeholder="Add custom skill" data-enter-act="add-skill" />
+          <button type="button" class="eng-btn eng-btn-sm" onclick="addCustomSkill()">Add</button>
         </div>
       </div>
       <table class="vm-table"><thead><tr><th>Skill</th><th>Level</th></tr></thead><tbody>${skillRows}</tbody></table>
@@ -2347,12 +2443,12 @@ function buildSoftwareSectionHtml() {
 
   const filterPills = `
     <div class="cat-filter-row">
-      <button class="vm-chip ${SW_CAT_FILTER === 'all' ? 'on' : ''}" onclick="SW_CAT_FILTER='all';renderApp();">All Categories</button>
+      <button type="button" class="vm-chip ${SW_CAT_FILTER === 'all' ? 'on' : ''}" data-act="sw-cat" data-cid="all" data-focus-key="swcat:all">All Categories</button>
       ${swCats.map(c => {
         const items = swList.filter(s => s.category === c.id);
         const cnt = items.filter(s => famSet.has(s.id)).length + ((customSw[c.id] || []).length);
         return `
-          <button class="vm-chip vm-chip-brand ${SW_CAT_FILTER === c.id ? 'on' : ''}" onclick="SW_CAT_FILTER='${esc(c.id)}';renderApp();">
+          <button type="button" class="vm-chip vm-chip-brand ${SW_CAT_FILTER === c.id ? 'on' : ''}" data-act="sw-cat" data-cid="${esc(c.id)}" data-focus-key="swcat:${esc(c.id)}">
             ${renderCatIcon(c.icon)}
             <span>${esc(c.label)}</span>
             ${cnt ? `<span style="opacity:0.72;">(${cnt})</span>` : ''}
@@ -2379,7 +2475,7 @@ function buildSoftwareSectionHtml() {
             const needsSupport = checked && tool.support !== 'native' && tool.id !== 'step_stl';
             return `
               <div class="sw-item-card ${checked ? 'on' : ''}" title="${esc(tool.note)}">
-                <input type="checkbox" style="margin-top:4px; cursor:pointer;" ${checked ? 'checked' : ''} onchange="toggleSoftware('${esc(tool.id)}','${esc(tool.category)}')" />
+                <input type="checkbox" style="margin-top:4px; cursor:pointer;" ${checked ? 'checked' : ''} data-change-act="toggle-sw" data-tid="${esc(tool.id)}" data-cat="${esc(tool.category)}" data-focus-key="sw:${esc(tool.id)}" />
                 ${renderBrandLogo(tool.logo, tool.label, 22)}
                 <div class="sw-item-body">
                   <div class="sw-item-top">
@@ -2389,7 +2485,7 @@ function buildSoftwareSectionHtml() {
                   ${needsSupport ? `
                     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:7px;">
                       <a class="eng-btn eng-btn-sm" href="${esc(tool.actions.github_issue_url)}" target="_blank" rel="noopener">Request Adapter</a>
-                      <button class="eng-btn eng-btn-sm" onclick="copyPrPrompt('${esc(tool.id)}')">Copy Agent PR Prompt</button>
+                      <button type="button" class="eng-btn eng-btn-sm" data-act="copy-pr" data-tid="${esc(tool.id)}">Copy Agent PR Prompt</button>
                     </div>` : ''}
                 </div>
               </div>`;
@@ -2398,12 +2494,12 @@ function buildSoftwareSectionHtml() {
 
         ${custList.length ? `
           <div class="vm-chip-group" style="margin-top:10px;">
-            ${custList.map((name, idx) => `<button class="vm-chip on" onclick="removeCustomInCategory('software','${esc(cat.id)}',${idx})">${esc(name)} ×</button>`).join('')}
+            ${custList.map((name, idx) => `<button type="button" class="vm-chip on" data-act="rm-cust" data-domain="software" data-cid="${esc(cat.id)}" data-idx="${idx}">${esc(name)} ×</button>`).join('')}
           </div>` : ''}
 
         <div class="cat-inline-add" style="margin-top:12px;">
-          <input class="vm-input" id="customSw_${esc(cat.id)}" placeholder="Add custom tool (name or IDE)" style="max-width:420px;" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomInCategory('software','${esc(cat.id)}');}" />
-          <button class="eng-btn eng-btn-sm" onclick="addCustomInCategory('software','${esc(cat.id)}')">Add</button>
+          <input class="vm-input" id="customSw_${esc(cat.id)}" placeholder="Add custom tool (name or IDE)" style="max-width:420px;" data-enter-act="add-cust" data-domain="software" data-cid="${esc(cat.id)}" />
+          <button type="button" class="eng-btn eng-btn-sm" data-act="add-cust" data-domain="software" data-cid="${esc(cat.id)}">Add</button>
         </div>
       </div>`;
   }).join('');
@@ -2415,19 +2511,19 @@ function buildSoftwareSectionHtml() {
     <div class="vm-grid-3" style="margin-bottom:18px;">
       <div class="vm-field">
         <label class="vm-label" for="selCadPrimary">Primary CAD</label>
-        <select class="vm-select" id="selCadPrimary" onchange="setField('software.cad_primary', this.value)">
+        <select class="vm-select" id="selCadPrimary" onchange="setPrimarySoftware('cad', this.value)">
           ${cadOpts.map(s => `<option value="${esc(s.id)}" ${s.id === cadPrim ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
         </select>
       </div>
       <div class="vm-field">
         <label class="vm-label" for="selEdaPrimary">Primary EDA / PCB</label>
-        <select class="vm-select" id="selEdaPrimary" onchange="setField('software.eda_primary', this.value)">
+        <select class="vm-select" id="selEdaPrimary" onchange="setPrimarySoftware('eda', this.value)">
           ${edaOpts.map(s => `<option value="${esc(s.id)}" ${s.id === edaPrim ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
         </select>
       </div>
       <div class="vm-field">
         <label class="vm-label" for="selIdePrimary">Firmware / Code IDE</label>
-        <select class="vm-select" id="selIdePrimary" onchange="setField('software.ide_primary', this.value)">
+        <select class="vm-select" id="selIdePrimary" onchange="setPrimarySoftware('ide', this.value)">
           <option value="" ${!idePrim ? 'selected' : ''}>Not set (adapt)</option>
           ${ideOpts.map(s => `<option value="${esc(s.id)}" ${s.id === idePrim ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
         </select>
@@ -2443,14 +2539,14 @@ function buildSoftwareSectionHtml() {
       <h3 class="ed-block-title">Docs &amp; Team Tools</h3>
       <div class="vm-chip-group">
         ${STATE.catalogs.workspace_integrations.map(w => `
-          <button class="vm-chip vm-chip-brand ${conn.includes(w.id) ? 'on' : ''}" onclick="toggleInArray('workspace_integrations.connected','${esc(w.id)}')" title="${esc(w.note)}">
+          <button type="button" class="vm-chip vm-chip-brand ${conn.includes(w.id) ? 'on' : ''}" data-act="toggle-arr" data-path="workspace_integrations.connected" data-val="${esc(w.id)}" data-focus-key="wsint:${esc(w.id)}" title="${esc(w.note)}">
             ${renderBrandLogo(w.logo, w.label, 18)}
             <span>${esc(w.label)}</span>
           </button>`).join('')}
       </div>
     </div>
 
-    <details class="vm-details" style="margin-top:10px;">
+    <details class="vm-details" style="margin-top:10px;" ${STACKS_PANEL_OPEN ? 'open' : ''} ontoggle="STACKS_PANEL_OPEN=this.open;">
       <summary>
         <span>Optional Personal-Repo Firmware &amp; Domain Stacks (${STATE.catalogs.personal_stacks.length} available)</span>
         <span class="vm-meta-note">Stored outside Veriment</span>
@@ -2471,9 +2567,9 @@ function buildSoftwareSectionHtml() {
               <div style="flex-shrink:0;">
                 ${inst
                   ? (IS_STATIC_MODE
-                      ? `<button class="eng-btn eng-btn-sm" onclick="installStack('${esc(st.id)}')">Added ×</button>`
+                      ? `<button type="button" class="eng-btn eng-btn-sm" data-act="install-stack" data-sid="${esc(st.id)}" data-focus-key="stk:${esc(st.id)}">Added ×</button>`
                       : '<span class="vm-quiet-tag">Installed</span>')
-                  : `<button class="eng-btn eng-btn-sm" onclick="installStack('${esc(st.id)}')">Add</button>`}
+                  : `<button type="button" class="eng-btn eng-btn-sm" data-act="install-stack" data-sid="${esc(st.id)}" data-focus-key="stk:${esc(st.id)}">Add</button>`}
               </div>
             </div>`;
         }).join('')}
@@ -2518,16 +2614,16 @@ function buildShopSectionHtml() {
         </div>
         <div class="vm-chip-group">
           ${(cat.items || []).map(v => `
-            <button class="vm-chip vm-chip-brand ${prefV.includes(v.id) ? 'on' : ''}" onclick="toggleInArray('vendors.preferred','${esc(v.id)}')">
+            <button type="button" class="vm-chip vm-chip-brand ${prefV.includes(v.id) ? 'on' : ''}" data-act="toggle-arr" data-path="vendors.preferred" data-val="${esc(v.id)}" data-focus-key="vend:${esc(v.id)}">
               ${renderBrandLogo(v.logo, v.label, 18)}
               <span>${esc(v.label)}</span>
             </button>`).join('')}
           ${custList.map((cv, idx) => `
-            <button class="vm-chip on" onclick="removeCustomInCategory('vendors','${esc(cat.id)}',${idx})">${esc(cv)} ×</button>`).join('')}
+            <button type="button" class="vm-chip on" data-act="rm-cust" data-domain="vendors" data-cid="${esc(cat.id)}" data-idx="${idx}">${esc(cv)} ×</button>`).join('')}
         </div>
         <div class="cat-inline-add">
-          <input class="vm-input" id="customVendor_${esc(cat.id)}" placeholder="Add supplier" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomInCategory('vendors','${esc(cat.id)}');}" />
-          <button class="eng-btn eng-btn-sm" onclick="addCustomInCategory('vendors','${esc(cat.id)}')">Add</button>
+          <input class="vm-input" id="customVendor_${esc(cat.id)}" placeholder="Add supplier" data-enter-act="add-cust" data-domain="vendors" data-cid="${esc(cat.id)}" />
+          <button type="button" class="eng-btn eng-btn-sm" data-act="add-cust" data-domain="vendors" data-cid="${esc(cat.id)}">Add</button>
         </div>
       </div>`;
   }).join('');
@@ -2539,18 +2635,18 @@ function buildShopSectionHtml() {
         <div class="equip-cat-head">${renderCatIcon(cat.icon)}<span>${esc(cat.label)}</span></div>
         <div class="vm-chip-group">
           ${(cat.machines || []).map(m => `
-            <button class="vm-chip vm-chip-brand ${myEqIds.has(m.id) ? 'on' : ''}" onclick="togglePresetEquip('${esc(m.id)}','${esc(cat.id)}')">
+            <button type="button" class="vm-chip vm-chip-brand ${myEqIds.has(m.id) ? 'on' : ''}" data-act="toggle-equip" data-eid="${esc(m.id)}" data-cid="${esc(cat.id)}" data-focus-key="eq:${esc(m.id)}">
               ${renderBrandLogo(m.logo, m.name, 18)}
               <span>${esc(m.name)}</span>
             </button>`).join('')}
           ${customInCat.map(({ e, i }) => `
-            <button class="vm-chip on" onclick="removeEquipByIdx(${i})">${esc(e.name)}${e.envelope_mm ? ' · ' + esc(e.envelope_mm) : ''} ×</button>`).join('')}
+            <button type="button" class="vm-chip on" onclick="removeEquipByIdx(${i})">${esc(e.name)}${e.envelope_mm ? ' · ' + esc(e.envelope_mm) : ''} ×</button>`).join('')}
         </div>
         <div class="cat-inline-add" style="flex-wrap:wrap; margin-top:10px;">
-          <input class="vm-input eq-add-input" id="customEqName_${esc(cat.id)}" placeholder="Add machine" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomEquipInCategory('${esc(cat.id)}');}" />
+          <input class="vm-input eq-add-input" id="customEqName_${esc(cat.id)}" placeholder="Add machine" data-enter-act="add-eq" data-cid="${esc(cat.id)}" />
           <input class="vm-input eq-add-meta" id="customEqEnv_${esc(cat.id)}" placeholder="Envelope mm" />
           <input class="vm-input eq-add-meta" id="customEqMats_${esc(cat.id)}" placeholder="Materials" />
-          <button class="eng-btn eng-btn-sm" onclick="addCustomEquipInCategory('${esc(cat.id)}')">Add</button>
+          <button type="button" class="eng-btn eng-btn-sm" data-act="add-eq" data-cid="${esc(cat.id)}">Add</button>
         </div>
       </div>`;
   }).join('');
@@ -2566,16 +2662,16 @@ function buildShopSectionHtml() {
         </div>
         <div class="vm-chip-group">
           ${(cat.items || []).map(o => `
-            <button class="vm-chip vm-chip-brand ${prefOut.includes(o.id) ? 'on' : ''}" onclick="toggleInArray('manufacturing.outsourcing.preferred','${esc(o.id)}')">
+            <button type="button" class="vm-chip vm-chip-brand ${prefOut.includes(o.id) ? 'on' : ''}" data-act="toggle-arr" data-path="manufacturing.outsourcing.preferred" data-val="${esc(o.id)}" data-focus-key="out:${esc(o.id)}">
               ${renderBrandLogo(o.logo, o.label, 18)}
               <span>${esc(o.label)}</span>
             </button>`).join('')}
           ${custList.map((co, idx) => `
-            <button class="vm-chip on" onclick="removeCustomInCategory('outsourcing','${esc(cat.id)}',${idx})">${esc(co)} ×</button>`).join('')}
+            <button type="button" class="vm-chip on" data-act="rm-cust" data-domain="outsourcing" data-cid="${esc(cat.id)}" data-idx="${idx}">${esc(co)} ×</button>`).join('')}
         </div>
         <div class="cat-inline-add">
-          <input class="vm-input" id="customOut_${esc(cat.id)}" placeholder="Add fabricator" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomInCategory('outsourcing','${esc(cat.id)}');}" />
-          <button class="eng-btn eng-btn-sm" onclick="addCustomInCategory('outsourcing','${esc(cat.id)}')">Add</button>
+          <input class="vm-input" id="customOut_${esc(cat.id)}" placeholder="Add fabricator" data-enter-act="add-cust" data-domain="outsourcing" data-cid="${esc(cat.id)}" />
+          <button type="button" class="eng-btn eng-btn-sm" data-act="add-cust" data-domain="outsourcing" data-cid="${esc(cat.id)}">Add</button>
         </div>
       </div>`;
   }).join('');
@@ -2599,7 +2695,7 @@ function buildShopSectionHtml() {
         ${eqCats.map(c => {
           const catCnt = myEq.filter(e => (e.category_id || e.kind) === c.id).length;
           return `
-            <button class="vm-chip vm-chip-brand ${activeCatSet.has(c.id) ? 'on' : ''}" onclick="toggleEquipCategory('${esc(c.id)}')">
+            <button type="button" class="vm-chip vm-chip-brand ${activeCatSet.has(c.id) ? 'on' : ''}" data-act="toggle-eqcat" data-cid="${esc(c.id)}" data-focus-key="eqcat:${esc(c.id)}">
               ${renderCatIcon(c.icon)}
               <span>${esc(c.label)}</span>
               ${catCnt ? `<span style="opacity:0.75;">(${catCnt})</span>` : ''}
@@ -2666,7 +2762,7 @@ function buildInventorySectionHtml() {
       <div class="ws-path-row">
         <div class="ws-path-wrap">
           <label class="vm-label" for="inpWorkspaceDir">Folder Path</label>
-          <input class="vm-input" id="inpWorkspaceDir" value="${esc(wsDir)}" ${IS_STATIC_MODE ? `oninput="setField('workspace_dir_hint', this.value)"` : ''} />
+          <input class="vm-input" id="inpWorkspaceDir" value="${esc(wsDir)}" oninput="setField('workspace_dir_hint', this.value)" />
         </div>
         ${!IS_STATIC_MODE ? `<button class="eng-btn eng-btn-dark" onclick="initWorkspace()">Create / Link Workspace</button>` : ''}
         <span class="vm-meta-note" style="padding-bottom:8px;">${esc(gitNote)}</span>
@@ -2701,7 +2797,7 @@ function buildInventorySectionHtml() {
                 ['inventree', 'InvenTree', '/docs_assets/brands/inventree.png'],
                 ['homebox', 'Homebox', '/docs_assets/brands/homebox.svg'],
               ].map(([id, lbl, logo]) => `
-                <button class="vm-chip vm-chip-brand ${invAdp === id ? 'on' : ''}" onclick="setField('inventory.adapter','${id}');renderApp();">
+                <button type="button" class="vm-chip vm-chip-brand ${invAdp === id ? 'on' : ''}" data-act="inv-adp" data-val="${esc(id)}" data-focus-key="invadp:${esc(id)}">
                   ${renderBrandLogo(logo, lbl, 18)}
                   <span>${esc(lbl)}</span>
                 </button>`).join('')}
@@ -2849,7 +2945,7 @@ function renderHowItWorksApp() {
 
       <section class="subpage-foot-band">
         <div class="subpage-foot-inner">
-          <a class="subpage-nav-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
+          <a class="subpage-nav-link" href="?" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
           <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
             <a class="subpage-nav-link" href="?view=contributing" onclick="event.preventDefault();openContributing();">Testing &amp; Contributing &rarr;</a>
             <button class="eng-btn eng-btn-accent" onclick="goSetup(1)">Continue to Setup &rarr;</button>
@@ -2920,8 +3016,8 @@ function renderContributingApp() {
             <tbody>
               ${rows.map(r => `
                 <tr>
-                  <td><strong>${esc(r.tier)}</strong></td>
-                  <td style="color:#484f5c; line-height:1.5;">${esc(r.scope)}</td>
+                  <td data-label="Validation Stage"><strong>${esc(r.tier)}</strong></td>
+                  <td data-label="Covered Workflows" style="color:#484f5c; line-height:1.5;">${esc(r.scope)}</td>
                 </tr>`).join('')}
             </tbody>
           </table>
@@ -2960,7 +3056,7 @@ function renderContributingApp() {
 
       <section class="subpage-foot-band">
         <div class="subpage-foot-inner">
-          <a class="subpage-nav-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
+          <a class="subpage-nav-link" href="?" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
           <button class="eng-btn eng-btn-accent" onclick="goSetup(1)">Continue to Setup &rarr;</button>
         </div>
       </section>
@@ -3010,7 +3106,7 @@ function renderBuildsApp() {
               <p class="band-summary" style="font-size:17px; max-width:520px;">${esc(b.summary || '')}</p>
               <div style="margin-top:20px; display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
                 ${b.repo_url ? `<a class="eng-btn eng-btn-dark eng-btn-sm" href="${esc(b.repo_url)}" target="_blank" rel="noopener">View Repository &rarr;</a>` : ''}
-                ${b.build_log ? `<a class="eng-btn eng-btn-sm" href="#build-log-${esc(b.id || idx)}" onclick="event.preventDefault();const el=document.getElementById('build-log-${esc(b.id || idx)}');if(el)el.scrollIntoView({behavior:'smooth'});">Read the build log &darr;</a>` : ''}
+                ${b.build_log ? `<a class="eng-btn eng-btn-sm" href="#build-log-${esc(b.id || idx)}" data-act="scroll-to" data-target="build-log-${esc(b.id || idx)}">Read the build log &darr;</a>` : ''}
               </div>
             </div>
             <div class="band-visual">
@@ -3086,8 +3182,8 @@ function renderBuildsApp() {
                     <tbody>
                       ${b.build_log.veriment_upgrades.map(up => `
                         <tr>
-                          <td><strong>${esc(up.issue || '')}</strong></td>
-                          <td style="color:#484f5c;">${esc(up.fix || '')}</td>
+                          <td data-label="Issue"><strong>${esc(up.issue || '')}</strong></td>
+                          <td data-label="Veriment Update" style="color:#484f5c;">${esc(up.fix || '')}</td>
                         </tr>`).join('')}
                     </tbody>
                   </table>
@@ -3100,7 +3196,7 @@ function renderBuildsApp() {
 
       <section class="subpage-foot-band">
         <div class="subpage-foot-inner">
-          <a class="subpage-nav-link" href="./" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
+          <a class="subpage-nav-link" href="?" onclick="event.preventDefault();goLanding();">&larr; Back to Overview</a>
           <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
             <a class="subpage-nav-link" href="?view=contributing" onclick="event.preventDefault();openContributing();">Built something with Veriment? Share a Field Report &rarr;</a>
             <button class="eng-btn eng-btn-accent eng-btn-sm" onclick="goSetup(1)">Configure Setup</button>
@@ -3252,7 +3348,7 @@ function renderSetupApp() {
   const isFirst = SETUP_STEP === 1;
   const isLast = SETUP_STEP === SETUP_STEPS.length;
   const pct = Math.round((SETUP_STEP / SETUP_STEPS.length) * 100);
-  const stepCounterTxt = isLast ? 'Ready to Launch' : `Setup (${SETUP_STEP} of 4)`;
+  const stepCounterTxt = isLast ? `Ready to Launch (${SETUP_STEP} of ${SETUP_STEPS.length})` : `Setup (${SETUP_STEP} of ${SETUP_STEPS.length})`;
   const nextLabel = isLast ? (IS_STATIC_MODE ? 'Copy Agent Brief' : 'Save & Finish') : 'Continue';
   const nextAction = isLast ? (IS_STATIC_MODE ? 'copyBrief()' : 'finishToDashboard()') : 'nextSetupStep()';
 
@@ -3332,6 +3428,7 @@ function renderDashboardApp() {
       subId: 'wsBadge',
       subHideMobile: true,
       desktopActionsHtml: `
+        <span id="dirtyIndicator" class="dirty-pill" style="${(!IS_STATIC_MODE && IS_DIRTY) ? '' : 'display:none;'}">Unsaved</span>
         <button class="eng-btn eng-btn-sm" onclick="goLanding()">Overview</button>
         ${IS_STATIC_MODE
           ? `<button class="eng-btn eng-btn-sm" onclick="resetStaticDraft()">Reset</button>
@@ -3368,6 +3465,9 @@ function renderApp() {
   persistStaticDraft();
   const root = document.getElementById('appRoot');
   if (!root) return;
+  const active = document.activeElement;
+  const focusKey = active && active.dataset ? active.dataset.focusKey : null;
+  const focusId = (!focusKey && active && active.id) ? active.id : null;
   if (VIEW_MODE === 'how_it_works') root.innerHTML = renderHowItWorksApp();
   else if (VIEW_MODE === 'contributing') root.innerHTML = renderContributingApp();
   else if (VIEW_MODE === 'builds') root.innerHTML = renderBuildsApp();
@@ -3375,6 +3475,13 @@ function renderApp() {
   else if (VIEW_MODE === 'setup') root.innerHTML = renderSetupApp();
   else if (VIEW_MODE === 'dashboard') root.innerHTML = renderDashboardApp();
   else root.innerHTML = renderLandingApp();
+  if (focusKey) {
+    const el = [...root.querySelectorAll('[data-focus-key]')].find(x => x.dataset.focusKey === focusKey);
+    if (el) el.focus({ preventScroll: true });
+  } else if (focusId) {
+    const el = document.getElementById(focusId);
+    if (el) el.focus({ preventScroll: true });
+  }
 }
 
 function renderStaticAgentBrief(prof) {
@@ -3675,8 +3782,8 @@ function openBuilds(skipPush) {
 
 async function copyFieldReportPrompt() {
   const txt = (STATE && STATE.contributing_guide && STATE.contributing_guide.field_report_prompt) || '';
-  await copyToClipboard(txt);
-  showToast('Field report prompt copied');
+  const ok = await copyToClipboard(txt);
+  showToast(ok ? 'Field report prompt copied' : 'Copy failed — select text manually');
 }
 
 function openFeaturePage(fid, skipPush) {
@@ -3692,7 +3799,7 @@ function goSetup(n, skipPush) {
   MOBILE_MENU_OPEN = false;
   SETUP_STEP = Math.max(1, Math.min(SETUP_STEPS.length, n || 1));
   VIEW_MODE = 'setup';
-  if (!skipPush) _pushUrl(`?step=${SETUP_STEP + 5}`);
+  if (!skipPush) _pushUrl(`?step=${SETUP_STEP}`);
   renderApp();
   window.scrollTo(0, 0);
   if (SETUP_STEP === 5) refreshLiveBrief();
@@ -3733,15 +3840,15 @@ async function finishToDashboard() {
 
 async function copyText(idx) {
   const txt = STATE.starter_prompts[idx].prompt;
-  await copyToClipboard(txt);
-  showToast('Prompt copied');
+  const ok = await copyToClipboard(txt);
+  showToast(ok ? 'Prompt copied' : 'Copy failed — select text manually');
 }
 
 async function copyPrPrompt(tid) {
   const tool = STATE.catalogs.software.find(s => s.id === tid);
   if (!tool) return;
-  await copyToClipboard(tool.actions.agent_pr_prompt);
-  showToast('Agent PR prompt copied');
+  const ok = await copyToClipboard(tool.actions.agent_pr_prompt);
+  showToast(ok ? 'Agent PR prompt copied' : 'Copy failed — select text manually');
 }
 
 async function refreshLiveBrief() {
@@ -3777,22 +3884,31 @@ async function copyBrief() {
     if (pre) pre.textContent = txt;
     for (const el of document.querySelectorAll('.brief-pre')) el.textContent = txt;
     persistStaticDraft();
-    await copyToClipboard(txt);
-    showToast('Agent install brief copied');
+    const ok = await copyToClipboard(txt);
+    showToast(ok ? 'Agent install brief copied' : 'Copy failed — select text manually');
     return;
   }
-  const r = await fetch('/api/export_brief', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ profile: PROFILE }),
-  });
-  const j = await r.json();
-  const txt = j.brief || '';
-  if (STATE) STATE.agent_brief_preview = txt;
-  const pre = document.getElementById('liveBriefPre');
-  if (pre) pre.textContent = txt;
-  await copyToClipboard(txt);
-  showToast('Agent install brief copied');
+  try {
+    const r = await fetch('/api/export_brief', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ profile: PROFILE }),
+    });
+    let j = null;
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok || !j || typeof j.brief !== 'string') {
+      showToast((j && j.error) || 'Failed to generate agent brief');
+      return;
+    }
+    const txt = j.brief;
+    if (STATE) STATE.agent_brief_preview = txt;
+    const pre = document.getElementById('liveBriefPre');
+    if (pre) pre.textContent = txt;
+    const ok = await copyToClipboard(txt);
+    showToast(ok ? 'Agent install brief copied' : 'Copy failed — select text manually');
+  } catch (err) {
+    showToast('Failed to copy brief: ' + (err && err.message ? err.message : err));
+  }
 }
 
 async function saveProfile(silent) {
@@ -3803,21 +3919,51 @@ async function saveProfile(silent) {
     return true;
   }
   const wsInput = document.getElementById('inpWorkspaceDir');
-  const wsDir = (wsInput ? wsInput.value : '').trim() || STATE.workspace_dir;
-  const r = await fetch('/api/save', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ profile: PROFILE, workspace_dir: wsDir }),
-  });
-  const j = await r.json();
-  if (!r.ok) { showToast(j.error || 'Save failed'); return false; }
-  STATE = j.state;
-  PROFILE = JSON.parse(JSON.stringify(STATE.profile));
-  if (!silent) {
-    renderApp();
-    showToast('Saved to personal workspace');
+  const wsDir = (wsInput ? wsInput.value : '').trim() || (PROFILE && PROFILE.workspace_dir_hint) || STATE.workspace_dir;
+  try {
+    const r = await fetch('/api/save', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ profile: PROFILE, workspace_dir: wsDir }),
+    });
+    let j = null;
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok || !j || !j.state) {
+      showToast((j && j.error) || ('Save failed (HTTP ' + r.status + ')'));
+      return false;
+    }
+    STATE = j.state;
+    PROFILE = JSON.parse(JSON.stringify(STATE.profile));
+    IS_DIRTY = false;
+    if (!silent) {
+      renderApp();
+      showToast('Saved to personal workspace');
+    }
+    return true;
+  } catch (err) {
+    showToast('Save failed: ' + (err && err.message ? err.message : err));
+    return false;
   }
-  return true;
+}
+
+function mergeServerWorkspaceState(nextState) {
+  if (!nextState) return;
+  const savedProfile = PROFILE;
+  STATE = nextState;
+  // Preserve in-memory unsaved edits across Steps 1-4 while updating workspace/stack/inventory fields
+  if (savedProfile) {
+    PROFILE = savedProfile;
+    if (nextState.workspace_dir) PROFILE.workspace_dir_hint = nextState.workspace_dir;
+    if (nextState.installed_personal_stacks) {
+      PROFILE.software = PROFILE.software || {};
+      PROFILE.software.personal_stacks = [...nextState.installed_personal_stacks];
+    }
+    if (nextState.profile && nextState.profile.inventory && nextState.active_inventory_dir) {
+      PROFILE.inventory = Object.assign({}, PROFILE.inventory || {}, nextState.profile.inventory);
+    }
+  } else if (nextState.profile) {
+    PROFILE = JSON.parse(JSON.stringify(nextState.profile));
+  }
 }
 
 async function initWorkspace() {
@@ -3826,21 +3972,29 @@ async function initWorkspace() {
     return;
   }
   const wsInput = document.getElementById('inpWorkspaceDir');
-  const wsDir = (wsInput ? wsInput.value : '').trim();
-  const r = await fetch('/api/init_workspace', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ workspace_dir: wsDir, init_git: true }),
-  });
-  const j = await r.json();
-  if (!r.ok) { showToast(j.error || 'Workspace init failed'); return; }
-  STATE = j.state;
-  PROFILE = JSON.parse(JSON.stringify(STATE.profile));
-  renderApp();
-  showToast('Personal workspace ready');
+  const wsDir = (wsInput ? wsInput.value : '').trim() || (PROFILE && PROFILE.workspace_dir_hint) || '';
+  try {
+    const r = await fetch('/api/init_workspace', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ workspace_dir: wsDir, init_git: true }),
+    });
+    let j = null;
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok || !j || !j.state) {
+      showToast((j && j.error) || ('Workspace init failed (HTTP ' + r.status + ')'));
+      return;
+    }
+    mergeServerWorkspaceState(j.state);
+    renderApp();
+    showToast('Personal workspace ready');
+  } catch (err) {
+    showToast('Workspace init failed: ' + (err && err.message ? err.message : err));
+  }
 }
 
 async function installStack(sid) {
+  STACKS_PANEL_OPEN = true;
   if (IS_STATIC_MODE) {
     PROFILE.software = PROFILE.software || {};
     const stacks = Array.isArray(PROFILE.software.personal_stacks) ? [...PROFILE.software.personal_stacks] : [];
@@ -3854,17 +4008,24 @@ async function installStack(sid) {
     showToast(idx >= 0 ? ('Removed ' + sid) : ('Added ' + sid + ' to install brief'));
     return;
   }
-  const r = await fetch('/api/add_stack', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ stack_id: sid }),
-  });
-  const j = await r.json();
-  if (!r.ok) { showToast(j.error || 'Install failed'); return; }
-  STATE = j.state;
-  PROFILE = JSON.parse(JSON.stringify(STATE.profile));
-  renderApp();
-  showToast('Added ' + sid + ' stack');
+  try {
+    const r = await fetch('/api/add_stack', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ stack_id: sid }),
+    });
+    let j = null;
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok || !j || !j.state) {
+      showToast((j && j.error) || ('Install failed (HTTP ' + r.status + ')'));
+      return;
+    }
+    mergeServerWorkspaceState(j.state);
+    renderApp();
+    showToast('Added ' + sid + ' stack');
+  } catch (err) {
+    showToast('Install failed: ' + (err && err.message ? err.message : err));
+  }
 }
 
 async function initInventoryRepo() {
@@ -3878,18 +4039,25 @@ async function initInventoryRepo() {
   const invDir = (invInput ? invInput.value : '').trim();
   const adapter = invAdp ? invAdp.value : 'native_git';
   const pn = pnEl ? pnEl.value : 'none';
-  const r = await fetch('/api/init_inventory', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ inventory_dir: invDir, adapter, part_number_scheme: pn }),
-  });
-  const j = await r.json();
-  if (!r.ok) { showToast(j.error || 'Inventory init failed'); return; }
-  STATE = j.state;
-  PROFILE = JSON.parse(JSON.stringify(STATE.profile));
-  INV_PANEL_OPEN = true;
-  renderApp();
-  showToast('Inventory repo initialized');
+  try {
+    const r = await fetch('/api/init_inventory', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ inventory_dir: invDir, adapter, part_number_scheme: pn }),
+    });
+    let j = null;
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok || !j || !j.state) {
+      showToast((j && j.error) || ('Inventory init failed (HTTP ' + r.status + ')'));
+      return;
+    }
+    mergeServerWorkspaceState(j.state);
+    INV_PANEL_OPEN = true;
+    renderApp();
+    showToast('Inventory repo initialized');
+  } catch (err) {
+    showToast('Inventory init failed: ' + (err && err.message ? err.message : err));
+  }
 }
 
 function applyUrlParams() {
@@ -3923,11 +4091,10 @@ function applyUrlParams() {
     VIEW_MODE = 'dashboard';
     DASH_TAB = tabParam || 'tour';
   } else if (!isNaN(stepParam)) {
-    if (stepParam === 2) { FEATURE_ID = 'cad'; VIEW_MODE = 'feature'; }
-    else if (stepParam === 3) { FEATURE_ID = 'fea'; VIEW_MODE = 'feature'; }
-    else if (stepParam === 4) { FEATURE_ID = 'electronics'; VIEW_MODE = 'feature'; }
-    else if (stepParam === 5) { FEATURE_ID = 'manuals'; VIEW_MODE = 'feature'; }
-    else if (stepParam >= 6 && stepParam <= 10) {
+    if (stepParam >= 1 && stepParam <= SETUP_STEPS.length) {
+      SETUP_STEP = stepParam;
+      VIEW_MODE = 'setup';
+    } else if (stepParam >= 6 && stepParam <= 10) {
       SETUP_STEP = stepParam - 5;
       VIEW_MODE = 'setup';
     } else {
@@ -3938,6 +4105,75 @@ function applyUrlParams() {
   }
 }
 
+// Delegated event handlers on #appRoot (prevents single-quote JS injection)
+const appRootEl = document.getElementById('appRoot');
+appRootEl.addEventListener('error', (e) => {
+  const img = e.target;
+  if (img && img.tagName === 'IMG' && img.dataset && img.dataset.brandMono) {
+    const span = document.createElement('span');
+    span.className = 'brand-mono';
+    span.textContent = img.dataset.brandMono;
+    img.replaceWith(span);
+  }
+}, true);
+
+appRootEl.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+  if (act === 'open-feature') {
+    e.preventDefault();
+    openFeaturePage(el.dataset.fid);
+  } else if (act === 'skill-lvl') {
+    setSkillLevel(el.dataset.sid, el.dataset.lvl);
+  } else if (act === 'toggle-arr') {
+    toggleInArray(el.dataset.path, el.dataset.val);
+  } else if (act === 'area-aut') {
+    setAreaAutonomy(el.dataset.aid, el.dataset.lvl);
+  } else if (act === 'sw-cat') {
+    SW_CAT_FILTER = el.dataset.cid || 'all';
+    renderApp();
+  } else if (act === 'copy-pr') {
+    copyPrPrompt(el.dataset.tid);
+  } else if (act === 'rm-cust') {
+    removeCustomInCategory(el.dataset.domain, el.dataset.cid, parseInt(el.dataset.idx, 10));
+  } else if (act === 'add-cust') {
+    addCustomInCategory(el.dataset.domain, el.dataset.cid);
+  } else if (act === 'install-stack') {
+    installStack(el.dataset.sid);
+  } else if (act === 'toggle-equip') {
+    togglePresetEquip(el.dataset.eid, el.dataset.cid);
+  } else if (act === 'add-eq') {
+    addCustomEquipInCategory(el.dataset.cid);
+  } else if (act === 'toggle-eqcat') {
+    toggleEquipCategory(el.dataset.cid);
+  } else if (act === 'inv-adp') {
+    setField('inventory.adapter', el.dataset.val);
+    renderApp();
+  } else if (act === 'scroll-to') {
+    e.preventDefault();
+    const target = document.getElementById(el.dataset.target);
+    if (target) target.scrollIntoView({ behavior: 'smooth' });
+  }
+});
+
+appRootEl.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el && el.dataset && el.dataset.changeAct === 'toggle-sw') {
+    toggleSoftware(el.dataset.tid, el.dataset.cat);
+  }
+});
+
+appRootEl.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const el = e.target;
+  if (!el || !el.dataset || !el.dataset.enterAct) return;
+  e.preventDefault();
+  if (el.dataset.enterAct === 'add-skill') addCustomSkill();
+  else if (el.dataset.enterAct === 'add-cust') addCustomInCategory(el.dataset.domain, el.dataset.cid);
+  else if (el.dataset.enterAct === 'add-eq') addCustomEquipInCategory(el.dataset.cid);
+});
+
 window.addEventListener('popstate', () => {
   MOBILE_MENU_OPEN = false;
   applyUrlParams();
@@ -3946,19 +4182,33 @@ window.addEventListener('popstate', () => {
 });
 
 async function loadState() {
-  if (IS_STATIC_MODE) {
-    const r = await fetch('./state.json');
-    STATE = await r.json();
-  } else {
-    try {
-      const r = await fetch('/api/state');
-      if (!r.ok) throw new Error('status ' + r.status);
+  try {
+    if (IS_STATIC_MODE) {
+      const r = await fetch('./state.json');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       STATE = await r.json();
-    } catch (e) {
-      const r2 = await fetch('./state.json');
-      STATE = await r2.json();
-      IS_STATIC_MODE = true;
+    } else {
+      try {
+        const r = await fetch('/api/state');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        STATE = await r.json();
+      } catch (e) {
+        const r2 = await fetch('./state.json');
+        if (!r2.ok) throw new Error('HTTP ' + r2.status);
+        STATE = await r2.json();
+        IS_STATIC_MODE = true;
+      }
     }
+  } catch (err) {
+    const root = document.getElementById('appRoot');
+    if (root) {
+      root.innerHTML = `<div class="boot-err-box">
+        <h2 style="margin:0 0 8px;font-size:20px;">Could not load Veriment Setup state</h2>
+        <p style="margin:0 0 14px;color:#484f5c;font-size:14px;">${esc(err && err.message ? err.message : 'Unable to reach /api/state or ./state.json')}</p>
+        <button type="button" class="eng-btn eng-btn-dark" onclick="loadState()">Retry</button>
+      </div>`;
+    }
+    return;
   }
   if (STATE && STATE.static_mode) IS_STATIC_MODE = true;
   if (IS_STATIC_MODE) {
@@ -3969,6 +4219,7 @@ async function loadState() {
   } else {
     PROFILE = JSON.parse(JSON.stringify(STATE.profile));
   }
+  IS_DIRTY = false;
   applyUrlParams();
   renderApp();
   if (VIEW_MODE === 'setup' && SETUP_STEP === 5) refreshLiveBrief();

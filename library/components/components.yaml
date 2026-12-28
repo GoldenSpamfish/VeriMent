@@ -1,7 +1,14 @@
-# Reusable COTS behavioral component models shared across projects
+# Reusable COTS behavioral & PCB component catalog shared across projects
+# Keeps all 8 original keys intact for 100% backwards compatibility and expands to 70+
+# domain-agnostic PCB & electrical building blocks with datasheet specs and KiCad hints.
+
 components:
+  # ==========================================================================
+  # ORIGINAL 8 KEYS (Preserved 100% backwards-compatible)
+  # ==========================================================================
   f5085_shrouded_120mm:
     name: Flipsky F5085 140KV Waterproof Outrunner + 120mm Kort Shroud Prop (12S)
+    category: motor_driver
     mass_kg: 0.940           # Motor + cable + prop/spinner
     kv_rpm_per_v: 140.0
     nominal_voltage_v: 44.4
@@ -18,6 +25,7 @@ components:
 
   zeee_6s_10000mah_2x_12s:
     name: 2x Zeee 6S 10000mAh LiPo in Series (12S 44.4V Nominal)
+    category: battery_psu
     mass_kg: 1.936
     cells_series: 12
     nominal_voltage_v: 44.4
@@ -28,51 +36,1162 @@ components:
     max_cont_current_A: 120.0
 
   raspberry_pi_5:
-    name: Raspberry Pi 5 (Companion Computer / BlueOS)
+    name: Raspberry Pi 5 (Companion Computer / SBC)
+    category: mcu_sbc
+    mass_kg: 0.046
     supply_v: 5.0
     min_voltage_v: 4.75
     idle_power_W: 4.5
     cruise_power_W: 8.5
     peak_power_W: 14.0
     max_temp_c: 80.0                 # Thermal throttling onset
+    package: "SBC 85x56mm"
+    kicad_footprint: "Module:Raspberry_Pi_5_Header_2x20"
 
   tbs_lucid_h7:
-    name: TBS Lucid H7 Flight Controller (ArduSub)
+    name: TBS Lucid H7 Flight Controller
+    category: mcu_sbc
+    mass_kg: 0.012
     supply_v: 12.0
     min_voltage_v: 7.0
     cruise_power_W: 1.5
     max_temp_c: 85.0
+    package: "30.5x30.5mm FC"
 
   fathom_x_plc:
     name: Blue Robotics Fathom-X HomePlug AV Tether Interface
+    category: transceiver
+    mass_kg: 0.035
     supply_v: 12.0
     cruise_power_W: 2.2
     plc_band_mhz: [2.0, 28.0]
     max_temp_c: 75.0
+    package: "Module 65x50mm"
 
   am32_4in1_esc_12s:
     name: AM32 12S 4-in-1 High-Voltage ESC
+    category: motor_driver
+    mass_kg: 0.068
     supply_v: 44.4
     efficiency: 0.96
     idle_power_W: 1.2
     max_temp_c: 95.0
+    package: "30.5x30.5mm ESC"
 
   recom_rp50_4812:
     name: RECOM RP50-4812SAW / Traco THL 40-4812WI (12S -> 12V Isolated)
+    category: isolated_dcdc
+    mass_kg: 0.032
     vin_min_v: 18.0
     vin_max_v: 75.0
     vout_v: 12.0
+    rated_current_a: 3.33
     efficiency: 0.89
     max_power_W: 40.0
     switching_freq_khz: 300.0
     max_case_temp_c: 100.0
+    package: "2x1 inch THT Module"
+    kicad_footprint: "Converter_DCDC:Converter_DCDC_RECOM_RP40-xxxxSG_THT"
 
   pololu_d36v50f5:
     name: Pololu D36V50F5 / RECOM RPM5.0-6.0 (12V -> 5V Sync Buck)
+    category: buck_converter
+    mass_kg: 0.011
     vin_min_v: 6.0
     vin_max_v: 36.0
     vout_v: 5.0
+    rated_current_a: 5.5
     efficiency: 0.91
     max_current_A: 5.5
     switching_freq_khz: 500.0
     max_case_temp_c: 95.0
+    package: "Module 25.4x25.4mm"
+
+  # ==========================================================================
+  # BUCK CONVERTERS (DC-DC Step-Down Regulators)
+  # ==========================================================================
+  tps54302:
+    name: "TI TPS54302 28V 3A Synchronous Buck Converter"
+    category: buck_converter
+    mpn: "TPS54302DDCR"
+    vin_min_v: 4.5
+    vin_max_v: 28.0
+    vout_v: 5.0
+    rated_current_a: 3.0
+    efficiency: 0.93
+    switching_freq_khz: 400.0
+    package: "SOT-23-6"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23-6"
+    kicad_symbol: "Regulator_Switching:TPS54302"
+    source: "TI TPS54302 Datasheet (SLVSDF9)"
+    typical_uses: ["12V/24V -> 5V or 3.3V logic rails", "Compact EMI-friendly buck (spread spectrum)"]
+
+  tps54331:
+    name: "TI TPS54331 28V 3A Asynchronous Buck Converter"
+    category: buck_converter
+    mpn: "TPS54331DR"
+    vin_min_v: 3.5
+    vin_max_v: 28.0
+    vout_v: 5.0
+    rated_current_a: 3.0
+    efficiency: 0.88
+    switching_freq_khz: 570.0
+    package: "SOIC-8"
+    kicad_footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+    kicad_symbol: "Regulator_Switching:TPS54331"
+    source: "TI TPS54331 Datasheet (SLVS839)"
+    typical_uses: ["Low-cost 24V -> 5V/3.3V industrial supply (JLCPCB basic)"]
+
+  lmr33630:
+    name: "TI LMR33630 36V 3A Synchronous Buck Converter"
+    category: buck_converter
+    mpn: "LMR33630ADDAR"
+    vin_min_v: 3.8
+    vin_max_v: 36.0
+    vout_v: 5.0
+    rated_current_a: 3.0
+    efficiency: 0.94
+    switching_freq_khz: 400.0
+    package: "SOIC-8-EP"
+    kicad_footprint: "Package_SO:TI_SO-PowerPAD-8_ThermalVias"
+    kicad_symbol: "Regulator_Switching:LMR33630ADDAR"
+    source: "TI LMR33630 Datasheet (SNVSB14)"
+    typical_uses: ["Rugged 24V industrial / 6S LiPo -> 5V/12V low-EMI supply"]
+
+  lm5164:
+    name: "TI LM5164 100V 1A Synchronous Buck Converter"
+    category: buck_converter
+    mpn: "LM5164DDAR"
+    vin_min_v: 6.0
+    vin_max_v: 100.0
+    vout_v: 12.0
+    rated_current_a: 1.0
+    efficiency: 0.90
+    switching_freq_khz: 300.0
+    package: "SOIC-8-EP"
+    kicad_footprint: "Package_SO:TI_SO-PowerPAD-8_ThermalVias"
+    kicad_symbol: "Regulator_Switching:LM5164DDAR"
+    source: "TI LM5164 Datasheet (SNVSBC3)"
+    typical_uses: ["48V / 12S-16S battery -> 12V/5V logic & BMS auxiliary rail"]
+
+  tps563201:
+    name: "TI TPS563201 17V 3A Synchronous Buck Converter"
+    category: buck_converter
+    mpn: "TPS563201DDCR"
+    vin_min_v: 4.5
+    vin_max_v: 17.0
+    vout_v: 3.3
+    rated_current_a: 3.0
+    efficiency: 0.94
+    switching_freq_khz: 580.0
+    package: "SOT-23-6"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23-6"
+    kicad_symbol: "Regulator_Switching:TPS563201"
+    source: "TI TPS563201 Datasheet (SLVSD95)"
+    typical_uses: ["12V -> 3.3V/5V high-efficiency point-of-load buck (JLCPCB basic)"]
+
+  tps62130:
+    name: "TI TPS62130 17V 3A Step-Down Converter"
+    category: buck_converter
+    mpn: "TPS62130RGTR"
+    vin_min_v: 3.0
+    vin_max_v: 17.0
+    vout_v: 3.3
+    rated_current_a: 3.0
+    efficiency: 0.95
+    switching_freq_khz: 2500.0
+    package: "QFN-16-3x3"
+    kicad_footprint: "Package_DFN_QFN:VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm"
+    kicad_symbol: "Regulator_Switching:TPS62130"
+    source: "TI TPS62130 Datasheet (SLVSAG7)"
+    typical_uses: ["Ultra-compact 2.5MHz 12V/5V -> 3.3V MCU/FPGA rail"]
+
+  mp1584en:
+    name: "MPS MP1584EN 28V 3A Step-Down Converter"
+    category: buck_converter
+    mpn: "MP1584EN-LF-Z"
+    vin_min_v: 4.5
+    vin_max_v: 28.0
+    vout_v: 5.0
+    rated_current_a: 3.0
+    efficiency: 0.90
+    switching_freq_khz: 1000.0
+    package: "SOIC-8-EP"
+    kicad_footprint: "Package_SO:SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.29x3mm"
+    kicad_symbol: "Regulator_Switching:MP1584"
+    source: "MPS MP1584 Datasheet"
+    typical_uses: ["Low-cost general-purpose 24V -> 5V buck converter"]
+
+  lm2596s_5v:
+    name: "TI LM2596S-5.0 40V 3A SIMPLE SWITCHER Buck"
+    category: buck_converter
+    mpn: "LM2596S-5.0"
+    vin_min_v: 7.0
+    vin_max_v: 40.0
+    vout_v: 5.0
+    rated_current_a: 3.0
+    efficiency: 0.80
+    switching_freq_khz: 150.0
+    package: "TO-263-5"
+    kicad_footprint: "Package_TO_SOT_SMD:TO-263-5_TabPin3"
+    kicad_symbol: "Regulator_Switching:LM2596S-5"
+    source: "TI LM2596 Datasheet (SNVS124)"
+    typical_uses: ["Simple 12V-36V -> 5V bench & prototype boards"]
+
+  # ==========================================================================
+  # LDO LINEAR REGULATORS
+  # ==========================================================================
+  ams1117_3v3:
+    name: "AMS1117-3.3 1A Low-Dropout Linear Regulator"
+    category: ldo
+    mpn: "AMS1117-3.3"
+    vin_min_v: 4.5
+    vin_max_v: 15.0
+    vout_v: 3.3
+    rated_current_a: 1.0
+    dropout_v: 1.1
+    package: "SOT-223-3"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-223-3_TabPin2"
+    kicad_symbol: "Regulator_Linear:AMS1117-3.3"
+    source: "AMS1117 Datasheet (requires >=10uF output cap; beware 1.1V dropout)"
+    typical_uses: ["Low-cost 5V -> 3.3V MCU supply (JLCPCB basic)"]
+
+  ap2112k_3v3:
+    name: "Diodes AP2112K-3.3 600mA Low-Noise CMOS LDO"
+    category: ldo
+    mpn: "AP2112K-3.3TRG1"
+    vin_min_v: 3.6
+    vin_max_v: 6.0
+    vout_v: 3.3
+    rated_current_a: 0.6
+    dropout_v: 0.25
+    package: "SOT-23-5"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23-5"
+    kicad_symbol: "Regulator_Linear:AP2112K-3.3"
+    source: "Diodes Inc. AP2112 Datasheet (0.25V dropout, ceramic-cap stable, EN pin)"
+    typical_uses: ["USB/LiPo -> 3.3V clean MCU & sensor rail"]
+
+  mcp1700_3v3:
+    name: "Microchip MCP1700-3302E 250mA Ultra-Low-Iq LDO"
+    category: ldo
+    mpn: "MCP1700T-3302E/TT"
+    vin_min_v: 3.5
+    vin_max_v: 6.0
+    vout_v: 3.3
+    rated_current_a: 0.25
+    dropout_v: 0.178
+    iq_ua: 1.6
+    package: "SOT-23-3"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23"
+    kicad_symbol: "Regulator_Linear:MCP1700x-330xxTT"
+    source: "Microchip MCP1700 Datasheet (1.6 uA quiescent current)"
+    typical_uses: ["Battery-powered low-sleep-current IoT & sensor nodes"]
+
+  tps7a20_3v3:
+    name: "TI TPS7A20 300mA Ultra-Low-Noise High-PSRR LDO"
+    category: ldo
+    mpn: "TPS7A2033PDBVR"
+    vin_min_v: 3.45
+    vin_max_v: 6.0
+    vout_v: 3.3
+    rated_current_a: 0.3
+    dropout_v: 0.14
+    package: "SOT-23-5"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23-5"
+    kicad_symbol: "Regulator_Linear:AP2112K-3.3"
+    source: "TI TPS7A20 Datasheet (6.5 uVrms noise, 85 dB PSRR)"
+    typical_uses: ["Clean analog VREF, IMU, GNSS, and RF LNA supplies"]
+
+  mic5219_3v3:
+    name: "Microchip MIC5219-3.3 500mA Peak LDO"
+    category: ldo
+    mpn: "MIC5219-3.3YM5"
+    vin_min_v: 3.8
+    vin_max_v: 12.0
+    vout_v: 3.3
+    rated_current_a: 0.5
+    dropout_v: 0.35
+    package: "SOT-23-5"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23-5"
+    kicad_symbol: "Regulator_Linear:MIC5219-3.3YM5"
+    source: "Microchip MIC5219 Datasheet (12V max input)"
+    typical_uses: ["Compact 5V/9V -> 3.3V regulated logic supply"]
+
+  # ==========================================================================
+  # ISOLATED DC-DC CONVERTERS
+  # ==========================================================================
+  b0505s_1wr3:
+    name: "Mornsun B0505S-1WR3 5V->5V 1W Isolated DC-DC"
+    category: isolated_dcdc
+    mpn: "B0505S-1WR3"
+    vin_min_v: 4.5
+    vin_max_v: 5.5
+    vout_v: 5.0
+    rated_current_a: 0.2
+    efficiency: 0.82
+    isolation_vdc: 1500.0
+    package: "SIP-4"
+    kicad_footprint: "Converter_DCDC:Converter_DCDC_Mornsun_B05xxS-1WR3_THT"
+    kicad_symbol: "Converter_DCDC:B0505S-1WR3"
+    source: "Mornsun B0505S-1WR3 Datasheet (1.5 kVDC isolation, continuous short-circuit protection)"
+    typical_uses: ["Isolated CAN / RS-485 transceiver supply", "Ground-loop-free sensor power"]
+
+  recom_r1sx_0505:
+    name: "RECOM R1SX-0505 SMD 1W Isolated DC-DC"
+    category: isolated_dcdc
+    mpn: "R1SX-0505/H-R"
+    vin_min_v: 4.5
+    vin_max_v: 5.5
+    vout_v: 5.0
+    rated_current_a: 0.2
+    efficiency: 0.78
+    isolation_vdc: 3000.0
+    package: "SMD-5"
+    kicad_footprint: "Converter_DCDC:Converter_DCDC_RECOM_R1SX-xxxx_SMD"
+    kicad_symbol: "Converter_DCDC:B0505S-1WR3"
+    source: "RECOM R1SX-0505/H Datasheet (3 kVDC isolation, pick-and-place SMD)"
+    typical_uses: ["SMD automated assembly isolated bus power"]
+
+  traco_ten15_4812wi:
+    name: "TRACO Power TEN 15-4812WI 15W Isolated DC-DC (18-75V -> 12V)"
+    category: isolated_dcdc
+    mpn: "TEN 15-4812WI"
+    vin_min_v: 18.0
+    vin_max_v: 75.0
+    vout_v: 12.0
+    rated_current_a: 1.25
+    efficiency: 0.88
+    isolation_vdc: 1500.0
+    package: "DIP-24 2x1in"
+    kicad_footprint: "Converter_DCDC:Converter_DCDC_TRACO_TEN15-xxxx_THT"
+    kicad_symbol: "Converter_DCDC:TRACO_TEN15-xxxx"
+    source: "TRACO Power TEN 15WI Series Datasheet"
+    typical_uses: ["48V industrial / EV / robotics isolated 12V rail"]
+
+  # ==========================================================================
+  # PROTECTION: TVS, ESD, eFUSES, IDEAL DIODES & SCHOTTKY
+  # ==========================================================================
+  smbj24a:
+    name: "Littelfuse SMBJ24A 600W Unidirectional TVS (24V Rail)"
+    category: protection
+    mpn: "SMBJ24A"
+    rated_voltage_v: 24.0
+    v_breakdown_v: 26.7
+    v_clamp_v: 38.9
+    peak_power_w: 600.0
+    package: "DO-214AA (SMB)"
+    kicad_footprint: "Diode_SMD:D_SMB"
+    kicad_symbol: "Device:D_TVS"
+    source: "Littelfuse SMBJ Series Datasheet (Vrwm=24V, Vc=38.9V @ 15.4A)"
+    typical_uses: ["24V DC bus transient & inductive spike clamping"]
+
+  smbj58a:
+    name: "Littelfuse SMBJ58A 600W Unidirectional TVS (48V/12S Rail)"
+    category: protection
+    mpn: "SMBJ58A"
+    rated_voltage_v: 58.0
+    v_breakdown_v: 64.4
+    v_clamp_v: 93.6
+    peak_power_w: 600.0
+    package: "DO-214AA (SMB)"
+    kicad_footprint: "Diode_SMD:D_SMB"
+    kicad_symbol: "Device:D_TVS"
+    source: "Littelfuse SMBJ Series Datasheet (Vrwm=58V, Vc=93.6V)"
+    typical_uses: ["48V / 12S LiPo power rail surge protection"]
+
+  usblc6_2sc6:
+    name: "STMicro USBLC6-2SC6 Low-Cap USB 2.0 ESD Array"
+    category: protection
+    mpn: "USBLC6-2SC6"
+    rated_voltage_v: 5.25
+    capacitance_pf: 3.0
+    esd_rating_kv: 15.0
+    package: "SOT-23-6"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23-6"
+    kicad_symbol: "Power_Protection:USBLC6-2SC6"
+    source: "STMicroelectronics USBLC6-2 Datasheet (IEC 61000-4-2 15kV air)"
+    typical_uses: ["USB D+/D- and VBUS ESD protection (JLCPCB basic)"]
+
+  pesd1can:
+    name: "Nexperia PESD1CAN Dual Bidirectional CAN Bus ESD TVS"
+    category: protection
+    mpn: "PESD1CAN,215"
+    rated_voltage_v: 24.0
+    capacitance_pf: 11.0
+    esd_rating_kv: 23.0
+    package: "SOT-23-3"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23"
+    kicad_symbol: "Power_Protection:NUP2105L"
+    source: "Nexperia PESD1CAN Datasheet (AEC-Q101, 24V Vrwm)"
+    typical_uses: ["CANH / CANL automotive & robotics ESD protection"]
+
+  sm712:
+    name: "Littelfuse SM712 Asymmetric -7V/+12V RS-485 TVS"
+    category: protection
+    mpn: "SM712-02HTG"
+    rated_voltage_v: 12.0
+    v_reverse_min_v: -7.0
+    peak_power_w: 600.0
+    package: "SOT-23-3"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23"
+    kicad_symbol: "Power_Protection:SM712"
+    source: "Littelfuse SM712 Datasheet (IEC 61000-4-2 30kV)"
+    typical_uses: ["RS-485 differential line surge & ESD protection"]
+
+  tps25947:
+    name: "TI TPS25947 23V 5.5A eFuse with Reverse Current Blocking"
+    category: protection
+    mpn: "TPS259470LRPWR"
+    vin_min_v: 2.7
+    vin_max_v: 23.0
+    rated_current_a: 5.5
+    rds_on_mohm: 28.0
+    package: "VQFN-10-2x2"
+    kicad_footprint: "Package_DFN_QFN:Texas_VQFN-HR-10_2x2mm_P0.5mm"
+    kicad_symbol: "Power_Management:TPS25947"
+    source: "TI TPS25947 Datasheet (programmable I_lim, OVLO, ideal diode RCB)"
+    typical_uses: ["USB-PD 5V-20V hot-swap & current-limited power input"]
+
+  lm74700_q1:
+    name: "TI LM74700-Q1 65V Ideal Diode Controller (Reverse Polarity)"
+    category: protection
+    mpn: "LM74700QDBVRQ1"
+    vin_min_v: 3.2
+    vin_max_v: 65.0
+    rated_current_a: 50.0
+    package: "SOT-23-6"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23-6"
+    kicad_symbol: "Power_Management:LM74700-Q1"
+    source: "TI LM74700-Q1 Datasheet (drives external N-FET, 15 mV forward drop)"
+    typical_uses: ["Zero-loss reverse polarity protection & ORing on 12V-48V high-current rails"]
+
+  ss34:
+    name: "SS34 40V 3A Schottky Barrier Diode"
+    category: protection
+    mpn: "SS34"
+    rated_voltage_v: 40.0
+    rated_current_a: 3.0
+    vf_v: 0.50
+    package: "DO-214AC (SMA)"
+    kicad_footprint: "Diode_SMD:D_SMA"
+    kicad_symbol: "Device:D_Schottky"
+    source: "ON Semi / Vishay SS34 Datasheet (JLCPCB basic)"
+    typical_uses: ["Freewheeling flyback diode", "Low-current ORing & reverse blocking"]
+
+  b5819w:
+    name: "B5819W 40V 1A Schottky Diode (SOD-123)"
+    category: protection
+    mpn: "B5819W"
+    rated_voltage_v: 40.0
+    rated_current_a: 1.0
+    vf_v: 0.55
+    package: "SOD-123"
+    kicad_footprint: "Diode_SMD:D_SOD-123"
+    kicad_symbol: "Device:D_Schottky"
+    source: "Diodes Inc. B5819W Datasheet (JLCPCB basic)"
+    typical_uses: ["USB/logic rail ORing", "Compact signal clamping"]
+
+  # ==========================================================================
+  # MOSFETs (N-Channel & P-Channel Signal + Power)
+  # ==========================================================================
+  ao3400a:
+    name: "Alpha & Omega AO3400A 30V 5.7A Logic-Level N-MOSFET"
+    category: mosfet
+    mpn: "AO3400A"
+    channel: N
+    vds_max_v: 30.0
+    rated_current_a: 5.7
+    rds_on_mohm: 26.5
+    vgs_th_v: 1.05
+    package: "SOT-23-3"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23"
+    kicad_symbol: "Transistor_FET:AO3400A"
+    source: "AOS AO3400A Datasheet (Rds_on=26.5 mOhm @ 4.5V, JLCPCB basic)"
+    typical_uses: ["3.3V/5V MCU low-side fan, LED, solenoid & relay driver"]
+
+  ao3401a:
+    name: "Alpha & Omega AO3401A -30V -4A Logic-Level P-MOSFET"
+    category: mosfet
+    mpn: "AO3401A"
+    channel: P
+    vds_max_v: 30.0
+    rated_current_a: 4.0
+    rds_on_mohm: 50.0
+    vgs_th_v: 0.9
+    package: "SOT-23-3"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23"
+    kicad_symbol: "Transistor_FET:AO3401A"
+    source: "AOS AO3401A Datasheet (JLCPCB basic)"
+    typical_uses: ["High-side 5V-12V load switching & simple reverse-polarity protection"]
+
+  n2n7002:
+    name: "2N7002 60V 300mA Small-Signal N-MOSFET"
+    category: mosfet
+    mpn: "2N7002"
+    channel: N
+    vds_max_v: 60.0
+    rated_current_a: 0.3
+    rds_on_mohm: 1600.0
+    vgs_th_v: 2.0
+    package: "SOT-23-3"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23"
+    kicad_symbol: "Transistor_FET:2N7002"
+    source: "Nexperia 2N7002 Datasheet (JLCPCB basic)"
+    typical_uses: ["Logic level inversion", "LED indicator switching", "Open-drain drivers"]
+
+  bss138:
+    name: "BSS138 50V 220mA Logic-Level N-MOSFET"
+    category: mosfet
+    mpn: "BSS138"
+    channel: N
+    vds_max_v: 50.0
+    rated_current_a: 0.22
+    rds_on_mohm: 3500.0
+    vgs_th_v: 1.3
+    package: "SOT-23-3"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23"
+    kicad_symbol: "Transistor_FET:BSS138"
+    source: "ON Semi BSS138 Datasheet (JLCPCB basic)"
+    typical_uses: ["Bidirectional 3.3V <-> 5V I2C level shifter"]
+
+  irlz44n:
+    name: "Infineon IRLZ44N 55V 47A Logic-Level N-MOSFET (TO-220)"
+    category: mosfet
+    mpn: "IRLZ44NPBF"
+    channel: N
+    vds_max_v: 55.0
+    rated_current_a: 47.0
+    rds_on_mohm: 22.0
+    vgs_th_v: 1.5
+    package: "TO-220-3"
+    kicad_footprint: "Package_TO_SOT_THT:TO-220-3_Vertical"
+    kicad_symbol: "Transistor_FET:IRLZ44N"
+    source: "Infineon IRLZ44N Datasheet"
+    typical_uses: ["Through-hole heated bed, DC motor & solenoid PWM driver"]
+
+  bsc016n06ns:
+    name: "Infineon BSC016N06NS 60V 100A 1.6mOhm Power N-MOSFET"
+    category: mosfet
+    mpn: "BSC016N06NSATMA1"
+    channel: N
+    vds_max_v: 60.0
+    rated_current_a: 100.0
+    rds_on_mohm: 1.6
+    vgs_th_v: 2.7
+    package: "TDSON-8 (5x6mm)"
+    kicad_footprint: "Package_TO_SOT_SMD:TDSON-8-1"
+    kicad_symbol: "Transistor_FET:BSC016N06NS"
+    source: "Infineon OptiMOS 5 BSC016N06NS Datasheet"
+    typical_uses: ["High-current 24V-48V BLDC inverters, BMS switches & ideal diode stages"]
+
+  csd18532q5b:
+    name: "TI CSD18532Q5B 60V 100A 3.3mOhm NexFET N-MOSFET"
+    category: mosfet
+    mpn: "CSD18532Q5B"
+    channel: N
+    vds_max_v: 60.0
+    rated_current_a: 100.0
+    rds_on_mohm: 3.3
+    vgs_th_v: 1.8
+    package: "VSONP-8 (5x6mm)"
+    kicad_footprint: "Package_TO_SOT_SMD:TDSON-8-1"
+    kicad_symbol: "Transistor_FET:CSD18532Q5B"
+    source: "TI CSD18532Q5B Datasheet (SLPS424)"
+    typical_uses: ["Compact 5V/10V gate-drive DC-DC & motor H-bridge FET"]
+
+  # ==========================================================================
+  # GATE DRIVERS
+  # ==========================================================================
+  drv8353rs:
+    name: "TI DRV8353RS 100V 3-Phase Smart Gate Driver (SPI + 3x CSA)"
+    category: gate_driver
+    mpn: "DRV8353RSRGZR"
+    vin_min_v: 9.0
+    vin_max_v: 100.0
+    rated_current_a: 1.0
+    package: "VQFN-48-7x7"
+    kicad_footprint: "Package_DFN_QFN:VQFN-48-1EP_7x7mm_P0.5mm_EP5.15x5.15mm"
+    kicad_symbol: "Driver_Motor:DRV8353RS"
+    source: "TI DRV8353x Datasheet (SLVSE54, 1A/2A smart gate drive + 3 current-sense amps)"
+    typical_uses: ["24V-72V FOC BLDC/PMSM motor controllers (VESC / ODrive class)"]
+
+  ucc27517:
+    name: "TI UCC27517 4A Single Low-Side Gate Driver"
+    category: gate_driver
+    mpn: "UCC27517DBVR"
+    vin_min_v: 4.5
+    vin_max_v: 18.0
+    rated_current_a: 4.0
+    package: "SOT-23-5"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23-5"
+    kicad_symbol: "Driver_FET:UCC27517"
+    source: "TI UCC27517 Datasheet (SLUSAY2, 4A source / 4A sink)"
+    typical_uses: ["Fast PWM MOSFET switching for heaters, solenoids & synchronous converters"]
+
+  ir2104:
+    name: "Infineon IR2104 600V Half-Bridge Gate Driver"
+    category: gate_driver
+    mpn: "IR2104STRPBF"
+    vin_min_v: 10.0
+    vin_max_v: 20.0
+    vbus_max_v: 600.0
+    rated_current_a: 0.27
+    package: "SOIC-8"
+    kicad_footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+    kicad_symbol: "Driver_FET:IR2104"
+    source: "Infineon IR2104 Datasheet (internal 520 ns deadtime)"
+    typical_uses: ["Bootstrap half-bridge / H-bridge DC & BLDC motor stages"]
+
+  # ==========================================================================
+  # TRANSCEIVERS & ISOLATORS (CAN, RS-485, USB, Ethernet, I2C)
+  # ==========================================================================
+  sn65hvd230:
+    name: "TI SN65HVD230 3.3V CAN 2.0B Transceiver (1 Mbps)"
+    category: transceiver
+    mpn: "SN65HVD230DR"
+    vin_min_v: 3.0
+    vin_max_v: 3.6
+    rated_current_a: 0.02
+    package: "SOIC-8"
+    kicad_footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+    kicad_symbol: "Interface_CAN_LIN:SN65HVD230"
+    source: "TI SN65HVD230 Datasheet (SLOS346, native 3.3V supply)"
+    typical_uses: ["Direct 3.3V MCU (STM32/ESP32) CAN bus node"]
+
+  tja1051t_3:
+    name: "NXP TJA1051T/3 High-Speed CAN-FD Transceiver (5 Mbps, 3.3V VIO)"
+    category: transceiver
+    mpn: "TJA1051T/3,118"
+    vin_min_v: 4.5
+    vin_max_v: 5.5
+    vio_v: 3.3
+    rated_current_a: 0.07
+    package: "SOIC-8"
+    kicad_footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+    kicad_symbol: "Interface_CAN_LIN:TJA1051T-3"
+    source: "NXP TJA1051 Datasheet (ISO 11898-2:2016, 5 Mbps CAN-FD)"
+    typical_uses: ["Robotics/UAV DroneCAN & CAN-FD nodes with 3.3V MCU logic"]
+
+  mcp2562fd:
+    name: "Microchip MCP2562FD CAN-FD Transceiver (8 Mbps, Split VIO)"
+    category: transceiver
+    mpn: "MCP2562FD-E/SN"
+    vin_min_v: 4.5
+    vin_max_v: 5.5
+    vio_v: 3.3
+    rated_current_a: 0.07
+    package: "SOIC-8"
+    kicad_footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+    kicad_symbol: "Interface_CAN_LIN:MCP2562-E-SN"
+    source: "Microchip MCP2561/2FD Datasheet"
+    typical_uses: ["High-rate CAN-FD actuator & telemetry links"]
+
+  max485esa:
+    name: "Analog Devices MAX485ESA 5V Half-Duplex RS-485 Transceiver"
+    category: transceiver
+    mpn: "MAX485ESA+"
+    vin_min_v: 4.75
+    vin_max_v: 5.25
+    rated_current_a: 0.05
+    package: "SOIC-8"
+    kicad_footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+    kicad_symbol: "Interface_UART:MAX485E"
+    source: "Analog Devices MAX485 Datasheet (2.5 Mbps, 32 nodes)"
+    typical_uses: ["Modbus RTU / Dynamixel / industrial RS-485 serial bus"]
+
+  iso3082:
+    name: "TI ISO3082 Isolated Half-Duplex RS-485 Transceiver (2.5 kVrms)"
+    category: transceiver
+    mpn: "ISO3082DWR"
+    vin_min_v: 3.15
+    vin_max_v: 5.5
+    isolation_vrms: 2500.0
+    package: "SOIC-16W"
+    kicad_footprint: "Package_SO:SOIC-16W_7.5x10.3mm_P1.27mm"
+    kicad_symbol: "Interface_UART:ISO3082DW"
+    source: "TI ISO3082 Datasheet (SLLS881)"
+    typical_uses: ["Galvanically isolated long-haul RS-485 / tether telemetry"]
+
+  cp2102n:
+    name: "Silicon Labs CP2102N USB-to-UART Bridge (3 Mbps)"
+    category: transceiver
+    mpn: "CP2102N-A02-GQFN28"
+    vin_min_v: 3.0
+    vin_max_v: 5.25
+    rated_current_a: 0.02
+    package: "QFN-28-5x5"
+    kicad_footprint: "Package_DFN_QFN:QFN-28-1EP_5x5mm_P0.5mm_EP3.35x3.35mm"
+    kicad_symbol: "Interface_USB:CP2102N-Axx-xQFN28"
+    source: "Silicon Labs CP2102N Datasheet (crystal-less, integrated 3.3V LDO)"
+    typical_uses: ["ESP32 / MCU USB serial console & auto-reset programmer"]
+
+  ch340c:
+    name: "WCH CH340C Crystal-Less USB-to-UART Bridge"
+    category: transceiver
+    mpn: "CH340C"
+    vin_min_v: 3.3
+    vin_max_v: 5.0
+    rated_current_a: 0.03
+    package: "SOIC-16"
+    kicad_footprint: "Package_SO:SOIC-16_3.9x9.9mm_P1.27mm"
+    kicad_symbol: "Interface_USB:CH340C"
+    source: "WCH CH340C Datasheet (internal clock, JLCPCB basic)"
+    typical_uses: ["Low-cost USB-to-serial debug interface"]
+
+  w5500:
+    name: "WIZnet W5500 Hardwired TCP/IP SPI Ethernet Controller"
+    category: transceiver
+    mpn: "W5500"
+    vin_min_v: 3.0
+    vin_max_v: 3.6
+    rated_current_a: 0.132
+    package: "LQFP-48-7x7"
+    kicad_footprint: "Package_QFP:LQFP-48_7x7mm_P0.5mm"
+    kicad_symbol: "Interface_Ethernet:W5500"
+    source: "WIZnet W5500 Datasheet (10/100 PHY + MAC + 8 hardware sockets over SPI)"
+    typical_uses: ["Deterministic MCU Ethernet (STM32/RP2040/ESP32)"]
+
+  lan8720a:
+    name: "Microchip LAN8720A RMII 10/100 Ethernet PHY"
+    category: transceiver
+    mpn: "LAN8720A-CP"
+    vin_min_v: 3.0
+    vin_max_v: 3.6
+    rated_current_a: 0.06
+    package: "QFN-24-4x4"
+    kicad_footprint: "Package_DFN_QFN:QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm"
+    kicad_symbol: "Interface_Ethernet:LAN8720A"
+    source: "Microchip LAN8720A Datasheet"
+    typical_uses: ["STM32H7/F4/ESP32 native RMII Ethernet PHY"]
+
+  iso1540:
+    name: "TI ISO1540 Bidirectional Isolated I2C Isolator (2.5 kVrms)"
+    category: transceiver
+    mpn: "ISO1540DR"
+    vin_min_v: 3.0
+    vin_max_v: 5.5
+    isolation_vrms: 2500.0
+    package: "SOIC-8"
+    kicad_footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+    kicad_symbol: "Isolator:ISO1540"
+    source: "TI ISO1540 Datasheet (SLLSEB6, 1 MHz bidirectional I2C)"
+    typical_uses: ["Galvanic isolation & level translation for BMS/sensor I2C buses"]
+
+  adum1201:
+    name: "Analog Devices ADuM1201 Dual-Channel Digital Isolator (2.5 kVrms)"
+    category: transceiver
+    mpn: "ADUM1201ARZ"
+    vin_min_v: 2.7
+    vin_max_v: 5.5
+    isolation_vrms: 2500.0
+    package: "SOIC-8"
+    kicad_footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+    kicad_symbol: "Isolator:ADuM1201AR"
+    source: "Analog Devices ADuM1201 Datasheet"
+    typical_uses: ["Isolated UART, SPI, and PWM control boundaries"]
+
+  # ==========================================================================
+  # CURRENT & POWER SENSING
+  # ==========================================================================
+  ina226:
+    name: "TI INA226 36V 16-Bit I2C Bidirectional Current/Power Monitor"
+    category: current_sense
+    mpn: "INA226AIDGSR"
+    vin_min_v: 2.7
+    vin_max_v: 5.5
+    vbus_max_v: 36.0
+    package: "VSSOP-10"
+    kicad_footprint: "Package_SO:MSOP-10_3x3mm_P0.5mm"
+    kicad_symbol: "Analog_ADC:INA226"
+    source: "TI INA226 Datasheet (SBOS547, 0.1% gain error, alert pin)"
+    typical_uses: ["Precision battery/rail voltage, current & wattage telemetry"]
+
+  ina219:
+    name: "TI INA219 26V 12-Bit I2C High-Side Current/Power Monitor"
+    category: current_sense
+    mpn: "INA219AIDCNR"
+    vin_min_v: 3.0
+    vin_max_v: 5.5
+    vbus_max_v: 26.0
+    package: "SOT-23-8"
+    kicad_footprint: "Package_TO_SOT_SMD:SOT-23-8"
+    kicad_symbol: "Sensor_Current:INA219AxD"
+    source: "TI INA219 Datasheet (SBOS448)"
+    typical_uses: ["Low-cost 5V-24V branch power monitoring"]
+
+  ina240a2:
+    name: "TI INA240A2 -4V..80V High-PWM-Rejection Current Sense Amp (50 V/V)"
+    category: current_sense
+    mpn: "INA240A2DR"
+    vin_min_v: 2.7
+    vin_max_v: 5.5
+    vbus_max_v: 80.0
+    package: "SOIC-8"
+    kicad_footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+    kicad_symbol: "Amplifier_Current:INA240A2D"
+    source: "TI INA240 Datasheet (SBOS662, enhanced PWM rejection)"
+    typical_uses: ["Inline phase current sensing for 24V-72V FOC motor drives"]
+
+  acs758lcb_100b:
+    name: "Allegro ACS758LCB-100B 100A Hall-Effect Isolated Current Sensor"
+    category: current_sense
+    mpn: "ACS758LCB-100B-PFF-T"
+    vin_min_v: 3.0
+    vin_max_v: 5.5
+    rated_current_a: 100.0
+    resistance_mohm: 0.1
+    isolation_vrms: 3000.0
+    package: "CB-PFF-5"
+    kicad_footprint: "Sensor_Current:Allegro_CB_PFF"
+    kicad_symbol: "Sensor_Current:ACS758xCB-100B"
+    source: "Allegro ACS758 Datasheet (100 uOhm primary path, 120 kHz BW)"
+    typical_uses: ["Zero-heat 100A battery bus current measurement"]
+
+  # ==========================================================================
+  # MOTOR & STEPPER DRIVERS
+  # ==========================================================================
+  tmc2209:
+    name: "ADI/Trinamic TMC2209 29V 2.0A RMS Silent Stepper Driver (UART)"
+    category: motor_driver
+    mpn: "TMC2209-LA-T"
+    vin_min_v: 4.75
+    vin_max_v: 29.0
+    rated_current_a: 2.0
+    peak_current_a: 2.8
+    package: "QFN-28-5x5"
+    kicad_footprint: "Package_DFN_QFN:QFN-28-1EP_5x5mm_P0.5mm_EP3.35x3.35mm"
+    kicad_symbol: "Driver_Motor:TMC2209"
+    source: "Trinamic TMC2209 Datasheet (StealthChop2, StallGuard4, 256 microsteps)"
+    typical_uses: ["3D printer / CNC NEMA 17 silent stepper axes with sensorless homing"]
+
+  tmc5160a:
+    name: "ADI/Trinamic TMC5160A 60V High-Power External-FET Stepper Controller (SPI)"
+    category: motor_driver
+    mpn: "TMC5160A-TA"
+    vin_min_v: 8.0
+    vin_max_v: 60.0
+    rated_current_a: 10.0
+    package: "TQFP-48-7x7"
+    kicad_footprint: "Package_QFP:TQFP-48-1EP_7x7mm_P0.5mm_EP5x5mm"
+    kicad_symbol: "Driver_Motor:TMC5160A"
+    source: "Trinamic TMC5160A Datasheet (drives external MOSFETs up to 60V/10A+)"
+    typical_uses: ["High-speed 48V NEMA 23 / NEMA 17 CNC & gantry axes"]
+
+  drv8871:
+    name: "TI DRV8871 45V 3.6A Brushed DC Motor H-Bridge Driver"
+    category: motor_driver
+    mpn: "DRV8871DDAR"
+    vin_min_v: 6.5
+    vin_max_v: 45.0
+    rated_current_a: 3.6
+    package: "SOIC-8-EP"
+    kicad_footprint: "Package_SO:TI_SO-PowerPAD-8_ThermalVias"
+    kicad_symbol: "Driver_Motor:DRV8871"
+    source: "TI DRV8871 Datasheet (SLVSCL8, integrated current regulation)"
+    typical_uses: ["Linear actuators, brushed gearmotors, valves & grippers"]
+
+  tb6612fng:
+    name: "Toshiba TB6612FNG 15V 1.2A Dual H-Bridge DC Driver"
+    category: motor_driver
+    mpn: "TB6612FNG,C,8,EL"
+    vin_min_v: 2.5
+    vin_max_v: 15.0
+    rated_current_a: 1.2
+    peak_current_a: 3.2
+    package: "SSOP-24"
+    kicad_footprint: "Package_SO:SSOP-24_5.3x8.2mm_P0.65mm"
+    kicad_symbol: "Driver_Motor:TB6612FNG"
+    source: "Toshiba TB6612FNG Datasheet"
+    typical_uses: ["Small mobile robot dual brushed drive motors"]
+
+  vesc_6_75:
+    name: "VESC 6 / 75V 100A FOC BLDC Motor Controller"
+    category: motor_driver
+    mass_kg: 0.140
+    vin_min_v: 12.0
+    vin_max_v: 75.0
+    rated_current_a: 100.0
+    efficiency: 0.96
+    package: "Module 78x50x18mm"
+    source: "VESC Project / Trampa VESC 6 75V Hardware Reference"
+    typical_uses: ["FOC traction drives, high-torque robotic joints & subsea thrusters"]
+
+  # ==========================================================================
+  # MCUs & SBCs
+  # ==========================================================================
+  stm32f405rgt6:
+    name: "STM32F405RGT6 168 MHz ARM Cortex-M4F MCU (1MB Flash)"
+    category: mcu_sbc
+    mpn: "STM32F405RGT6"
+    vin_min_v: 1.8
+    vin_max_v: 3.6
+    vout_v: 3.3
+    rated_current_a: 0.10
+    package: "LQFP-64-10x10"
+    kicad_footprint: "Package_QFP:LQFP-64_10x10mm_P0.5mm"
+    kicad_symbol: "MCU_ST_STM32F4:STM32F405RGTx"
+    source: "STMicroelectronics STM32F405xx Datasheet (2x CAN, USB OTG, 12-bit ADC)"
+    typical_uses: ["VESC/flight controllers, robotics mainboards, Klipper/CAN nodes"]
+
+  stm32g431cbu6:
+    name: "STM32G431CBU6 170 MHz Cortex-M4F Motor/CAN-FD MCU"
+    category: mcu_sbc
+    mpn: "STM32G431CBU6"
+    vin_min_v: 1.71
+    vin_max_v: 3.6
+    rated_current_a: 0.06
+    package: "UFQFPN-48-7x7"
+    kicad_footprint: "Package_DFN_QFN:QFN-48-1EP_7x7mm_P0.5mm_EP5.6x5.6mm"
+    kicad_symbol: "MCU_ST_STM32G4:STM32G431CBUx"
+    source: "STMicroelectronics STM32G431xB Datasheet (CORDIC, FDCAN, USB-PD, 3x op-amps)"
+    typical_uses: ["FOC brushless motor controllers (Moteus/SimpleFOC), smart CAN-FD actuators"]
+
+  stm32h743vit6:
+    name: "STM32H743VIT6 480 MHz ARM Cortex-M7 MCU (2MB Flash, 1MB RAM)"
+    category: mcu_sbc
+    mpn: "STM32H743VIT6"
+    vin_min_v: 1.62
+    vin_max_v: 3.6
+    rated_current_a: 0.25
+    package: "LQFP-100-14x14"
+    kicad_footprint: "Package_QFP:LQFP-100_14x14mm_P0.5mm"
+    kicad_symbol: "MCU_ST_STM32H7:STM32H743VITx"
+    source: "STMicroelectronics STM32H743xI Datasheet (2x FDCAN, Ethernet MAC, 8x UART)"
+    typical_uses: ["ArduPilot/PX4 autopilots, 3D printer flagship controllers, DSP robotics"]
+
+  esp32_s3_wroom_1:
+    name: "Espressif ESP32-S3-WROOM-1 Dual-Core Wi-Fi/BLE Module"
+    category: mcu_sbc
+    mpn: "ESP32-S3-WROOM-1-N16R8"
+    vin_min_v: 3.0
+    vin_max_v: 3.6
+    rated_current_a: 0.50
+    package: "SMD Module 18x25.5mm"
+    kicad_footprint: "RF_Module:ESP32-S3-WROOM-1"
+    kicad_symbol: "RF_Module:ESP32-S3-WROOM-1"
+    source: "Espressif ESP32-S3-WROOM-1 Datasheet (native USB, TWAI/CAN, 240 MHz)"
+    typical_uses: ["Wireless telemetry, smart IoT actuators, handheld controllers"]
+
+  rp2040:
+    name: "Raspberry Pi RP2040 Dual Cortex-M0+ MCU with PIO"
+    category: mcu_sbc
+    mpn: "RP2040"
+    vin_min_v: 1.8
+    vin_max_v: 3.63
+    rated_current_a: 0.08
+    package: "QFN-56-7x7"
+    kicad_footprint: "Package_DFN_QFN:QFN-56-1EP_7x7mm_P0.4mm_EP3.2x3.2mm"
+    kicad_symbol: "MCU_RaspberryPi:RP2040"
+    source: "Raspberry Pi RP2040 Datasheet (133 MHz, 8 PIO state machines, USB 1.1)"
+    typical_uses: ["Klipper toolhead boards, encoder readers, low-cost deterministic I/O"]
+
+  rp2350a:
+    name: "Raspberry Pi RP2350A Dual Cortex-M33 / RISC-V MCU"
+    category: mcu_sbc
+    mpn: "RP2350A"
+    vin_min_v: 1.8
+    vin_max_v: 3.63
+    rated_current_a: 0.10
+    package: "QFN-60-7x7"
+    kicad_footprint: "Package_DFN_QFN:QFN-60-1EP_7x7mm_P0.4mm_EP3.4x3.4mm"
+    kicad_symbol: "MCU_RaspberryPi:RP2350A"
+    source: "Raspberry Pi RP2350 Datasheet (150 MHz FPU, 520 KB SRAM, 12 PIO)"
+    typical_uses: ["High-rate closed-loop control, PIO step generation, robotics nodes"]
+
+  jetson_orin_nano:
+    name: "NVIDIA Jetson Orin Nano 8GB Developer Module"
+    category: mcu_sbc
+    mass_kg: 0.180
+    vin_min_v: 9.0
+    vin_max_v: 20.0
+    supply_v: 19.0
+    cruise_power_W: 10.0
+    peak_power_W: 15.0
+    max_temp_c: 85.0
+    package: "SO-DIMM 69.6x45mm"
+    source: "NVIDIA Jetson Orin Nano Series Datasheet (7W/15W modes, 40 TOPS)"
+    typical_uses: ["On-robot SLAM, computer vision & autonomous navigation"]
+
+  raspberry_pi_zero_2w:
+    name: "Raspberry Pi Zero 2 W Compact Linux SBC"
+    category: mcu_sbc
+    mass_kg: 0.011
+    supply_v: 5.0
+    min_voltage_v: 4.75
+    idle_power_W: 0.6
+    cruise_power_W: 1.5
+    peak_power_W: 2.5
+    max_temp_c: 80.0
+    package: "SBC 65x30mm"
+    source: "Raspberry Pi Zero 2 W Datasheet (quad Cortex-A53, Wi-Fi/BLE)"
+    typical_uses: ["Compact Klipper host, telemetry logger, lightweight companion Linux"]
+
+  # ==========================================================================
+  # BATTERIES & INDUSTRIAL PSUs
+  # ==========================================================================
+  molicel_p42a_21700:
+    name: "Molicel INR-21700-P42A 4.2Ah 45A High-Drain Cell"
+    category: battery_psu
+    mass_kg: 0.067
+    nominal_voltage_v: 3.6
+    full_voltage_v: 4.2
+    empty_voltage_v: 2.5
+    capacity_Ah: 4.2
+    internal_resistance_ohm: 0.014
+    rated_current_a: 30.0
+    max_cont_current_A: 45.0
+    package: "21700 Cylindrical (21.5x70.1mm)"
+    source: "Molicel INR-21700-P42A Datasheet"
+    typical_uses: ["Custom 4S-14S UAV, ROV & mobile robot Li-Ion battery packs"]
+
+  samsung_50e_21700:
+    name: "Samsung INR21700-50E 5.0Ah High-Energy Cell"
+    category: battery_psu
+    mass_kg: 0.069
+    nominal_voltage_v: 3.6
+    full_voltage_v: 4.2
+    empty_voltage_v: 2.5
+    capacity_Ah: 5.0
+    internal_resistance_ohm: 0.035
+    rated_current_a: 9.8
+    max_cont_current_A: 9.8
+    package: "21700 Cylindrical (21.2x70.8mm)"
+    source: "Samsung SDI INR21700-50E Datasheet (2C max)"
+    typical_uses: ["Long-endurance low-drain autonomous vehicle & sensor packs"]
+
+  eve_lf280k_lifepo4:
+    name: "EVE LF280K 3.2V 280Ah Prismatic LiFePO4 Cell"
+    category: battery_psu
+    mass_kg: 5.42
+    nominal_voltage_v: 3.2
+    full_voltage_v: 3.65
+    empty_voltage_v: 2.5
+    capacity_Ah: 280.0
+    internal_resistance_ohm: 0.00025
+    rated_current_a: 140.0
+    max_cont_current_A: 280.0
+    package: "Prismatic 173.7x71.7x207.2mm"
+    source: "EVE Energy LF280K Datasheet (6000 cycles @ 0.5C)"
+    typical_uses: ["Stationary storage, solar/marine 12V-48V banks, heavy UGV energy packs"]
+
+  meanwell_lrs_350_24:
+    name: "Mean Well LRS-350-24 24V 14.6A 350W Enclosed AC-DC PSU"
+    category: battery_psu
+    mass_kg: 0.760
+    vin_min_v: 90.0
+    vin_max_v: 264.0
+    vout_v: 24.0
+    rated_current_a: 14.6
+    max_power_W: 350.4
+    efficiency: 0.88
+    package: "Enclosed 215x115x30mm"
+    source: "Mean Well LRS-350-24 Datasheet (UL 62368-1, hiccup OCP)"
+    typical_uses: ["3D printers, CNC cabinets, 24V bench & robotics power"]
+
+  meanwell_uhp_500_48:
+    name: "Mean Well UHP-500-48 48V 10.4A 500W Fanless AC-DC PSU"
+    category: battery_psu
+    mass_kg: 0.900
+    vin_min_v: 90.0
+    vin_max_v: 264.0
+    vout_v: 48.0
+    rated_current_a: 10.4
+    max_power_W: 499.2
+    efficiency: 0.95
+    package: "Slim Fanless 232x81x31mm"
+    source: "Mean Well UHP-500-48 Datasheet (conduction-cooled fanless)"
+    typical_uses: ["Silent 48V servo/stepper/industrial robotics cabinets"]
+
+  # ==========================================================================
+  # SENSORS (IMU, Barometer, Temperature, ADC, Encoder, ToF)
+  # ==========================================================================
+  bmi088:
+    name: "Bosch BMI088 High-Vibration 6-Axis IMU (Accel + Gyro)"
+    category: sensor
+    mpn: "BMI088"
+    vin_min_v: 2.4
+    vin_max_v: 3.6
+    rated_current_a: 0.006
+    package: "LGA-16-3x4.5"
+    kicad_footprint: "Package_LGA:Bosch_LGA-16_3x4.5mm_P0.5mm"
+    kicad_symbol: "Sensor_Motion:BMI088"
+    source: "Bosch Sensortec BMI088 Datasheet (vibration-robust drone/robotics IMU)"
+    typical_uses: ["UAV/UGV flight controllers & vibration-prone robotics stabilization"]
+
+  icm42688p:
+    name: "TDK InvenSense ICM-42688-P High-Precision 6-Axis IMU"
+    category: sensor
+    mpn: "ICM-42688-P"
+    vin_min_v: 1.71
+    vin_max_v: 3.6
+    rated_current_a: 0.001
+    package: "LGA-14-2.5x3"
+    kicad_footprint: "Package_LGA:LGA-14_3x2.5mm_P0.5mm"
+    kicad_symbol: "Sensor_Motion:ICM-42688-P"
+    source: "TDK ICM-42688-P Datasheet (20-bit FIFO, ultra-low gyro drift)"
+    typical_uses: ["Modern flight controllers, VIO/SLAM & precision dead-reckoning"]
+
+  bmp390:
+    name: "Bosch BMP390 High-Precision Barometric Pressure Sensor"
+    category: sensor
+    mpn: "BMP390"
+    vin_min_v: 1.65
+    vin_max_v: 3.6
+    rated_current_a: 0.001
+    package: "LGA-10-2x2"
+    kicad_footprint: "Package_LGA:Bosch_LGA-10_2x2mm_P0.5mm"
+    kicad_symbol: "Sensor_Pressure:BMP390"
+    source: "Bosch BMP390 Datasheet (+/-3 Pa relative accuracy, I2C/SPI)"
+    typical_uses: ["Altitude hold & weather/enclosure pressure telemetry"]
+
+  tmp117:
+    name: "TI TMP117 +/-0.1 C High-Accuracy Digital I2C Temperature Sensor"
+    category: sensor
+    mpn: "TMP117AIDRVR"
+    vin_min_v: 1.8
+    vin_max_v: 5.5
+    rated_current_a: 0.001
+    package: "WSON-6-2x2"
+    kicad_footprint: "Package_SON:WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm"
+    kicad_symbol: "Sensor_Temperature:TMP117"
+    source: "TI TMP117 Datasheet (ASTM E1112 medical-grade +/-0.1 C)"
+    typical_uses: ["Precision thermal monitoring, battery pack & cold-junction sensing"]
+
+  ads1115:
+    name: "TI ADS1115 16-Bit 4-Channel I2C Precision ADC with PGA"
+    category: sensor
+    mpn: "ADS1115IDGSR"
+    vin_min_v: 2.0
+    vin_max_v: 5.5
+    rated_current_a: 0.001
+    package: "VSSOP-10"
+    kicad_footprint: "Package_SO:MSOP-10_3x3mm_P0.5mm"
+    kicad_symbol: "Analog_ADC:ADS1115IDGS"
+    source: "TI ADS1115 Datasheet (SBAS444, 860 SPS, +/-256mV..6.144V PGA)"
+    typical_uses: ["Load cells, pressure transducers, analog sensor expansion over I2C"]
+
+  as5048a:
+    name: "ams OSRAM AS5048A 14-Bit Magnetic Rotary Encoder (SPI/PWM)"
+    category: sensor
+    mpn: "AS5048A-HTSP"
+    vin_min_v: 3.0
+    vin_max_v: 5.5
+    rated_current_a: 0.015
+    package: "TSSOP-14"
+    kicad_footprint: "Package_SO:TSSOP-14_4.4x5mm_P0.65mm"
+    kicad_symbol: "Sensor_Magnetic:AS5048A"
+    source: "ams AS5048A Datasheet (0.0219 deg resolution)"
+    typical_uses: ["FOC brushless motor shaft angle & robotic joint feedback"]
+
+  vl53l1x:
+    name: "STMicro VL53L1X 4m Time-of-Flight Laser Ranging Sensor (I2C)"
+    category: sensor
+    mpn: "VL53L1CXV0FY/1"
+    vin_min_v: 2.6
+    vin_max_v: 3.5
+    rated_current_a: 0.02
+    package: "Optical LGA-12"
+    kicad_footprint: "OptoDevice:ST_VL53L1X"
+    kicad_symbol: "Sensor_Distance:VL53L1X"
+    source: "STMicroelectronics VL53L1X Datasheet (up to 4m range, 50 Hz)"
+    typical_uses: ["Obstacle avoidance, drone landing rangefinder, level sensing"]

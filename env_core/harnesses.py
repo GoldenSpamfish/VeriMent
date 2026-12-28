@@ -5,6 +5,7 @@ by its column names. Routes say which wire bodies one harness runs through, beca
 
     harness:
       table: docs/harness_bom.csv
+      termination_allowance_mm: 0   # optional per-harness strip/crimp/service-loop allowance added to CAD route
       routes:
         H-MOTOR-Z: [Wire_MotZ]
         H-ENDSTOP: {X: [Wire_EndX, Wire_Trunk], Y: [Wire_EndY, Wire_Trunk]}   # several copies, several paths
@@ -22,7 +23,7 @@ from fnmatch import fnmatchcase
 import math
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
@@ -32,6 +33,40 @@ _ID = re.compile(r"harness[ _]?(id|name)?$|^wire[ _]?id$", re.I)
 _LENGTH = re.compile(r"(length|cut).*mm", re.I)
 _QTY = re.compile(r"^(qty|quantity|count)", re.I)
 _WIRE = re.compile(r"(^|[_\- ])(wire|harness|cable|loom)([_\- ]|$)", re.I)
+_PER_WIRE_COLS = re.compile(r"^(color|colour|pin|from|to|signal|net|wire[ _]?no|conductor)$", re.I)
+
+
+def tube_length_detail(
+    volume: float,
+    area: float,
+    thinnest: float = math.inf,
+) -> Tuple[Optional[float], Optional[float], str]:
+    """Solve round-wire length and radius from volume & surface area, plus a failure reason when unmeasurable.
+
+    V = pi*r^2*L and S = 2*pi*r*L + 2*pi*r^2.
+    Returns `(length_mm, radius_mm, reason)`.
+    """
+    volume, area = abs(volume), abs(area)
+    if volume <= 0 or area <= 0:
+        return None, None, "zero_volume_or_area"
+    lo, hi = 1e-6, (volume / (2 * math.pi)) ** (1 / 3)
+
+    def over(r: float) -> float:
+        return 2 * volume / r + 2 * math.pi * r * r - area
+
+    if over(hi) > 0:
+        return None, None, "not_cylindrical"
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if over(mid) > 0 else (lo, mid)
+    length = volume / (math.pi * hi * hi)
+    # A 10 mm cube yields L/r ~ 4.35; requiring L > 5.0 * r rejects cubes/blocks while
+    # accepting short thick jumpers (e.g. 6 mm OD 8 AWG battery jumper >= 16 mm long).
+    if length <= 5.0 * hi:
+        return None, round(hi, 3), "aspect_ratio_too_short"
+    if thinnest <= 1.9 * hi:
+        return None, round(hi, 3), "flat_or_non_round_section"
+    return length, round(hi, 3), ""
 
 
 def tube_length(volume: float, area: float, thinnest: float = math.inf) -> Optional[float]:
@@ -39,21 +74,8 @@ def tube_length(volume: float, area: float, thinnest: float = math.inf) -> Optio
 
     `thinnest` is the body's smallest outside size: a round wire is never thinner than its own diameter.
     """
-    volume, area = abs(volume), abs(area)
-    if volume <= 0 or area <= 0:
-        return None
-    lo, hi = 1e-6, (volume / (2 * math.pi)) ** (1 / 3)
-
-    def over(r: float) -> float:
-        return 2 * volume / r + 2 * math.pi * r * r - area
-
-    if over(hi) > 0:
-        return None
-    for _ in range(80):
-        mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if over(mid) > 0 else (lo, mid)
-    length = volume / (math.pi * hi * hi)
-    return length if length > 8 * hi and thinnest > 1.9 * hi else None
+    length, _, _ = tube_length_detail(volume, area, thinnest)
+    return length
 
 
 def _config(root: Path) -> Dict[str, Any]:
@@ -64,8 +86,23 @@ def _config(root: Path) -> Dict[str, Any]:
         return {}
 
 
+def _parse_length_mm(raw: str) -> Optional[float]:
+    """Parse a length in mm, avoiding multiplier prefixes like '2x 450 mm' -> 2."""
+    text = str(raw or "").replace(",", "").strip()
+    if not text:
+        return None
+    # Strip leading quantity multiplier like '2x ' or '4 x '
+    text = re.sub(r"^\d+\s*[xX×]\s*", "", text)
+    m = re.search(r"\d+(?:\.\d+)?", text)
+    return float(m.group()) if m else None
+
+
 def read_table(path: Path) -> List[Dict[str, Any]]:
-    """Harness rows, or [] when the file isn't a harness table."""
+    """Harness rows, or [] when the file isn't a harness table.
+
+    Aggregates per-wire cut lists (e.g. `wire_cut_list.csv` with repeated Harness IDs) cleanly
+    instead of silently discarding wires 2..N.
+    """
     try:
         with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
             rows = list(csv.reader(f))
@@ -79,16 +116,42 @@ def read_table(path: Path) -> List[Dict[str, Any]]:
     if key is None or length is None:
         return []
     qty = next((i for i, h in enumerate(head) if _QTY.search(h)), None)
-    out = []
+    per_wire_sheet = any(_PER_WIRE_COLS.search(h) for h in head)
+
+    out: List[Dict[str, Any]] = []
+    by_id: Dict[str, Dict[str, Any]] = {}
     for r in rows[1:]:
         if len(r) <= max(key, length) or not r[key].strip():
             continue
-        m = re.search(r"\d+(\.\d+)?", r[length].replace(",", ""))
-        out.append({
-            "id": r[key].strip(), "cut_mm": float(m.group()) if m else None,
+        hid = r[key].strip()
+        cut_mm = _parse_length_mm(r[length])
+        details = [
+            {"label": h.replace("_", " "), "value": v.strip()}
+            for i, (h, v) in enumerate(zip(head, r))
+            if i not in (key, length, qty) and v.strip()
+        ]
+        if hid in by_id:
+            prev = by_id[hid]
+            prev["wire_rows"] = int(prev.get("wire_rows", 1)) + 1
+            if cut_mm is not None:
+                if prev["cut_mm"] is None:
+                    prev["cut_mm"] = cut_mm
+                elif abs(prev["cut_mm"] - cut_mm) > 1e-6:
+                    prev.setdefault("same_file_lengths", [prev["cut_mm"]]).append(cut_mm)
+                    # Governing length for a harness with multiple wire rows is the longest wire
+                    if per_wire_sheet:
+                        prev["cut_mm"] = max(prev["cut_mm"], cut_mm)
+            continue
+
+        entry: Dict[str, Any] = {
+            "id": hid,
+            "cut_mm": cut_mm,
             "qty": r[qty].strip() if qty is not None and qty < len(r) else "",
-            "details": [{"label": h.replace("_", " "), "value": v.strip()} for i, (h, v) in enumerate(zip(head, r)) if i not in (key, length, qty) and v.strip()],
-        })
+            "details": details,
+            "wire_rows": 1,
+        }
+        by_id[hid] = entry
+        out.append(entry)
     return out
 
 
@@ -125,22 +188,48 @@ def _routes(cfg: Dict[str, Any], hid: str, wires: List[str], known: List[str]) -
     return [{"name": "", "bodies": hit, "missing": [], "given": False}] if hit else []
 
 
-def judge(cut_mm: Optional[float], routed_mm: Optional[float]) -> str:
-    """`short`, `close` (inside the measuring error), `ok`, or `unknown`."""
+def judge(
+    cut_mm: Optional[float],
+    routed_mm: Optional[float],
+    *,
+    allowance_mm: float = 0.0,
+    max_excess_ratio: Optional[float] = None,
+) -> str:
+    """`short`, `close` (inside the measuring error), `long` (if `max_excess_ratio` set), `ok`, or `unknown`."""
     if not cut_mm or not routed_mm:
         return "unknown"
-    spare = cut_mm - routed_mm
-    if abs(spare) <= routed_mm * SURE_WITHIN:
+    target = float(routed_mm) + max(0.0, float(allowance_mm))
+    spare = float(cut_mm) - target
+    if abs(spare) <= target * SURE_WITHIN:
         return "close"
-    return "ok" if spare > 0 else "short"
+    if spare < 0:
+        return "short"
+    if max_excess_ratio is not None and float(cut_mm) > target * float(max_excess_ratio):
+        return "long"
+    return "ok"
 
 
 def load(root: Path, measures: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     """Every harness, its routes and lengths. `measures` is `cad_model.measures` for the drawn assembly."""
     root = Path(root).resolve()
     cfg = _config(root)
+    allowance_mm = float(cfg.get("termination_allowance_mm") or 0.0)
+    max_excess_ratio = float(cfg["max_excess_ratio"]) if cfg.get("max_excess_ratio") is not None else None
+
     wires = [b for b in measures if is_wire(b)]
-    lengths = {b: tube_length(m["volume_mm3"], m["area_mm2"], min(m["size_mm"])) for b, m in measures.items() if m.get("closed")}
+    lengths: Dict[str, Optional[float]] = {}
+    reasons: Dict[str, str] = {}
+    for b, m in measures.items():
+        if not m.get("closed"):
+            lengths[b] = None
+            reasons[b] = "open_non_closed_mesh"
+            continue
+        size = m.get("size_mm") or []
+        thinnest = min(size) if size else math.inf
+        L, _, reason = tube_length_detail(m["volume_mm3"], m["area_mm2"], thinnest)
+        lengths[b] = L
+        reasons[b] = reason
+
     tables = find_tables(root, cfg)
     rows: Dict[str, Dict[str, Any]] = {}
     for t in tables:
@@ -149,19 +238,51 @@ def load(root: Path, measures: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
             first = rows.setdefault(r["id"], {**r, "source": rel, "conflicts": []})
             if first["source"] != rel and first["cut_mm"] != r["cut_mm"]:
                 first["conflicts"].append({"source": rel, "cut_mm": r["cut_mm"]})
+            if r.get("same_file_lengths") and first["source"] == rel:
+                for dup_len in r["same_file_lengths"][1:]:
+                    first["conflicts"].append({"source": rel, "cut_mm": dup_len, "same_file": True})
+
     used = set()
-    rank = {"short": 0, "unknown": 1, "close": 2, "ok": 3}
+    rank = {"short": 0, "unknown": 1, "close": 2, "long": 3, "ok": 4}
     for h in rows.values():
         h["routes"] = _routes(cfg, h["id"], wires, list(measures))
         for r in h["routes"]:
             used.update(r["bodies"])
             each = [lengths.get(b) for b in r["bodies"]]
+            body_issues = [
+                {"body": b, "reason": reasons.get(b, "missing_measure")}
+                for b in r["bodies"]
+                if lengths.get(b) is None
+            ]
+            r["body_issues"] = body_issues
             r["routed_mm"] = round(sum(each)) if r["given"] and each and None not in each and not r["missing"] else None
-            r["state"] = judge(h["cut_mm"], r["routed_mm"])
+            r["state"] = judge(h["cut_mm"], r["routed_mm"], allowance_mm=allowance_mm, max_excess_ratio=max_excess_ratio)
+            if h["cut_mm"] is not None and r["routed_mm"] is not None:
+                r["spare_mm"] = round(float(h["cut_mm"]) - float(r["routed_mm"]) - allowance_mm)
+                r["excessive_length"] = bool(float(h["cut_mm"]) > max(float(r["routed_mm"]) * 2.0, float(r["routed_mm"]) + 300.0))
         h["state"] = min((r["state"] for r in h["routes"]), key=rank.__getitem__, default="unknown")
+
     return {
         "harnesses": list(rows.values()),
         "tables": [t.relative_to(root).as_posix() for t in tables],
         "missing_table": str(cfg["table"]) if cfg.get("table") and not tables else "",
-        "wires": [{"body": b, "length_mm": round(lengths[b]) if lengths.get(b) else None, "used": b in used} for b in wires],
+        "wires": [
+            {
+                "body": b,
+                "length_mm": round(lengths[b]) if lengths.get(b) else None,
+                "reason": reasons.get(b, "") if lengths.get(b) is None else "",
+                "used": b in used,
+            }
+            for b in wires
+        ],
     }
+
+
+def export_route_lengths_map(loaded: Dict[str, Any]) -> Dict[str, float]:
+    """Export governing (longest) CAD-measured route length in mm per harness ID for downstream power solvers."""
+    out: Dict[str, float] = {}
+    for h in loaded.get("harnesses") or []:
+        routed = [float(r["routed_mm"]) for r in (h.get("routes") or []) if r.get("routed_mm") is not None]
+        if routed:
+            out[str(h["id"])] = max(routed)
+    return out

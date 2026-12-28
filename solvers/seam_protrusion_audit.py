@@ -53,16 +53,36 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 import trimesh
 
+from env_core.plot_style import get_palette
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
 
-_BG_CANVAS = "#121212"
-_BG_AXES = "#1a1a1a"
-_BORDER = "#333333"
-_TEXT = "#e5e5e5"
-_MUTED = "#a3a3a3"
-_ACCENT_ORANGE = "#f26c1d"
+_PAL_DARK = get_palette("dark")
+_BG_CANVAS = _PAL_DARK["fig_bg"]
+_BG_AXES = _PAL_DARK["ax_bg"]
+_BORDER = _PAL_DARK["spine"]
+_TEXT = _PAL_DARK["fg"]
+_MUTED = _PAL_DARK["muted"]
+_ACCENT_ORANGE = _PAL_DARK["primary"]
 _DANGER_RED = "#ef4444"
+
+
+def _sanitize_json_obj(obj: Any) -> Any:
+    """Recursively replace NaN/Inf floats with None so JSON output is strictly RFC-8259 compliant."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, (np.floating,)):
+        v = float(obj)
+        return v if math.isfinite(v) else None
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, np.ndarray):
+        return _sanitize_json_obj(obj.tolist())
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_json_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_obj(v) for v in obj]
+    return obj
 
 DEFAULT_TRANSITION_POLICY: Dict[str, Any] = {
     # 1. MISALIGNED_STEP_CRESCENT
@@ -141,7 +161,11 @@ def _eval_parent_radius(s: np.ndarray, spec: Dict[str, Any]) -> Optional[np.ndar
 
 
 def _check_fea_notch_spike(spec: Dict[str, Any], base_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    """Inspect FEA von Mises nodal stress fields (.npz or .json) for non-BC seam notch spikes (`vm_max / vm_p99 > limit`)."""
+    """Inspect FEA von Mises nodal stress fields (.npz or .json) for non-BC seam notch spikes (`vm_max / vm_p99 > limit`).
+
+    Fails closed when `fea_fields_path` is explicitly configured but missing, corrupt, has `< 20` finite nodes,
+    contains non-finite stresses, or has 0 nodes remaining after BC exclusion.
+    """
     raw_p = spec.get("fea_fields_path")
     if not raw_p:
         return None
@@ -149,7 +173,14 @@ def _check_fea_notch_spike(spec: Dict[str, Any], base_dir: Optional[Path] = None
     if not fp.is_absolute() and base_dir is not None:
         fp = (base_dir / fp).resolve()
     if not fp.exists():
-        return {"found": False, "path": str(fp), "passed": True, "detail": f"FEA field archive not found ({fp.name})"}
+        return {
+            "found": False,
+            "path": str(fp),
+            "passed": False,
+            "unverified": True,
+            "code": "UNVERIFIED_FEA_NOTCH",
+            "detail": f"Configured FEA field archive not found ({fp.name})",
+        }
 
     limit = float(spec.get("fea_notch_ratio_limit", 2.5))
     exclude_r_mm = float(spec.get("fea_bc_exclude_radius_mm", 0.0))
@@ -158,45 +189,84 @@ def _check_fea_notch_spike(spec: Dict[str, Any], base_dir: Optional[Path] = None
     bc_idx: Optional[np.ndarray] = None
     vm_key_used = ""
 
-    if fp.suffix.lower() == ".npz":
-        with np.load(str(fp), allow_pickle=False) as data:
-            coords = np.asarray(data["coords"], dtype=np.float64) if "coords" in data else None
-            req_key = spec.get("fea_vm_key")
-            if req_key and req_key in data:
-                vm = np.asarray(data[req_key], dtype=np.float64).ravel()
-                vm_key_used = str(req_key)
-            else:
-                for k in data.files:
-                    if k.startswith("vm_") or k == "vm":
-                        vm = np.asarray(data[k], dtype=np.float64).ravel()
-                        vm_key_used = k
+    try:
+        if fp.suffix.lower() == ".npz":
+            with np.load(str(fp), allow_pickle=False) as data:
+                coords = np.asarray(data["coords"], dtype=np.float64) if "coords" in data else None
+                req_key = spec.get("fea_vm_key")
+                if req_key and req_key in data:
+                    vm = np.asarray(data[req_key], dtype=np.float64).ravel()
+                    vm_key_used = str(req_key)
+                else:
+                    for k in data.files:
+                        if k.startswith("vm_") or k == "vm":
+                            vm = np.asarray(data[k], dtype=np.float64).ravel()
+                            vm_key_used = k
+                            break
+                for bk in ("bc_idx", "pin_idx", "fixed_idx"):
+                    if bk in data:
+                        bc_idx = np.asarray(data[bk], dtype=np.int64).ravel()
                         break
-            for bk in ("bc_idx", "pin_idx", "fixed_idx"):
-                if bk in data:
-                    bc_idx = np.asarray(data[bk], dtype=np.int64).ravel()
-                    break
-    elif fp.suffix.lower() == ".json":
-        doc = json.loads(fp.read_text(encoding="utf-8"))
-        if isinstance(doc.get("vm_MPa"), list):
-            vm = np.asarray(doc["vm_MPa"], dtype=np.float64).ravel()
-            vm_key_used = "vm_MPa"
-        elif isinstance(doc.get("vm"), list):
-            vm = np.asarray(doc["vm"], dtype=np.float64).ravel()
-            vm_key_used = "vm"
-        if isinstance(doc.get("coords"), list):
-            coords = np.asarray(doc["coords"], dtype=np.float64)
-        if isinstance(doc.get("bc_idx"), list):
-            bc_idx = np.asarray(doc["bc_idx"], dtype=np.int64).ravel()
+        elif fp.suffix.lower() == ".json":
+            doc = json.loads(fp.read_text(encoding="utf-8"))
+            if isinstance(doc.get("vm_MPa"), list):
+                vm = np.asarray(doc["vm_MPa"], dtype=np.float64).ravel()
+                vm_key_used = "vm_MPa"
+            elif isinstance(doc.get("vm"), list):
+                vm = np.asarray(doc["vm"], dtype=np.float64).ravel()
+                vm_key_used = "vm"
+            if isinstance(doc.get("coords"), list):
+                coords = np.asarray(doc["coords"], dtype=np.float64)
+            if isinstance(doc.get("bc_idx"), list):
+                bc_idx = np.asarray(doc["bc_idx"], dtype=np.int64).ravel()
+        else:
+            return {
+                "found": True,
+                "path": str(fp),
+                "passed": False,
+                "unverified": True,
+                "code": "UNVERIFIED_FEA_NOTCH",
+                "detail": f"Unsupported FEA field archive format: {fp.suffix}",
+            }
+    except Exception as exc:
+        return {
+            "found": True,
+            "path": str(fp),
+            "passed": False,
+            "unverified": True,
+            "code": "UNVERIFIED_FEA_NOTCH",
+            "detail": f"Corrupt or unreadable FEA archive ({fp.name}): {exc}",
+        }
 
     if vm is None or len(vm) < 20:
-        return {"found": True, "path": str(fp), "passed": True, "detail": "FEA file contained <20 stress nodes"}
+        return {
+            "found": True,
+            "path": str(fp),
+            "passed": False,
+            "unverified": True,
+            "code": "UNVERIFIED_FEA_NOTCH",
+            "detail": f"FEA file contained {0 if vm is None else len(vm)} stress nodes (< 20 required)",
+        }
 
-    valid_mask = np.ones(len(vm), dtype=bool)
+    finite_mask = np.isfinite(vm)
+    n_non_finite = int(np.sum(~finite_mask))
+    if n_non_finite > 0:
+        return {
+            "found": True,
+            "path": str(fp),
+            "vm_key": vm_key_used,
+            "non_finite_nodes": n_non_finite,
+            "passed": False,
+            "unverified": True,
+            "code": "UNVERIFIED_FEA_NOTCH",
+            "detail": f"FEA stress field `{vm_key_used}` contains {n_non_finite} NaN/Inf nodal value(s)",
+        }
+
+    valid_mask = finite_mask.copy()
     if bc_idx is not None and len(bc_idx) > 0:
         in_range = bc_idx[(bc_idx >= 0) & (bc_idx < len(vm))]
         valid_mask[in_range] = False
         if coords is not None and exclude_r_mm > 0.0 and len(in_range) > 0:
-            from scipy.spatial import cKDTree
             tree = cKDTree(coords[in_range])
             dists, _ = tree.query(coords, k=1)
             valid_mask &= dists > exclude_r_mm
@@ -210,7 +280,15 @@ def _check_fea_notch_spike(spec: Dict[str, Any], base_dir: Optional[Path] = None
         valid_mask &= r_c >= float(spec["fea_min_r_mm"])
 
     if not np.any(valid_mask):
-        valid_mask[:] = True
+        return {
+            "found": True,
+            "path": str(fp),
+            "vm_key": vm_key_used,
+            "passed": False,
+            "unverified": True,
+            "code": "UNVERIFIED_FEA_NOTCH",
+            "detail": "All FEA nodes were excluded by BC/radial filters; refusing to evaluate excluded BC singularity nodes",
+        }
 
     vm_non_bc = vm[valid_mask]
     idx_non_bc = np.where(valid_mask)[0]
@@ -220,6 +298,8 @@ def _check_fea_notch_spike(spec: Dict[str, Any], base_dir: Optional[Path] = None
     vm_max = float(vm_non_bc[peak_local])
     ratio = vm_max / max(vm_p99, 1e-6)
     hotspot_pt = coords[peak_node].tolist() if (coords is not None and peak_node < len(coords)) else None
+    if hotspot_pt is not None and not all(math.isfinite(float(x)) for x in hotspot_pt):
+        hotspot_pt = None
 
     return {
         "found": True,
@@ -277,6 +357,37 @@ def _cluster_edge_hits(
     return clusters
 
 
+def _filter_exempt_root_zones(
+    zones: Sequence[Dict[str, Any]],
+    mesh_bounds: Optional[np.ndarray],
+    max_box_vol_frac: float = 0.35,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Reject overly broad box exemptions (> 35% of mesh bbox volume) to prevent blanket root waivers."""
+    kept: List[Dict[str, Any]] = []
+    rejected: List[Dict[str, Any]] = []
+    mesh_vol = 0.0
+    if mesh_bounds is not None and len(mesh_bounds) == 2:
+        ext = np.maximum(np.asarray(mesh_bounds[1], dtype=np.float64) - np.asarray(mesh_bounds[0], dtype=np.float64), 0.0)
+        mesh_vol = float(ext[0] * ext[1] * ext[2])
+    for idx, z in enumerate(zones):
+        if not isinstance(z, dict):
+            continue
+        kind = str(z.get("kind") or ("plane" if "coord_mm" in z else "box")).strip().lower()
+        if kind == "box" and mesh_vol > 1e-6:
+            bmin = np.asarray(z.get("min_mm", [0.0, 0.0, 0.0]), dtype=np.float64)
+            bmax = np.asarray(z.get("max_mm", [0.0, 0.0, 0.0]), dtype=np.float64)
+            zext = np.maximum(bmax - bmin, 0.0)
+            zvol = float(zext[0] * zext[1] * zext[2])
+            if zvol / mesh_vol > max_box_vol_frac:
+                rejected.append({
+                    "name": str(z.get("name") or f"ExemptZone_{idx + 1}"),
+                    "reason": f"Box exempt zone covers {100.0 * zvol / mesh_vol:.0f}% of mesh bbox volume (> {100.0 * max_box_vol_frac:.0f}% anti-waiver cap)",
+                })
+                continue
+        kept.append(z)
+    return kept, rejected
+
+
 def _match_exempt_root_zone(pts: np.ndarray, zones: Sequence[Dict[str, Any]]) -> Optional[str]:
     """Return zone name if >= 80% of chain edge midpoints lie inside a declared exempt datum zone."""
     if not zones or len(pts) == 0:
@@ -327,7 +438,31 @@ def audit_mesh_transitions(
     """
     t0 = time.perf_counter()
     pol: Dict[str, Any] = {**DEFAULT_TRANSITION_POLICY, **(policy or {})}
-    zones: List[Dict[str, Any]] = list(exempt_root_zones or [])
+    raw_zones: List[Dict[str, Any]] = list(exempt_root_zones or [])
+    zones, rejected_zones = _filter_exempt_root_zones(
+        raw_zones,
+        mesh.bounds if (mesh is not None and len(getattr(mesh, "faces", ())) > 0) else None,
+    )
+
+    if mesh is None or len(getattr(mesh, "faces", ())) == 0:
+        return {
+            "elapsed_s": round(time.perf_counter() - t0, 3),
+            "edges_scanned": 0,
+            "counts": {
+                "misaligned_step_crescents": 0,
+                "acute_grazing_pinches": 0,
+                "choppy_sliver_patches": 0,
+                "sharp_unfilleted_roots": 0,
+                "exempted_sharp_roots": 0,
+            },
+            "misaligned_step_crescents": [],
+            "acute_grazing_pinches": [],
+            "choppy_sliver_patches": [],
+            "sharp_unfilleted_roots": [],
+            "exempted_sharp_roots": [],
+            "rejected_exempt_zones": rejected_zones,
+            "_flagged_faces": {},
+        }
 
     adj = np.asarray(mesh.face_adjacency, dtype=np.int64)
     edges = np.asarray(mesh.face_adjacency_edges, dtype=np.int64)
@@ -348,6 +483,7 @@ def audit_mesh_transitions(
             "choppy_sliver_patches": [],
             "sharp_unfilleted_roots": [],
             "exempted_sharp_roots": [],
+            "rejected_exempt_zones": rejected_zones,
             "_flagged_faces": {},
         }
 
@@ -366,10 +502,9 @@ def audit_mesh_transitions(
     ehat = evec / np.maximum(elen[:, None], 1e-12)
     mid = 0.5 * (v0 + v1)
 
-    c0 = cents[adj[:, 0]]
-    c1 = cents[adj[:, 1]]
-    # (c1 - c0) . n0 > 0 => faces fold TOWARD each other (CONCAVE); < 0 => CONVEX
-    sign = np.where(np.einsum("ij,ij->i", c1 - c0, n0) > 0.0, -1.0, 1.0)
+    # Exact opposite-vertex convexity (`mesh.face_adjacency_convex`) avoids centroid-offset sign flips on skewed triangles
+    adj_convex = np.asarray(mesh.face_adjacency_convex, dtype=bool)
+    sign = np.where(adj_convex, 1.0, -1.0)
     cos_a = np.clip(np.einsum("ij,ij->i", n0, n1), -1.0, 1.0)
     ang_deg = sign * np.degrees(np.arccos(cos_a))
 
@@ -633,6 +768,7 @@ def audit_mesh_transitions(
         "choppy_sliver_patches": sliver_patches,
         "sharp_unfilleted_roots": sharp_chains,
         "exempted_sharp_roots": exempt_chains,
+        "rejected_exempt_zones": rejected_zones,
         "_flagged_faces": flagged_faces,
     }
 
@@ -657,10 +793,41 @@ def audit_mesh_seams(
     spec: Optional[Dict[str, Any]] = None,
     *,
     base_dir: Optional[Path] = None,
+    precomputed_transitions: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run deterministic 3D seam-protrusion, void-intrusion, envelope, and FEA notch-spike invariants on `mesh`."""
     cfg = dict(spec or {})
     name = str(cfg.get("name", "Part"))
+
+    if mesh is None or len(getattr(mesh, "faces", ())) == 0 or len(getattr(mesh, "vertices", ())) == 0:
+        return {
+            "name": name,
+            "watertight": False,
+            "n_faces": 0,
+            "max_radius_mm": 0.0,
+            "axial_span_mm": [0.0, 0.0],
+            "tip_clearance_mm": None,
+            "exposed_root_cap_area_mm2": 0.0,
+            "exposed_root_cap_faces": 0,
+            "pocket_checks": [],
+            "fea_notch_check": _check_fea_notch_spike(cfg, base_dir=base_dir),
+            "transitions": None,
+            "defects": [
+                {
+                    "code": "EMPTY_MESH",
+                    "severity": "FAIL",
+                    "point_mm": [0.0, 0.0, 0.0],
+                    "feature_size_mm": 5.0,
+                    "message": f"Target mesh `{name}` contains 0 faces; cannot verify seams.",
+                    "suggested_fix": "Verify CAD export produces a non-empty watertight solid mesh.",
+                }
+            ],
+            "fail_count": 1,
+            "warn_count": 0,
+            "passed": False,
+            "_flagged_faces": {},
+        }
+
     e_ax, e_u, e_v = _axis_frame(cfg.get("axis", "X"))
     origin = np.asarray(cfg.get("axis_origin_mm", [0.0, 0.0, 0.0]), dtype=np.float64)
 
@@ -851,19 +1018,29 @@ def audit_mesh_seams(
     # 4. FEA Non-BC Notch Spike Auto-Flagging (`vm_max / vm_p99 > 2.5x`)
     # ------------------------------------------------------------------
     fea_check = _check_fea_notch_spike(cfg, base_dir=base_dir)
-    if fea_check and fea_check.get("found") and not fea_check.get("passed"):
+    if fea_check and not fea_check.get("passed"):
         hpt = fea_check.get("hotspot_mm") or [float(np.mean(verts[:, 0])), float(np.mean(verts[:, 1])), float(np.mean(verts[:, 2]))]
-        defects.append({
-            "code": "FEA_NOTCH_SPIKE",
-            "severity": "FAIL",
-            "point_mm": hpt,
-            "feature_size_mm": 5.0,
-            "message": (
-                f"FEA non-BC notch stress spike ({fea_check['vm_key']}): vm_max/vm_p99 = {fea_check['ratio']:.2f}x > {fea_check['limit']:.1f}x "
-                f"({fea_check['vm_max_MPa']:.1f} vs {fea_check['vm_p99_MPa']:.1f} MPa) at ({hpt[0]:.1f}, {hpt[1]:.1f}, {hpt[2]:.1f}) mm!"
-            ),
-            "suggested_fix": "Inspect the macro contact sheet at this seam coordinate and add a generous root fillet / smooth loft transition to remove the sharp re-entrant notch.",
-        })
+        if fea_check.get("unverified"):
+            defects.append({
+                "code": str(fea_check.get("code") or "UNVERIFIED_FEA_NOTCH"),
+                "severity": "FAIL",
+                "point_mm": hpt,
+                "feature_size_mm": 5.0,
+                "message": f"FEA notch check failed closed: {fea_check.get('detail', 'missing or corrupt FEA archive')}",
+                "suggested_fix": "Regenerate a valid finite nodal stress .npz/.json archive and verify BC exclusion masks leave non-BC nodes.",
+            })
+        else:
+            defects.append({
+                "code": "FEA_NOTCH_SPIKE",
+                "severity": "FAIL",
+                "point_mm": hpt,
+                "feature_size_mm": 5.0,
+                "message": (
+                    f"FEA non-BC notch stress spike ({fea_check['vm_key']}): vm_max/vm_p99 = {fea_check['ratio']:.2f}x > {fea_check['limit']:.1f}x "
+                    f"({fea_check['vm_max_MPa']:.1f} vs {fea_check['vm_p99_MPa']:.1f} MPa) at ({hpt[0]:.1f}, {hpt[1]:.1f}, {hpt[2]:.1f}) mm!"
+                ),
+                "suggested_fix": "Inspect the macro contact sheet at this seam coordinate and add a generous root fillet / smooth loft transition to remove the sharp re-entrant notch.",
+            })
 
     # ------------------------------------------------------------------
     # 5. Blind Geometry-Transition & Seam-Continuity Audit (4 classes)
@@ -885,7 +1062,7 @@ def audit_mesh_seams(
                 if isinstance(ep, dict):
                     exempt_zones.append({"kind": "plane", **ep})
 
-        t_res = audit_mesh_transitions(mesh, policy=t_pol, exempt_root_zones=exempt_zones)
+        t_res = precomputed_transitions if precomputed_transitions is not None else audit_mesh_transitions(mesh, policy=t_pol, exempt_root_zones=exempt_zones)
         for fk, farr in (t_res.get("_flagged_faces") or {}).items():
             if len(farr) > 0:
                 flagged_faces[fk] = farr
@@ -1005,6 +1182,16 @@ def render_macro_seam_contact_sheet(
     """
     cfg = dict(spec or {})
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if mesh is None or len(getattr(mesh, "faces", ())) == 0 or mesh.bounds is None:
+        fig, ax = plt.subplots(figsize=(6.4, 4.0), dpi=120)
+        fig.patch.set_facecolor(_BG_CANVAS)
+        ax.set_facecolor(_BG_AXES)
+        ax.text(0.5, 0.5, f"Empty mesh: {audit_res.get('name', 'Part')}", ha="center", va="center", color=_DANGER_RED, fontsize=12)
+        ax.set_axis_off()
+        fig.savefig(out_path, facecolor=_BG_CANVAS)
+        plt.close(fig)
+        return out_path
+
     e_ax, e_u, e_v = _axis_frame(cfg.get("axis", "X"))
     origin = np.asarray(cfg.get("axis_origin_mm", [0.0, 0.0, 0.0]), dtype=np.float64)
 
@@ -1016,11 +1203,14 @@ def render_macro_seam_contact_sheet(
     bbox_ctr = 0.5 * (bbox_min + bbox_max)
     diag = float(np.linalg.norm(bbox_max - bbox_min))
 
-    # Gather flagged triangle sets for red/orange highlight overlay
+    # Vectorized boolean mask of flagged defect faces (replaces Python set membership loops across 6 tiles)
     flagged_map: Dict[str, np.ndarray] = audit_res.get("_flagged_faces") or {}
-    all_flag_set = set()
+    is_flagged = np.zeros(len(tris), dtype=bool)
     for arr in flagged_map.values():
-        all_flag_set.update(int(i) for i in arr)
+        idx_arr = np.asarray(arr, dtype=np.int64)
+        idx_arr = idx_arr[(idx_arr >= 0) & (idx_arr < len(tris))]
+        if len(idx_arr) > 0:
+            is_flagged[idx_arr] = True
 
     # Assemble up to 6 macro camera targets (FAIL defects first, then WARN transition defects!)
     targets: List[Dict[str, Any]] = []
@@ -1125,8 +1315,9 @@ def render_macro_seam_contact_sheet(
             local_idx = np.arange(min(len(tris), 2500))
 
         # Decimate background faces if huge while ALWAYS keeping 100% of flagged defect faces!
-        flag_local = np.array([i for i in local_idx if int(i) in all_flag_set], dtype=np.int64)
-        bg_local = np.array([i for i in local_idx if int(i) not in all_flag_set], dtype=np.int64)
+        local_flag_mask = is_flagged[local_idx]
+        flag_local = local_idx[local_flag_mask]
+        bg_local = local_idx[~local_flag_mask]
         if len(bg_local) > 3200:
             stride = max(1, len(bg_local) // 3200)
             bg_local = bg_local[::stride]
@@ -1277,14 +1468,15 @@ def run_seam_protrusion_audit(design: DesignIR, out_dir: Path) -> List[GradeCard
             )
         )
         if res["exposed_root_cap_area_mm2"] > 0.0:
+            rc_lim = float(spec.get("root_cap_min_area_mm2", 0.40))
             metrics.append(
                 Metric(
                     f"{name} Exposed Root-Cap Area",
                     res["exposed_root_cap_area_mm2"],
                     "mm²",
-                    "< 0.40 mm²",
+                    f"< {rc_lim:.2f} mm²",
                     None,
-                    Status.PASS if res["exposed_root_cap_area_mm2"] < float(spec.get("root_cap_min_area_mm2", 0.40)) else Status.FAIL,
+                    Status.PASS if res["exposed_root_cap_area_mm2"] < rc_lim else Status.FAIL,
                 )
             )
         tr = res.get("transitions")
@@ -1320,8 +1512,9 @@ def run_seam_protrusion_audit(design: DesignIR, out_dir: Path) -> List[GradeCard
     rep_path = out_dir / "seam_protrusion_audit.json"
     rep_path.write_text(
         json.dumps(
-            {"targets": summaries, "total_defects": total_defects, "total_warnings": total_warnings},
+            _sanitize_json_obj({"targets": summaries, "total_defects": total_defects, "total_warnings": total_warnings}),
             indent=2,
+            allow_nan=False,
         ),
         encoding="utf-8",
     )
@@ -1425,7 +1618,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         spec_sheet["max_sharp_roots"] = args.max_roots
 
     if args.sheet is not None:
-        seam_res = audit_mesh_seams(mesh, spec_sheet)
+        seam_res = audit_mesh_seams(mesh, spec_sheet, precomputed_transitions=res)
         render_macro_seam_contact_sheet(mesh, seam_res, args.sheet, spec=spec_sheet)
         print(f"Sheet -> {args.sheet}")
 

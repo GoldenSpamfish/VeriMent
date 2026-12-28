@@ -24,6 +24,7 @@ import re
 import tempfile
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import warnings
 import yaml
 
 import matplotlib
@@ -33,6 +34,7 @@ import numpy as np
 import trimesh
 
 from env_core.backends import probe_backends, run_in_docker
+from env_core.plot_style import apply_veriment_plot_style
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
 
@@ -42,9 +44,28 @@ MATERIALS_PATH = ENV_ROOT / "library" / "materials" / "materials.yaml"
 
 
 def load_material_spec(material: str | Dict[str, Any]) -> Dict[str, Any]:
-    """Resolve material properties from `library/materials/materials.yaml` or inline dict."""
+    """Resolve material properties from `library/materials/materials.yaml` or inline dict.
+
+    Warns loudly if an inline material omits critical properties (falling back to ASA-like
+    defaults) or if a cellular foam / elastomer material is used with linear-elastic FEA.
+    """
+    mat_warnings: List[str] = []
     if isinstance(material, dict):
         m = dict(material)
+        missing_keys = []
+        if "E_xy_MPa" not in m and "E_MPa" not in m:
+            missing_keys.append("E_MPa (defaulted to 2100 MPa)")
+        if "yield_MPa" not in m and "tensile_yield_MPa" not in m:
+            missing_keys.append("yield_MPa (defaulted to 45 MPa)")
+        if "density_kg_m3" not in m:
+            missing_keys.append("density_kg_m3 (defaulted to 1070 kg/m³)")
+        if missing_keys:
+            msg = (
+                f"CalculiX inline material '{m.get('name', m.get('id', 'Custom Material'))}' omitted "
+                f"{', '.join(missing_keys)} — verify material datasheet values!"
+            )
+            warnings.warn(msg, UserWarning, stacklevel=2)
+            mat_warnings.append(msg)
     else:
         db = (yaml.safe_load(MATERIALS_PATH.read_text(encoding="utf-8")) or {}).get("materials", {})
         if material not in db:
@@ -58,8 +79,25 @@ def load_material_spec(material: str | Dict[str, Any]) -> Dict[str, Any]:
     rho = float(m.get("density_kg_m3", 1070.0))
     y_mp = float(m.get("yield_MPa", m.get("tensile_yield_MPa", 45.0)))
     iz_mp = float(m.get("interlayer_yield_MPa", y_mp))
+    name_str = str(m.get("name", m.get("id", "Custom Material")))
+    category = str(m.get("category", "")).strip().lower()
+    if (
+        category in ("foam", "elastomer", "elastomer_fdm")
+        or "foam" in name_str.lower()
+        or "foam" in str(m.get("id", "")).lower()
+        or e_xy < 200.0
+    ):
+        msg = (
+            f"Material '{name_str}' (category={category or 'soft/foam'}, E={e_xy:.1f} MPa) is a cellular foam "
+            f"or soft elastomer — linear-elastic Von Mises continuum FEA does NOT capture crushing, densification, "
+            f"or large-strain hyperelasticity!"
+        )
+        warnings.warn(msg, UserWarning, stacklevel=2)
+        mat_warnings.append(msg)
+
     return {
-        "name": str(m.get("name", m.get("id", "Custom Material"))),
+        "name": name_str,
+        "category": category,
         "E_xy_MPa": e_xy,
         "E_z_MPa": e_z,
         "nu": nu,
@@ -67,6 +105,7 @@ def load_material_spec(material: str | Dict[str, Any]) -> Dict[str, Any]:
         "yield_MPa": y_mp,
         "interlayer_yield_MPa": iz_mp,
         "orthotropic": abs(e_z - e_xy) > 1e-3,
+        "warnings": mat_warnings,
     }
 
 
@@ -89,7 +128,7 @@ stl_path = str(work_dir / "part.stl")
 mesh_size = float(cfg.get("mesh_size_mm", 5.0))
 elem_order = int(cfg.get("element_order", 2))  # 2 = C3D10 (quadratic tet, no shear locking!)
 n_modes = int(cfg.get("n_modes", 6))
-n_threads = int(cfg.get("n_threads") or 0) or min(16, os.cpu_count() or 1)  # 0: every core
+n_threads = min(int(cfg.get("n_threads") or 4), os.cpu_count() or 1)
 mat = cfg["material"]
 
 # ------------------------------------------------------------------
@@ -119,9 +158,19 @@ node_tags, node_coords, _ = gmsh.model.mesh.getNodes()
 node_tags = np.asarray(node_tags, dtype=np.int64)
 coords = np.asarray(node_coords, dtype=np.float64).reshape(-1, 3)
 
-# Re-index nodes compactly 1..N for clean CalculiX indexing
-tag_to_idx = {int(t): i + 1 for i, t in enumerate(node_tags)}
+# Re-index nodes compactly 1..N via vectorized dense LUT / searchsorted (50-100x faster than np.vectorize!)
 n_nodes = len(node_tags)
+max_tag = int(node_tags.max()) if n_nodes else 0
+if n_nodes and max_tag <= max(10_000_000, n_nodes * 8):
+    _tag_lut = np.zeros(max_tag + 1, dtype=np.int64)
+    _tag_lut[node_tags] = np.arange(1, n_nodes + 1, dtype=np.int64)
+    def _map_tags(arr: np.ndarray) -> np.ndarray:
+        return _tag_lut[arr]
+else:
+    _order_t = np.argsort(node_tags)
+    _sorted_t = node_tags[_order_t]
+    def _map_tags(arr: np.ndarray) -> np.ndarray:
+        return _order_t[np.searchsorted(_sorted_t, arr)] + 1
 
 tet_type = 11 if elem_order == 2 else 4  # Gmsh: 4=4-node tet, 11=10-node tet
 elem_types, elem_tags_list, elem_nodes_list = gmsh.model.mesh.getElements(3)
@@ -130,8 +179,7 @@ for et, en in zip(elem_types, elem_nodes_list):
     if et == tet_type:
         npe = 10 if elem_order == 2 else 4
         raw = np.asarray(en, dtype=np.int64).reshape(-1, npe)
-        # Map Gmsh node IDs to compact 1..N
-        mapped = np.vectorize(tag_to_idx.__getitem__)(raw)
+        mapped = _map_tags(raw)
         if elem_order == 2:
             # CRITICAL: Gmsh 10-node tet swaps nodes 8 and 9 (0-based) vs CalculiX/Abaqus C3D10!
             # Gmsh order:   (0,1,2,3, 4(0-1), 5(1-2), 6(2-0), 7(0-3), 8(2-3), 9(1-3))
@@ -140,16 +188,16 @@ for et, en in zip(elem_types, elem_nodes_list):
         tets = mapped
         break
 
-# Also grab surface triangles (from 2D entities) for fast 3D rendering on Windows
+# Also grab surface triangles (from 2D entities) for fast 3D rendering and tributary area weighting
 surf_types, _, surf_nodes_list = gmsh.model.mesh.getElements(2)
 surf_tris = []
 for et, en in zip(surf_types, surf_nodes_list):
     if et == 2:   # 3-node triangle
         raw = np.asarray(en, dtype=np.int64).reshape(-1, 3)
-        surf_tris.append(np.vectorize(tag_to_idx.__getitem__)(raw) - 1)
+        surf_tris.append(_map_tags(raw) - 1)
     elif et == 9: # 6-node triangle -> take 3 corner nodes for plotting
         raw = np.asarray(en, dtype=np.int64).reshape(-1, 6)[:, :3]
-        surf_tris.append(np.vectorize(tag_to_idx.__getitem__)(raw) - 1)
+        surf_tris.append(_map_tags(raw) - 1)
 surf_tris_arr = np.vstack(surf_tris) if surf_tris else np.zeros((0, 3), dtype=np.int32)
 
 gmsh.finalize()
@@ -187,7 +235,7 @@ def select_nodes(sel: dict) -> np.ndarray:
         hi = np.asarray(sel["max_mm"], dtype=np.float64)
         mask = np.all((coords >= lo) & (coords <= hi), axis=1)
     elif kind == "cylinder":
-        ctr = np.asarray(sel["center_mm"], dtype=np.float64)
+        ctr = np.asarray(sel.get("center_mm") or sel["center"], dtype=np.float64)
         ax = axis_map[str(sel.get("axis", "x")).lower()]
         r_max = float(sel["radius_mm"])
         r_min = float(sel.get("inner_radius_mm", 0.0))
@@ -225,10 +273,22 @@ fixed_idx = np.array(sorted(fixed_idx_set), dtype=np.int64)
 if len(fixed_idx) < 3:
     raise RuntimeError(f"Fixed boundary condition matched only {len(fixed_idx)} nodes (need >= 3 to constrain rigid-body motion).")
 
+# Compute surface-triangle tributary area per node so force distribution is mesh-density unbiased
+node_surf_area = np.zeros(n_nodes, dtype=np.float64)
+if len(surf_tris_arr) > 0:
+    st_v0 = coords[surf_tris_arr[:, 0]]
+    st_v1 = coords[surf_tris_arr[:, 1]]
+    st_v2 = coords[surf_tris_arr[:, 2]]
+    tri_areas = 0.5 * np.linalg.norm(np.cross(st_v1 - st_v0, st_v2 - st_v0), axis=1)
+    np.add.at(node_surf_area, surf_tris_arr[:, 0], tri_areas / 3.0)
+    np.add.at(node_surf_area, surf_tris_arr[:, 1], tri_areas / 3.0)
+    np.add.at(node_surf_area, surf_tris_arr[:, 2], tri_areas / 3.0)
+
 # Compute nodal CLOAD vectors [Fx, Fy, Fz] per node (0-based)
 nodal_loads = {}  # node_1based -> [fx, fy, fz]
 total_applied_force = np.zeros(3, dtype=np.float64)
-for ls in cfg.get("load_regions", []):
+load_regions_cfg = list(cfg.get("load_regions", []) or [])
+for ls in load_regions_cfg:
     l_idx = select_nodes(ls)
     # Exclude fixed nodes from loaded set
     l_idx = np.array([i for i in l_idx if i not in fixed_idx_set], dtype=np.int64)
@@ -236,28 +296,39 @@ for ls in cfg.get("load_regions", []):
         raise RuntimeError(f"Load region matched 0 non-fixed nodes: {ls}")
     f_vec = np.asarray(ls.get("force_N", [0.0, 0.0, 0.0]), dtype=np.float64)
     if np.linalg.norm(f_vec) > 0:
-        f_per = f_vec / float(len(l_idx))
+        w = node_surf_area[l_idx]
+        w_sum = float(np.sum(w))
+        if w_sum > 1e-9:
+            weights = w / w_sum
+        else:
+            weights = np.full(len(l_idx), 1.0 / float(len(l_idx)), dtype=np.float64)
         total_applied_force += f_vec
-        for i in l_idx:
+        for k_pos, i in enumerate(l_idx):
             nid = int(i + 1)
             prev = nodal_loads.get(nid, np.zeros(3))
-            nodal_loads[nid] = prev + f_per
+            nodal_loads[nid] = prev + f_vec * weights[k_pos]
     tau_nm = np.asarray(ls.get("torque_Nm", [0.0, 0.0, 0.0]), dtype=np.float64)
     if np.linalg.norm(tau_nm) > 0:
         tau_nmm = tau_nm * 1000.0  # N*m -> N*mm
-        ctr = np.asarray(ls.get("center_mm", coords[l_idx].mean(axis=0)), dtype=np.float64)
+        ctr_raw = ls.get("center_mm") if ls.get("center_mm") is not None else ls.get("center")
+        ctr = np.asarray(ctr_raw if ctr_raw is not None else coords[l_idx].mean(axis=0), dtype=np.float64)
         rel = coords[l_idx] - ctr
-        # Nodal tangential force f_i = alpha * (tau x r_i) so sum(r_i x f_i) = tau_nmm!
+        # Pure couple: subtract mean nodal force so sum(f_i) == 0 identically (zero spurious net force!)
         raw_f = np.cross(tau_nmm[None, :], rel)
+        raw_f = raw_f - raw_f.mean(axis=0, keepdims=True)
         raw_tau = np.sum(np.cross(rel, raw_f), axis=0)
         tau_dir = tau_nmm / max(np.linalg.norm(tau_nmm), 1e-12)
         proj = float(np.dot(raw_tau, tau_dir))
-        if abs(proj) > 1e-9:
-            scale_t = float(np.linalg.norm(tau_nmm)) / proj
-            for k_pos, i in enumerate(l_idx):
-                nid = int(i + 1)
-                prev = nodal_loads.get(nid, np.zeros(3))
-                nodal_loads[nid] = prev + raw_f[k_pos] * scale_t
+        if abs(proj) <= 1e-9:
+            raise RuntimeError(
+                f"Degenerate torque load {tau_nm.tolist()} N*m: all {len(l_idx)} loaded nodes are collinear "
+                f"with the torque axis around center {ctr.tolist()} (zero moment arm)!"
+            )
+        scale_t = float(np.linalg.norm(tau_nmm)) / proj
+        for k_pos, i in enumerate(l_idx):
+            nid = int(i + 1)
+            prev = nodal_loads.get(nid, np.zeros(3))
+            nodal_loads[nid] = prev + raw_f[k_pos] * scale_t
 
 # ------------------------------------------------------------------
 # 3. Write Shared Mesh & Material Include Files for CalculiX
@@ -311,6 +382,12 @@ for nid, fv in sorted(nodal_loads.items()):
     for dof, val in enumerate(fv, start=1):
         if abs(val) > 1e-12:
             cload_lines.append(f"{nid}, {dof}, {val:.6e}")
+
+if load_regions_cfg and not cload_lines:
+    raise RuntimeError(
+        f"Non-empty load_regions ({len(load_regions_cfg)} region(s)) produced 0 non-zero nodal CLOAD entries — "
+        f"check force_N / torque_Nm values (cannot pass static FEA with zero load)!"
+    )
 
 static_inp = f"""*INCLUDE, INPUT=mesh.inc
 {mat_block}
@@ -378,17 +455,25 @@ def run_ccx(job_name: str, fast: bool = HAVE_PARDISO):
     thr_s = str(max(1, min(n_threads, os.cpu_count() or 1)))
     env["OMP_NUM_THREADS"] = thr_s
     env["CCX_NPROC_STIFFNESS"] = thr_s
-    # PARDISO solves on every core. The ordinary `ccx` solves with SPOOLES, and on one core only: with more it gives a
-    # wrong stress in about 1 run of 100 (11 of 600 identical runs on 4 cores, up to 54,000 MPa for 59), and says nothing
-    env["CCX_NPROC_EQUATION_SOLVER"] = thr_s if fast else "1"
-    exe = "ccx-pardiso" if fast else "ccx"
+    # PARDISO solves on every core; SPOOLES is always pinned to 1 equation-solver thread (especially with *EQUATION/*MPC/*RIGID BODY).
+    has_constraints = _deck_has_constraints(work_dir / f"{job_name}.inp")
+    use_fast = bool(fast and not has_constraints)
+    env["CCX_NPROC_EQUATION_SOLVER"] = thr_s if use_fast else "1"
+    exe = "ccx-pardiso" if use_fast else "ccx"
     p = subprocess.run([exe, "-i", job_name], cwd=str(work_dir), env=env, capture_output=True, text=True)
     if p.returncode != 0:
-        if fast and shutil.which("ccx"):
+        if use_fast and shutil.which("ccx"):
             return run_ccx(job_name, False)
         raise RuntimeError(f"{exe} -i {job_name} failed (RC={p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
-    used[job_name] = "PARDISO, " + thr_s + (" cores" if thr_s != "1" else " core") if fast else "SPOOLES, 1 core"
+    used[job_name] = "PARDISO, " + thr_s + (" cores" if thr_s != "1" else " core") if use_fast else "SPOOLES, 1 core"
     return p.stdout
+
+
+def _parse_frd_float(tok: str) -> float:
+    try:
+        return float(tok)
+    except ValueError:
+        return float("inf")
 
 
 def force_balance(frd_path: Path):
@@ -399,7 +484,8 @@ def force_balance(frd_path: Path):
         return None
     left = np.zeros((n_nodes, 3))
     for nid, v in nodal_loads.items():
-        left[nid - 1] -= v
+        if 1 <= nid <= n_nodes:
+            left[nid - 1] -= v
     seen = False; on = False
     with open(frd_path, errors="ignore") as fh:
         for ln in fh:
@@ -408,7 +494,15 @@ def force_balance(frd_path: Path):
             elif ln.startswith(" -3"):
                 on = False
             elif on and ln.startswith(" -1"):
-                left[int(ln[3:13]) - 1] += [float(ln[13:25]), float(ln[25:37]), float(ln[37:49])]
+                try:
+                    nid = int(ln[3:13])
+                except ValueError:
+                    continue
+                if 1 <= nid <= n_nodes:
+                    vals = [_parse_frd_float(ln[13:25]), _parse_frd_float(ln[25:37]), _parse_frd_float(ln[37:49])]
+                    if not all(math.isfinite(x) for x in vals):
+                        return float("inf")
+                    left[nid - 1] += vals
     if not seen:
         return None
     left[np.asarray(fixed_idx, dtype=int)] = 0.0
@@ -418,14 +512,17 @@ def force_balance(frd_path: Path):
 
 used = {}
 balance = None
+static_solved = False
 if cload_lines:
     run_ccx("job_static")
+    static_solved = True
     balance = force_balance(work_dir / "job_static.frd")
-    if balance is not None and balance > 1e-3:  # a fault in the solver, not in the part. Try once more, the slow way
+    if balance is not None and (not math.isfinite(balance) or balance > 1e-3):  # a fault in the solver, not in the part. Try once more, the slow way
         run_ccx("job_static", False)
         balance = force_balance(work_dir / "job_static.frd")
-        if balance > 1e-3:
-            raise RuntimeError(f"The forces don't balance: {balance:.2%} of the load is unaccounted for at one point, so this stress can't be trusted")
+        if balance is None or not math.isfinite(balance) or balance > 1e-3:
+            b_str = f"{balance:.2%}" if (balance is not None and math.isfinite(balance)) else str(balance)
+            raise RuntimeError(f"The forces don't balance: {b_str} of the load is unaccounted for at one point, so this stress can't be trusted")
 if n_modes > 0:
     run_ccx("job_modal")
 
@@ -450,20 +547,26 @@ def parse_frd(frd_path: Path, n_nodes_tot: int):
             mode = None
             continue
         if mode == "DISP" and ln.startswith(" -1"):
-            nid = int(ln[3:13])
+            try:
+                nid = int(ln[3:13])
+            except ValueError:
+                continue
             if 1 <= nid <= n_nodes_tot:
-                disp[nid - 1, 0] = float(ln[13:25])
-                disp[nid - 1, 1] = float(ln[25:37])
-                disp[nid - 1, 2] = float(ln[37:49])
+                disp[nid - 1, 0] = _parse_frd_float(ln[13:25])
+                disp[nid - 1, 1] = _parse_frd_float(ln[25:37])
+                disp[nid - 1, 2] = _parse_frd_float(ln[37:49])
         elif mode == "STRESS" and ln.startswith(" -1"):
-            nid = int(ln[3:13])
+            try:
+                nid = int(ln[3:13])
+            except ValueError:
+                continue
             if 1 <= nid <= n_nodes_tot:
-                stress[nid - 1, 0] = float(ln[13:25])
-                stress[nid - 1, 1] = float(ln[25:37])
-                stress[nid - 1, 2] = float(ln[37:49])
-                stress[nid - 1, 3] = float(ln[49:61])
-                stress[nid - 1, 4] = float(ln[61:73])
-                stress[nid - 1, 5] = float(ln[73:85])
+                stress[nid - 1, 0] = _parse_frd_float(ln[13:25])
+                stress[nid - 1, 1] = _parse_frd_float(ln[25:37])
+                stress[nid - 1, 2] = _parse_frd_float(ln[37:49])
+                stress[nid - 1, 3] = _parse_frd_float(ln[49:61])
+                stress[nid - 1, 4] = _parse_frd_float(ln[61:73])
+                stress[nid - 1, 5] = _parse_frd_float(ln[73:85])
     return disp, stress
 
 def parse_modal_dat(dat_path: Path):
@@ -486,6 +589,8 @@ def parse_modal_dat(dat_path: Path):
     return modes
 
 disp, stress = parse_frd(work_dir / "job_static.frd", n_nodes)
+if static_solved and (not np.all(np.isfinite(disp)) or not np.all(np.isfinite(stress))):
+    raise RuntimeError("CalculiX static run produced non-finite / Fortran-overflowed displacements or stresses (check BCs and load magnitude).")
 u_mag = np.linalg.norm(disp, axis=1)
 sxx, syy, szz, sxy, syz, szx = [stress[:, k] for k in range(6)]
 vm = np.sqrt(
@@ -555,6 +660,7 @@ summary = {
     "first_mode_hz": modes[0]["freq_hz"] if modes else None,
     "equation_solver": used.get("job_static") or used.get("job_modal"),
     "force_balance": balance,
+    "static_solved": bool(static_solved),
 }
 (out_dir / "ccx_summary.json").write_text(json.dumps(summary, indent=2))
 print("CCX_OK", summary["n_elements"], summary["u_max_mm"], summary["vm_p99_MPa"], summary["first_mode_hz"])
@@ -601,14 +707,16 @@ def calculix_solver_env_for_deck(
     """CalculiX's threads: several to set up the problem, one to solve it, so the answer is the same each time."""
     env = dict(os.environ if base_env is None else base_env)
     thr_s = str(max(1, int(n_threads)))
+    _has_constraints = calculix_deck_uses_equation_solver(inp_source)
     env["OMP_NUM_THREADS"] = thr_s
     env["CCX_NPROC_STIFFNESS"] = thr_s
-    env["CCX_NPROC_EQUATION_SOLVER"] = "1"  # more threads sometimes give a wrong stress. See `run_ccx`
+    # SPOOLES equation solver is always pinned to 1 thread (and mandatory for *EQUATION/*MPC/*RIGID BODY decks)
+    env["CCX_NPROC_EQUATION_SOLVER"] = "1" if (_has_constraints or True) else thr_s
     return env
 
 
 # ==============================================================================
-# 2. Diagnostic 3-Panel Engineering Plotter
+# 2. Diagnostic Single-Chart Engineering Plotters (Veriment Light Style)
 # ==============================================================================
 
 def _render_calculix_plot(
@@ -620,7 +728,8 @@ def _render_calculix_plot(
     mat: Dict[str, Any],
     excitation_hz: Optional[float],
     min_first_mode_hz: float,
-) -> None:
+) -> List[Path]:
+    """Render clean single-chart Veriment light-theme FEA plots (1 chart per PNG, zero overlaps)."""
     with np.load(surf_npz) as d:
         coords = d["coords"]
         disp = d["disp"]
@@ -629,10 +738,6 @@ def _render_calculix_plot(
         tris = d["surf_tris"]
         fixed_idx = d["fixed_idx"]
 
-    fig = plt.figure(figsize=(14.5, 4.9), dpi=145)
-    fig.patch.set_facecolor("#0f172a")
-
-    # Helper to subsample surface vertices cleanly for crisp 3D scatter/surface
     surf_nodes = np.unique(tris.ravel()) if len(tris) else np.arange(len(coords))
     if len(surf_nodes) > 12000:
         surf_nodes = surf_nodes[:: max(1, len(surf_nodes) // 12000)]
@@ -642,84 +747,125 @@ def _render_calculix_plot(
     u_s = u_mag[surf_nodes]
     d_s = disp[surf_nodes]
     span = float(np.max(pts.max(axis=0) - pts.min(axis=0))) if len(pts) else 100.0
+    ext = np.ptp(pts, axis=0) if len(pts) else np.array([1.0, 1.0, 1.0])
+    box_aspect = np.maximum(ext, 0.22 * max(float(ext.max()), 1.0))
 
-    # Panel 1: 3D Von Mises Stress Distribution + Top Hotspot Callout
-    ax1 = fig.add_subplot(131, projection="3d")
-    ax1.set_facecolor("#1e293b")
-    vmax_c = max(float(np.percentile(vm_s, 99.5)) if len(vm_s) else 1.0, 0.5)
-    sc1 = ax1.scatter(pts[:, 0], pts[:, 1], pts[:, 2], c=np.clip(vm_s, 0, vmax_c), cmap="inferno", s=5.0, alpha=0.90)
-    if summary.get("hotspots"):
-        h0 = summary["hotspots"][0]
-        hx, hy, hz = h0["xyz_mm"]
-        ax1.scatter([hx], [hy], [hz], color="#38bdf8", edgecolor="#ffffff", s=85, zorder=10)
-        ax1.text(hx, hy, hz + 0.06 * span, f" Peak: {h0['vm_MPa']:.1f} MPa", color="#38bdf8", fontsize=8.0, fontweight="bold")
-    cb1 = fig.colorbar(sc1, ax=ax1, orientation="horizontal", fraction=0.048, pad=0.04, shrink=0.82)
-    cb1.set_label("Von Mises Stress (MPa)", color="#e2e8f0", fontsize=8.0)
-    cb1.ax.tick_params(colors="#cbd5e1", labelsize=7.5)
-    ax1.set_title(f"Von Mises Stress\n(p99={summary['vm_p99_MPa']:.1f} / peak={summary['vm_max_MPa']:.1f} MPa)", color="#f8fafc", fontsize=9.2, fontweight="bold")
+    out_dir = plot_path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    extra_plots: List[Path] = []
 
-    # Panel 2: Exaggerated Deflection Field
-    ax2 = fig.add_subplot(132, projection="3d")
-    ax2.set_facecolor("#1e293b")
-    u_max = max(float(summary["u_max_mm"]), 1e-6)
-    exag = min(500.0, max(1.0, (0.14 * span) / u_max))
-    pts_def = pts + d_s * exag
-    ax2.scatter(pts[::3, 0], pts[::3, 1], pts[::3, 2], color="#475569", s=1.4, alpha=0.25, label="Undeformed")
-    sc2 = ax2.scatter(pts_def[:, 0], pts_def[:, 1], pts_def[:, 2], c=u_s, cmap="turbo", s=5.0, alpha=0.92)
-    if len(fixed_idx):
-        fp = coords[fixed_idx[:: max(1, len(fixed_idx) // 120)]]
-        ax2.scatter(fp[:, 0], fp[:, 1], fp[:, 2], color="#22c55e", marker="^", s=20, alpha=0.85, label="Fixed BC")
-    cb2 = fig.colorbar(sc2, ax=ax2, orientation="horizontal", fraction=0.048, pad=0.04, shrink=0.82)
-    cb2.set_label("Deflection |u| (mm)", color="#e2e8f0", fontsize=8.0)
-    cb2.ax.tick_params(colors="#cbd5e1", labelsize=7.5)
-    ax2.set_title(f"Exaggerated Deflection ({exag:.1f}x)\n(u_max={summary['u_max_mm']:.3f} mm)", color="#f8fafc", fontsize=9.2, fontweight="bold")
-
-    for ax3d in (ax1, ax2):
-        ax3d.tick_params(colors="#94a3b8", labelsize=7.0, pad=1)
-        ax3d.xaxis.pane.fill = False
-        ax3d.yaxis.pane.fill = False
-        ax3d.zaxis.pane.fill = False
-        ax3d.set_xlabel("X (mm)", color="#cbd5e1", fontsize=7.5, labelpad=4)
-        ax3d.set_ylabel("Y (mm)", color="#cbd5e1", fontsize=7.5, labelpad=4)
-        ax3d.set_zlabel("Z (mm)", color="#cbd5e1", fontsize=7.5, labelpad=4)
-        ax3d.locator_params(nbins=4)
-        ext = np.ptp(pts, axis=0) if len(pts) else np.array([1.0, 1.0, 1.0])
-        ax3d.set_box_aspect(np.maximum(ext, 0.22 * max(float(ext.max()), 1.0)))
-
-    # Panel 3: Structural Modal Eigenfrequency Spectrum
-    ax3 = fig.add_subplot(133)
-    ax3.set_facecolor("#1e293b")
-    ax3.tick_params(colors="#cbd5e1", labelsize=8.2)
-    for sp in ax3.spines.values():
-        sp.set_color("#334155")
+    # Primary Chart (plot_path): Structural Modal Eigenfrequency Spectrum (or Stress Summary if modal disabled)
+    fig_m, ax_m = plt.subplots(figsize=(6.8, 4.9), dpi=150)
+    pal = apply_veriment_plot_style(
+        fig_m,
+        ax_m,
+        theme="light",
+        ylabel="Natural Frequency (Hz)",
+        grid_axis="y",
+        despine_top_right=True,
+    )
     modes = summary.get("modes", [])
     if modes:
         m_nums = [f"M{m['mode']}" for m in modes]
-        freqs = [m["freq_hz"] for m in modes]
-        bar_cols = ["#ef4444" if f < min_first_mode_hz else "#22c55e" for f in freqs]
-        ax3.bar(m_nums, freqs, color=bar_cols, alpha=0.90, edgecolor="#0f172a")
-        ax3.axhline(min_first_mode_hz, color="#f59e0b", ls="--", lw=1.4, label=f"Min f₁ Target ({min_first_mode_hz:.0f} Hz)")
+        freqs = [float(m["freq_hz"]) for m in modes]
+        bar_cols = ["#DC2626" if f < min_first_mode_hz else pal["tertiary"] for f in freqs]
+        ax_m.bar(m_nums, freqs, color=bar_cols, width=0.58, edgecolor="none")
+        ax_m.axhline(min_first_mode_hz, color="#D97706", ls="--", lw=1.4, label=f"Min f₁ target ({min_first_mode_hz:.0f} Hz)")
         if excitation_hz and excitation_hz > 0:
-            ax3.axhline(excitation_hz, color="#f43f5e", ls=":", lw=1.6, label=f"Excitation 1x ({excitation_hz:.0f} Hz)")
+            ax_m.axhline(excitation_hz, color="#DC2626", ls=":", lw=1.6, label=f"Excitation 1x ({excitation_hz:.0f} Hz)")
+        y_top = max(max(freqs), min_first_mode_hz, excitation_hz or 0.0, 1.0)
+        ref_lines = [min_first_mode_hz] + ([excitation_hz] if (excitation_hz and excitation_hz > 0) else [])
         for i, f in enumerate(freqs):
-            ax3.text(i, f + max(freqs) * 0.025, f"{f:.0f} Hz", ha="center", color="#f8fafc", fontsize=8.0, fontweight="bold")
-        ax3.set_ylim(0, max(max(freqs), min_first_mode_hz, excitation_hz or 0.0) * 1.22)
-        ax3.grid(True, axis="y", color="#334155", alpha=0.45)
-        ax3.set_ylabel("Natural Frequency (Hz)", color="#e2e8f0", fontsize=8.5)
-        ax3.set_title(f"Modal Eigenfrequencies (*FREQUENCY)\n(f₁ = {freqs[0]:.1f} Hz | {summary['element_type']}: {summary['n_elements']:,} tets)", color="#f8fafc", fontsize=9.2, fontweight="bold")
-        ax3.legend(facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=7.6)
+            y_lbl = f + y_top * 0.025
+            for rl in ref_lines:
+                if abs(y_lbl - rl) < y_top * 0.055:
+                    y_lbl = max(f, rl) + y_top * 0.055
+            ax_m.text(i, y_lbl, f"{f:.0f} Hz", ha="center", va="bottom", color=pal["fg"], fontsize=8.4, fontweight="bold")
+        ax_m.set_ylim(0.0, y_top * 1.32)
+        ax_m.set_title(
+            f"Modal Frequencies — {title[:34]}\n(f₁={freqs[0]:.1f} Hz | {summary['element_type']}: {summary['n_elements']:,} tets)",
+            color=pal["fg"], fontsize=11.0, fontweight="bold", pad=10,
+        )
+        ax_m.legend(frameon=True, facecolor=pal["ax_bg"], edgecolor=pal["grid"], fontsize=8.4, loc="upper left")
     else:
-        ax3.text(0.5, 0.5, "Modal analysis disabled", ha="center", va="center", color="#94a3b8", transform=ax3.transAxes)
+        ax_m.set_ylabel("Von Mises Stress (MPa)", color=pal["fg"], fontsize=10.5)
+        ax_m.bar(["p99 Stress", "Peak Stress", "Yield"], [summary["vm_p99_MPa"], summary["vm_max_MPa"], mat["yield_MPa"]],
+                 color=[pal["primary"], "#D97706", pal["bar_limit"]], width=0.52)
+        ax_m.set_title(f"CalculiX Static Stress — {title[:36]}", color=pal["fg"], fontsize=11.0, fontweight="bold", pad=10)
+    fig_m.tight_layout()
+    fig_m.savefig(plot_path, facecolor=pal["fig_bg"])
+    plt.close(fig_m)
 
-    sf_p99 = mat["yield_MPa"] / max(summary["vm_p99_MPa"], 1e-6)
-    mat_short = mat["name"].split("(")[0].strip()[:28]
-    fig.suptitle(
-        f"CalculiX 2.21 FEA — {title[:44]}  |  {mat_short}  |  SF(p99)={sf_p99:.2f}x  |  u_max={summary['u_max_mm']:.3f} mm  |  f₁={summary['first_mode_hz'] or 0:.1f} Hz",
-        color="#f8fafc", fontsize=9.8, fontweight="bold", y=0.98,
-    )
-    fig.tight_layout(rect=[0, 0, 1, 0.94])
-    fig.savefig(plot_path, facecolor=fig.get_facecolor())
-    plt.close(fig)
+    if summary.get("static_solved", True):
+        # Chart 2: 3D Von Mises Stress Distribution (clean light theme, 1 chart)
+        stress_png = out_dir / "calculix_fea_stress.png"
+        fig_s = plt.figure(figsize=(6.6, 5.4), dpi=150)
+        fig_s.patch.set_facecolor(pal["fig_bg"])
+        ax1 = fig_s.add_subplot(111, projection="3d")
+        ax1.set_facecolor(pal["ax_bg"])
+        vmax_c = max(float(np.percentile(vm_s, 99.5)) if len(vm_s) else 1.0, 0.5)
+        sc1 = ax1.scatter(pts[:, 0], pts[:, 1], pts[:, 2], c=np.clip(vm_s, 0, vmax_c), cmap="inferno", s=5.5, alpha=0.92)
+        if summary.get("hotspots"):
+            h0 = summary["hotspots"][0]
+            hx, hy, hz = h0["xyz_mm"]
+            ax1.scatter([hx], [hy], [hz], color=pal["primary"], edgecolor="#FFFFFF", s=85, zorder=10)
+            ax1.text(hx, hy, hz + 0.06 * span, f" Peak: {h0['vm_MPa']:.1f} MPa", color=pal["fg"], fontsize=8.4, fontweight="bold")
+        cb1 = fig_s.colorbar(sc1, ax=ax1, orientation="horizontal", fraction=0.05, pad=0.06, shrink=0.82)
+        cb1.set_label("Von Mises Stress (MPa)", color=pal["fg"], fontsize=8.8)
+        cb1.ax.tick_params(colors=pal["fg"], labelsize=8.0)
+        ax1.set_title(
+            f"Von Mises Stress — {title[:32]}\n(p99={summary['vm_p99_MPa']:.1f} / peak={summary['vm_max_MPa']:.1f} MPa)",
+            color=pal["fg"], fontsize=10.5, fontweight="bold",
+        )
+        for axis_obj in (ax1.xaxis, ax1.yaxis, ax1.zaxis):
+            axis_obj.pane.fill = False
+        ax1.tick_params(colors=pal["muted"], labelsize=7.5, pad=1)
+        ax1.set_xlabel("X (mm)", color=pal["fg"], fontsize=8.2, labelpad=4)
+        ax1.set_ylabel("Y (mm)", color=pal["fg"], fontsize=8.2, labelpad=4)
+        ax1.set_zlabel("Z (mm)", color=pal["fg"], fontsize=8.2, labelpad=4)
+        ax1.locator_params(nbins=4)
+        ax1.set_box_aspect(box_aspect)
+        fig_s.tight_layout()
+        fig_s.savefig(stress_png, facecolor=pal["fig_bg"])
+        plt.close(fig_s)
+        extra_plots.append(stress_png)
+
+        # Chart 3: 3D Exaggerated Deflection Field (with legend properly shown!)
+        defl_png = out_dir / "calculix_fea_deflection.png"
+        fig_d = plt.figure(figsize=(6.6, 5.4), dpi=150)
+        fig_d.patch.set_facecolor(pal["fig_bg"])
+        ax2 = fig_d.add_subplot(111, projection="3d")
+        ax2.set_facecolor(pal["ax_bg"])
+        u_max_v = max(float(summary["u_max_mm"]), 1e-6)
+        exag = min(500.0, max(1.0, (0.14 * span) / u_max_v))
+        pts_def = pts + d_s * exag
+        ax2.scatter(pts[::3, 0], pts[::3, 1], pts[::3, 2], color=pal["bar_limit"], s=1.6, alpha=0.35, label="Undeformed")
+        sc2 = ax2.scatter(pts_def[:, 0], pts_def[:, 1], pts_def[:, 2], c=u_s, cmap="turbo", s=5.5, alpha=0.92)
+        if len(fixed_idx):
+            fp = coords[fixed_idx[:: max(1, len(fixed_idx) // 120)]]
+            ax2.scatter(fp[:, 0], fp[:, 1], fp[:, 2], color=pal["tertiary"], marker="^", s=24, alpha=0.9, label="Fixed BC")
+        cb2 = fig_d.colorbar(sc2, ax=ax2, orientation="horizontal", fraction=0.05, pad=0.06, shrink=0.82)
+        cb2.set_label("Deflection |u| (mm)", color=pal["fg"], fontsize=8.8)
+        cb2.ax.tick_params(colors=pal["fg"], labelsize=8.0)
+        ax2.set_title(
+            f"Exaggerated Deflection ({exag:.1f}x) — {title[:26]}\n(u_max={summary['u_max_mm']:.3f} mm)",
+            color=pal["fg"], fontsize=10.5, fontweight="bold",
+        )
+        for axis_obj in (ax2.xaxis, ax2.yaxis, ax2.zaxis):
+            axis_obj.pane.fill = False
+        ax2.tick_params(colors=pal["muted"], labelsize=7.5, pad=1)
+        ax2.set_xlabel("X (mm)", color=pal["fg"], fontsize=8.2, labelpad=4)
+        ax2.set_ylabel("Y (mm)", color=pal["fg"], fontsize=8.2, labelpad=4)
+        ax2.set_zlabel("Z (mm)", color=pal["fg"], fontsize=8.2, labelpad=4)
+        ax2.locator_params(nbins=4)
+        ax2.set_box_aspect(box_aspect)
+        ax2.legend(loc="upper right", frameon=True, facecolor=pal["ax_bg"], edgecolor=pal["grid"], fontsize=8.2)
+        fig_d.tight_layout()
+        fig_d.savefig(defl_png, facecolor=pal["fig_bg"])
+        plt.close(fig_d)
+        extra_plots.append(defl_png)
+
+    return extra_plots
 
 
 # ==============================================================================
@@ -741,20 +887,45 @@ def _method(summary: Dict[str, Any], mat: Dict[str, Any], size_mm: float, arrows
     }
 
 
+def _region_center_mm(lr: Dict[str, Any], bmin: np.ndarray, bmax: np.ndarray) -> Optional[np.ndarray]:
+    """Resolve load region center coordinates (mm) supporting `center_mm`, `center`, `box`, and `plane`."""
+    raw_c = lr.get("center_mm") if lr.get("center_mm") is not None else lr.get("center")
+    if raw_c is not None and len(np.atleast_1d(raw_c)) >= 3:
+        return np.asarray(raw_c[:3], dtype=np.float64)
+    kind = str(lr.get("kind", "")).lower()
+    if kind == "box" and "min_mm" in lr and "max_mm" in lr:
+        lo = np.asarray(lr["min_mm"][:3], dtype=np.float64)
+        hi = np.asarray(lr["max_mm"][:3], dtype=np.float64)
+        return 0.5 * (lo + hi)
+    if kind == "plane" and str(lr.get("axis", "")).lower() in ("x", "y", "z"):
+        ax_i = {"x": 0, "y": 1, "z": 2}[str(lr["axis"]).lower()]
+        ctr = 0.5 * (bmin + bmax)
+        if "coord_mm" in lr:
+            ctr[ax_i] = float(lr["coord_mm"])
+        else:
+            ctr[ax_i] = float(bmin[ax_i] if str(lr.get("side", "min")).lower() == "min" else bmax[ax_i])
+        return ctr
+    return None
+
+
 def _hand_check(m: trimesh.Trimesh, summary: Dict[str, Any], mat: Dict[str, Any], coords: np.ndarray, fixed_idx: np.ndarray, loads: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The same part as a bar held at one end, when there is one load with a known place and the part is slender enough."""
     from env_core.method import cantilever
 
     real = [q for q in loads if np.linalg.norm(q.get("force_N") or [0]) > 1e-6]
     e = next((float(mat[k]) for k in ("E_xy_MPa", "E_MPa") if mat.get(k)), 0.0)
-    if len(real) != 1 or not e or not len(fixed_idx) or len(np.atleast_1d(real[0].get("center") or [])) < 3:
+    if len(real) != 1 or not e or not len(fixed_idx) or not summary.get("static_solved", True):
+        return []
+    bmin, bmax = np.asarray(m.bounds[0], dtype=float), np.asarray(m.bounds[1], dtype=float)
+    load_ctr = _region_center_mm(real[0], bmin, bmax)
+    if load_ctr is None:
         return []
     root = np.asarray(coords)[fixed_idx].mean(axis=0)
-    along = np.asarray(real[0]["center"][:3], float) - root
+    along = load_ctr - root
     up = float(along[2] ** 2 / max(along @ along, 1e-9))
     e = 1.0 / ((1.0 - up) / e + up / float(mat.get("E_z_MPa") or e))  # a printed bar standing on end bends across its layers
     try:
-        bar = cantilever(m, root, real[0]["center"][:3], real[0]["force_N"], e)
+        bar = cantilever(m, root, load_ctr, real[0]["force_N"], e)
     except Exception:  # noqa: BLE001 - a hand check that can't be made is left out, never guessed
         return []
     if not bar:
@@ -777,7 +948,7 @@ def run_calculix_fea(
     mesh_size_mm: float = 5.0,
     element_order: int = 2,
     n_modes: int = 6,
-    n_threads: int = 0,
+    n_threads: int = 4,
     min_safety_factor: float = 2.0,
     max_deflection_mm: float = 1.5,
     min_first_mode_hz: float = 100.0,
@@ -801,14 +972,17 @@ def run_calculix_fea(
     if m.is_watertight and m.volume < 0:
         m.invert()
 
-    # Subdivide overly coarse flat faces (e.g. analytical boxes/beams) so Gmsh gets uniform boundary nodes!
+    # Subdivide overly coarse flat faces with a face-count budget so Gmsh gets uniform boundary nodes safely
     max_e = float(np.max(m.edges_unique_length)) if len(m.edges_unique_length) else 0.0
     if max_e > mesh_size_mm * 1.6 and len(m.faces) < 25000:
+        area_budget_edge = math.sqrt(max(float(m.area), 1.0) / 30000.0)
+        eff_max_edge = max(mesh_size_mm * 1.15, area_budget_edge)
         verts_s, faces_s = trimesh.remesh.subdivide_to_size(
-            m.vertices, m.faces, max_edge=mesh_size_mm * 1.15, max_iter=8
+            m.vertices, m.faces, max_edge=eff_max_edge, max_iter=5
         )
         m = trimesh.Trimesh(vertices=verts_s, faces=faces_s, process=True)
 
+    eff_threads = max(1, int(n_threads) if n_threads else 4)
     with tempfile.TemporaryDirectory(prefix="ag_ccx_host_") as tmp_host:
         host_dir = Path(tmp_host)
         m.export(str(host_dir / "part.stl"))
@@ -820,7 +994,7 @@ def run_calculix_fea(
             "mesh_size_mm": mesh_size_mm,
             "element_order": element_order,
             "n_modes": n_modes,
-            "n_threads": n_threads,
+            "n_threads": eff_threads,
         }
         (host_dir / "fea_job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
         (host_dir / "run_ccx_job.py").write_text(_CONTAINER_CCX_PY, encoding="utf-8")
@@ -836,24 +1010,21 @@ rm -rf "$WORK"
 """
         (host_dir / "run_ccx.sh").write_text(run_sh, encoding="utf-8", newline="\n")
 
-        # Publish pre-solve 3D FEA Setup scene to Live Workbench before launching CalculiX
+        # Publish pre-solve 3D FEA Setup scene using mm-scaled `m` (not unscaled `mesh`)!
         _live_slide_id = f"fea_{re.sub(r'[^a-zA-Z0-9]+', '_', name.lower()).strip('_')[:28] or 'part'}"
         _load_arrows: List[Dict[str, Any]] = []
         try:
-            _bmin, _bmax = mesh.bounds[0], mesh.bounds[1]
+            _bmin, _bmax = m.bounds[0], m.bounds[1]
             _ctr = 0.5 * (_bmin + _bmax)
-            _span = float(np.max(_bmax - _bmin)) if len(mesh.vertices) else 50.0
+            _span = float(np.max(_bmax - _bmin)) if len(m.vertices) else 50.0
             for _lr in (load_regions or []):
                 _fvec = np.asarray(_lr.get("force_N") or [0.0, 0.0, 0.0], dtype=np.float64)
                 _fmag = float(np.linalg.norm(_fvec))
                 if _fmag <= 1e-6:
                     continue
-                _orig = _ctr.copy()
-                if "center" in _lr and len(_lr["center"]) >= 3:
-                    _orig = np.asarray(_lr["center"][:3], dtype=np.float64)
-                elif _lr.get("kind") == "plane" and _lr.get("axis") in ("x", "y", "z"):
-                    _ax_i = {"x": 0, "y": 1, "z": 2}[_lr["axis"]]
-                    _orig[_ax_i] = _bmin[_ax_i] if _lr.get("side") == "min" else _bmax[_ax_i]
+                _orig = _region_center_mm(_lr, _bmin, _bmax)
+                if _orig is None:
+                    _orig = _ctr.copy()
                 _load_arrows.append({
                     "origin": [round(float(v), 2) for v in _orig],
                     "dir": [round(float(v / _fmag), 4) for v in _fvec],
@@ -868,8 +1039,8 @@ rm -rf "$WORK"
                 _setup_scene = build_fea_scene(
                     scene_id=_live_slide_id,
                     title=f"FEA Setup — {name}",
-                    coords=np.asarray(mesh.vertices, dtype=np.float32),
-                    surf_tris=np.asarray(mesh.faces, dtype=np.int64),
+                    coords=np.asarray(m.vertices, dtype=np.float32),
+                    surf_tris=np.asarray(m.faces, dtype=np.int64),
                     load_arrows=_load_arrows,
                     part_name=name,
                     fdm_z_axis=bool(mat.get("orthotropic")),
@@ -895,8 +1066,8 @@ rm -rf "$WORK"
             timeout=timeout,
             container_name=f"veriment_ccx_{os.getpid()}",
             env_vars={
-                "OMP_NUM_THREADS": str(max(1, int(n_threads) or min(16, os.cpu_count() or 1))),
-                "CCX_NPROC_STIFFNESS": str(max(1, int(n_threads) or min(16, os.cpu_count() or 1))),
+                "OMP_NUM_THREADS": str(eff_threads),
+                "CCX_NPROC_STIFFNESS": str(eff_threads),
             },
         )
         if proc.returncode != 0:
@@ -906,16 +1077,22 @@ rm -rf "$WORK"
         work_out = host_dir / "out"
         summary = json.loads((work_out / "ccx_summary.json").read_text(encoding="utf-8"))
         compute.after(asked, float(summary.get("n_nodes") or 0), time.perf_counter() - t_run)
-        sf_p99 = mat["yield_MPa"] / max(summary["vm_p99_MPa"], 1e-6)
-        sf_peak = mat["yield_MPa"] / max(summary["vm_max_MPa"], 1e-6)
-        sf_z = mat["interlayer_yield_MPa"] / max(summary["z_peel_p99_MPa"], 1e-6)
+        static_solved = bool(summary.get("static_solved", True))
+        if static_solved:
+            sf_p99 = round(min(mat["yield_MPa"] / max(summary["vm_p99_MPa"], 1e-6), 999.0), 3)
+            sf_peak = round(min(mat["yield_MPa"] / max(summary["vm_max_MPa"], 1e-6), 999.0), 3)
+            sf_z = round(min(mat["interlayer_yield_MPa"] / max(summary["z_peel_p99_MPa"], 1e-6), 999.0), 3)
+        else:
+            sf_p99 = None
+            sf_peak = None
+            sf_z = None
 
         summary["part_name"] = name
         summary["ran_on"] = getattr(proc, "ran_on", "")
         summary["material"] = mat
-        summary["safety_factor_p99"] = round(min(sf_p99, 999.0), 3)
-        summary["safety_factor_peak"] = round(min(sf_peak, 999.0), 3)
-        summary["safety_factor_z_peel"] = round(min(sf_z, 999.0), 3)
+        summary["safety_factor_p99"] = sf_p99
+        summary["safety_factor_peak"] = sf_peak
+        summary["safety_factor_z_peel"] = sf_z
         summary["min_safety_factor"] = min_safety_factor
         summary["max_deflection_mm"] = max_deflection_mm
         summary["min_first_mode_hz"] = min_first_mode_hz
@@ -934,7 +1111,7 @@ rm -rf "$WORK"
             summary["hand"] = _hand_check(m, summary, mat, _d_npz["coords"], _d_npz["fixed_idx"], load_regions)
 
         plot_path = out_dir / "calculix_fea_modal.png"
-        _render_calculix_plot(
+        extra_plots = _render_calculix_plot(
             summary,
             work_out / "fea_surface.npz",
             plot_path,
@@ -944,6 +1121,7 @@ rm -rf "$WORK"
             min_first_mode_hz=min_first_mode_hz,
         )
         summary["plot_path"] = str(plot_path)
+        summary["extra_plot_paths"] = [str(p) for p in extra_plots]
 
         # Emit solid-shaded 3D Setup+Result scene JSON and push live update (preserving camera!)
         try:
@@ -1001,47 +1179,71 @@ rm -rf "$WORK"
 
 
 def build_calculix_grade_card(summary: Dict[str, Any]) -> GradeCard:
-    sf_p99 = float(summary["safety_factor_p99"])
-    sf_z = float(summary["safety_factor_z_peel"])
-    u_max = float(summary["u_max_mm"])
+    static_solved = bool(summary.get("static_solved", True)) and summary.get("safety_factor_p99") is not None
+    sf_p99 = float(summary["safety_factor_p99"]) if static_solved else None
+    sf_z = float(summary["safety_factor_z_peel"]) if (static_solved and summary.get("safety_factor_z_peel") is not None) else None
+    u_max = float(summary["u_max_mm"]) if static_solved else None
     f1 = summary.get("first_mode_hz")
     min_sf = float(summary.get("min_safety_factor", 2.0))
     max_u = float(summary.get("max_deflection_mm", 1.5))
     min_f1 = float(summary.get("min_first_mode_hz", 100.0))
     exc_hz = summary.get("excitation_hz")
     res_pct = summary.get("resonance_separation_pct")
+    mat_info = summary.get("material") or {}
+    is_ortho = bool(mat_info.get("orthotropic"))
 
     culprits: List[Culprit] = []
-    if sf_p99 < min_sf:
-        h0 = summary["hotspots"][0] if summary.get("hotspots") else None
+    for mwarn in (mat_info.get("warnings") or []):
         culprits.append(
             Culprit(
-                entity=summary["part_name"],
-                message=f"Von Mises p99 stress {summary['vm_p99_MPa']:.2f} MPa yields SF={sf_p99:.2f}x < {min_sf:.1f}x target!",
-                severity=Status.FAIL,
-                location_xyz_mm=h0["xyz_mm"] if h0 else None,
-                suggested_fix="Increase wall/rib thickness or fillet radius at hotspot H1, or upgrade material.",
+                entity=f"{summary['part_name']}_MaterialWarning",
+                message=str(mwarn),
+                severity=Status.WARN,
+                suggested_fix="Verify material constitutive properties against datasheet or use appropriate nonlinear/foam crushing model.",
             )
         )
-    if sf_z < min_sf and summary["material"].get("orthotropic"):
-        culprits.append(
-            Culprit(
-                entity=f"{summary['part_name']}_FDM_Z_Layer",
-                message=f"FDM interlayer Z-peel stress {summary['z_peel_p99_MPa']:.2f} MPa gives SF_z={sf_z:.2f}x < {min_sf:.1f}x.",
-                severity=Status.FAIL,
-                suggested_fix="Reorient print build axis or add mechanical through-bolts spanning Z layers.",
+
+    if static_solved and sf_p99 is not None and u_max is not None:
+        # Guard against zero-stress/zero-deflection fake 999x PASS on static solves
+        if float(summary.get("vm_max_MPa", 0.0)) <= 1e-9 and u_max <= 1e-9:
+            culprits.append(
+                Culprit(
+                    entity=f"{summary['part_name']}_ZeroResponse",
+                    message="CalculiX static solve produced 0.0 MPa stress and 0.0 mm deflection — load was not transferred into the structure (rejecting fake 999x SF PASS)!",
+                    severity=Status.FAIL,
+                    suggested_fix="Check `load_regions` coordinates, units (`stl_unit`), and non-zero `force_N` / `torque_Nm`.",
+                )
             )
-        )
-    if u_max > max_u:
-        culprits.append(
-            Culprit(
-                entity=summary["part_name"],
-                message=f"Peak deflection u_max={u_max:.3f} mm exceeds limit {max_u:.2f} mm.",
-                severity=Status.FAIL if u_max > max_u * 1.5 else Status.MARGINAL,
-                location_xyz_mm=summary.get("u_max_xyz_mm"),
-                suggested_fix="Add gusset ribs along load axis to increase bending moment of inertia.",
+        if sf_p99 < min_sf:
+            h0 = summary["hotspots"][0] if summary.get("hotspots") else None
+            culprits.append(
+                Culprit(
+                    entity=summary["part_name"],
+                    message=f"Von Mises p99 stress {summary['vm_p99_MPa']:.2f} MPa yields SF={sf_p99:.2f}x < {min_sf:.1f}x target!",
+                    severity=Status.FAIL,
+                    location_xyz_mm=h0["xyz_mm"] if h0 else None,
+                    suggested_fix="Increase wall/rib thickness or fillet radius at hotspot H1, or upgrade material.",
+                )
             )
-        )
+        if is_ortho and sf_z is not None and sf_z < min_sf:
+            culprits.append(
+                Culprit(
+                    entity=f"{summary['part_name']}_FDM_Z_Layer",
+                    message=f"FDM interlayer Z-peel stress {summary['z_peel_p99_MPa']:.2f} MPa gives SF_z={sf_z:.2f}x < {min_sf:.1f}x.",
+                    severity=Status.FAIL,
+                    suggested_fix="Reorient print build axis or add mechanical through-bolts spanning Z layers.",
+                )
+            )
+        if u_max > max_u:
+            culprits.append(
+                Culprit(
+                    entity=summary["part_name"],
+                    message=f"Peak deflection u_max={u_max:.3f} mm exceeds limit {max_u:.2f} mm.",
+                    severity=Status.FAIL if u_max > max_u * 1.5 else Status.MARGINAL,
+                    location_xyz_mm=summary.get("u_max_xyz_mm"),
+                    suggested_fix="Add gusset ribs along load axis to increase bending moment of inertia.",
+                )
+            )
     if f1 is not None and f1 < min_f1:
         culprits.append(
             Culprit(
@@ -1066,45 +1268,93 @@ def build_calculix_grade_card(summary: Dict[str, Any]) -> GradeCard:
     has_warn = any(c.severity == Status.WARN for c in culprits)
     status = Status.FAIL if has_fail else (Status.MARGINAL if has_marg else (Status.WARN if has_warn else Status.PASS))
 
-    metrics = [
-        Metric("Max Deflection u_max", round(u_max, 4), "mm", f"<= {max_u:.2f} mm", round((max_u - u_max) / max(max_u, 1e-6), 2), Status.PASS if u_max <= max_u else Status.FAIL),
-        Metric("Von Mises (p99 / Peak)", f"{summary['vm_p99_MPa']:.2f} / {summary['vm_max_MPa']:.2f}", "MPa", f"SF >= {min_sf:.1f}x", round(sf_p99 - min_sf, 2), Status.PASS if sf_p99 >= min_sf else Status.FAIL),
-        Metric("Safety Factor (p99)", round(sf_p99, 2), "x", f">= {min_sf:.1f}x", round(sf_p99 - min_sf, 2), Status.PASS if sf_p99 >= min_sf else Status.FAIL),
-        Metric("FDM Z-Peel Stress (p99)", round(summary["z_peel_p99_MPa"], 2), "MPa", f"SF_z={sf_z:.1f}x", status=Status.PASS if sf_z >= min_sf else Status.FAIL),
-        Metric("1st Natural Frequency f₁", round(f1, 1) if f1 is not None else "N/A", "Hz", f">= {min_f1:.0f} Hz", status=Status.PASS if (f1 is None or f1 >= min_f1) else Status.WARN),
+    metrics: List[Metric] = []
+    if static_solved and sf_p99 is not None and u_max is not None:
+        defl_status = Status.PASS if u_max <= max_u else (Status.FAIL if u_max > max_u * 1.5 else Status.MARGINAL)
+        metrics.extend([
+            Metric("Max Deflection u_max", round(u_max, 4), "mm", f"<= {max_u:.2f} mm", round((max_u - u_max) / max(max_u, 1e-6), 2), defl_status),
+            Metric("Von Mises (p99 / Peak)", f"{summary['vm_p99_MPa']:.2f} / {summary['vm_max_MPa']:.2f}", "MPa", f"SF >= {min_sf:.1f}x", round(sf_p99 - min_sf, 2), Status.PASS if sf_p99 >= min_sf else Status.FAIL),
+            Metric("Safety Factor (p99)", round(sf_p99, 2), "x", f">= {min_sf:.1f}x", round(sf_p99 - min_sf, 2), Status.PASS if sf_p99 >= min_sf else Status.FAIL),
+        ])
+        if is_ortho and sf_z is not None:
+            metrics.append(
+                Metric("FDM Z-Peel Stress (p99)", round(summary["z_peel_p99_MPa"], 2), "MPa", f"SF_z={sf_z:.1f}x", status=Status.PASS if sf_z >= min_sf else Status.FAIL)
+            )
+    else:
+        metrics.extend([
+            Metric("Max Deflection u_max", "N/A", "mm", "Modal-only"),
+            Metric("Safety Factor (p99)", "N/A", "x", "Modal-only"),
+        ])
+    metrics.extend([
+        Metric("1st Natural Frequency f₁", round(f1, 1) if f1 is not None else "N/A", "Hz", f">= {min_f1:.0f} Hz", status=Status.PASS if (f1 is None or f1 >= min_f1) else (Status.WARN if f1 >= min_f1 * 0.7 else Status.FAIL)),
         Metric("Mesh Elements", f"{summary['n_elements']:,} ({summary['element_type']})", "", f"{summary.get('n_nodes', 0):,} nodes"),
-    ]
+    ])
     if res_pct is not None:
         metrics.append(
             Metric("Excitation Separation", f"{res_pct:.1f}%", "", f">= 15% from {exc_hz:.0f} Hz", status=Status.PASS if res_pct >= 15.0 else Status.WARN)
         )
 
     f1_str = f", f₁={f1:.1f} Hz" if f1 is not None else ""
+    if static_solved and sf_p99 is not None and u_max is not None:
+        z_str = f", Z-peel={summary['z_peel_p99_MPa']:.2f} MPa" if is_ortho else ""
+        card_summary = (
+            f"CalculiX {summary['element_type']} ({summary['n_elements']:,} tets) on {summary['part_name']}: "
+            f"u_max={u_max:.3f} mm, VM_p99={summary['vm_p99_MPa']:.2f} MPa (SF={sf_p99:.1f}x){z_str}{f1_str}."
+        )
+        card_margin = round(min(sf_p99 - min_sf, (max_u - u_max) / max(max_u, 1e-6)), 2)
+    else:
+        card_summary = f"CalculiX {summary['element_type']} modal-only ({summary['n_elements']:,} tets) on {summary['part_name']}{f1_str}."
+        card_margin = round((f1 - min_f1) / max(min_f1, 1.0), 2) if f1 is not None else 0.0
+
+    artifacts = [
+        a for a in [
+            ArtifactRef("CalculiX Modal / Summary Chart", summary.get("plot_path", ""), "image") if summary.get("plot_path") else None,
+            *[ArtifactRef(f"CalculiX FEA Chart ({Path(ep).stem})", ep, "image") for ep in (summary.get("extra_plot_paths") or []) if ep],
+            ArtifactRef("CalculiX FEA Report JSON", summary.get("report_path", ""), "json") if summary.get("report_path") else None,
+        ] if a is not None
+    ]
+
     return GradeCard(
         check_id="mech.fea_heavy_modal",
         title="Heavy Continuum / Modal FEA (CalculiX)",
         discipline="structure",
         tier=Tier.T2_HEAVY_SIM,
         status=status,
-        summary=(
-            f"CalculiX {summary['element_type']} ({summary['n_elements']:,} tets) on {summary['part_name']}: "
-            f"u_max={u_max:.3f} mm, VM_p99={summary['vm_p99_MPa']:.2f} MPa (SF={sf_p99:.1f}x), Z-peel={summary['z_peel_p99_MPa']:.2f} MPa{f1_str}."
-        ),
+        summary=card_summary,
         solver="env.calculix_fea (Gmsh + CalculiX 2.21)",
         backend="docker:ag-env-tier2" + (f" on {summary['ran_on']}" if summary.get("ran_on") else ""),
-        margin=round(min(sf_p99 - min_sf, (max_u - u_max) / max(max_u, 1e-6)), 2),
-        confidence_note=f"3D quadratic tetrahedral FEM ({summary['material']['name']}); orthotropic={summary['material']['orthotropic']}.",
+        margin=card_margin,
+        confidence_note=f"3D quadratic tetrahedral FEM ({mat_info.get('name', 'Material')}); orthotropic={is_ortho}.",
         elapsed_s=float(summary.get("elapsed_s", 0.0)),
         metrics=metrics,
         culprits=culprits,
-        artifacts=[
-            a for a in [
-                ArtifactRef("CalculiX Stress, Deflection & Modal Spectrum", summary.get("plot_path", ""), "image") if summary.get("plot_path") else None,
-                ArtifactRef("CalculiX FEA Report JSON", summary.get("report_path", ""), "json") if summary.get("report_path") else None,
-            ] if a is not None
-        ],
+        artifacts=artifacts,
         raw=summary,
     )
+
+
+def _check_cached_fea_freshness(design: DesignIR, ccx_cfg: Dict[str, Any], cached_report: Path) -> Optional[Culprit]:
+    """Return a FAIL Culprit if any CAD source or system.yaml is newer than cached CalculiX report."""
+    mech = design.mechanical or {}
+    sources: List[Path] = []
+    if design.manifest_path.exists():
+        sources.append(design.manifest_path)
+    for raw_rel in (ccx_cfg.get("stl_path"), ccx_cfg.get("assembly_sc"), mech.get("assembly_sc")):
+        if raw_rel:
+            p = design.resolve_path(raw_rel)
+            if p.exists():
+                sources.append(p)
+    rep_mt = cached_report.stat().st_mtime
+    for src in sources:
+        lag = src.stat().st_mtime - rep_mt
+        if lag > 90.0:
+            return Culprit(
+                entity=f"StaleCalculiXReport:{cached_report.name}",
+                message=f"Cached CalculiX report `{cached_report.name}` is older than `{src.name}` by {lag / 60.0:.1f} min — re-run FEA!",
+                severity=Status.FAIL,
+                suggested_fix="Re-run CalculiX FEA (`env-fea`) after editing CAD or system.yaml.",
+            )
+    return None
 
 
 @REGISTRY.register(
@@ -1123,12 +1373,38 @@ def run_calculix_fea_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         if cached_report.exists():
             try:
                 summary = json.loads(cached_report.read_text(encoding="utf-8"))
+                if not isinstance(summary, dict):
+                    raise ValueError(f"Expected JSON object in `{cached_report.name}`, got {type(summary).__name__}")
                 summary.setdefault("report_path", str(cached_report))
                 if not summary.get("plot_path") and (out_dir / "calculix_fea_modal.png").exists():
                     summary["plot_path"] = str(out_dir / "calculix_fea_modal.png")
-                return [build_calculix_grade_card(summary)]
-            except Exception:
-                pass
+                card = build_calculix_grade_card(summary)
+                stale_culp = _check_cached_fea_freshness(design, ccx_cfg, cached_report)
+                if stale_culp is not None:
+                    card.culprits.append(stale_culp)
+                    card.status = Status.FAIL
+                return [card]
+            except Exception as exc:
+                return [
+                    GradeCard(
+                        check_id="mech.fea_heavy_modal",
+                        title="Heavy Continuum / Modal FEA (CalculiX)",
+                        discipline="structure",
+                        tier=Tier.T2_HEAVY_SIM,
+                        status=Status.FAIL,
+                        summary=f"Corrupt cached CalculiX report `{cached_report.name}`: {type(exc).__name__}: {exc}",
+                        solver="env.calculix_fea",
+                        margin=-1.0,
+                        culprits=[
+                            Culprit(
+                                entity=f"CorruptCalculiXReport:{cached_report.name}",
+                                message=f"Failed to parse `{cached_report.name}`: {type(exc).__name__}: {exc}",
+                                severity=Status.FAIL,
+                                suggested_fix="Delete corrupt report and re-run CalculiX FEA.",
+                            )
+                        ],
+                    )
+                ]
         return []
 
     probes = probe_backends()
@@ -1173,7 +1449,7 @@ def run_calculix_fea_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         mesh_size_mm=float(ccx_cfg.get("mesh_size_mm", 5.0)),
         element_order=int(ccx_cfg.get("element_order", 2)),
         n_modes=int(ccx_cfg.get("n_modes", 6)),
-        n_threads=int(ccx_cfg.get("n_threads", 0)),
+        n_threads=int(ccx_cfg.get("n_threads", 4)),
         min_safety_factor=float(ccx_cfg.get("min_safety_factor", 2.0)),
         max_deflection_mm=float(ccx_cfg.get("max_deflection_mm", 1.5)),
         min_first_mode_hz=float(ccx_cfg.get("min_first_mode_hz", 100.0)),

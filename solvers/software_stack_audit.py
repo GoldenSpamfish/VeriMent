@@ -2,17 +2,19 @@
 
 Tier-0 Gate-1 CDR check ensuring BEFORE ordering parts (and BEFORE running closed-loop simulations):
   1. Controller <-> Firmware target & version compatibility (no unsupported ports!).
-  2. Supply voltage, bus protocol, I2C address uniqueness & hull penetrator budget compatibility.
+  2. Supply voltage, logic-level (3.3 V vs 5 V), bus protocol, I2C bus count & address uniqueness,
+     and hull penetrator budget compatibility.
   3. Peripheral <-> Firmware driver support & caveats (INA238, Bar30/MS5837, AM32 DShot3D, etc.).
   4. Control-Mode <-> Physical Sensor Observability (forbids simulators from "cheating" with
      unobservable ground-truth states like water depth without a wet depth sensor!).
   5. Actuation Kinematics <-> Stock Firmware Frame Dev-Burden grading (`STOCK_CONFIG`,
-     `CUSTOM_MIXER`, `CUSTOM_FLIGHT_MODE`, `UNSUPPORTED_PORT`) + simulation fidelity tagging.
+     `CUSTOM_MIXER`, `CUSTOM_FLIGHT_MODE`, `CUSTOM_KINEMATICS`, `UNSUPPORTED_PORT`) + simulation fidelity tagging.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+import textwrap
 from typing import Any, Dict, List, Optional, Set, Tuple
 import yaml
 
@@ -21,12 +23,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from env_core.plot_style import apply_veriment_plot_style
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
 
 
 ENV_ROOT = Path(__file__).resolve().parent.parent
 COMPAT_DB_PATH = ENV_ROOT / "library" / "software_stacks" / "compatibility_db.yaml"
+
+_NO_COMPANION_TOKENS = {"", "none", "false", "null", "n/a", "na", "off"}
+_COMPANION_BUSES_FALLBACK = {"usb", "ethernet", "i2c", "uart", "spi", "gpio", "csi"}
+_COMPANION_NATIVE_BUSES = {"csi", "ethernet", "usb"}
+_LOGIC_EXEMPT_BUSES = {"usb", "ethernet", "can", "csi", "rs485"}
 
 
 def _deep_merge_compat(base: Dict[str, Any], ext: Dict[str, Any]) -> Dict[str, Any]:
@@ -41,6 +49,7 @@ def _deep_merge_compat(base: Dict[str, Any], ext: Dict[str, Any]) -> Dict[str, A
 
 def load_compatibility_db(project_root: Optional[Path] = None) -> Dict[str, Any]:
     base = yaml.safe_load(COMPAT_DB_PATH.read_text(encoding="utf-8")) or {}
+    overlay_errors: List[Dict[str, str]] = []
     overlay_dirs: List[Path] = []
     try:
         from env_core.user_profile import get_personal_workspace_dir
@@ -54,11 +63,23 @@ def load_compatibility_db(project_root: Optional[Path] = None) -> Dict[str, Any]
         if sdir.exists():
             for yp in sorted(sdir.glob("*.yaml")):
                 try:
-                    ext = yaml.safe_load(yp.read_text(encoding="utf-8")) or {}
-                    if isinstance(ext, dict):
-                        base = _deep_merge_compat(base, ext)
-                except Exception:
-                    pass
+                    ext = yaml.safe_load(yp.read_text(encoding="utf-8"))
+                    if ext is None:
+                        continue
+                    if not isinstance(ext, dict):
+                        overlay_errors.append({
+                            "path": str(yp),
+                            "error": f"Expected YAML mapping at root, got {type(ext).__name__}",
+                        })
+                        continue
+                    base = _deep_merge_compat(base, ext)
+                except Exception as exc:
+                    overlay_errors.append({
+                        "path": str(yp),
+                        "error": f"{type(exc).__name__}: {exc}",
+                    })
+    if overlay_errors:
+        base["_overlay_errors"] = overlay_errors
     return base
 
 
@@ -69,6 +90,38 @@ def _ver_tuple(v: str) -> Tuple[int, ...]:
         if digits:
             parts.append(int(digits))
     return tuple(parts) if parts else (0,)
+
+
+def _normalize_i2c_addr(raw: Any) -> Tuple[Optional[str], Optional[str]]:
+    """Normalize unquoted YAML hex ints (`0x76` -> `118`) or strings (`"0x0E"`) to canonical `0x76`."""
+    if raw is None or raw == "":
+        return None, None
+    if isinstance(raw, bool):
+        return None, f"Invalid boolean I2C address {raw!r}."
+    try:
+        if isinstance(raw, int):
+            addr_int = int(raw)
+        elif isinstance(raw, float) and raw.is_integer():
+            addr_int = int(raw)
+        else:
+            s = str(raw).strip().lower()
+            if not s:
+                return None, None
+            addr_int = int(s, 0)
+    except (ValueError, TypeError):
+        return None, f"Unparseable I2C address {raw!r} (expected 7-bit hex like '0x76')."
+    if not (0x03 <= addr_int <= 0x77):
+        return None, f"I2C address 0x{addr_int:02x} is outside valid 7-bit device range [0x03, 0x77]."
+    return f"0x{addr_int:02x}", None
+
+
+def _normalize_companion_id(raw: Any) -> Optional[str]:
+    if raw is None or raw is False:
+        return None
+    s = str(raw).strip()
+    if s.lower() in _NO_COMPANION_TOKENS:
+        return None
+    return s
 
 
 def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
@@ -92,6 +145,7 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
 
     db = load_compatibility_db(project_root=design.project_root)
     controllers = db.get("controllers", {})
+    companions_db = db.get("companions", {})
     firmwares = db.get("firmwares", {})
     peripherals_db = db.get("peripherals", {})
     modes_db = db.get("control_mode_observability", {})
@@ -99,7 +153,7 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
     fc_id = sw.get("controller", "")
     fw_id = sw.get("firmware", "")
     fw_ver = str(sw.get("firmware_version", "0.0.0"))
-    comp_id = sw.get("companion")
+    comp_id = _normalize_companion_id(sw.get("companion"))
     frame_type = sw.get("frame_type", "")
     sim_fidelity = sw.get("sim_fidelity", "PYTHON_SURROGATE")
 
@@ -107,6 +161,18 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
     warnings: List[Culprit] = []
     peripheral_results: List[Dict[str, Any]] = []
     observable_states: Set[str] = set()
+
+    # Report any corrupt software_stacks/*.yaml overlay files instead of swallowing them silently
+    for err in db.get("_overlay_errors", []) or []:
+        ep = Path(err["path"]).name
+        hard_failures.append(
+            Culprit(
+                entity=f"CorruptCompatOverlay:{ep}",
+                message=f"Failed to parse software compatibility overlay `{ep}`: {err['error']}",
+                severity=Status.FAIL,
+                suggested_fix=f"Fix YAML syntax/schema in `{err['path']}`.",
+            )
+        )
 
     fc = controllers.get(fc_id)
     fw = firmwares.get(fw_id)
@@ -120,7 +186,7 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
                 entity=fc_id or "software.controller",
                 message=f"Unknown controller {fc_id!r} — not present in library/software_stacks/compatibility_db.yaml.",
                 severity=Status.FAIL,
-                suggested_fix="Register the board specs & firmware support in Environment/library/software_stacks/compatibility_db.yaml.",
+                suggested_fix="Register the board specs & firmware support in Veriment/library/software_stacks/compatibility_db.yaml.",
             )
         )
         dev_burden = "UNSUPPORTED_PORT"
@@ -173,9 +239,13 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
                     )
                 )
 
-    # Available buses across primary FC + optional secondary/multi-MCU controllers + companion SBC
-    avail_buses: Set[str] = set(fc.get("buses", [])) if fc else set()
+    # Available buses separated cleanly across primary FC + secondary MCUs vs companion SBC
+    fc_buses: Set[str] = set(fc.get("buses", [])) if fc else set()
     secondary_ctrls = list(sw.get("secondary_controllers") or [])
+    secondary_specs: Dict[str, Dict[str, Any]] = {}
+    secondary_fw_ids: Dict[str, str] = {}
+    total_ctrl_current_ma = float(fc.get("current_ma", 0.0)) if fc else 0.0
+
     for sec in secondary_ctrls:
         sec_id = sec.get("controller", sec.get("id", "")) if isinstance(sec, dict) else str(sec)
         sec_fc = controllers.get(sec_id)
@@ -189,16 +259,35 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
                 )
             )
             continue
-        avail_buses.update(sec_fc.get("buses", []))
-        if fw is not None:
-            stgt = sec_fc.get("firmware_targets", {}).get(fw_id, {})
+        secondary_specs[sec_id] = sec_fc
+        total_ctrl_current_ma += float(sec_fc.get("current_ma", 0.0))
+        fc_buses.update(sec_fc.get("buses", []))
+
+        # Allow heterogeneous secondary MCU firmware (falls back to primary fw_id if omitted)
+        sec_fw_id = (
+            str(sec.get("firmware", sec.get("firmware_id", ""))).strip()
+            if isinstance(sec, dict)
+            else ""
+        ) or fw_id
+        secondary_fw_ids[sec_id] = sec_fw_id
+        sec_fw = firmwares.get(sec_fw_id)
+        if sec_fw_id and sec_fw is None:
+            hard_failures.append(
+                Culprit(
+                    entity=f"{sec_id} <-> {sec_fw_id}",
+                    message=f"Unknown firmware stack {sec_fw_id!r} declared for secondary controller {sec_id}.",
+                    severity=Status.FAIL,
+                )
+            )
+        elif sec_fw is not None:
+            stgt = sec_fc.get("firmware_targets", {}).get(sec_fw_id, {})
             if not stgt.get("supported", False):
                 hard_failures.append(
                     Culprit(
-                        entity=f"{sec_id} <-> {fw_id}",
-                        message=f"Secondary MCU {sec_fc['name']} has NO official {fw['name']} target!",
+                        entity=f"{sec_id} <-> {sec_fw_id}",
+                        message=f"Secondary MCU {sec_fc['name']} has NO official {sec_fw['name']} target!",
                         severity=Status.FAIL,
-                        suggested_fix=f"Choose a {fw_id}-compatible secondary MCU (e.g. btt_skr_pico, btt_octopus_pro_h723).",
+                        suggested_fix=f"Choose a {sec_fw_id}-compatible secondary MCU or declare its own `firmware:` stack.",
                     )
                 )
         if isinstance(sec, dict) and "supply_v" in sec:
@@ -211,24 +300,51 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
                         severity=Status.FAIL,
                     )
                 )
-    if comp_id:
-        avail_buses.update(["usb", "ethernet", "i2c", "uart", "spi", "gpio", "csi"])
 
-    # 3. Onboard + Declared External Peripherals Compatibility, I2C Collisions & Penetrator Budget
+    comp_spec = companions_db.get(comp_id) or controllers.get(comp_id) if comp_id else None
+    comp_buses: Set[str] = set()
+    if comp_id:
+        if comp_spec is not None:
+            comp_buses = set(comp_spec.get("buses", []))
+            total_ctrl_current_ma += float(comp_spec.get("current_ma", 0.0))
+        else:
+            comp_buses = set(_COMPANION_BUSES_FALLBACK)
+
+    # 3. Onboard + Declared External Peripherals Compatibility, Deduplication, I2C, Logic-V & Penetrator Budget
     declared_periphs = list(sw.get("peripherals", []))
-    # Automatically include FC onboard sensors unless explicitly disabled
     onboard_ids = list(fc.get("onboard_sensors", [])) if fc else []
     all_entries: List[Dict[str, Any]] = [{"id": oid, "onboard": True} for oid in onboard_ids]
+    onboard_index_by_id: Dict[str, int] = {oid: idx for idx, oid in enumerate(onboard_ids)}
+
     for p in declared_periphs:
         if isinstance(p, str):
-            all_entries.append({"id": p, "onboard": False})
+            entry: Dict[str, Any] = {"id": p, "onboard": False}
         else:
             entry = dict(p)
             entry.setdefault("onboard", False)
-            all_entries.append(entry)
+        pid = entry.get("id", "")
+        if pid in onboard_index_by_id and not entry.get("external", False):
+            # Merge declared overrides onto matching onboard sensor unless explicitly routed to a distinct I2C bus/addr
+            ob_idx = onboard_index_by_id[pid]
+            pmeta_ob = peripherals_db.get(pid) or {}
+            ob_bus = int(all_entries[ob_idx].get("i2c_bus", 1))
+            ob_addr, _ = _normalize_i2c_addr(all_entries[ob_idx].get("i2c_addr", pmeta_ob.get("i2c_addr_default", pmeta_ob.get("i2c_addr", ""))))
+            dec_bus = int(entry.get("i2c_bus", ob_bus))
+            dec_addr, _ = _normalize_i2c_addr(entry.get("i2c_addr", ob_addr))
+            is_distinct_i2c = (pmeta_ob.get("bus") == "i2c") and ((dec_bus != ob_bus) or (dec_addr is not None and ob_addr is not None and dec_addr != ob_addr))
+            if not is_distinct_i2c:
+                merged = dict(all_entries[ob_idx])
+                merged.update(entry)
+                merged["onboard"] = True
+                all_entries[ob_idx] = merged
+                continue
+        all_entries.append(entry)
 
-    seen_i2c: Dict[Tuple[int, str], str] = {}
-    wet_penetrators_needed = int(sw.get("fixed_wet_penetrators", 0))  # e.g. 4x motors + 1x vent plug
+    seen_i2c: Dict[Tuple[str, int, str], str] = {}
+    wet_penetrators_needed = int(sw.get("fixed_wet_penetrators", 0))
+    total_periph_current_ma = 0.0
+    fc_i2c_buses = int(fc.get("i2c_buses", 1)) if fc else 1
+
     for entry in all_entries:
         pid = entry["id"]
         pmeta = peripherals_db.get(pid)
@@ -254,20 +370,91 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
         p_status = "PASS"
         notes: List[str] = []
         p_bus = pmeta.get("bus", "")
-        if not entry.get("onboard") and p_bus and p_bus not in avail_buses:
-            p_status = "FAIL"
-            msg = f"{pmeta['name']} requires bus '{p_bus}', which is NOT available on {fc_id} (buses={sorted(avail_buses)})."
-            notes.append(msg)
-            hard_failures.append(Culprit(pid, msg, Status.FAIL, suggested_fix=f"Switch to a '{p_bus}'-capable controller or change peripheral interface."))
+        qty = max(1, int(entry.get("qty", 1)))
+        total_periph_current_ma += float(pmeta.get("current_ma", 0.0)) * qty
+
+        # Resolve host controller for this peripheral (primary FC, secondary MCU, or companion SBC)
+        host_req = str(entry.get("host", "")).strip().lower()
+        ctrl_override = str(entry.get("controller", "")).strip()
+        on_companion = False
+        host_spec: Optional[Dict[str, Any]] = fc
+        host_label = fc_id or "controller"
+        host_fw_id = fw_id
+
+        if ctrl_override and ctrl_override in secondary_specs:
+            host_spec = secondary_specs[ctrl_override]
+            host_label = ctrl_override
+            host_fw_id = secondary_fw_ids.get(ctrl_override, fw_id)
+        elif host_req == "companion" and comp_id:
+            on_companion = True
+            host_spec = comp_spec
+            host_label = comp_id
+        elif (
+            not entry.get("onboard")
+            and comp_id
+            and p_bus not in fc_buses
+            and p_bus in comp_buses
+            and (pmeta.get("companion_capable", False) or p_bus in _COMPANION_NATIVE_BUSES)
+        ):
+            on_companion = True
+            host_spec = comp_spec
+            host_label = comp_id
+
+        # Bus availability check (separating FC vs companion buses)
+        if not entry.get("onboard") and p_bus:
+            if on_companion:
+                bus_ok = p_bus in comp_buses
+                shown_buses = sorted(comp_buses)
+            elif ctrl_override and ctrl_override in secondary_specs:
+                sec_buses = set(secondary_specs[ctrl_override].get("buses", []))
+                bus_ok = p_bus in sec_buses
+                shown_buses = sorted(sec_buses)
+            else:
+                bus_ok = p_bus in fc_buses
+                if not bus_ok and comp_id and (pmeta.get("companion_capable", False) or p_bus in _COMPANION_NATIVE_BUSES):
+                    bus_ok = p_bus in comp_buses
+                shown_buses = sorted(fc_buses | (comp_buses & _COMPANION_NATIVE_BUSES))
+            if not bus_ok:
+                p_status = "FAIL"
+                msg = f"{pmeta['name']} requires bus '{p_bus}', which is NOT available on {host_label} (buses={shown_buses})."
+                notes.append(msg)
+                hard_failures.append(Culprit(pid, msg, Status.FAIL, suggested_fix=f"Switch to a '{p_bus}'-capable controller or change peripheral interface."))
+
+        # Logic-level voltage compatibility check (3.3V vs 5V)
+        if not entry.get("onboard") and not entry.get("level_shifter", False) and p_bus not in _LOGIC_EXEMPT_BUSES:
+            ctrl_logic_v = host_spec.get("logic_v") if isinstance(host_spec, dict) else None
+            p_logic_v = entry.get("logic_v", pmeta.get("logic_v"))
+            p_lv_min = entry.get("logic_v_min", pmeta.get("logic_v_min"))
+            p_lv_max = entry.get("logic_v_max", pmeta.get("logic_v_max"))
+            if ctrl_logic_v is not None and p_logic_v is not None:
+                c_lv = float(ctrl_logic_v)
+                p_lv = float(p_logic_v)
+                lo_v = float(p_lv_min) if p_lv_min is not None else p_lv - 0.35
+                hi_v = float(p_lv_max) if p_lv_max is not None else p_lv + 0.35
+                if c_lv > hi_v + 0.05 or c_lv < lo_v - 0.05:
+                    p_status = "FAIL"
+                    msg = (
+                        f"Logic voltage mismatch: {host_label} operates at {c_lv:.1f} V logic, "
+                        f"outside {pmeta['name']} supported logic range [{lo_v:.1f} V, {hi_v:.1f} V]!"
+                    )
+                    notes.append(msg)
+                    hard_failures.append(
+                        Culprit(
+                            entity=f"{pid}_LogicVoltage",
+                            message=msg,
+                            severity=Status.FAIL,
+                            suggested_fix="Insert a bidirectional logic level shifter (and set `level_shifter: true`) or select a voltage-matched peripheral.",
+                        )
+                    )
 
         # Driver compatibility with target firmware
-        drv = pmeta.get("drivers", {}).get(fw_id, {})
+        drv = pmeta.get("drivers", {}).get(host_fw_id, {})
         drv_st = drv.get("status", "unsupported")
         if drv_st == "unsupported":
             p_status = "FAIL"
-            msg = f"{pmeta['name']} has NO supported driver in {fw_id}."
+            msg = f"{pmeta['name']} has NO supported driver in {host_fw_id}."
             notes.append(msg)
-            hard_failures.append(Culprit(pid, msg, Status.FAIL, suggested_fix=f"Replace {pid} with a {fw_id}-supported equivalent or implement a custom driver."))
+            hard_failures.append(Culprit(pid, msg, Status.FAIL, suggested_fix=f"Replace {pid} with a {host_fw_id}-supported equivalent or implement a custom driver."))
         elif drv_st == "warn":
             if p_status == "PASS":
                 p_status = "WARN"
@@ -275,27 +462,81 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
             notes.append(msg)
             warnings.append(Culprit(pid, msg, Status.WARN, suggested_fix="Validate protocol timing & fail-safe behavior on Gate-2 Bench HITL."))
 
-        # I2C address collision check
+        # I2C bus count validation, canonical hex normalization, and qty > 1 collision detection
         if p_bus == "i2c":
             i2c_bus_num = int(entry.get("i2c_bus", 1))
-            addr = str(entry.get("i2c_addr", pmeta.get("i2c_addr_default", pmeta.get("i2c_addr", "")))).lower()
-            if addr:
-                key = (i2c_bus_num, addr)
-                if key in seen_i2c:
+            if on_companion:
+                max_i2c = int(comp_spec.get("i2c_buses", 2)) if comp_spec else 2
+            elif ctrl_override and ctrl_override in secondary_specs:
+                max_i2c = int(secondary_specs[ctrl_override].get("i2c_buses", 1))
+            else:
+                max_i2c = max([fc_i2c_buses] + [int(s.get("i2c_buses", 1)) for s in secondary_specs.values()])
+
+            if i2c_bus_num < 1 or i2c_bus_num > max_i2c:
+                p_status = "FAIL"
+                msg = f"Invalid I2C bus index {i2c_bus_num} for {pid}: {host_label} only provides {max_i2c} I2C bus(es) (valid: 1..{max_i2c})!"
+                notes.append(msg)
+                hard_failures.append(
+                    Culprit(
+                        entity=f"{pid}_I2C_Bus",
+                        message=msg,
+                        severity=Status.FAIL,
+                        suggested_fix=f"Assign `i2c_bus` within 1..{max_i2c}, add an I2C mux (e.g. TCA9548A), or attach to a controller with more I2C buses.",
+                    )
+                )
+
+            raw_addrs = entry.get("i2c_addrs")
+            if isinstance(raw_addrs, list) and raw_addrs:
+                addr_candidates = list(raw_addrs)
+                if len(addr_candidates) < qty and not entry.get("i2c_mux"):
                     p_status = "FAIL"
-                    msg = f"I2C address collision on bus {i2c_bus_num} @ {addr}: both {seen_i2c[key]} and {pid} share this address!"
+                    msg = f"{pid} declares qty={qty} on I2C bus {i2c_bus_num}, but only {len(addr_candidates)} address(es) in `i2c_addrs`!"
                     notes.append(msg)
-                    hard_failures.append(Culprit(pid, msg, Status.FAIL, suggested_fix="Change A0/A1 address jumpers or move one sensor to I2C bus 2."))
-                else:
-                    seen_i2c[key] = pid
+                    hard_failures.append(Culprit(pid, msg, Status.FAIL, suggested_fix="Provide distinct `i2c_addrs` for each device or add an I2C mux (`i2c_mux: true`)."))
+            else:
+                raw_single = entry.get("i2c_addr", pmeta.get("i2c_addr_default", pmeta.get("i2c_addr", "")))
+                addr_candidates = [raw_single] * qty
+
+            mux_scope = str(entry.get("i2c_mux_channel", entry.get("mux_channel", "")))
+            bus_domain = f"{host_label}:{mux_scope}"
+            for inst_idx, raw_a in enumerate(addr_candidates):
+                addr_norm, addr_err = _normalize_i2c_addr(raw_a)
+                if addr_err:
+                    p_status = "FAIL"
+                    notes.append(addr_err)
+                    hard_failures.append(Culprit(pid, f"{pid}: {addr_err}", Status.FAIL, suggested_fix="Specify a valid 7-bit I2C address in [0x03, 0x77]."))
+                    continue
+                if addr_norm:
+                    if entry.get("i2c_mux") and not mux_scope and inst_idx > 0:
+                        # Explicit mux declared without individual channel numbers
+                        continue
+                    key = (bus_domain, i2c_bus_num, addr_norm)
+                    if key in seen_i2c:
+                        p_status = "FAIL"
+                        other = seen_i2c[key]
+                        if other == pid:
+                            msg = f"I2C address collision on bus {i2c_bus_num} @ {addr_norm}: {qty}x {pid} share the same address without distinct `i2c_addrs` or an I2C mux!"
+                        else:
+                            msg = f"I2C address collision on bus {i2c_bus_num} @ {addr_norm}: both {other} and {pid} share this address!"
+                        notes.append(msg)
+                        hard_failures.append(Culprit(pid, msg, Status.FAIL, suggested_fix="Change A0/A1 address jumpers, specify `i2c_addrs`, add an I2C mux, or move one sensor to I2C bus 2."))
+                    else:
+                        seen_i2c[key] = pid
 
         # Count required wet penetrators (for subsea hulls)
         if pmeta.get("requires_wet_penetrator", False) and not entry.get("onboard"):
-            wet_penetrators_needed += int(entry.get("qty", 1))
+            wet_penetrators_needed += qty
+
+        # Domain-aware observable states (e.g. DPS310 measures baro_altitude_m on drones vs enclosure_internal_pressure on ROVs)
+        obs_by_dom = pmeta.get("observes_by_domain")
+        if isinstance(obs_by_dom, dict) and design.domain in obs_by_dom:
+            obs_list = list(obs_by_dom[design.domain] or [])
+        else:
+            obs_list = list(pmeta.get("observes", []) or [])
 
         # Only add states to observable_states if the peripheral is actually compatible!
         if p_status != "FAIL":
-            for st_name in pmeta.get("observes", []):
+            for st_name in obs_list:
                 observable_states.add(st_name)
 
         peripheral_results.append({
@@ -303,7 +544,7 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
             "name": pmeta["name"],
             "bus": p_bus,
             "onboard": bool(entry.get("onboard", False)),
-            "observes": list(pmeta.get("observes", [])),
+            "observes": obs_list,
             "status": p_status,
             "note": "; ".join(notes) if notes else drv.get("note", "OK"),
         })
@@ -362,18 +603,34 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
     if dev_burden != "UNSUPPORTED_PORT" and fw is not None:
         stock_frames = set(fw.get("stock_frames", []))
         if frame_type and frame_type not in stock_frames:
-            # Check if ROV needs custom pitch-to-dive mode in addition to custom mixer!
-            needs_custom_mode = False
+            needs_rov_custom_mode = False
+            needs_printer_kinematics = False
             if design.domain == "rov" and "depth_hold" in req_modes and not fw.get("stock_pitch_to_dive_mode", False):
-                # Check if thrusters lack direct vertical heave authority
                 thrusters = (design.fluids or {}).get("thrusters", [])
                 has_vertical_thrusters = any(abs(float(t.get("dir", [1, 0, 0])[2])) > 0.25 for t in thrusters)
                 if not has_vertical_thrusters:
-                    needs_custom_mode = True
+                    needs_rov_custom_mode = True
             if design.domain == "multi_axis_printer" and not fw.get("stock_multiaxis_5dof", False):
-                needs_custom_mode = True
+                needs_printer_kinematics = True
 
-            if needs_custom_mode:
+            if needs_printer_kinematics:
+                dev_burden = "CUSTOM_KINEMATICS"
+                warnings.append(
+                    Culprit(
+                        entity=f"Frame:{frame_type} on {fw_id}",
+                        message=(
+                            f"DEV BURDEN = CUSTOM_KINEMATICS: '{frame_type}' is NOT a stock {fw['name']} frame "
+                            f"({sorted(stock_frames)}), and {fw['name']} lacks stock 5-DOF simultaneous kinematics. "
+                            f"Requires a custom multi-axis kinematics module."
+                        ),
+                        severity=Status.MARGINAL,
+                        suggested_fix=(
+                            f"Implement & verify custom multi-axis kinematics for {fw['name']} "
+                            f"(e.g. Klipper custom kinematics module + collision-free inverse kinematics test) before printing."
+                        ),
+                    )
+                )
+            elif needs_rov_custom_mode:
                 dev_burden = "CUSTOM_FLIGHT_MODE"
                 warnings.append(
                     Culprit(
@@ -426,9 +683,64 @@ def audit_software_observability(design: DesignIR) -> Dict[str, Any]:
         "wet_penetrators_needed": wet_penetrators_needed,
         "available_wet_penetrators": avail_pen,
         "penetrator_ok": penetrator_ok,
+        "total_controller_current_ma": round(total_ctrl_current_ma, 1),
+        "total_peripheral_current_ma": round(total_periph_current_ma, 1),
         "hard_failures": hard_failures,
         "warnings": warnings,
     }
+
+
+def _render_single_status_chart(
+    out_png: Path,
+    *,
+    title: str,
+    labels: List[str],
+    statuses: List[str],
+    annotations: List[str],
+    empty_note: str,
+) -> None:
+    """Render a clean single-chart Veriment light-theme status matrix PNG with zero text clipping."""
+    n_rows = max(len(labels), 1)
+    fig_h = max(3.6, 0.50 * n_rows + 1.45)
+    fig, ax = plt.subplots(figsize=(7.6, fig_h), dpi=150)
+    pal = apply_veriment_plot_style(
+        fig,
+        ax,
+        theme="light",
+        title=title,
+        grid_axis="x",
+        despine_top_right=True,
+    )
+    ax.grid(False)
+
+    status_colors = {
+        "PASS": pal["tertiary"],
+        "WARN": "#D97706",
+        "FAIL": "#DC2626",
+    }
+
+    if labels:
+        y = np.arange(len(labels))
+        cols = [status_colors.get(s, pal["bar_muted"]) for s in statuses]
+        ax.barh(y, [0.22] * len(labels), color=cols, height=0.58, edgecolor="none")
+        ax.set_yticks(y)
+        ax.set_yticklabels(labels, fontsize=9.2, color=pal["fg"])
+        ax.invert_yaxis()
+        ax.set_xlim(0.0, 1.85)
+        ax.set_xticks([])
+        for i, (st, ann) in enumerate(zip(statuses, annotations)):
+            ax.text(0.11, i, st, va="center", ha="center", color="#FFFFFF", fontsize=8.4, fontweight="bold")
+            wrapped = textwrap.shorten(ann, width=62, placeholder="...")
+            ax.text(0.26, i, wrapped, va="center", ha="left", color=pal["fg"], fontsize=8.6)
+    else:
+        ax.text(0.5, 0.5, empty_note, ha="center", va="center", color=pal["muted"], fontsize=10.0, transform=ax.transAxes)
+        ax.set_xticks([])
+        ax.set_yticks([])
+
+    fig.tight_layout()
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, facecolor=pal["fig_bg"])
+    plt.close(fig)
 
 
 @REGISTRY.register(
@@ -455,7 +767,7 @@ def run_software_stack_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]
                         entity="system.yaml:software",
                         message="Missing `software:` section declaring controller, firmware, peripherals/sensors, and required closed-loop modes.",
                         severity=Status.FAIL,
-                        suggested_fix="Add a `software:` block to system.yaml so Environment verifies BOM compatibility and prevents unobservable simulator states.",
+                        suggested_fix="Add a `software:` block to system.yaml so Veriment verifies BOM compatibility and prevents unobservable simulator states.",
                     )
                 ],
             )
@@ -472,64 +784,45 @@ def run_software_stack_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]
 
     if hard_fails:
         overall = Status.FAIL
-    elif any(w.severity == Status.MARGINAL for w in warns) or res["dev_burden"] in ("CUSTOM_FLIGHT_MODE", "UNSUPPORTED_PORT"):
+    elif any(w.severity == Status.MARGINAL for w in warns) or res["dev_burden"] in ("CUSTOM_FLIGHT_MODE", "CUSTOM_KINEMATICS", "UNSUPPORTED_PORT"):
         overall = Status.MARGINAL
     elif warns:
         overall = Status.WARN
     else:
         overall = Status.PASS
 
-    # Render crisp 2-panel Compatibility & Observability Matrix PNG
+    # Strictly 1 chart per image using Veriment plot_style (light default, zero clipping)
     plot_path = out_dir / "software_compatibility_matrix.png"
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, max(4.4, 0.42 * max(len(periph_results), len(mode_results), 5) + 1.4)), dpi=140)
-    fig.patch.set_facecolor("#0f172a")
-    for ax in (ax1, ax2):
-        ax.set_facecolor("#1e293b")
-        ax.tick_params(colors="#cbd5e1", labelsize=8.2)
-        for sp in ax.spines.values():
-            sp.set_color("#334155")
-
-    col_map = {"PASS": "#22c55e", "WARN": "#f59e0b", "FAIL": "#ef4444"}
-
-    # Left panel: Peripherals & Driver Compatibility
-    if periph_results:
-        py = np.arange(len(periph_results))
-        pcols = [col_map.get(p["status"], "#94a3b8") for p in periph_results]
-        ax1.barh(py, [1.0] * len(periph_results), color=pcols, alpha=0.85, height=0.62)
-        ax1.set_yticks(py)
-        ax1.set_yticklabels([f"{p['id']} [{p.get('bus', '?')}]" for p in periph_results])
-        ax1.invert_yaxis()
-        ax1.set_xlim(0, 1.35)
-        ax1.set_xticks([])
-        for i, p in enumerate(periph_results):
-            observes = p.get("observes") or []
-            obs_str = ", ".join(observes[:2]) if observes else "actuator/comm"
-            ax1.text(0.04, i, f"{p['status']}  |  {obs_str}", va="center", color="#0f172a", fontsize=8.0, fontweight="bold")
-    ax1.set_title(f"BOM Hardware <-> {res['firmware_id'].upper()} Driver & Bus Audit", color="#f8fafc", fontsize=9.8, fontweight="bold")
-
-    # Right panel: Control-Mode Sensor Observability
-    m_keys = list(mode_results.keys())
-    if m_keys:
-        my = np.arange(len(m_keys))
-        mcols = [col_map.get(mode_results[k]["status"], "#94a3b8") for k in m_keys]
-        ax2.barh(my, [1.0] * len(m_keys), color=mcols, alpha=0.85, height=0.62)
-        ax2.set_yticks(my)
-        ax2.set_yticklabels(m_keys)
-        ax2.invert_yaxis()
-        ax2.set_xlim(0, 1.35)
-        ax2.set_xticks([])
-        for i, k in enumerate(m_keys):
-            mr = mode_results[k]
-            lbl = "OBSERVABLE" if mr["observable"] else f"MISSING: {', '.join(mr['missing_states'])}"
-            ax2.text(0.04, i, lbl, va="center", color="#0f172a", fontsize=8.0, fontweight="bold")
-    ax2.set_title(
-        f"Sensor Observability ({n_modes_obs}/{n_modes})\nDev Burden: {res['dev_burden']}",
-        color="#f8fafc", fontsize=9.4, fontweight="bold",
+    _render_single_status_chart(
+        plot_path,
+        title=f"BOM Hardware <-> {res['firmware_id'].upper()} Driver & Bus Audit",
+        labels=[f"{p['id']} [{p.get('bus', '?')}]" for p in periph_results],
+        statuses=[p["status"] for p in periph_results],
+        annotations=[
+            (", ".join(p.get("observes") or []) or "actuator / comm")
+            if p["status"] != "FAIL"
+            else (p.get("note") or "Incompatible")
+            for p in periph_results
+        ],
+        empty_note="No peripherals declared",
     )
 
-    fig.tight_layout()
-    fig.savefig(plot_path, facecolor=fig.get_facecolor())
-    plt.close(fig)
+    artifacts = [ArtifactRef("BOM Hardware & Driver Compatibility", str(plot_path), "image")]
+    if mode_results:
+        obs_plot_path = out_dir / "software_observability_matrix.png"
+        m_keys = list(mode_results.keys())
+        _render_single_status_chart(
+            obs_plot_path,
+            title=f"Sensor Observability ({n_modes_obs}/{n_modes}) — {res['dev_burden']}",
+            labels=m_keys,
+            statuses=[mode_results[k]["status"] for k in m_keys],
+            annotations=[
+                "OBSERVABLE" if mode_results[k]["observable"] else f"MISSING: {', '.join(mode_results[k]['missing_states'])}"
+                for k in m_keys
+            ],
+            empty_note="No closed-loop modes declared",
+        )
+        artifacts.append(ArtifactRef("Control-Mode Sensor Observability", str(obs_plot_path), "image"))
 
     metrics = [
         Metric("Controller <-> Firmware Target", f"{res['controller_id']} -> {res['firmware_id']} ({res['target_name']})", "", "Supported",
@@ -572,12 +865,14 @@ def run_software_stack_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]
             confidence_note="Verified against library/software_stacks/compatibility_db.yaml; observability rules are strictly enforced inside physics simulators.",
             metrics=metrics,
             culprits=(hard_fails + warns),
-            artifacts=[ArtifactRef("Electronics, Driver & Observability Matrix", str(plot_path), "image")],
+            artifacts=artifacts,
             raw={
                 "observable_states": sorted(res["observable_states"]),
                 "dev_burden": res["dev_burden"],
                 "sim_fidelity": res["sim_fidelity"],
                 "mode_results": mode_results,
+                "total_controller_current_ma": res["total_controller_current_ma"],
+                "total_peripheral_current_ma": res["total_peripheral_current_ma"],
             },
         )
     ]

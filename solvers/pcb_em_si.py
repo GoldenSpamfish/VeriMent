@@ -42,20 +42,18 @@ SIGMA_CU = 5.80e7                 # S / m
 
 def analytic_microstrip_z0(w_mm: float, h_mm: float, er: float, t_mm: float = 0.035) -> Tuple[float, float]:
     """Hammerstad-Jensen (1980) coated/thickness-corrected microstrip `(Z0_ohm, eps_eff)`."""
-    u = w_mm / max(h_mm, 1e-6)
+    er = max(float(er), 1.0)
+    u = max(w_mm / max(h_mm, 1e-6), 1e-4)
     if t_mm > 0 and h_mm > 0:
-        tn = t_mm / h_mm
+        tn = max(t_mm / h_mm, 1e-6)
         du1 = (tn / math.pi) * math.log(1.0 + (4.0 * math.e) / (tn * (1.0 / math.tanh(math.sqrt(6.517 * u))) ** 2))
         dur = 0.5 * (1.0 + 1.0 / math.cosh(math.sqrt(max(er - 1.0, 0.0)))) * du1
-        u1 = u + du1
-        ur = u + dur
+        ur = max(u + dur, 1e-4)
     else:
-        u1 = ur = u
+        ur = u
     a = 1.0 + (1.0 / 49.0) * math.log((ur ** 4 + (ur / 52.0) ** 2) / (ur ** 4 + 0.432)) + (1.0 / 18.7) * math.log(1.0 + (ur / 18.1) ** 3)
     b = 0.564 * ((er - 0.9) / (er + 3.0)) ** 0.053
     e_eff = 0.5 * (er + 1.0) + 0.5 * (er - 1.0) * (1.0 + 10.0 / ur) ** (-a * b)
-    if ur != u1 and u > 0:
-        e_eff *= (e_eff + (1.0 - e_eff) * (t_mm / (h_mm * 4.6 * math.sqrt(u)))) ** 0  # already included in ur
     fu = 6.0 + (2.0 * math.pi - 6.0) * math.exp(-((30.666 / ur) ** 0.7528))
     z01 = (ETA0 / (2.0 * math.pi)) * math.log(fu / ur + math.sqrt(1.0 + (2.0 / ur) ** 2))
     z0 = z01 / math.sqrt(e_eff)
@@ -81,11 +79,28 @@ def analytic_stripline_z0(w_mm: float, b_mm: float, er: float, t_mm: float = 0.0
     return float((1.0 - alpha) * z_narrow + alpha * z_wide)
 
 
+def analytic_asym_stripline_z0(
+    w_mm: float,
+    h1_mm: float,
+    h2_mm: float,
+    er1: float,
+    er2: Optional[float] = None,
+    t_mm: float = 0.035,
+) -> float:
+    """Offset/asymmetric stripline impedance via Wadell half-space parallel capacitance decomposition."""
+    e2 = float(er2) if er2 is not None else er1
+    if abs(h1_mm - h2_mm) <= 0.02 * max(h1_mm + h2_mm, 1e-4) and abs(er1 - e2) <= 0.05:
+        return analytic_stripline_z0(w_mm, h1_mm + t_mm + h2_mm, 0.5 * (er1 + e2), t_mm)
+    z1 = analytic_stripline_z0(w_mm, 2.0 * max(h1_mm, 1e-4) + t_mm, er1, t_mm)
+    z2 = analytic_stripline_z0(w_mm, 2.0 * max(h2_mm, 1e-4) + t_mm, e2, t_mm)
+    return float(2.0 / (1.0 / max(z1, 1e-6) + 1.0 / max(z2, 1e-6)))
+
+
 def analytic_diff_microstrip(w_mm: float, s_mm: float, h_mm: float, er: float, t_mm: float = 0.035) -> Tuple[float, float, float]:
-    """Thickness-aware edge-coupled differential microstrip `(Z_diff, Z_even, Z_odd)`."""
+    """Kirschning-Jansen (1984) finite-thickness edge-coupled differential microstrip `(Z_diff, Z_even, Z_odd)`."""
     z0, e_eff = analytic_microstrip_z0(w_mm, h_mm, er, t_mm)
-    u = w_mm / max(h_mm, 1e-6)
-    g = s_mm / max(h_mm, 1e-6)
+    u = max(w_mm / max(h_mm, 1e-6), 1e-4)
+    g = max(s_mm / max(h_mm, 1e-6), 1e-4)
     v = u * (20.0 + g * g) / (10.0 + g * g) + g * math.exp(-g)
     ae = 1.0 + math.log((v ** 4 + (v / 52.0) ** 2) / (v ** 4 + 0.432)) / 49.0 + math.log(1.0 + (v / 18.1) ** 3) / 18.7
     be = 0.564 * ((er - 0.9) / (er + 3.0)) ** 0.053
@@ -97,13 +112,23 @@ def analytic_diff_microstrip(w_mm: float, s_mm: float, h_mm: float, er: float, t
     ee_odd = (0.5 * (er + 1.0) + a0 - e_eff) * math.exp(-c0_kj * (g ** d0)) + e_eff
     q1 = 0.8695 * (u ** 0.194)
     q2 = 1.0 + 0.7519 * g + 0.189 * (g ** 2.31)
-    q3 = 0.1975 + (16.6 + (8.4 / max(g, 1e-4)) ** 6) ** (-0.387) + math.log((g ** 10) / (1.0 + (g / 3.4) ** 10)) / 241.0
+    q3 = 0.1975 + (16.6 + (8.4 / g) ** 6) ** (-0.387) + math.log((g ** 10) / (1.0 + (g / 3.4) ** 10)) / 241.0
     q4 = (2.0 * q1 / q2) / (math.exp(-g) * (u ** q3) + (2.0 - math.exp(-g)) * (u ** (-q3)))
-    z_even = z0 * math.sqrt(e_eff / ee_even) / (1.0 - (z0 / ETA0) * math.sqrt(e_eff) * q4)
-    # Sidewall thickness adds C_gap = 2 * eps_eff_gap * t / s to odd-mode parallel capacitance
-    z_diff_ipc = 2.0 * z0 * (1.0 - 0.48 * math.exp(-0.96 * g))
-    z_odd = 0.5 * z_diff_ipc
-    return float(z_diff_ipc), float(z_even), float(z_odd)
+    q5 = 1.794 + 1.14 * math.log(1.0 + 0.638 / (g + 0.517 * (g ** 2.43)))
+    q6 = 0.2305 + math.log((g ** 10) / (1.0 + (g / 5.8) ** 10)) / 281.3 + math.log(1.0 + 0.598 * (g ** 1.154)) / 5.1
+    q7 = (10.0 + 190.0 * g * g) / (1.0 + 82.3 * (g ** 3))
+    q8 = math.exp(-6.5 - 0.95 * math.log(g) - min((g / 0.15) ** 5, 50.0))
+    q9 = math.log(q7) * (q8 + 1.0 / 16.5)
+    q10 = (q2 * q4 - q5 * math.exp(math.log(u) * q6 * (u ** (-q9)))) / q2
+    z_even = z0 * math.sqrt(e_eff / ee_even) / max(1.0 - (z0 / ETA0) * math.sqrt(e_eff) * q4, 0.05)
+    z_odd_0 = z0 * math.sqrt(e_eff / ee_odd) / max(1.0 - (z0 / ETA0) * math.sqrt(e_eff) * q10, 0.05)
+    # Finite-thickness sidewall capacitance dC_gap ~ 2 * eps_gap * t / s reduces odd-mode impedance
+    if t_mm > 0.0 and s_mm > 0.0:
+        dc_wall_inv_z = (2.0 * t_mm / max(s_mm, 1e-4)) * (math.sqrt(max(ee_odd, 1.0)) / ETA0) * 0.70
+        z_odd = 1.0 / (1.0 / max(z_odd_0, 1e-6) + dc_wall_inv_z)
+    else:
+        z_odd = z_odd_0
+    return float(2.0 * z_odd), float(z_even), float(z_odd)
 
 
 def analytic_diff_stripline(w_mm: float, s_mm: float, b_mm: float, er: float, t_mm: float = 0.035) -> Tuple[float, float, float]:
@@ -316,7 +341,8 @@ def solve_2d_cross_section_em(
 ) -> CrossSectionEMResult:
     """Solve 2D inhomogeneous Laplace FEM cross-section for Z0/Zdiff/eps_eff/Kc/Kl + analytic parity."""
     topo = topology.lower().strip()
-    is_diff = topo in ("diff_microstrip", "diff_stripline")
+    is_embedded = topo in ("embedded_microstrip", "diff_embedded_microstrip")
+    is_diff = topo in ("diff_microstrip", "diff_stripline", "diff_embedded_microstrip")
     is_stripline = topo in ("stripline", "diff_stripline")
     if h2_mm is None:
         h2_mm = h1_mm
@@ -348,7 +374,7 @@ def solve_2d_cross_section_em(
             gnd_rects.append((xr + cpwg_gap_mm, span_x, y0, y1))
             x_breaks.extend([xl - cpwg_gap_mm, xr + cpwg_gap_mm])
 
-    has_mask = (not is_stripline) and include_solder_mask and t_mask_mm > 0.002
+    has_mask = (not is_stripline) and (not is_embedded) and include_solder_mask and t_mask_mm > 0.002
     if has_mask:
         for cx1, cx2, _, _ in conds_geom:
             x_breaks.extend([cx1 - t_mask_mm, cx2 + t_mask_mm])
@@ -356,6 +382,10 @@ def solve_2d_cross_section_em(
     if is_stripline:
         y_top = h1_mm + t_mm + h2_mm
         y_breaks = [0.0, y0, y1, y_top]
+    elif is_embedded:
+        y_surf = y1 + max(h2_mm, 0.05)
+        y_top = y_surf + max(4.5 * max(h1_mm, w_mm), 2.5)
+        y_breaks = [0.0, y0, y1, y_surf, y_top]
     else:
         y_mask = y1 + (t_mask_mm if has_mask else 0.0)
         y_top = y1 + max(6.0 * max(h1_mm, w_mm), 3.0)
@@ -372,6 +402,10 @@ def solve_2d_cross_section_em(
     if is_stripline:
         er_box[ym <= y0 + 1e-7, :] = er
         er_box[ym > y0 + 1e-7, :] = er_top
+    elif is_embedded:
+        y_surf = y1 + max(h2_mm, 0.05)
+        er_box[ym <= y0 + 1e-7, :] = er
+        er_box[(ym > y0 + 1e-7) & (ym <= y_surf + 1e-7), :] = er_top
     else:
         er_box[ym <= y0 + 1e-7, :] = er
         if has_mask:
@@ -385,7 +419,7 @@ def solve_2d_cross_section_em(
                 )
                 er_box[cm] = er_mask
     er_air = np.ones_like(er_box)
-    er_bulk = (h1_mm * er + h2_mm * er_top) / max(h1_mm + h2_mm, 1e-6) if is_stripline else er
+    er_bulk = (h1_mm * er + h2_mm * er_top) / max(h1_mm + h2_mm, 1e-6) if (is_stripline or is_embedded) else er
 
     gnd_top = (h1_mm + t_mm + h2_mm) if is_stripline else None
 
@@ -410,7 +444,7 @@ def solve_2d_cross_section_em(
             if include_solder_mask:
                 z_ana *= 0.980
         elif topo == "stripline":
-            z_ana = analytic_stripline_z0(w_mm, h1_mm + t_mm + h2_mm, er_bulk, t_mm)
+            z_ana = analytic_asym_stripline_z0(w_mm, h1_mm, h2_mm, er, er_top, t_mm)
     else:
         # Odd mode: +1 V / -1 V
         phi, q_odd = _solve_2d_laplace_charge(xs, ys, er_box, [(conds_geom[0], 1.0), (conds_geom[1], -1.0)], gnd_rects, gnd_y_zero=True, gnd_y_top=gnd_top)
@@ -449,7 +483,12 @@ def solve_2d_cross_section_em(
             if include_solder_mask:
                 z_ana *= 0.980
         elif topo == "diff_stripline":
-            z_ana, _, _ = analytic_diff_stripline(w_mm, s_mm, h1_mm + t_mm + h2_mm, er_bulk, t_mm)
+            if abs(h1_mm - h2_mm) > 0.05 * max(h1_mm + h2_mm, 1e-4):
+                zd1, _, _ = analytic_diff_stripline(w_mm, s_mm, 2.0 * max(h1_mm, 1e-4) + t_mm, er, t_mm)
+                zd2, _, _ = analytic_diff_stripline(w_mm, s_mm, 2.0 * max(h2_mm, 1e-4) + t_mm, er_top, t_mm)
+                z_ana = float(2.0 / (1.0 / max(zd1, 1e-6) + 1.0 / max(zd2, 1e-6)))
+            else:
+                z_ana, _, _ = analytic_diff_stripline(w_mm, s_mm, h1_mm + t_mm + h2_mm, er_bulk, t_mm)
 
     delta_pct = (abs(z_diff if is_diff else z0) - z_ana) / z_ana * 100.0 if (z_ana and z_ana > 0) else None
     if delta_pct is not None:
@@ -530,7 +569,8 @@ def _causal_rlgc_params(
     t_m = max(em.t_mm * 1e-3, 1e-6)
     leg_mult = 2.0 if is_diff else 1.0
     r_dc = (1.0 / (SIGMA_CU * w_m * t_m)) * leg_mult
-    c_geom = 1.35 / (w_m + t_m)
+    # Rectangular trace perimeter is 2*(w + t); factor ~1.35 accounts for non-uniform current crowding + ground return
+    c_geom = 1.35 / (2.0 * (w_m + t_m))
     k_skin = c_geom * math.sqrt(MU0 / (2.0 * SIGMA_CU)) * leg_mult
     z_smooth = np.sqrt(r_dc * r_dc + 2.0 * (k_skin * k_skin) * s)
 
@@ -735,8 +775,9 @@ def simulate_channel_si_eye_tdr(
             ng = NgSpiceSession.get()
             l_m_line = em.l_per_m * (2.0 if is_diff else 1.0)
             c_m_line = em.c_per_m * (0.5 if is_diff else 1.0)
-            z_ser_nyq, _, _, _, _ = _causal_rlgc_params(np.array([f_nyq_hz]), em, roughness_um=roughness_um)
-            r_nyq_m = max(float(np.real(z_ser_nyq[0])), 0.05)
+            # Use true DC trace resistance (not Nyquist skin resistance) in time-domain LTRA step sanity check
+            z_ser_dc, _, _, _, _ = _causal_rlgc_params(np.array([0.0]), em, roughness_um=roughness_um)
+            r_dc_m = max(float(np.real(z_ser_dc[0])), 0.05)
 
             events: List[Tuple[str, float]] = [("stub", s_v) for s_v in via_stubs_mm] + [("rpd", r_v) for r_v in rpd_gaps_mm]
             n_segs = max(1, len(events) + 1)
@@ -745,9 +786,10 @@ def simulate_channel_si_eye_tdr(
             z_stub = z_nom * 0.65
 
             spice_lines = [
-                f".model LTRA_CH LTRA(R={r_nyq_m:.5g} L={l_m_line:.6e} C={c_m_line:.6e} LEN={seg_len_m:.6f})",
+                f".model LTRA_CH LTRA(R={r_dc_m:.5g} L={l_m_line:.6e} C={c_m_line:.6e} LEN={seg_len_m:.6f})",
                 f"C_tx n0 0 {c_pad_eff_pf:.4f}p",
             ]
+            r_rpd_tot = 0.0
             cur_node = "n0"
             for idx_ev, (kind, val_mm) in enumerate(events):
                 nxt = f"ns_{idx_ev}"
@@ -759,7 +801,9 @@ def simulate_channel_si_eye_tdr(
                     cur_node = nxt
                 elif kind == "rpd" and val_mm > 0.1:
                     nxt_r = f"nr_{idx_ev}"
-                    spice_lines.append(f"R_rpd{idx_ev} {nxt} {nxt_r} {0.25 * val_mm:.4f}")
+                    r_rpd_ev = 0.25 * val_mm
+                    r_rpd_tot += r_rpd_ev
+                    spice_lines.append(f"R_rpd{idx_ev} {nxt} {nxt_r} {r_rpd_ev:.4f}")
                     spice_lines.append(f"L_rpd{idx_ev} {nxt_r} {nxt_r}b {1.1e-9 * val_mm:.5g}")
                     cur_node = f"{nxt_r}b"
                 else:
@@ -779,16 +823,20 @@ def simulate_channel_si_eye_tdr(
                 f".tran {dt_sp:.5f}n {t_end_sp:.4f}n 0 {dt_sp:.5f}n",
                 ".end",
             ])
-            ng.load_netlist(net_sp)
-            ng.cmd("run")
-            t_sp_ns = np.real(ng.vec("time")) * 1e9
-            v_rx_sp = np.real(ng.vec("rx_out"))
-            v_n0_sp = np.real(ng.vec("n0"))
+            with ng.session():
+                ng.load_netlist(net_sp)
+                ng.cmd("run")
+                t_sp_ns = np.real(ng.vec("time")) * 1e9
+                v_rx_sp = np.real(ng.vec("rx_out"))
+                v_n0_sp = np.real(ng.vec("n0"))
             if len(v_rx_sp) < 10 or not np.all(np.isfinite(v_rx_sp)) or not np.all(np.isfinite(v_n0_sp)):
                 raise RuntimeError("ngspice O/T transient produced non-finite or empty vectors")
             ngspice_v_final_v = float(v_rx_sp[-1])
-            if not (0.05 < ngspice_v_final_v < 0.95):
-                raise RuntimeError(f"ngspice O/T DC steady-state out of physical bounds: {ngspice_v_final_v:.4f} V")
+            v_dc_exp = z_nom / max(2.0 * z_nom + r_dc_m * len_m + r_rpd_tot, 1e-6)
+            if not (0.01 < ngspice_v_final_v < 0.99) or abs(ngspice_v_final_v - v_dc_exp) > max(0.15, 0.35 * v_dc_exp):
+                raise RuntimeError(
+                    f"ngspice O/T DC steady-state out of physical bounds: {ngspice_v_final_v:.4f} V (expected ~{v_dc_exp:.4f} V)"
+                )
             half_idx = int(np.argmax(v_rx_sp >= 0.5 * ngspice_v_final_v))
             ngspice_t50_ns = float(t_sp_ns[half_idx]) if half_idx > 0 else float(t_sp_ns[-1])
             ngspice_ok = True
@@ -944,15 +992,17 @@ def simulate_channel_si_eye_tdr(
     ui_centered = np.roll(ui_mat, shift_cols, axis=1)
     open_centered = np.roll(open_per_ph, shift_cols)
 
-    # Build 2-UI eye traces on standard 160-point [0..2 UI] grid
+    # Build 2-UI eye traces on standard 160-point [0..2 UI] grid using continuous next sample at t = 2.0 UI
     eye_t_ui = np.linspace(0.0, 2.0, 160)
     two_ui_flat = ui_centered.ravel()
     n_2ui = (len(two_ui_flat) // (2 * spu))
     t_2ui_src = np.linspace(0.0, 2.0, 2 * spu, endpoint=False)
     eye_traces: List[np.ndarray] = []
+    n_flat = len(two_ui_flat)
     for k in range(n_2ui):
         seg2 = two_ui_flat[k * 2 * spu:(k + 1) * 2 * spu]
-        eye_traces.append(np.interp(eye_t_ui, np.append(t_2ui_src, 2.0), np.append(seg2, seg2[0])))
+        nxt_val = two_ui_flat[((k + 1) * 2 * spu) % n_flat]
+        eye_traces.append(np.interp(eye_t_ui, np.append(t_2ui_src, 2.0), np.append(seg2, nxt_val)))
 
     if eye_height_mv > 0.0:
         v_eye_pp = max(abs(v_hi_med - v_lo_med), 1.0)
@@ -1048,16 +1098,48 @@ def _extract_diff_pair_spacing_mm(tracks_p: Sequence[TrackSeg], tracks_n: Sequen
     return max(0.03, c2c - w_mm)
 
 
+def _poly_area_mm2(poly: Sequence[Tuple[float, float]]) -> float:
+    n = len(poly)
+    if n < 3:
+        return 0.0
+    arr = np.asarray(poly, dtype=float)
+    x = arr[:, 0]
+    y = arr[:, 1]
+    return float(0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+
+
+def _zone_coverage_ratio(geom: PCBGeometry, layer: str, net_name: Optional[str]) -> float:
+    board_area = _poly_area_mm2(geom.board_outline)
+    if board_area <= 1e-3:
+        board_area = max(geom.width_mm * geom.height_mm, 1.0)
+    zones = geom.filled_zones_for(layer, net_name)
+    if not zones:
+        return 0.0
+    z_area = sum(_poly_area_mm2(poly) for z in zones for poly in z.filled_polygons.get(layer, []))
+    return min(1.0, z_area / board_area)
+
+
 def _find_reference_planes_for_layer(
     geom: PCBGeometry,
     sig_layer: str,
     ref_net: Optional[str] = "GND",
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-    """Scan up and down stackup from `sig_layer` for valid plane/mixed layers with filled `ref_net` zones."""
+    """Scan up and down stackup from `sig_layer` for valid reference planes with filled `ref_net` zones.
+
+    Accepts filled `ref_net` pours (>= 15% board area) on outer layers (`F.Cu`/`B.Cu`, where KiCad always tags
+    `role='signal'`) and on 2-layer boards (or boards where no inner layer carries explicit `plane`/`mixed` roles).
+    Stops scanning past intervening solid copper planes (>= 50% board area) of another net.
+    """
     layers = geom.stackup.layers
     idx = next((i for i, ly in enumerate(layers) if ly.name == sig_layer), None)
     if idx is None:
         return None, None
+
+    cu_layers = geom.stackup.copper_layers
+    outer_names = {cu_layers[0].name, cu_layers[-1].name} if cu_layers else {"F.Cu", "B.Cu"}
+    has_explicit_inner_planes = any(
+        getattr(ly, "role", "signal") in ("plane", "mixed") for ly in cu_layers if ly.name not in outer_names
+    )
 
     def _scan(direction: int) -> Optional[Dict[str, Any]]:
         h = 0.0
@@ -1074,16 +1156,27 @@ def _find_reference_planes_for_layer(
                 tand_num += ly.thickness_mm * ly.tan_d
             elif ly.kind == "copper":
                 role = getattr(ly, "role", "plane")
-                # Respect role ("signal" vs "plane"/"mixed") AND verify real ref_net zone exists
                 has_ref_zone = bool(geom.filled_zones_for(ly.name, ref_net)) if ref_net else bool(geom.filled_zones_for(ly.name, None))
-                if role != "signal" and has_ref_zone and h > 0.0:
-                    return {
-                        "layer": ly.name,
-                        "h_mm": h,
-                        "er": er_num / max(diel_h, 1e-6),
-                        "tan_d": tand_num / max(diel_h, 1e-6),
-                    }
-                # Pass through intermediate signal layers (or empty/non-ref copper layers) adding their spacing
+                is_outer_or_2l = (ly.name in outer_names) or (len(cu_layers) <= 2)
+                if has_ref_zone and h > 0.0:
+                    if role != "signal":
+                        return {
+                            "layer": ly.name,
+                            "h_mm": h,
+                            "er": er_num / max(diel_h, 1e-6),
+                            "tan_d": tand_num / max(diel_h, 1e-6),
+                        }
+                    if (is_outer_or_2l or not has_explicit_inner_planes) and _zone_coverage_ratio(geom, ly.name, ref_net) >= 0.15:
+                        return {
+                            "layer": ly.name,
+                            "h_mm": h,
+                            "er": er_num / max(diel_h, 1e-6),
+                            "tan_d": tand_num / max(diel_h, 1e-6),
+                        }
+                # Solid filled plane of another net shields fields from layers beyond it
+                if role != "signal" and _zone_coverage_ratio(geom, ly.name, None) >= 0.50:
+                    return None
+                # Pass through sparse/empty intermediate copper layers adding their spacing
                 h += ly.thickness_mm
             j += direction
         return None
@@ -1091,24 +1184,37 @@ def _find_reference_planes_for_layer(
     return _scan(-1), _scan(1)
 
 
+def _prep_zone_polys(
+    polys: Sequence[Sequence[Tuple[float, float]]],
+) -> List[Tuple[np.ndarray, float, float, float, float]]:
+    out: List[Tuple[np.ndarray, float, float, float, float]] = []
+    for poly in polys:
+        if len(poly) < 3:
+            continue
+        arr = np.asarray(poly, dtype=float)
+        out.append((
+            arr,
+            float(np.min(arr[:, 0])),
+            float(np.min(arr[:, 1])),
+            float(np.max(arr[:, 0])),
+            float(np.max(arr[:, 1])),
+        ))
+    return out
+
+
 def _seg_poly_crossing_params(
     x1: float,
     y1: float,
     x2: float,
     y2: float,
-    polys: Sequence[Sequence[Tuple[float, float]]],
+    prepped_polys: Sequence[Tuple[np.ndarray, float, float, float, float]],
 ) -> List[float]:
-    """Compute exact intersection parameters `u in (0, 1)` where segment crosses any polygon boundary."""
+    """Compute exact intersection parameters `u in (0, 1)` where segment crosses any prepped polygon boundary."""
     dpx, dpy = x2 - x1, y2 - y1
     sx_min, sx_max = min(x1, x2) - 1e-4, max(x1, x2) + 1e-4
     sy_min, sy_max = min(y1, y2) - 1e-4, max(y1, y2) + 1e-4
     hits: List[float] = []
-    for poly in polys:
-        if len(poly) < 3:
-            continue
-        arr = np.asarray(poly, dtype=float)
-        px_min, py_min = float(np.min(arr[:, 0])), float(np.min(arr[:, 1]))
-        px_max, py_max = float(np.max(arr[:, 0])), float(np.max(arr[:, 1]))
+    for arr, px_min, py_min, px_max, py_max in prepped_polys:
         if px_max < sx_min or px_min > sx_max or py_max < sy_min or py_min > sy_max:
             continue
         a = arr
@@ -1189,7 +1295,7 @@ def _check_rpd_along_tracks(
                 max_gap_mm = max(max_gap_mm, tot)
             continue
 
-        polys = [poly for z in zones_ref for poly in z.filled_polygons.get(ref_ly, [])]
+        prepped_polys = _prep_zone_polys([poly for z in zones_ref for poly in z.filled_polygons.get(ref_ly, [])])
         ref_zone_clr = max((float(getattr(z, "clearance_mm", 0.35) or 0.35) for z in zones_ref), default=0.35)
         net_set = {t.net_name for t in tlist if t.net_name}
         channel_pth_pads = [
@@ -1204,7 +1310,7 @@ def _check_rpd_along_tracks(
                 continue
             n_s = max(2, int(math.ceil(seg_len / 0.12)) + 1)
             u_dense = np.linspace(0.0, 1.0, n_s)
-            u_hits = _seg_poly_crossing_params(t.x1, t.y1, t.x2, t.y2, polys)
+            u_hits = _seg_poly_crossing_params(t.x1, t.y1, t.x2, t.y2, prepped_polys)
             u_all = np.unique(np.round(np.concatenate([u_dense, np.asarray(u_hits, dtype=float)]), 6))
             if len(u_all) < 2:
                 continue
@@ -1238,37 +1344,55 @@ def _check_rpd_along_tracks(
                     "pts_r": pts_r,
                 })
 
-        # Stitch connected void runs across consecutive segments on the same net
+        # Stitch connected void runs across consecutive segments on the same net via cKDTree + Union-Find O(R log R)
         merged_runs: List[Dict[str, Any]] = []
-        used_rr = [False] * len(raw_runs)
-        for i in range(len(raw_runs)):
-            if used_rr[i]:
-                continue
-            used_rr[i] = True
-            comp_runs = [raw_runs[i]]
-            endpoints = [(raw_runs[i]["sx"], raw_runs[i]["sy"]), (raw_runs[i]["ex"], raw_runs[i]["ey"])]
-            changed = True
-            while changed:
-                changed = False
-                for j in range(len(raw_runs)):
-                    if used_rr[j] or raw_runs[j]["net"] != raw_runs[i]["net"]:
-                        continue
-                    pts_j = [(raw_runs[j]["sx"], raw_runs[j]["sy"]), (raw_runs[j]["ex"], raw_runs[j]["ey"])]
-                    if any(math.hypot(px - qx, py - qy) <= 0.12 for px, py in endpoints for qx, qy in pts_j):
-                        used_rr[j] = True
-                        comp_runs.append(raw_runs[j])
-                        endpoints.extend(pts_j)
-                        changed = True
-            all_pts = np.vstack([c["pts_r"] for c in comp_runs])
-            tot_gap = sum(c["gap_mm"] for c in comp_runs)
-            merged_runs.append({
-                "net": raw_runs[i]["net"],
-                "gap_mm": tot_gap,
-                "mx": sum(c["mx"] * c["gap_mm"] for c in comp_runs) / max(tot_gap, 1e-9),
-                "my": sum(c["my"] * c["gap_mm"] for c in comp_runs) / max(tot_gap, 1e-9),
-                "endpoints": endpoints,
-                "all_pts": all_pts,
-            })
+        if raw_runs:
+            runs_by_net: Dict[str, List[int]] = {}
+            for idx_r, rr in enumerate(raw_runs):
+                runs_by_net.setdefault(rr["net"], []).append(idx_r)
+
+            for rnet, r_indices in runs_by_net.items():
+                m_r = len(r_indices)
+                parent_uf = list(range(m_r))
+
+                def _uf_find(a: int) -> int:
+                    while parent_uf[a] != a:
+                        parent_uf[a] = parent_uf[parent_uf[a]]
+                        a = parent_uf[a]
+                    return a
+
+                def _uf_union(a: int, b: int) -> None:
+                    ra, rb = _uf_find(a), _uf_find(b)
+                    if ra != rb:
+                        parent_uf[rb] = ra
+
+                if m_r > 1:
+                    ep_coords = np.empty((2 * m_r, 2), dtype=float)
+                    for loc_i, r_idx in enumerate(r_indices):
+                        rr = raw_runs[r_idx]
+                        ep_coords[2 * loc_i] = (rr["sx"], rr["sy"])
+                        ep_coords[2 * loc_i + 1] = (rr["ex"], rr["ey"])
+                    for pa, pb in cKDTree(ep_coords).query_pairs(r=0.12):
+                        ia, ib = pa // 2, pb // 2
+                        if ia != ib:
+                            _uf_union(ia, ib)
+
+                groups: Dict[int, List[Dict[str, Any]]] = {}
+                for loc_i, r_idx in enumerate(r_indices):
+                    groups.setdefault(_uf_find(loc_i), []).append(raw_runs[r_idx])
+
+                for comp_runs in groups.values():
+                    all_pts = np.vstack([c["pts_r"] for c in comp_runs])
+                    tot_gap = sum(c["gap_mm"] for c in comp_runs)
+                    endpoints = [pt for c in comp_runs for pt in ((c["sx"], c["sy"]), (c["ex"], c["ey"]))]
+                    merged_runs.append({
+                        "net": rnet,
+                        "gap_mm": tot_gap,
+                        "mx": sum(c["mx"] * c["gap_mm"] for c in comp_runs) / max(tot_gap, 1e-9),
+                        "my": sum(c["my"] * c["gap_mm"] for c in comp_runs) / max(tot_gap, 1e-9),
+                        "endpoints": endpoints,
+                        "all_pts": all_pts,
+                    })
 
         for mr in merged_runs:
             gap_len = float(mr["gap_mm"])
@@ -1354,13 +1478,35 @@ def _solve_broadside_2d_em(
     h_top_mm: float,
     er: float,
     t_mm: float = 0.0175,
+    *,
+    open_top: bool = False,
+    open_bot: bool = False,
+    t_mask_mm: float = 0.020,
+    er_mask: float = 3.5,
 ) -> Tuple[float, float, float]:
-    """2D Laplace FEM cross-section for broadside coupling `(k_c, k_l, v_prop)` across adjacent signal layers."""
+    """2D Laplace FEM cross-section for broadside coupling `(k_c, k_l, v_prop)` across adjacent signal layers.
+
+    Models inhomogeneous air/solder-mask boundaries when either signal layer is an outer layer (`F.Cu`/`B.Cu`),
+    preventing bogus `k_c == k_l` (zero broadside FEXT) on 2L boards and outer-to-inner signal layer pairs.
+    """
+    if open_bot and not open_top:
+        # Mirror vertically so open air sits on top and bottom reference sits at y = 0
+        return _solve_broadside_2d_em(
+            w_agg_mm, w_mm, dx_mm, dz_mm, h_top_mm, h_bot_mm, er, t_mm=t_mm,
+            open_top=True, open_bot=False, t_mask_mm=t_mask_mm, er_mask=er_mask,
+        )
+
     y_a0 = h_bot_mm
     y_a1 = y_a0 + t_mm
     y_b0 = y_a1 + dz_mm
     y_b1 = y_b0 + t_mm
-    y_top = y_b1 + h_top_mm
+    if open_top:
+        y_air_pad = max(4.5 * max(dz_mm, w_mm, w_agg_mm), 2.0)
+        y_top = y_b1 + y_air_pad
+        y_breaks = [0.0, y_a0, y_a1, y_b0, y_b1, y_b1 + t_mask_mm, y_top]
+    else:
+        y_top = y_b1 + h_top_mm
+        y_breaks = [0.0, y_a0, y_a1, y_b0, y_b1, y_top]
 
     xa1, xa2 = -0.5 * w_mm, 0.5 * w_mm
     xb1, xb2 = dx_mm - 0.5 * w_agg_mm, dx_mm + 0.5 * w_agg_mm
@@ -1369,16 +1515,24 @@ def _solve_broadside_2d_em(
     fine_y = max(0.004, min(t_mm / 3.0, dz_mm / 6.0, 0.018))
 
     xs = _build_graded_axis(sorted({xa1, xa2, xb1, xb2}), -span_x, span_x, fine_step=fine_x)
-    ys = _build_graded_axis([0.0, y_a0, y_a1, y_b0, y_b1, y_top], 0.0, y_top, fine_step=fine_y)
-    er_box = np.full((len(ys) - 1, len(xs) - 1), er, dtype=float)
+    ys = _build_graded_axis(y_breaks, 0.0, y_top, fine_step=fine_y)
+    ym = 0.5 * (ys[:-1] + ys[1:])
+    if open_top:
+        er_box = np.ones((len(ys) - 1, len(xs) - 1), dtype=float)
+        er_box[ym <= y_b0 + 1e-7, :] = er
+        er_box[(ym > y_b0 + 1e-7) & (ym <= y_b1 + t_mask_mm + 1e-7), :] = er_mask
+        gnd_top_val: Optional[float] = None
+    else:
+        er_box = np.full((len(ys) - 1, len(xs) - 1), er, dtype=float)
+        gnd_top_val = y_top
     er_air = np.ones_like(er_box)
 
     ca = (xa1, xa2, y_a0, y_a1)
     cb = (xb1, xb2, y_b0, y_b1)
-    _, qo = _solve_2d_laplace_charge(xs, ys, er_box, [(ca, 1.0), (cb, -1.0)], [], True, y_top)
-    _, q0o = _solve_2d_laplace_charge(xs, ys, er_air, [(ca, 1.0), (cb, -1.0)], [], True, y_top)
-    _, qe = _solve_2d_laplace_charge(xs, ys, er_box, [(ca, 1.0), (cb, 1.0)], [], True, y_top)
-    _, q0e = _solve_2d_laplace_charge(xs, ys, er_air, [(ca, 1.0), (cb, 1.0)], [], True, y_top)
+    _, qo = _solve_2d_laplace_charge(xs, ys, er_box, [(ca, 1.0), (cb, -1.0)], [], True, gnd_top_val)
+    _, q0o = _solve_2d_laplace_charge(xs, ys, er_air, [(ca, 1.0), (cb, -1.0)], [], True, gnd_top_val)
+    _, qe = _solve_2d_laplace_charge(xs, ys, er_box, [(ca, 1.0), (cb, 1.0)], [], True, gnd_top_val)
+    _, q0e = _solve_2d_laplace_charge(xs, ys, er_air, [(ca, 1.0), (cb, 1.0)], [], True, gnd_top_val)
 
     c_odd = max(0.5 * (abs(qo[0]) + abs(qo[1])), 1e-15)
     c0_odd = max(0.5 * (abs(q0o[0]) + abs(q0o[1])), 1e-15)
@@ -1448,12 +1602,60 @@ def _extract_adjacent_crosstalk(
     for ot in other_tracks:
         agg_groups.setdefault((ot.layer, ot.net_name), []).append(ot)
 
+    # Precompute victim sample arrays & cKDTrees ONCE per (layer, victim_net)
+    victim_tree_cache: Dict[Tuple[str, str], Optional[Tuple[cKDTree, np.ndarray, np.ndarray, float]]] = {}
+    for v_ly_k in sorted({t.layer for t in v_tracks}):
+        for v_net in victim_nets:
+            v_segs_n = [t for t in v_tracks if t.layer == v_ly_k and t.net_name == v_net]
+            if not v_segs_n:
+                victim_tree_cache[(v_ly_k, v_net)] = None
+                continue
+            vp, vdir, vwid = _sample_segs_with_dir(v_segs_n, step_mm)
+            if len(vp) == 0:
+                victim_tree_cache[(v_ly_k, v_net)] = None
+                continue
+            victim_tree_cache[(v_ly_k, v_net)] = (cKDTree(vp), vdir, vwid, float(np.median([t.width_mm for t in v_segs_n])))
+
+    # Per-layer stackup resolver + memoized 2D FEM crosstalk caches
+    cu_names_all = list(geom.copper_layer_names)
+    outer_set = {cu_names_all[0], cu_names_all[-1]} if cu_names_all else {"F.Cu", "B.Cu"}
+    layer_geom_cache: Dict[str, Tuple[str, float, float, float, float, float, Optional[float]]] = {}
+
+    def _layer_stack_params(ly_name: str) -> Tuple[str, float, float, float, float, float, Optional[float]]:
+        if ly_name in layer_geom_cache:
+            return layer_geom_cache[ly_name]
+        t_ly = geom.copper_thickness_mm(ly_name)
+        p_up_l, p_dn_l = _find_reference_planes_for_layer(geom, ly_name, ref_net or "GND")
+        if ly_name in outer_set:
+            ref_i = p_dn_l if (cu_names_all and ly_name == cu_names_all[0]) else p_up_l
+            if ref_i is None:
+                ref_i = p_up_l or p_dn_l
+            if ref_i is not None:
+                h1_l, er_l, td_l = ref_i["h_mm"], ref_i["er"], ref_i["tan_d"]
+            else:
+                _, h1_l, er_l, td_l = geom.stackup.nearest_reference_plane_gap(ly_name)
+            res_p = ("diff_microstrip", h1_l, h1_l, er_l, t_ly, td_l, None)
+        elif p_up_l is not None and p_dn_l is not None:
+            p_lo, p_hi = (p_up_l, p_dn_l) if p_up_l["h_mm"] <= p_dn_l["h_mm"] else (p_dn_l, p_up_l)
+            res_p = ("diff_stripline", p_lo["h_mm"], p_hi["h_mm"], p_lo["er"], t_ly, p_lo["tan_d"], p_hi["er"])
+        else:
+            p_only = p_up_l or p_dn_l
+            if p_only is not None:
+                h1_l, er_l, td_l = p_only["h_mm"], p_only["er"], p_only["tan_d"]
+            else:
+                _, h1_l, er_l, td_l = geom.stackup.nearest_reference_plane_gap(ly_name)
+            res_p = ("diff_embedded_microstrip", h1_l, max(h1_l, 0.20), er_l, t_ly, td_l, None)
+        layer_geom_cache[ly_name] = res_p
+        return res_p
+
+    coplanar_fem_cache: Dict[Tuple[Any, ...], Tuple[float, float, float]] = {}
+    broadside_fem_cache: Dict[Tuple[Any, ...], Tuple[float, float, float]] = {}
+
     findings: List[Dict[str, Any]] = []
 
     # 1. Coplanar parallel coupling on same layer (excluding orthogonal crossings |cos(theta)| <= 0.85)
     for (ly, agg_net), agg_segs in agg_groups.items():
-        v_ly_all = [t for t in v_tracks if t.layer == ly]
-        if not v_ly_all:
+        if not any(victim_tree_cache.get((ly, vn)) is not None for vn in victim_nets):
             continue
 
         ap, adir, awid = _sample_segs_with_dir(agg_segs, step_mm)
@@ -1461,22 +1663,20 @@ def _extract_adjacent_crosstalk(
             continue
         eff_agg_mv = _infer_net_swing_mv(agg_net, agg_swing_mv, net_swings_mv)
         w_agg_med = float(np.median([t.width_mm for t in agg_segs]))
+        topo_pair, h1_ly, h2_ly, er_ly, t_ly, td_ly, er2_ly = _layer_stack_params(ly)
 
         leg_results: List[Tuple[float, float, float, float, float, float]] = []
         for v_net in victim_nets:
-            v_segs_n = [t for t in v_ly_all if t.net_name == v_net]
-            if not v_segs_n:
+            v_entry = victim_tree_cache.get((ly, v_net))
+            if v_entry is None:
                 leg_results.append((999.0, 0.0, 0.0, 0.0, 0.0, 0.0))
                 continue
-            vp, vdir, vwid = _sample_segs_with_dir(v_segs_n, step_mm)
-            if len(vp) == 0:
-                leg_results.append((999.0, 0.0, 0.0, 0.0, 0.0, 0.0))
-                continue
+            vtree, vdir, vwid, w_v_med = v_entry
 
-            dists, v_idx = cKDTree(vp).query(ap, k=1)
+            dists, v_idx = vtree.query(ap, k=1)
             cos_th = np.abs(np.sum(adir * vdir[v_idx], axis=1))
             edge_gaps = dists - 0.5 * (vwid[v_idx] + awid)
-            coupled_mask = (cos_th > 0.85) & (edge_gaps <= max(4.5 * em.h1_mm, 0.8))
+            coupled_mask = (cos_th > 0.85) & (edge_gaps <= max(4.5 * h1_ly, 0.8))
             if int(np.sum(coupled_mask)) < 4:
                 leg_results.append((999.0, 0.0, 0.0, 0.0, 0.0, 0.0))
                 continue
@@ -1488,26 +1688,32 @@ def _extract_adjacent_crosstalk(
                 leg_results.append((999.0, 0.0, 0.0, 0.0, 0.0, 0.0))
                 continue
             min_gap_mm = max(0.03, float(np.percentile(edge_gaps[coupled_mask], 15.0)))
-            if min_gap_mm > 5.0 * em.h1_mm and min_gap_mm > 1.2:
+            if min_gap_mm > 5.0 * h1_ly and min_gap_mm > 1.2:
                 leg_results.append((999.0, 0.0, 0.0, 0.0, 0.0, 0.0))
                 continue
 
-            topo_pair = "diff_stripline" if "stripline" in em.topology else "diff_microstrip"
-            w_pair = 0.5 * (em.w_mm + w_agg_med)
-            em_xt = solve_2d_cross_section_em(
-                topo_pair, w_mm=w_pair, h1_mm=em.h1_mm, h2_mm=em.h2_mm,
-                er=em.er, t_mm=em.t_mm, s_mm=min_gap_mm, tan_d=em.tan_d,
-                include_solder_mask=("microstrip" in topo_pair),
+            w_pair = 0.5 * (w_v_med + w_agg_med)
+            ckey = (
+                topo_pair, round(w_pair, 3), round(min_gap_mm, 3), round(h1_ly, 3),
+                round(h2_ly, 3), round(er_ly, 2), round(t_ly, 4), round(er2_ly, 2) if er2_ly is not None else None,
             )
-            kb = 0.25 * (em_xt.k_c + em_xt.k_l)
-            kf = 0.5 * (em_xt.k_c - em_xt.k_l)
-            l_sat_m = 0.5 * tr_s * em_xt.v_prop_m_s
+            if ckey not in coplanar_fem_cache:
+                em_xt = solve_2d_cross_section_em(
+                    topo_pair, w_mm=w_pair, h1_mm=h1_ly, h2_mm=h2_ly,
+                    er=er_ly, t_mm=t_ly, s_mm=min_gap_mm, tan_d=td_ly,
+                    include_solder_mask=(topo_pair == "diff_microstrip"), er2=er2_ly,
+                )
+                coplanar_fem_cache[ckey] = (em_xt.k_c, em_xt.k_l, em_xt.v_prop_m_s)
+            kc_c, kl_c, vp_c = coplanar_fem_cache[ckey]
+            kb = 0.25 * (kc_c + kl_c)
+            kf = 0.5 * (kc_c - kl_c)
+            l_sat_m = 0.5 * tr_s * vp_c
             l_coup_m = coupled_len_mm * 1e-3
             sat_ratio = min(1.0, l_coup_m / max(l_sat_m, 1e-6))
             next_leg = abs(eff_agg_mv * kb * sat_ratio)
-            t_pd_s = l_coup_m / max(em_xt.v_prop_m_s, 1e6)
+            t_pd_s = l_coup_m / max(vp_c, 1e6)
             fext_leg = min(0.5 * eff_agg_mv, abs(eff_agg_mv * kf * (t_pd_s / tr_s)))
-            leg_results.append((min_gap_mm, coupled_len_mm, em_xt.k_c, em_xt.k_l, next_leg, fext_leg))
+            leg_results.append((min_gap_mm, coupled_len_mm, kc_c, kl_c, next_leg, fext_leg))
 
         active = [r for r in leg_results if r[1] > 0.0]
         if not active:
@@ -1576,17 +1782,21 @@ def _extract_adjacent_crosstalk(
             w_agg_med = float(np.median([t.width_mm for t in agg_segs]))
             lat_limit = max(3.0 * dz_mm, 0.5) + 0.5 * (em.w_mm + w_agg_med)
 
+            # Determine outer-layer boundary conditions for broadside FEM
+            top_ly_name = stack_layers[lo_i].name
+            bot_ly_name = stack_layers[hi_i].name
+            is_top_outer = top_ly_name in outer_set
+            is_bot_outer = bot_ly_name in outer_set
+            _, h1_v, h2_v, _, t_v_ly, _, _ = _layer_stack_params(v_ly)
+
             leg_bs: List[Tuple[float, float, float, float, float, float]] = []
             for v_net in victim_nets:
-                v_segs_n = [t for t in v_tracks if t.layer == v_ly and t.net_name == v_net]
-                if not v_segs_n:
+                v_entry = victim_tree_cache.get((v_ly, v_net))
+                if v_entry is None:
                     leg_bs.append((999.0, 0.0, 0.0, 0.0, 0.0, 0.0))
                     continue
-                vp, vdir, _ = _sample_segs_with_dir(v_segs_n, step_mm)
-                if len(vp) == 0:
-                    leg_bs.append((999.0, 0.0, 0.0, 0.0, 0.0, 0.0))
-                    continue
-                dists, v_idx = cKDTree(vp).query(ap, k=1)
+                vtree, vdir, _, w_v_med = v_entry
+                dists, v_idx = vtree.query(ap, k=1)
                 cos_th = np.abs(np.sum(adir * vdir[v_idx], axis=1))
                 coupled_mask = (cos_th > 0.85) & (dists <= lat_limit)
                 if int(np.sum(coupled_mask)) < 4:
@@ -1597,10 +1807,18 @@ def _extract_adjacent_crosstalk(
                     leg_bs.append((999.0, 0.0, 0.0, 0.0, 0.0, 0.0))
                     continue
                 dx_lat = float(np.percentile(dists[coupled_mask], 15.0))
-                kc_b, kl_b, vp_b = _solve_broadside_2d_em(
-                    em.w_mm, w_agg_med, dx_lat, dz_mm,
-                    max(em.h1_mm, 0.15), max(em.h2_mm, 0.15), er_mid, t_mm=em.t_mm,
+                bkey = (
+                    round(w_v_med, 3), round(w_agg_med, 3), round(dx_lat, 3), round(dz_mm, 3),
+                    round(max(h1_v, 0.15), 3), round(max(h2_v, 0.15), 3), round(er_mid, 2),
+                    round(t_v_ly, 4), is_top_outer, is_bot_outer,
                 )
+                if bkey not in broadside_fem_cache:
+                    broadside_fem_cache[bkey] = _solve_broadside_2d_em(
+                        w_v_med, w_agg_med, dx_lat, dz_mm,
+                        max(h1_v, 0.15), max(h2_v, 0.15), er_mid, t_mm=t_v_ly,
+                        open_top=is_top_outer, open_bot=is_bot_outer,
+                    )
+                kc_b, kl_b, vp_b = broadside_fem_cache[bkey]
                 kb = 0.25 * (kc_b + kl_b)
                 kf = 0.5 * (kc_b - kl_b)
                 l_sat_m = 0.5 * tr_s * vp_b
@@ -1645,13 +1863,19 @@ def _group_diff_via_stubs_mm(
     vias_p: Sequence[ViaGeom],
     vias_n: Sequence[ViaGeom],
 ) -> List[float]:
-    """Group differential pair transition vias per leg (`max(p_stub, n_stub)` instead of series double-counting)."""
+    """Group differential pair transition vias per leg (preserving dual open stubs on inner-to-inner through-vias)."""
+    def _via_stubs(v: ViaGeom) -> List[float]:
+        if hasattr(geom, "via_open_stubs_mm"):
+            return geom.via_open_stubs_mm(v)
+        s = geom.via_stub_length_mm(v)
+        return [s] if s > 0.02 else []
+
     if not vias_n:
-        return [s for v in vias_p if (s := geom.via_stub_length_mm(v)) > 0.02]
+        return [s for v in vias_p for s in _via_stubs(v)]
     stubs: List[float] = []
     used_n: set[int] = set()
     for vp in vias_p:
-        sp = geom.via_stub_length_mm(vp)
+        sp = _via_stubs(vp)
         best_j = -1
         best_d = 5.0
         for j, vn in enumerate(vias_n):
@@ -1663,17 +1887,19 @@ def _group_diff_via_stubs_mm(
                 best_j = j
         if best_j >= 0:
             used_n.add(best_j)
-            sn = geom.via_stub_length_mm(vias_n[best_j])
-            s_leg = max(sp, sn)
+            sn = _via_stubs(vias_n[best_j])
+            # Take element-wise max across top/bottom open stubs per pair
+            sp_s = sorted(sp, reverse=True)
+            sn_s = sorted(sn, reverse=True)
+            for k in range(max(len(sp_s), len(sn_s))):
+                sv = max(sp_s[k] if k < len(sp_s) else 0.0, sn_s[k] if k < len(sn_s) else 0.0)
+                if sv > 0.02:
+                    stubs.append(sv)
         else:
-            s_leg = sp
-        if s_leg > 0.02:
-            stubs.append(s_leg)
+            stubs.extend(sp)
     for j, vn in enumerate(vias_n):
         if j not in used_n:
-            sn = geom.via_stub_length_mm(vn)
-            if sn > 0.02:
-                stubs.append(sn)
+            stubs.extend(_via_stubs(vn))
     return stubs
 
 
@@ -1798,17 +2024,23 @@ def audit_pcb_high_speed(
                 h2_mm, er2 = p_hi["h_mm"], p_hi["er"]
                 include_mask = False
             elif p_up is not None or p_dn is not None:
-                # Single valid reference plane (no valid second GND plane): model as embedded single-ref line
+                # Single valid reference plane on an inner layer: model as embedded FR-4 microstrip (NOT open air!)
                 p_only = p_up or p_dn
                 assert p_only is not None
-                topo = "diff_microstrip" if is_diff else "microstrip"
+                topo = "diff_embedded_microstrip" if is_diff else "embedded_microstrip"
                 ref_ly, h1_mm, er, tan_d = p_only["layer"], p_only["h_mm"], p_only["er"], p_only["tan_d"]
-                h2_mm = h1_mm
+                z_spans_su = geom.stackup.copper_z_spans_mm()
+                if prim_ly in z_spans_su and z_spans_su:
+                    z0_l, z1_l = z_spans_su[prim_ly]
+                    z_bot_board = max(v[1] for v in z_spans_su.values())
+                    h2_mm = max(0.08, (z_bot_board - z1_l) if p_up is not None else z0_l)
+                else:
+                    h2_mm = max(h1_mm, 0.25)
                 include_mask = False
             else:
-                topo = "diff_microstrip" if is_diff else "microstrip"
+                topo = "diff_embedded_microstrip" if is_diff else "embedded_microstrip"
                 ref_ly, h1_mm, er, tan_d = geom.stackup.nearest_reference_plane_gap(prim_ly)
-                h2_mm = h1_mm
+                h2_mm = max(h1_mm, 0.25)
                 include_mask = False
 
         pair_gap = _extract_diff_pair_spacing_mm(s0["tracks"], s1["tracks"], w_mm) if s1 else 0.20
@@ -1837,12 +2069,20 @@ def audit_pcb_high_speed(
             rpd_ev, rpd_max = _check_rpd_along_tracks(geom, all_tr, ref_net, channel_vias=all_vias)
             ret_via_gap_mm, ret_via_worst = _audit_transition_return_vias(geom, all_vias, all_tr, ref_net)
 
-            # Via Stub Resonance Audit (grouped per differential via pair, not P+N double-counted)
+            # Via Stub Resonance Audit (grouped per differential via pair, preserving dual open stubs)
             f_knee_hz = max(0.5 / max(tr_ps * 1e-12, 1e-12), 0.75 * bitrate * 1e9)
             if is_diff and s1 is not None:
                 stubs_mm = _group_diff_via_stubs_mm(geom, s0["vias"], s1["vias"])
             else:
-                stubs_mm = [slen for v in all_vias if (slen := geom.via_stub_length_mm(v)) > 0.02]
+                stubs_mm = []
+                for v in all_vias:
+                    if hasattr(geom, "via_open_stubs_mm"):
+                        stubs_mm.extend(geom.via_open_stubs_mm(v))
+                    else:
+                        s = geom.via_stub_length_mm(v)
+                        if s > 0.02:
+                            stubs_mm.append(s)
+            stubs_mm.sort(reverse=True)
 
             worst_stub_mm = max(stubs_mm, default=0.0)
             f_stub_min_ghz = min(
@@ -1885,14 +2125,16 @@ def audit_pcb_high_speed(
         else:
             layer_obj = next((ly for ly in geom.stackup.layers if ly.name == prim_ly), None)
             rough_um = float(ch.get("roughness_um", getattr(layer_obj, "roughness_um", 0.6)))
+            rpd_sorted = sorted(rpd_ev, key=lambda ev: float(ev.get("gap_mm", 0.0)), reverse=True)
             sim = simulate_channel_si_eye_tdr(
                 em,
                 length_mm=max(len_mm, 5.0),
                 bitrate_gbps=bitrate,
                 rise_time_ps=tr_ps,
                 swing_mv=swing_mv,
-                via_stubs_mm=stubs_mm[:4],
-                rpd_gaps_mm=[ev["gap_mm"] for ev in rpd_ev[:3]],
+                via_stubs_mm=sorted(stubs_mm, reverse=True)[:4],
+                rpd_gaps_mm=[ev["gap_mm"] for ev in rpd_sorted[:3]],
+                z_term_ohm=z_target,
                 skew_ps=skew_ps,
                 roughness_um=rough_um,
                 use_ngspice=use_ngspice,
@@ -1910,7 +2152,12 @@ def audit_pcb_high_speed(
             if leg_width_mismatch and s1 is not None:
                 fails.append(f"Differential leg width mismatch: {s0['width_mm']:.3f} vs {s1['width_mm']:.3f} mm")
             if z_err_pct > z_tol_pct:
-                fails.append(f"Impedance {z_meas:.1f} Ohm deviates {z_err_pct:.1f}% from {z_target:.0f} Ohm (> {z_tol_pct:.0f}%)")
+                action = "widen trace" if z_meas > z_target else "narrow trace"
+                gap_str = f", s={pair_gap:.3f}mm" if is_diff else ""
+                fails.append(
+                    f"Impedance {z_meas:.1f} Ohm deviates {z_err_pct:.1f}% from {z_target:.0f} Ohm (> {z_tol_pct:.0f}%) "
+                    f"[{prim_ly} {topo}: w={w_mm:.3f}mm{gap_str}, h={h1_mm:.3f}mm -> {action}]"
+                )
             if is_diff and skew_mm > max_skew_mm:
                 fails.append(f"Intra-pair skew {skew_mm:.2f} mm ({skew_ps:.1f} ps) > {max_skew_mm:.2f} mm")
             if rpd_ev:
@@ -1924,7 +2171,11 @@ def audit_pcb_high_speed(
                 fails.append(f"Via open stub {worst_stub_mm:.2f} mm resonates at {f_stub_min_ghz:.2f} GHz < 1.5*f_knee ({1.5*f_knee_hz*1e-9:.2f} GHz)")
         if worst_xt_pct > max_xtalk_pct:
             top_xt = xt_list[0]
-            fails.append(f"Crosstalk from {top_xt['aggressor_net']} ({top_xt['victim_swing_pct']:.1f}%, gap={top_xt['edge_gap_mm']}mm) > {max_xtalk_pct:.1f}%")
+            fails.append(
+                f"Crosstalk from {top_xt['aggressor_net']} ({top_xt['victim_swing_pct']:.1f}%, "
+                f"{top_xt['coupling_mode']} on {top_xt['layer']}, gap={top_xt['edge_gap_mm']}mm, "
+                f"coupled={top_xt['coupled_len_mm']}mm) > {max_xtalk_pct:.1f}%"
+            )
         if not crosstalk_only and (sim["eye_height_mv"] < min_eye_mv or sim["eye_width_ui"] < min_eye_ui):
             fails.append(f"Eye closed: {sim['eye_height_mv']:.0f}mV x {sim['eye_width_ui']:.2f}UI (< {min_eye_mv:.0f}mV / {min_eye_ui:.2f}UI)")
 
@@ -1971,22 +2222,32 @@ def audit_pcb_high_speed(
 # ==============================================================================
 
 def _parse_cap_farads(val_str: str) -> Optional[float]:
-    """Parse capacitor value strings including European notation (`4u7`, `2n2`, `100p`, `0u1`)."""
+    """Parse capacitor values: standard (`10uF`, `16V 10uF`), European RKM (`4u7`, `2n2`, `0u1`), and 3-digit EIA (`104`)."""
     s = val_str.strip().lower().replace("µ", "u").replace("μ", "u")
     if not s:
         return None
     mult_map = {"p": 1e-12, "pf": 1e-12, "n": 1e-9, "nf": 1e-9, "u": 1e-6, "uf": 1e-6, "m": 1e-3, "mf": 1e-3, "f": 1.0}
-    # European RKM notation: 4u7 -> 4.7 uF, 2n2 -> 2.2 nF, 0u1 -> 0.1 uF, 4p7 -> 4.7 pF
-    m_eu = re.match(r"^(\d+)\s*([pnum])\s*(\d+)(?:\s*f)?(?:$|[\s/_,-]|(?![a-z0-9]))", s)
-    if m_eu:
-        num = float(f"{m_eu.group(1)}.{m_eu.group(3)}")
-        return num * mult_map[m_eu.group(2)]
-    m = re.match(r"^(\d+(?:\.\d+)?)\s*(pf|nf|uf|mf|p|n|u|m|f)?(?:$|[\s/_,-]|(?![0-9]))", s)
-    if not m:
-        return None
-    num = float(m.group(1))
-    unit = m.group(2) or "u"
-    return num * mult_map.get(unit, 1e-6)
+    tokens = [tok for tok in re.split(r"[\s/,_;-]+", s) if tok]
+    # Pass 1: Look for European RKM (`4u7`, `2n2`, `0u1`) or explicit capacitance unit (`10uF`, `100n`, `4.7pF`)
+    for tok in tokens:
+        m_eu = re.fullmatch(r"(\d+)([pnum])(\d+)f?", tok)
+        if m_eu:
+            num = float(f"{m_eu.group(1)}.{m_eu.group(3)}")
+            return num * mult_map[m_eu.group(2)]
+        m_std = re.fullmatch(r"(\d+(?:\.\d+)?)(pf|nf|uf|mf|p|n|u|m|f)", tok)
+        if m_std:
+            return float(m_std.group(1)) * mult_map[m_std.group(2)]
+    # Pass 2: Handle space-separated unit like "10 uF" or "16V 10 uF"
+    m_sp = re.search(r"(?<![a-z0-9.])(\d+(?:\.\d+)?)\s*(pf|nf|uf|mf|p|n|u|m|f)(?![a-z0-9])", s)
+    if m_sp:
+        return float(m_sp.group(1)) * mult_map[m_sp.group(2)]
+    # Pass 3: 3-digit EIA capacitor code (e.g. "104" -> 10 * 10^4 pF = 100 nF)
+    for tok in tokens:
+        if re.fullmatch(r"[1-9]\d[0-6]", tok):
+            sig = int(tok[:2])
+            exp = int(tok[2])
+            return sig * (10.0 ** exp) * 1e-12
+    return None
 
 
 def _compute_overlapping_plane_cap_f(
@@ -1994,7 +2255,7 @@ def _compute_overlapping_plane_cap_f(
     pwr_net: str,
     gnd_net: str,
 ) -> float:
-    """Compute real interplane capacitance (F) from overlapping filled `pwr_net` & `gnd_net` zones."""
+    """Compute real interplane capacitance (F) via harmonic series dielectric stackup across overlapping filled zones."""
     layers = geom.stackup.layers
     pwr_indices = [
         i for i, ly in enumerate(layers)
@@ -2008,20 +2269,18 @@ def _compute_overlapping_plane_cap_f(
     for idx_p in pwr_indices:
         ly_p = layers[idx_p].name
         for direction in (-1, 1):
-            diel_h = 0.0
-            er_num = 0.0
+            # Series capacitance per unit area: 1/C_A = sum(d_i / (EPS0 * er_i)) over core/prepreg dielectrics ONLY
+            inv_c_per_m2 = 0.0
             j = idx_p + direction
             while 0 <= j < len(layers):
                 ly = layers[j]
                 if ly.kind in ("core", "prepreg"):
-                    diel_h += ly.thickness_mm
-                    er_num += ly.thickness_mm * ly.er
+                    inv_c_per_m2 += (ly.thickness_mm * 1e-3) / (EPS0 * max(ly.er, 1.0))
                 elif ly.kind == "copper":
-                    if geom.filled_zones_for(ly.name, gnd_net) and diel_h > 0.0:
+                    if geom.filled_zones_for(ly.name, gnd_net) and inv_c_per_m2 > 0.0:
                         pair_key = (ly_p, ly.name)
                         if pair_key not in seen_pairs:
                             seen_pairs.add(pair_key)
-                            er_eff = er_num / max(diel_h, 1e-6)
                             z_p = geom.filled_zones_for(ly_p, pwr_net)
                             z_g = geom.filled_zones_for(ly.name, gnd_net)
                             pts_p = [pt for z in z_p for poly in z.filled_polygons.get(ly_p, []) for pt in poly]
@@ -2043,12 +2302,11 @@ def _compute_overlapping_plane_cap_f(
                                         & geom.points_in_filled_zone(grid_pts, ly.name, gnd_net)
                                     )
                                     area_mm2 = float(np.mean(in_both)) * (x1 - x0) * (y1 - y0)
-                                    total_c_f += EPS0 * er_eff * (area_mm2 * 1e-6) / (diel_h * 1e-3)
+                                    total_c_f += (area_mm2 * 1e-6) / inv_c_per_m2
                         break
-                    # Stop if blocked by an intermediate filled plane
+                    # Stop if blocked by an intermediate filled plane (copper adds zero dielectric thickness!)
                     if getattr(ly, "role", "plane") != "signal" and geom.filled_zones_for(ly.name, None):
                         break
-                    diel_h += ly.thickness_mm
                 j += direction
     return float(total_c_f)
 
@@ -2097,16 +2355,18 @@ def audit_pdn_impedance(
         caps: List[Dict[str, Any]] = []
         v_gnd = [v for v in geom.vias if v.net_name == gnd]
         v_pwr = [v for v in geom.vias if v.net_name == net]
-        has_zone_pwr = any(
-            getattr(z, "layer", "") and getattr(z, "net_name", "") == net and getattr(z, "filled_polygons", None)
-            for z in geom.zones
-        )
-        has_zone_gnd = any(
-            getattr(z, "layer", "") and getattr(z, "net_name", "") == gnd and getattr(z, "filled_polygons", None)
-            for z in geom.zones
-        )
-        zone_layers_pwr = {getattr(z, "layer", "") for z in geom.zones if getattr(z, "net_name", "") == net and getattr(z, "filled_polygons", None)}
-        zone_layers_gnd = {getattr(z, "layer", "") for z in geom.zones if getattr(z, "net_name", "") == gnd and getattr(z, "filled_polygons", None)}
+        zone_layers_pwr = {
+            fly for z in geom.zones
+            if not z.is_keepout and z.net_name == net and z.filled_polygons
+            for fly, polys in z.filled_polygons.items() if polys
+        }
+        zone_layers_gnd = {
+            fly for z in geom.zones
+            if not z.is_keepout and z.net_name == gnd and z.filled_polygons
+            for fly, polys in z.filled_polygons.items() if polys
+        }
+        has_zone_pwr = bool(zone_layers_pwr)
+        has_zone_gnd = bool(zone_layers_gnd)
         ic_pwr_pads = [
             p for fp in geom.footprints for p in fp.pads
             if p.net_name == net and not fp.ref.upper().startswith(("C", "H", "FID", "MH"))
@@ -2123,13 +2383,18 @@ def audit_pdn_impedance(
                 cap_f = _parse_cap_farads(fp.value)
                 if cap_f is None:
                     continue
-                # Conservative MLCC DC-bias derating (Class I C0G/NP0 and bulk >=47uF stay 1.0x)
+                # Voltage-aware MLCC DC-bias derating (Class I C0G/NP0 and bulk >=47uF stay 1.0x)
                 val_u = fp.value.upper()
                 fp_l = fp.fp_id.lower()
+                is_large_mlcc = ("1206" in fp_l) or ("1210" in fp_l) or ("1812" in fp_l)
                 if "C0G" in val_u or "NP0" in val_u or cap_f >= 47e-6 or "cp_" in fp_l or "elec" in fp_l:
                     dc_derate = 1.0
+                elif v_nom >= 20.0 and cap_f >= 100e-9:
+                    dc_derate = 0.55 if is_large_mlcc else 0.40
+                elif v_nom >= 10.0 and cap_f >= 1e-6:
+                    dc_derate = 0.70 if is_large_mlcc else 0.55
                 elif v_nom >= 3.0 and cap_f >= 1e-6:
-                    dc_derate = 0.80 if ("1206" in fp_l or "1210" in fp_l) else 0.70
+                    dc_derate = 0.80 if is_large_mlcc else 0.70
                 else:
                     dc_derate = 0.90 if ("0402" in fp_l or "0603" in fp_l) else 0.95
                 cap_eff_f = cap_f * dc_derate
@@ -2184,38 +2449,50 @@ def audit_pdn_impedance(
 
         freqs = np.logspace(1.0, math.log10(f_max_hz), 180)
         z_mag = np.full_like(freqs, z_target * 2.0, dtype=float)
+        pdn_sim_ok = False
+        pdn_error: Optional[str] = None
 
         if has_spice and caps:
-            ng = NgSpiceSession.get()
-            cap_lines = [
-                f"L_vrm 0 n_vrm {l_vrm:.4g}",
-                f"R_vrm n_vrm pdn {r_vrm:.4g}",
-            ]
-            if c_plane > 1e-15:
-                cap_lines.insert(0, f"C_pl pdn 0 {c_plane:.4g}")
-            for idx_c, c in enumerate(caps):
-                na = f"ca{idx_c}"
-                nb = f"cb{idx_c}"
-                cap_lines.append(f"L_c{idx_c} pdn {na} {c['esl_h']:.4g}")
-                cap_lines.append(f"R_c{idx_c} {na} {nb} {c['esr']:.4g}")
-                cap_lines.append(f"C_c{idx_c} {nb} 0 {c['c_f']:.4g}")
-            net_pdn = "\n".join([
-                f"Live PDN {net}",
-                "I_inj 0 pdn AC 1",
-                *cap_lines,
-                f".ac dec 45 10 {f_max_hz:.4g}",
-                ".end",
-            ])
-            ng.load_netlist(net_pdn)
-            ng.cmd("run")
-            freqs = np.real(ng.vec("frequency"))
-            z_mag = np.abs(ng.vec("pdn"))
+            try:
+                ng = NgSpiceSession.get()
+                cap_lines = [
+                    f"L_vrm 0 n_vrm {l_vrm:.4g}",
+                    f"R_vrm n_vrm pdn {r_vrm:.4g}",
+                ]
+                if c_plane > 1e-15:
+                    cap_lines.insert(0, f"C_pl pdn 0 {c_plane:.4g}")
+                for idx_c, c in enumerate(caps):
+                    na = f"ca{idx_c}"
+                    nb = f"cb{idx_c}"
+                    cap_lines.append(f"L_c{idx_c} pdn {na} {c['esl_h']:.4g}")
+                    cap_lines.append(f"R_c{idx_c} {na} {nb} {c['esr']:.4g}")
+                    cap_lines.append(f"C_c{idx_c} {nb} 0 {c['c_f']:.4g}")
+                net_pdn = "\n".join([
+                    f"Live PDN {net}",
+                    "I_inj 0 pdn AC 1",
+                    *cap_lines,
+                    f".ac dec 45 10 {f_max_hz:.4g}",
+                    ".end",
+                ])
+                with ng.session():
+                    ng.load_netlist(net_pdn)
+                    ng.cmd("run")
+                    freqs = np.real(ng.vec("frequency"))
+                    z_mag = np.abs(ng.vec("pdn"))
+                pdn_sim_ok = len(freqs) > 0 and bool(np.all(np.isfinite(z_mag)))
+            except Exception as exc:
+                pdn_sim_ok = False
+                pdn_error = f"ngspice PDN sweep failed: {exc}"
+        elif not has_spice:
+            pdn_error = "ngspice unavailable"
+        elif not caps:
+            pdn_error = "0 decoupling capacitors found"
 
-        band_eval = (freqs >= 1e3) & (freqs <= min(f_max_hz, 300e6))
+        band_eval = (freqs >= 1e3) & (freqs <= f_max_hz)
         z_peak = float(np.max(z_mag[band_eval])) if np.any(band_eval) else float(np.max(z_mag))
         f_peak = float(freqs[band_eval][int(np.argmax(z_mag[band_eval]))]) if np.any(band_eval) else 1e6
-        # Evaluate PDN pass/fail (fail closed if ngspice unavailable or 0 caps)
-        ok = bool(has_spice) and (len(caps) > 0) and (z_peak <= z_target)
+        # Evaluate PDN pass/fail (fail closed if ngspice unavailable, failed, or 0 caps)
+        ok = pdn_sim_ok and (len(caps) > 0) and (z_peak <= z_target)
 
         out.append({
             "net": net,
@@ -2228,6 +2505,8 @@ def audit_pdn_impedance(
             "f_peak_mhz": round(f_peak * 1e-6, 2),
             "margin_ohm": round(z_target - z_peak, 4),
             "passed": ok,
+            "simulated": pdn_sim_ok,
+            "error": pdn_error,
             "freqs_hz": freqs,
             "z_mag_ohm": z_mag,
         })
@@ -2248,17 +2527,17 @@ def plot_pcb_em_si_dashboard(
     out_p = Path(out_png)
     out_p.parent.mkdir(parents=True, exist_ok=True)
 
-    fig, axs = plt.subplots(2, 2, figsize=(13.8, 9.2), dpi=140, facecolor="#121212")
+    fig, axs = plt.subplots(2, 2, figsize=(13.8, 9.2), dpi=140, facecolor="#141414")
     fig.suptitle(
         f"{board_name} — 2D Laplace FEM EM, Channel S21/TDR, PRBS-7 Eye & PDN Target Z",
-        fontsize=12.5, fontweight="bold", color="#f26c1d", y=0.975,
+        fontsize=12.5, fontweight="bold", color="#e6e6e6", y=0.975,
     )
     for ax in axs.flat:
-        ax.set_facecolor("#1a1a1a")
+        ax.set_facecolor("#1e1e1e")
         ax.tick_params(colors="#d4d4d4", labelsize=8.3)
         for sp in ax.spines.values():
-            sp.set_color("#333333")
-        ax.grid(True, which="both", color="#2a2a2a", alpha=0.65, lw=0.6)
+            sp.set_color("#4b4b4b")
+        ax.grid(True, which="both", color="#2d2d2d", alpha=0.75, lw=0.6)
 
     prim = hs_results[0] if hs_results else None
 
@@ -2266,14 +2545,16 @@ def plot_pcb_em_si_dashboard(
     ax = axs[0, 0]
     if prim is not None:
         em: CrossSectionEMResult = prim["em"]
-        ext = [em.x_grid_mm[0], em.x_grid_mm[-1], em.y_grid_mm[0], em.y_grid_mm[-1]]
         im = ax.pcolormesh(em.x_grid_mm, em.y_grid_mm, em.phi_field, shading="auto", cmap="inferno")
         cb = fig.colorbar(im, ax=ax, fraction=0.045, pad=0.03)
         cb.ax.tick_params(colors="#d4d4d4", labelsize=7.5)
         cb.set_label("Potential ϕ (V)", color="#cccccc", fontsize=8)
         ax.axhline(em.h1_mm, color="#666666", lw=0.9, ls="--")
         ax.set_xlim(-max(1.2, em.w_mm * 5.0), max(1.2, em.w_mm * 5.0))
-        ax.set_ylim(0.0, min(em.y_grid_mm[-1], em.h1_mm * 4.5 + em.t_mm))
+        if "stripline" in em.topology:
+            ax.set_ylim(0.0, float(em.y_grid_mm[-1]))
+        else:
+            ax.set_ylim(0.0, min(float(em.y_grid_mm[-1]), max(em.h1_mm * 4.5 + em.t_mm, em.h1_mm + em.h2_mm + em.t_mm * 2.0)))
         z_str = f"Zdiff={em.z_diff_ohm:.1f}Ω" if "diff" in em.topology else f"Z0={em.z0_ohm:.1f}Ω"
         ax.set_title(f"1. 2D Laplace FEM [{prim['name']}] {z_str} (ε_eff={em.eps_eff:.2f})", color="#e6e6e6", fontsize=9.8, fontweight="bold")
         ax.set_xlabel("Cross-Section X (mm)", color="#cccccc")
@@ -2287,7 +2568,7 @@ def plot_pcb_em_si_dashboard(
     f_plot_max_ghz = 25.0
     plotted_sparam = False
     if hs_results:
-        pal = ["#f26c1d", "#4ec968", "#e5b53a", "#5aa9e6"]
+        pal = ["#38b6ff", "#5fb38a", "#e5b53a", "#e08d8d"]
         for i, res in enumerate(hs_results[:4]):
             sim = res["sim"]
             freqs = np.asarray(sim.get("freqs_hz", []))
@@ -2302,7 +2583,7 @@ def plot_pcb_em_si_dashboard(
         if plotted_sparam:
             ax.set_xlim(1e-2, f_plot_max_ghz)
             ax.set_ylim(-35, 3)
-            ax.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.5, loc="lower left")
+            ax.legend(facecolor="#1e1e1e", edgecolor="#4b4b4b", labelcolor="#d4d4d4", fontsize=7.5, loc="lower left")
     if not plotted_sparam:
         ax.text(0.5, 0.5, "Crosstalk-Only Low-Speed Mode\n(Broadband S21/S11 N/A)", ha="center", va="center", color="#9a9a9a", transform=ax.transAxes)
     ax.set_title(f"2. Broadband Channel S21 / S11 (10 MHz – {f_plot_max_ghz:.0f} GHz)", color="#e6e6e6", fontsize=9.8, fontweight="bold")
@@ -2315,7 +2596,7 @@ def plot_pcb_em_si_dashboard(
         sim = prim["sim"]
         t_ui = sim["eye_t_ui"]
         for tr in sim["eye_traces"][:80]:
-            ax.plot(t_ui, tr, color="#f26c1d", alpha=0.22, lw=1.0)
+            ax.plot(t_ui, tr, color="#38b6ff", alpha=0.22, lw=1.0)
         ax.axhline(0.0, color="#555555", lw=0.8, ls=":")
         ax.set_xlim(0.0, 2.0)
         ax.set_title(
@@ -2326,17 +2607,17 @@ def plot_pcb_em_si_dashboard(
         ax.set_ylabel("Eye Voltage (mV)", color="#cccccc")
     elif prim is not None and len(prim["sim"].get("t_tdr_ns", [])) > 0:
         sim = prim["sim"]
-        ax.plot(sim["t_tdr_ns"], sim["z_tdr_ohm"], color="#f26c1d", lw=2.0)
+        ax.plot(sim["t_tdr_ns"], sim["z_tdr_ohm"], color="#38b6ff", lw=2.0)
         ax.set_title("3. Live TDR Impedance Profile (Ω)", color="#e6e6e6", fontsize=9.8, fontweight="bold")
     elif prim is not None and prim.get("mode") == "crosstalk_only":
         xts = prim.get("crosstalk", [])[:6]
         if xts:
             labels = [x["aggressor_net"] for x in xts]
             vals = [x["victim_swing_pct"] for x in xts]
-            ax.barh(labels[::-1], vals[::-1], color="#f26c1d", alpha=0.85)
+            ax.barh(labels[::-1], vals[::-1], color="#38b6ff", alpha=0.85)
             ax.set_xlabel("Victim Swing Coupling (%)", color="#cccccc")
         else:
-            ax.text(0.5, 0.5, "Zero Significant Aggressors (<0.01%)", ha="center", va="center", color="#4ec968", transform=ax.transAxes)
+            ax.text(0.5, 0.5, "Zero Significant Aggressors (<0.01%)", ha="center", va="center", color="#5fb38a", transform=ax.transAxes)
         ax.set_title(f"3. Coplanar/Broadside Crosstalk [{prim['name']}]", color="#e6e6e6", fontsize=9.8, fontweight="bold")
     else:
         ax.text(0.5, 0.5, "No Eye Data", ha="center", va="center", color="#888888", transform=ax.transAxes)
@@ -2345,13 +2626,22 @@ def plot_pcb_em_si_dashboard(
     # Panel 4: Multi-Rail PDN |Z_PDN(f)| vs Z_target
     ax = axs[1, 1]
     if pdn_results:
-        pal = ["#4ec968", "#f26c1d", "#e5b53a", "#5aa9e6"]
+        pal = ["#5fb38a", "#38b6ff", "#e5b53a", "#e08d8d"]
+        f_hi = 5e8
         for i, pd in enumerate(pdn_results[:4]):
             c = pal[i % len(pal)]
-            ax.loglog(pd["freqs_hz"], pd["z_mag_ohm"] * 1e3, color=c, lw=2.0, label=f"{pd['net']} ({pd['cap_count']} caps, peak={pd['z_peak_ohm']*1e3:.1f}mΩ@{pd['f_peak_mhz']}M)")
+            f_arr = np.asarray(pd["freqs_hz"], dtype=float)
+            if len(f_arr):
+                f_hi = max(f_hi, float(np.max(f_arr)))
+            unsim_tag = "" if pd.get("simulated", True) else f" [UNSIMULATED: {pd.get('error') or 'no SPICE/caps'}]"
+            ls_curve = "-" if pd.get("simulated", True) else ":"
+            ax.loglog(
+                f_arr, np.asarray(pd["z_mag_ohm"], dtype=float) * 1e3, color=c, lw=2.0, ls=ls_curve,
+                label=f"{pd['net']} ({pd['cap_count']} caps, peak={pd['z_peak_ohm']*1e3:.1f}mΩ@{pd['f_peak_mhz']}M){unsim_tag}",
+            )
             ax.axhline(pd["z_target_ohm"] * 1e3, color=c, lw=1.2, ls="--", alpha=0.8)
-        ax.set_xlim(1e2, 5e8)
-        ax.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.5, loc="upper left")
+        ax.set_xlim(1e2, f_hi)
+        ax.legend(facecolor="#1e1e1e", edgecolor="#4b4b4b", labelcolor="#d4d4d4", fontsize=7.2, loc="upper left")
     else:
         ax.text(0.5, 0.5, "No PDN Rails Configured", ha="center", va="center", color="#888888", transform=ax.transAxes)
     ax.set_title("4. PDN Target Impedance |Z_PDN(f)| vs Target (mΩ)", color="#e6e6e6", fontsize=9.8, fontweight="bold")
@@ -2359,7 +2649,7 @@ def plot_pcb_em_si_dashboard(
     ax.set_ylabel("|Z_PDN| (mΩ)", color="#cccccc")
 
     fig.tight_layout(rect=[0, 0, 1, 0.945])
-    fig.savefig(out_p, dpi=140, facecolor="#121212")
+    fig.savefig(out_p, dpi=140, facecolor="#141414")
     plt.close(fig)
     return out_p
 
@@ -2413,6 +2703,7 @@ def run_pcb_em_si(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     total_rpd = 0
     min_eye_mv = 9999.0
     min_eye_ui = 1.0
+    any_eye_sim = False
     worst_xt_pct = 0.0
     pdn_fails = 0
     board_summaries: List[str] = []
@@ -2426,8 +2717,10 @@ def run_pcb_em_si(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         for hr in hs_list:
             worst_z_err_pct = max(worst_z_err_pct, hr["z_err_pct"])
             total_rpd += hr["rpd_count"]
-            min_eye_mv = min(min_eye_mv, hr["eye_height_mv"])
-            min_eye_ui = min(min_eye_ui, hr["eye_width_ui"])
+            if hr.get("mode") != "crosstalk_only":
+                any_eye_sim = True
+                min_eye_mv = min(min_eye_mv, hr["eye_height_mv"])
+                min_eye_ui = min(min_eye_ui, hr["eye_width_ui"])
             for x in hr["crosstalk"]:
                 worst_xt_pct = max(worst_xt_pct, x["victim_swing_pct"])
             for msg in hr["failures"]:
@@ -2476,8 +2769,8 @@ def run_pcb_em_si(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             metrics=[
                 Metric("Worst Impedance Deviation", round(worst_z_err_pct, 2), "%"),
                 Metric("Return-Path Discontinuities", total_rpd, "", "0", status=Status.PASS if total_rpd == 0 else Status.FAIL),
-                Metric("Min PRBS-7 Eye Height", round(min_eye_mv if min_eye_mv < 9000 else 0.0, 1), "mV"),
-                Metric("Min PRBS-7 Eye Width", round(min_eye_ui, 3), "UI"),
+                Metric("Min PRBS-7 Eye Height", round(min_eye_mv, 1) if any_eye_sim and min_eye_mv < 9000 else 0.0, "mV"),
+                Metric("Min PRBS-7 Eye Width", round(min_eye_ui, 3) if any_eye_sim else 0.0, "UI"),
                 Metric("Peak Adjacent Crosstalk", round(worst_xt_pct, 2), "%"),
                 Metric("PDN Target Violations", pdn_fails, "", "0", status=Status.PASS if pdn_fails == 0 else Status.FAIL),
             ],

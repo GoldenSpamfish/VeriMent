@@ -15,8 +15,6 @@ project:
 
 requirements:
   min_tolerance_yield_pct: 95.0
-  min_cruise_speed_mps: 1.5
-  min_mission_endurance_min: 30.0
   sources:
     "requirements.min_tolerance_yield_pct": user_primary
   custom_requirements: []
@@ -43,11 +41,8 @@ software:
     ambient_c: 25.0
 
 harness:
-  battery_voltage_nom_v: 24.0
-  battery_voltage_sag_v: 22.8
+  copper_temp_c: 55.0
   pack_internal_resistance_ohm: 0.025
-  ambient_temp_c: 25.0
-  operating_temp_c: 55.0
   branches:
     - name: "24V Main Bus -> Stepper & Heater Rail"
       nominal_v: 24.0
@@ -56,7 +51,8 @@ harness:
       peak_a: 24.0
       awg: 12
       length_one_way_m: 0.85
-      connector_mohm_total: 4.0
+      connectors: ["xt60", "midi_fuse"]
+      include_pack_esr: true
       upstream_fuse_a: 35.0
       insulated_bundle: true
     - name: "24V -> Controller Logic Rail"
@@ -66,18 +62,18 @@ harness:
       peak_a: 3.5
       awg: 18
       length_one_way_m: 0.55
-      connector_mohm_total: 10.0
+      connectors: ["microfit"]
       upstream_fuse_a: 7.5
       insulated_bundle: true
 
 thermal:
-  enclosure_outer_area_m2: 0.14
-  endcap_area_m2: 0.020
-  wall_thickness_m: 0.004
+  inner_radius_mm: 50.0
+  outer_radius_mm: 54.0
+  length_mm: 380.0
+  endcap_thickness_mm: 10.0
+  n_conductive_endcaps: 2
   wall_k_w_mk: 167.0
   endcap_k_w_mk: 167.0
-  internal_air_volume_m3: 0.0045
-  internal_solid_mass_kg: 1.8
   h_internal_w_m2k: 8.5
   hottest_ic_delta_above_air_c: 18.0
   water_ambient_c: 22.0

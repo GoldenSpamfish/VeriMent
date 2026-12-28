@@ -22,10 +22,14 @@ from __future__ import annotations
 import argparse
 from datetime import date
 import json
+import os
 from pathlib import Path
 import re
 import sys
+import threading
+import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+import uuid
 
 import yaml
 
@@ -71,10 +75,33 @@ def questions(root: Path) -> List[Dict[str, Any]]:
     return out
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        last_exc: Optional[OSError] = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.005 * (attempt + 1))
+        if last_exc is not None:
+            raise last_exc
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def _save_questions(root: Path, qs: Sequence[Mapping[str, Any]]) -> None:
     p = root / QUESTIONS
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(yaml.safe_dump([{k: v for k, v in q.items() if v not in ("", [])} for q in qs], sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
+    _atomic_write_text(p, yaml.safe_dump([{k: v for k, v in q.items() if v not in ("", [])} for q in qs], sort_keys=False, allow_unicode=True, width=120))
 
 
 def changes(root: Path) -> List[Dict[str, Any]]:
@@ -94,8 +121,31 @@ def changes(root: Path) -> List[Dict[str, Any]]:
 
 def _save_changes(root: Path, cs: Sequence[Mapping[str, Any]]) -> None:
     p = root / CHANGES
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(yaml.safe_dump([{k: v for k, v in c.items() if v not in ("", None)} for c in cs], sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
+    _atomic_write_text(p, yaml.safe_dump([{k: v for k, v in c.items() if v not in ("", None)} for c in cs], sort_keys=False, allow_unicode=True, width=120))
+
+
+def _approved_joint_keys(root: Path) -> Optional[List[str]]:
+    """Preserve previously human-approved declared joints from requirements.lock.json."""
+    from env_core import requirements_lock as rl
+
+    lp = root / rl.LOCK_FILENAME
+    if not lp.is_file():
+        return None
+    try:
+        doc = json.loads(lp.read_text(encoding="utf-8"))
+        snap = doc.get("snapshot") if isinstance(doc, dict) else None
+        if not isinstance(snap, dict):
+            return None
+        joints = snap.get("retention_declared_joints")
+        if not isinstance(joints, list):
+            return []
+        return [
+            f"{j.get('a', '')}|{j.get('b', '')}"
+            for j in joints
+            if isinstance(j, dict) and (j.get("a") or j.get("b"))
+        ]
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def _locked(root: Path) -> Dict[str, Any]:
@@ -150,22 +200,42 @@ def _about(root: Path, text: str) -> None:
     """Set project.description in system.yaml and leave every other line alone."""
     p = root / "system.yaml"
     lines = p.read_text(encoding="utf-8").splitlines()
-    new = "  description: " + json.dumps(" ".join(text.split())[:400], ensure_ascii=False)
     at = next((i for i, l in enumerate(lines) if re.match(r"project:\s*(#.*)?$", l)), None)
     if at is None:
         raise ValueError("system.yaml has no project section")
     end = next((i for i in range(at + 1, len(lines)) if lines[i] and not lines[i][0].isspace() and lines[i][0] != "#"), len(lines))
-    hit = next((i for i in range(at + 1, end) if re.match(r"  description:", lines[i])), None)
+    indent = "  "
+    for i in range(at + 1, end):
+        m = re.match(r"^(\s+)(?![#\s])", lines[i])
+        if m:
+            indent = m.group(1)
+            break
+    new = f"{indent}description: " + json.dumps(" ".join(text.split())[:400], ensure_ascii=False)
+    hit = next((i for i in range(at + 1, end) if re.match(rf"^{re.escape(indent)}description\s*:", lines[i])), None)
     if hit is None:
         lines.insert(at + 1, new)
     else:
+        key_indent = len(indent)
         stop = hit + 1
-        while stop < end and re.match(r"   +\S", lines[stop]):  # a description that ran over several lines
-            stop += 1
+        while stop < end:
+            ln = lines[stop]
+            if not ln.strip():
+                # Peek ahead: keep skipping blank lines if another indented continuation line follows
+                nxt = stop + 1
+                while nxt < end and not lines[nxt].strip():
+                    nxt += 1
+                if nxt < end and (len(lines[nxt]) - len(lines[nxt].lstrip(" \t"))) > key_indent:
+                    stop = nxt + 1
+                    continue
+                break
+            if (len(ln) - len(ln.lstrip(" \t"))) > key_indent:
+                stop += 1
+                continue
+            break
         lines[hit:stop] = [new]
     text2 = "\n".join(lines) + "\n"
     yaml.safe_load(text2)
-    p.write_text(text2, encoding="utf-8")
+    _atomic_write_text(p, text2)
 
 
 def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
@@ -275,13 +345,14 @@ def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:
             raise ValueError(f"Nothing is waiting under {rid!r}")
         if a.get("yes"):
             k = _locked(root)
+            approved = _approved_joint_keys(root)
             change(root, "set", id=c["requirement"], said=True, **({"value": c["to"]} if number(c["to"]) is not None else {"target": c["to"]}))
             if a.get("relock") and k["locked"] and not k["changed"]:  # the person just agreed to it, so it is still what they locked
-                requirements_lock.write_requirements_lock(DesignIR.load(mp))
+                requirements_lock.write_requirements_lock(DesignIR.load(mp), approved_joint_keys=approved)
         c.update(state="changed" if a.get("yes") else "kept", said=str(a.get("text") or "").strip(), on=date.today().isoformat())
         _save_changes(root, cs)
     elif op == "lock":
-        requirements_lock.write_requirements_lock(DesignIR.load(mp))
+        requirements_lock.write_requirements_lock(DesignIR.load(mp), approved_joint_keys=_approved_joint_keys(root))
     else:
         raise ValueError(f"Unknown change {op!r}")
     return load(root)

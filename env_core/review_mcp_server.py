@@ -14,14 +14,18 @@ from __future__ import annotations
 import argparse
 import base64
 from datetime import datetime, timezone
+from importlib import metadata as _il_meta
+import io
 import json
+import os
 from pathlib import Path
 import re
 import sys
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 from env_core import comments
-from env_core.agent_hooks import detect_hardware_workspace, resolve_project_live_dir
+from env_core.agent_hooks import _get_veriment_home, detect_hardware_workspace, resolve_project_live_dir
 from env_core.live_viewer import LiveSessionHub
 from env_core.review_widget import build_review_app_html, prepare_review_payload
 
@@ -29,8 +33,71 @@ from env_core.review_widget import build_review_app_html, prepare_review_payload
 UI_RESOURCE_URI = "ui://veriment/review-summary.html"
 UI_MIME_TYPE = "text/html;profile=mcp-app"
 SERVER_NAME = "veriment-review"
-SERVER_VERSION = "0.12.0"
+try:
+    SERVER_VERSION = _il_meta.version("veriment")
+except Exception:
+    SERVER_VERSION = "0.13.0"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
+_COMMENT_IMG_MAX_WIDTH = 1000
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write UTF-8 text atomically via unique temp file + Windows PermissionError retries."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}.{time.time_ns()}")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt >= 5:
+                    raise
+                time.sleep(0.005 * (attempt + 1))
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_write_json(path: Path, data: Any, *, indent: Optional[int] = 2) -> None:
+    _atomic_write_text(path, json.dumps(data, indent=indent, ensure_ascii=False))
+
+
+def _image_mime(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext == ".png":
+        return "image/png"
+    if ext == ".webp":
+        return "image/webp"
+    if ext in (".jpg", ".jpeg"):
+        return "image/jpeg"
+    return "application/octet-stream"
+
+
+def _encode_comment_picture(pic: Path, max_width: int = _COMMENT_IMG_MAX_WIDTH) -> Tuple[str, str]:
+    """Return `(base64_data, mime_type)` resizing oversized images to `<= max_width` px."""
+    raw = pic.read_bytes()
+    mime = _image_mime(pic)
+    if len(raw) > 2048:
+        try:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(raw)) as im:
+                if im.width > max_width:
+                    new_h = max(1, int(round(im.height * (max_width / float(im.width)))))
+                    resized = im.convert("RGB").resize((max_width, new_h), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    try:
+                        resized.save(buf, format="WEBP", quality=82, method=4)
+                        return base64.b64encode(buf.getvalue()).decode("ascii"), "image/webp"
+                    except Exception:
+                        buf = io.BytesIO()
+                        resized.save(buf, format="JPEG", quality=82)
+                        return base64.b64encode(buf.getvalue()).decode("ascii"), "image/jpeg"
+        except Exception:
+            pass
+    return base64.b64encode(raw).decode("ascii"), mime
 
 
 def _utc_now_iso() -> str:
@@ -159,36 +226,30 @@ class ReviewMCPServer:
             prepared = existing
 
         rid = str(prepared["review_id"])
-        # Externalize any heavy inline 3D scene dicts into reviews/scenes/ so MCP payloads stay compact
-        # while keeping a full inline copy for standalone offline HTML fallback.
-        full_inline = json.loads(json.dumps(prepared, ensure_ascii=False))
+        want_html_out = bool(html_out_raw or prepared.get("html_out"))
+        # Only deep-clone heavy inline 3D scene payloads when standalone offline HTML output is requested
+        full_inline = json.loads(json.dumps(prepared, ensure_ascii=False)) if want_html_out else None
         for s_idx, sl in enumerate(prepared.get("slides") or []):
             if isinstance(sl, dict) and sl.get("type") == "scene3d" and isinstance(sl.get("scene"), dict):
                 scene_key = _sanitize_review_id(f"{rid}__{s_idx}_{sl.get('scene_id') or 'scene'}")
-                (self.review_scenes_dir / f"{scene_key}.json").write_text(
-                    json.dumps(sl["scene"], ensure_ascii=False), encoding="utf-8"
-                )
+                _atomic_write_json(self.review_scenes_dir / f"{scene_key}.json", sl["scene"], indent=None)
                 sl["scene_id"] = scene_key
                 sl["scene_source"] = "review"
                 sl.pop("scene", None)
 
         rp = self._review_path(rid)
-        rp.write_text(json.dumps(prepared, indent=2, ensure_ascii=False), encoding="utf-8")
-        self.latest_file.write_text(rid, encoding="utf-8")
+        _atomic_write_json(rp, prepared)
+        _atomic_write_text(self.latest_file, rid)
 
         html_out_path: Optional[str] = None
-        if html_out_raw or prepared.get("html_out"):
+        if want_html_out and full_inline is not None:
             target_html = Path(str(html_out_raw or prepared.get("html_out"))).expanduser().resolve()
-            target_html.parent.mkdir(parents=True, exist_ok=True)
             saved_meta = self._load_saved_review(rid) or {}
             if saved_meta.get("saved_draft"):
                 full_inline["saved_draft"] = saved_meta["saved_draft"]
             if saved_meta.get("saved_submission"):
                 full_inline["saved_submission"] = saved_meta["saved_submission"]
-            target_html.write_text(
-                build_review_app_html(standalone_payload=full_inline),
-                encoding="utf-8",
-            )
+            _atomic_write_text(target_html, build_review_app_html(standalone_payload=full_inline))
             html_out_path = str(target_html)
 
         # Keep open_review_summary structuredContent strictly compact (< 30 KB; well under 1 MiB trajectory cap).
@@ -239,7 +300,7 @@ class ReviewMCPServer:
             "other_text": args.get("other_text") or {},
             "notes": str(args.get("notes") or ""),
         }
-        self._draft_path(rid).write_text(json.dumps(draft, indent=2, ensure_ascii=False), encoding="utf-8")
+        _atomic_write_json(self._draft_path(rid), draft)
         return {
             "content": [{"type": "text", "text": f"Saved draft for {rid}"}],
             "structuredContent": draft,
@@ -258,13 +319,12 @@ class ReviewMCPServer:
             "notes": str(args.get("notes") or ""),
             "formatted_message": str(args.get("formatted_message") or ""),
         }
-        self._sub_path(rid).write_text(json.dumps(sub, indent=2, ensure_ascii=False), encoding="utf-8")
+        _atomic_write_json(self._sub_path(rid), sub)
         # Also mirror into project-specified decisions_out_path if present in review spec.
         ext_out = review_data.get("decisions_out_path")
         if ext_out:
             ep = Path(str(ext_out)).expanduser().resolve()
-            ep.parent.mkdir(parents=True, exist_ok=True)
-            ep.write_text(json.dumps(sub, indent=2, ensure_ascii=False), encoding="utf-8")
+            _atomic_write_json(ep, sub)
         return {
             "content": [{"type": "text", "text": f"Recorded submission for {rid}"}],
             "structuredContent": sub,
@@ -311,25 +371,70 @@ class ReviewMCPServer:
             "structuredContent": ctrl,
         }
 
+    def _resolve_project_root(self, args: Dict[str, Any]) -> Path:
+        raw_proj = args.get("project")
+        if raw_proj:
+            ws = detect_hardware_workspace(Path(str(raw_proj)).expanduser())
+            if ws is None:
+                raise ValueError(f"Not a Veriment project: {raw_proj}")
+            return Path(ws["project_root"]).resolve()
+        ws = detect_hardware_workspace(Path.cwd())
+        if ws is not None:
+            return Path(ws["project_root"]).resolve()
+        # Fall back to the most recently active project registered in `<veriment_home>/projects.json`
+        reg_path = _get_veriment_home() / "projects.json"
+        if reg_path.is_file():
+            try:
+                reg = json.loads(reg_path.read_text(encoding="utf-8"))
+                raw_items = reg.get("projects") if isinstance(reg, dict) else (reg if isinstance(reg, list) else [])
+                entries = list(raw_items.values()) if isinstance(raw_items, dict) else (raw_items if isinstance(raw_items, list) else [])
+                valid = [
+                    e for e in entries
+                    if isinstance(e, dict) and (e.get("root") or e.get("path")) and Path(str(e.get("root") or e.get("path"))).is_dir()
+                ]
+                valid.sort(key=lambda e: str(e.get("last_seen_utc") or ""), reverse=True)
+                for cand in valid:
+                    cand_ws = detect_hardware_workspace(Path(str(cand.get("root") or cand.get("path"))))
+                    if cand_ws is not None:
+                        return Path(cand_ws["project_root"]).resolve()
+            except Exception:
+                pass
+        raise ValueError("That is not a Veriment project. Pass `project`, the project folder")
+
     def _comments_dir(self, args: Dict[str, Any]) -> Path:
-        ws = detect_hardware_workspace(Path(str(args.get("project") or ".")).expanduser())
-        if ws is None:
-            raise ValueError("That is not a Veriment project. Pass `project`, the project folder")
-        return resolve_project_live_dir(ws["project_root"])
+        return resolve_project_live_dir(self._resolve_project_root(args))
 
     def tool_list_comments(self, args: Dict[str, Any]) -> Dict[str, Any]:
         live = self._comments_dir(args)
         number = args.get("number")
-        found = [comments.load(live, int(number))] if number else [c for c in comments.load_all(live) if c["status"] == "open"]
-        found = [c for c in found if c]
+        status_filter = str(args.get("status") or "open").strip().lower()
+        include_images = bool(args.get("include_images", True))
+        if number is not None:
+            one = comments.load(live, int(number))
+            found = [one] if one else []
+        else:
+            all_c = comments.load_all(live)
+            found = all_c if status_filter == "all" else [c for c in all_c if str(c.get("status") or "").lower() == status_filter]
         content: List[Dict[str, Any]] = [{"type": "text", "text": "\n\n".join(comments.describe(c, live) for c in found) or "No open comments."}]
-        for c in found[-4:]:
-            pic = comments.picture_path(live, c["number"])
-            if pic:
-                content.append({"type": "text", "text": f"Picture for comment #{c['number']}:"})
-                mime = "image/png" if pic.suffix == ".png" else "image/jpeg"
-                content.append({"type": "image", "data": base64.b64encode(pic.read_bytes()).decode("ascii"), "mimeType": mime})
-        return {"content": content}
+        if include_images:
+            for c in found[-4:]:
+                pic = comments.picture_path(live, c["number"])
+                if pic:
+                    content.append({"type": "text", "text": f"Picture for comment #{c['number']}:"})
+                    b64, mime = _encode_comment_picture(pic)
+                    content.append({"type": "image", "data": b64, "mimeType": mime})
+        compact = [
+            {
+                "number": c["number"],
+                "status": c.get("status"),
+                "text": c.get("text"),
+                "anchor": c.get("anchor"),
+                "has_picture": bool(c.get("has_picture")),
+                "replies": len(c.get("replies") or []),
+            }
+            for c in found
+        ]
+        return {"content": content, "structuredContent": {"count": len(compact), "status_filter": status_filter, "comments": compact}}
 
     def tool_reply_to_comment(self, args: Dict[str, Any]) -> Dict[str, Any]:
         agent = str(args.get("agent") or "AI")
@@ -338,6 +443,94 @@ class ReviewMCPServer:
             text=str(args["text"]), status="done" if args.get("done") else "",
         )
         return {"content": [{"type": "text", "text": f"Replied to #{c['number']} ({c['status']})."}]}
+
+    def tool_get_project_status(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Fast in-process read-only summary: folder phase, requirement check summary, open comments, CAD links."""
+        from env_core import cad_repo, folders, requirement_checks
+
+        root = self._resolve_project_root(args)
+        live = resolve_project_live_dir(root)
+        open_comments = [c["number"] for c in comments.load_all(live) if c.get("status") == "open"]
+        req = requirement_checks.load(root) if (root / "system.yaml").is_file() else {"total": 0, "problems": []}
+        try:
+            folder_lines = folders.brief(root) if (root / "system.yaml").is_file() else []
+        except Exception as exc:
+            folder_lines = [f"Folders error: {exc}"]
+        broken_links = cad_repo.broken(root)
+        sc = {
+            "project_root": str(root),
+            "folders_brief": folder_lines,
+            "requirements_total": req.get("total", 0),
+            "requirements_summary": requirement_checks.summary(req) if req.get("total") else requirement_checks.NONE_WRITTEN,
+            "requirements_problems": req.get("problems", [])[:10],
+            "open_comments": open_comments,
+            "broken_cad_links": len(broken_links),
+        }
+        lines = [f"Project: {root.name}", *folder_lines[:3], f"Requirements: {sc['requirements_summary']}", f"Open comments: {len(open_comments)} | Broken CAD links: {len(broken_links)}"]
+        return {"content": [{"type": "text", "text": "\n".join(lines)}], "structuredContent": sc}
+
+    def tool_get_grade_summary(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Fast in-process read-only summary of latest Gate-1 grade_cards.json & coverage_report.json."""
+        root = self._resolve_project_root(args)
+        dossier = root / "reports" / "env_dossier"
+        cards_p = dossier / "grade_cards.json"
+        cov_p = dossier / "coverage_report.json"
+        cards = json.loads(cards_p.read_text(encoding="utf-8")) if cards_p.is_file() else []
+        cov = json.loads(cov_p.read_text(encoding="utf-8")) if cov_p.is_file() else {}
+        counts: Dict[str, int] = {}
+        failing: List[Dict[str, Any]] = []
+        for c in cards if isinstance(cards, list) else []:
+            st = str(c.get("status") or "UNKNOWN")
+            counts[st] = counts.get(st, 0) + 1
+            if st in ("FAIL", "ERROR", "WARN", "MARGINAL"):
+                failing.append({
+                    "check_id": c.get("check_id"),
+                    "status": st,
+                    "summary": c.get("summary"),
+                    "culprits": (c.get("culprits") or [])[:4],
+                })
+        sc = {
+            "project_root": str(root),
+            "verdict": cov.get("verdict", "UNGRADED" if not cards else "UNKNOWN"),
+            "total_checks": len(cards) if isinstance(cards, list) else 0,
+            "status_counts": counts,
+            "failing_or_warn": failing[:20],
+        }
+        txt = f"Verdict: {sc['verdict']} ({sc['total_checks']} checks: {counts})"
+        return {"content": [{"type": "text", "text": txt}], "structuredContent": sc}
+
+    def tool_cad_find(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from env_core import cad_repo
+
+        root = self._resolve_project_root(args)
+        query = str(args.get("query") or "").strip()
+        extra = [Path(p) for p in (args.get("extra_roots") or [])]
+        limit = int(args.get("limit") or 40)
+        hits = cad_repo.find([root, *extra], query, limit=limit)
+        txt = "\n".join(f"{h['project']}/{h['path']} [{h['revision']}] ({h['kind']}: {h['match']})" for h in hits) or "No matching CAD parts."
+        return {"content": [{"type": "text", "text": txt}], "structuredContent": {"query": query, "count": len(hits), "hits": hits}}
+
+    def tool_cad_used(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from env_core import cad_repo
+
+        root = self._resolve_project_root(args)
+        part = str(args.get("part") or "").strip()
+        extra = [Path(p) for p in (args.get("extra_roots") or [])]
+        rows = cad_repo.used(root, part, extra)
+        txt = "\n".join(f"{r['project']}/{r['path']} (x{r['times']})" for r in rows) or "Not used in any assembly."
+        return {"content": [{"type": "text", "text": txt}], "structuredContent": {"part": part, "count": len(rows), "used": rows}}
+
+    def tool_cad_locate_face(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from env_core import cad_context, cad_model
+
+        root = self._resolve_project_root(args)
+        live = resolve_project_live_dir(root)
+        body = str(args.get("body") or "").strip()
+        xyz = args.get("xyz_mm")
+        build = bool(args.get("build", True))
+        sc_files = [m["path"] for m in cad_model.find_models(root)]
+        res = cad_context.locate(root, live / "face_index", sc_files, body, xyz, build=build)
+        return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}], "structuredContent": res}
 
     # ------------------------------------------------------------------
     # JSON-RPC Dispatch
@@ -355,7 +548,79 @@ class ReviewMCPServer:
                 ),
                 "inputSchema": {
                     "type": "object",
-                    "properties": {"number": {"type": "integer"}, "project": project},
+                    "properties": {
+                        "number": {"type": "integer"},
+                        "status": {"type": "string", "enum": ["open", "done", "resolved", "all"], "description": "Filter by comment status (default: open)."},
+                        "include_images": {"type": "boolean", "description": "Attach resized preview images (default: true)."},
+                        "project": project,
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "get_project_status",
+                "title": "Project Folder, Requirements & CAD Status",
+                "description": "Fast in-process summary of the project's active folder, requirements status, open comments, and broken CAD links.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"project": project},
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "get_grade_summary",
+                "title": "Latest Gate-1 Grade Summary",
+                "description": "Fast in-process summary of latest grade_cards.json and coverage_report.json verdict + failing culprits.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"project": project},
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "cad_find",
+                "title": "Find CAD Parts",
+                "description": "Search CAD file names, body names, materials, and parts.yaml notes in-process without spawning CLI subprocesses.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "extra_roots": {"type": "array", "items": {"type": "string"}},
+                        "limit": {"type": "integer"},
+                        "project": project,
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "cad_used",
+                "title": "Where CAD Part Is Used",
+                "description": "List every assembly using a CAD part (directly or transitively) and instance counts.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "part": {"type": "string"},
+                        "extra_roots": {"type": "array", "items": {"type": "string"}},
+                        "project": project,
+                    },
+                    "required": ["part"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "cad_locate_face",
+                "title": "Locate CAD Feature from 3D Point",
+                "description": "Map a 3D body name and optional [x, y, z] mm coordinate to its source .sc part file, face, feature, and editable dimensions.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "body": {"type": "string"},
+                        "xyz_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                        "build": {"type": "boolean"},
+                        "project": project,
+                    },
+                    "required": ["body"],
                     "additionalProperties": False,
                 },
             },
@@ -580,6 +845,16 @@ class ReviewMCPServer:
                     return _ok(self.tool_list_comments(targs))
                 if name == "reply_to_comment":
                     return _ok(self.tool_reply_to_comment(targs))
+                if name == "get_project_status":
+                    return _ok(self.tool_get_project_status(targs))
+                if name == "get_grade_summary":
+                    return _ok(self.tool_get_grade_summary(targs))
+                if name == "cad_find":
+                    return _ok(self.tool_cad_find(targs))
+                if name == "cad_used":
+                    return _ok(self.tool_cad_used(targs))
+                if name == "cad_locate_face":
+                    return _ok(self.tool_cad_locate_face(targs))
                 if name == "get_review_payload":
                     return _ok(self.tool_get_review_payload(targs))
                 if name == "save_review_draft":
@@ -643,29 +918,32 @@ def run_stdio_server(data_dir: str | Path, *, live_dir: Optional[str | Path] = N
     stdin_buf = sys.stdin.buffer
     stdout_buf = sys.stdout.buffer
 
-    while True:
-        raw_line = stdin_buf.readline()
-        if not raw_line:
-            break
-        line = raw_line.decode("utf-8", errors="replace").strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except Exception as exc:
-            err_resp = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": f"Parse error: {exc}"},
-            }
-            stdout_buf.write((json.dumps(err_resp, ensure_ascii=False) + "\n").encode("utf-8"))
-            stdout_buf.flush()
-            continue
+    try:
+        while True:
+            raw_line = stdin_buf.readline()
+            if not raw_line:
+                break
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except Exception as exc:
+                err_resp = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": f"Parse error: {exc}"},
+                }
+                stdout_buf.write((json.dumps(err_resp, ensure_ascii=False) + "\n").encode("utf-8"))
+                stdout_buf.flush()
+                continue
 
-        resp = server.handle_message(msg)
-        if resp is not None:
-            stdout_buf.write((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
-            stdout_buf.flush()
+            resp = server.handle_message(msg)
+            if resp is not None:
+                stdout_buf.write((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+                stdout_buf.flush()
+    except (BrokenPipeError, KeyboardInterrupt):
+        return 0
     return 0
 
 

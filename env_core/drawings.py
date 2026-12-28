@@ -7,22 +7,43 @@ What a drawing can't show by itself is written on it: `parts.yaml` gives the tol
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+import threading
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 # A view: its name in SolidCraft, the way it looks, and the model axes to the right and up on paper (third angle)
 VIEWS = (("view", 1, 0, 2), ("top", 2, 0, 1), ("right", 0, 1, 2))
 GENERAL = {"CNC": "ISO 2768-mK", "Sheet metal": "ISO 2768-m. Bends ±1°", "3D print": "±0.3 mm", "": "ISO 2768-m"}
+_GMSH_LOCK = threading.RLock()
+
+
+@contextmanager
+def gmsh_session() -> Iterator[Any]:
+    """Thread-safe, nested-safe gmsh singleton context manager."""
+    import gmsh
+
+    with _GMSH_LOCK:
+        was_init = bool(gmsh.isInitialized())
+        if not was_init:
+            gmsh.initialize(interruptible=False)
+        try:
+            gmsh.clear()
+            gmsh.option.setNumber("General.Terminal", 0)
+            yield gmsh
+        finally:
+            try:
+                gmsh.clear()
+            except Exception:
+                pass
+            if not was_init and gmsh.isInitialized():
+                gmsh.finalize()
 
 
 def holes(step: Path) -> Tuple[List[Dict[str, Any]], List[List[float]]]:
     """Round holes square to a main axis, and every corner of the part."""
-    import gmsh
-
-    gmsh.initialize(interruptible=False)
-    try:
-        gmsh.option.setNumber("General.Terminal", 0)
+    with gmsh_session() as gmsh:
         gmsh.model.occ.importShapes(str(step))
         gmsh.model.occ.synchronize()
         solids = [t for _, t in gmsh.model.getEntities(3)]
@@ -49,8 +70,6 @@ def holes(step: Path) -> Tuple[List[Dict[str, Any]], List[List[float]]]:
                 found[key] = {"axis": k, "d": round(2 * r, 3), "c": c, "rim": list(p[1])}
         corners = [list(gmsh.model.getValue(0, v, [])) for _, v in gmsh.model.getEntities(0)]
         return sorted(found.values(), key=lambda h: (h["axis"], h["d"], h["c"])), corners
-    finally:
-        gmsh.finalize()
 
 
 def _place(at: Sequence[float], r: float, wide: float, taken: List[Tuple[float, float, float, float]], lines: Sequence[Tuple[float, float, float, float]], box: Tuple[float, float]) -> Tuple[float, float]:
@@ -90,8 +109,21 @@ def draw(session: Any, step: Path, out: Path, *, title: str, number: str = "", b
     sheet = call("drawing.inspect")["sheets"][0]
     placed = call("drawing.view.standard", sheet=sheet["id"])
     scale = float((placed.get("scale") or {}).get("factor") or 1)
-    fits = {round(float(k), 3): v for k, v in (say.get("fits") or {}).items()}
-    taps = {round(float(k), 3): v for k, v in (say.get("threads") or {}).items()}
+    def _float_map(raw: Any) -> Dict[float, Any]:
+        out_m: Dict[float, Any] = {}
+        if not isinstance(raw, Mapping):
+            return out_m
+        for k, val in raw.items():
+            try:
+                fk = float(k)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(fk):
+                out_m[round(fk, 3)] = val
+        return out_m
+
+    fits = _float_map(say.get("fits"))
+    taps = _float_map(say.get("threads"))
     for name, axis, right, up in VIEWS:
         v = placed.get(name)
         v = v.get("id") if isinstance(v, dict) else v
@@ -102,6 +134,8 @@ def draw(session: Any, step: Path, out: Path, *, title: str, number: str = "", b
             beside = [lo[0] - 12, (lo[1] + hi[1]) / 2] if d == "vertical" else [(lo[0] + hi[0]) / 2, lo[1] - 12]
             tried("overall size", "drawing.dimension.add", view=v, kind={"overall": {"body": body, "direction": d}}, line_through_mm=beside)
         mine = [h for h in found if h["axis"] == axis]
+        if not mine or not corners:
+            continue
         mid = {k: (min(c[k] for c in corners) + max(c[k] for c in corners)) / 2 for k in (right, up)}
         half = tuple((max(c[k] for c in corners) - min(c[k] for c in corners)) / 2 * scale for k in (right, up))
         spot = lambda h: ((h["c"][right] - mid[right]) * scale, (h["c"][up] - mid[up]) * scale)  # noqa: E731

@@ -20,17 +20,49 @@
     const count = el('span'); const fast = btn('1×', 'Speed', () => { rate = rate === 1 ? 2 : rate === 2 ? 0.5 : 1; fast.textContent = `${rate === 0.5 ? '½' : rate}×`; }); const eye = btn('◎', 'Camera follows each step', () => { follow = !follow; eye.style.opacity = follow ? 1 : 0.4; });
     bar.append(prev, play, next, seekR, count, fast, eye);
     let R = null; let at = -1; let segs = []; let total = 0; let now = 0; let running = false; let rate = 1; let follow = true; let G = null; let vp = null; let recs = new Map(); let tools = {}; let last = 0; let auto = false; let draw = null; let around = true; const ghosts = new Set();
+    let stepBodies = [];
     const gone = new Set(); // bodies that aren't there yet
     const base = new Map();
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const disposeObject = (obj, keepMats) => {
+      if (!obj) return;
+      const geos = new Set();
+      const mats = new Set();
+      obj.traverse((o) => {
+        if (o.geometry) geos.add(o.geometry);
+        if (!keepMats && o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => mats.add(m));
+          else mats.add(o.material);
+        }
+      });
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    };
+    const disposeTools = () => {
+      for (const k in tools) {
+        if (tools[k].parent) tools[k].parent.remove(tools[k]);
+        disposeObject(tools[k], true);
+      }
+      tools = {};
+      if (draw && typeof draw.dispose === 'function') { draw.dispose(); draw = null; }
+    };
 
     function ready() {
       const v = bridge.vp(); if (!v || !v.scene) return false;
-      if (v !== vp || recs.size !== v._bodyRecords.length) { vp = v; recs = new Map(v._bodyRecords.map((r) => [r.name, r])); base.clear(); G = null; }
+      if (v !== vp || recs.size !== v._bodyRecords.length) {
+        clear();
+        if (G && G.parent) G.parent.remove(G);
+        G = null;
+        vp = v;
+        recs = new Map(v._bodyRecords.map((r) => [r.name, r]));
+        base.clear();
+      }
+      if (vp.explodeFrac) vp.setExplode(0);
       if (!G || !G.parent) { G = new T.Group(); vp.scene.add(G); }
       return true;
     }
     function put(name, offset, spin) { // move one body: an offset, and a turn about its own screw axis
-      const r = recs.get(name); if (!r) return; if (!base.has(name)) base.set(name, r.wrapper.position.clone());
+      const r = recs.get(name); if (!r) return; if (!base.has(name)) base.set(name, new T.Vector3(0, 0, 0));
       const p = base.get(name).clone(); if (offset) p.add(offset);
       if (spin) { const q = new T.Quaternion().setFromAxisAngle(spin.z, spin.a); const c = spin.c.clone(); r.wrapper.quaternion.copy(q); p.add(c).sub(c.applyQuaternion(q)); } else r.wrapper.quaternion.identity();
       r.wrapper.position.copy(p);
@@ -39,10 +71,6 @@
 
     // --- The tool, drawn by tools3d.js from the shape that was checked ------------------------
 
-    function rod(a, b, d, color, flat) {
-      const A = V(a); const B = V(b); const L = A.distanceTo(B); const g = new T.CylinderGeometry(d / 2, d / 2, L, flat ? 6 : 24); const m = new T.Mesh(g, new T.MeshPhongMaterial({ color, shininess: 40, specular: 0x333333 }));
-      m.position.copy(A).add(B).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), B.sub(A).normalize()); return m;
-    }
     function toolOf(id, head) {
       const key = `${id}/${head}`; if (tools[key]) return tools[key]; const t = R.gear[id]; if (!t) return null; draw = draw || window.__VERIMENT_TOOLS3D__.init(T); return (tools[key] = draw(t, id, head));
     }
@@ -70,67 +98,161 @@
 
     const boxOf = (names) => { const lo = [Infinity, Infinity, Infinity]; const hi = [-Infinity, -Infinity, -Infinity]; for (const n of names) { const r = recs.get(n); if (!r) continue; const g = r.cadMesh.geometry; if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox; [b.min.x, b.min.y, b.min.z].forEach((v, i) => { lo[i] = Math.min(lo[i], v); }); [b.max.x, b.max.y, b.max.z].forEach((v, i) => { hi[i] = Math.max(hi[i], v); }); } return Number.isFinite(lo[0]) ? { lo, hi, c: lo.map((v, i) => (v + hi[i]) / 2), r: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 } : null; };
     const label = (t) => (R.gear[t] || {}).label || t;
+    const makeSay = (bold, rest, sub) => ({ bold: bold || '', rest: rest || '', sub: sub || '' });
+    const renderSay = (msg) => {
+      say.replaceChildren();
+      if (!msg) return;
+      if (typeof msg === 'string') { say.textContent = msg; return; }
+      if (msg.prefix) say.append(document.createTextNode(msg.prefix));
+      if (msg.bold) say.append(el('b', '', msg.bold));
+      if (msg.rest) say.append(document.createTextNode(msg.rest));
+      if (msg.sub) {
+        say.append(document.createElement('br'));
+        const sp = el('span', '', msg.sub);
+        sp.style.color = 'var(--ink3)';
+        say.append(sp);
+      }
+    };
+    const sayKey = (msg) => (!msg ? '' : typeof msg === 'string' ? msg : `${msg.prefix || ''}|${msg.bold || ''}|${msg.rest || ''}|${msg.sub || ''}`);
+
     function build(i) {
       const s = R.steps[i]; segs = []; let t = 0.25; const add = (d, f, text) => { segs.push({ t0: t, t1: t + d, f, text }); t += d; };
-      const soft = new Set(s.bodies.filter((b) => !((s.each || []).some((e) => e.bodies.includes(b)))));
-      const lots = s.each && s.each.length ? s.each.map((e) => ({ names: e.bodies, from: e.from, path: e.path, title: e.unit })) : [{ names: s.bodies, from: s.from_, path: s.path || [], title: '' }];
+      const activeBodies = stepBodies;
+      const soft = new Set(activeBodies.filter((b) => !((s.each || []).some((e) => e.bodies.includes(b)))));
+      const lots = s.each && s.each.length ? s.each.map((e) => ({ names: e.bodies, from: e.from, path: e.path, title: e.unit })) : [{ names: activeBodies, from: s.from_, path: s.path || [], title: '' }];
       if (s.each && s.each.length && soft.size) lots.push({ names: [...soft], from: [0, 0, 1], path: [], title: '' });
       const first = i === 0 || !R.steps.slice(0, i).some((q) => q.bench === s.bench);
       lots.forEach((l, k) => {
         if (!l.names.length) return; const b = boxOf(l.names); const far = b ? Math.min(320, Math.max(70, b.r * 1.5)) : 80; const legs = l.path && l.path.length ? l.path.map((p, j) => (j === l.path.length - 1 ? V(p).normalize().multiplyScalar(far) : V(p))) : [V(l.from).normalize().multiplyScalar(far)]; const still = first && k === 0 && lots.length === 1 && !s.joins.length;
-        add(still ? 0.3 : 0.7 + 0.35 * legs.length, (u) => { const w = 1 - ease(u); const o = new T.Vector3(); const n = legs.length; legs.forEach((g, j) => { const part = Math.max(0, Math.min(1, w * n - j)); o.addScaledVector(g, part); }); for (const q of l.names) { shown(q, u > 0); put(q, still ? null : o); } }, l.title ? '' : '');
+        add(still ? 0.3 : 0.7 + 0.35 * legs.length, (u) => { const w = 1 - ease(u); const o = new T.Vector3(); const n = legs.length; legs.forEach((g, j) => { const part = Math.max(0, Math.min(1, w * n - j)); o.addScaledVector(g, part); }); for (const q of l.names) { shown(q, u > 0); put(q, still ? null : o); } }, '');
       });
       for (const w of s.wires || []) {
         const P = join(w.path); const names = w.bodies; const r = 2.4;
         if (P.length > 1) {
           let m = null; let plug = null; const lead = (w.order.find((q) => /first/.test(q)) || '').includes(((w.plugs || {}).b || {}).label || '#') ? 'b' : 'a'; const size = ((w.plugs || {})[lead] || {}).size;
-          add(2.6, (u) => { if (!m) { m = tube(P, r, 0x3f8fd0); G.add(m); if (size && !w.bare) { plug = new T.Group(); const c = rod([0, 0, 0], [0, 0, 12], Math.hypot(size[0], size[0]), 0xe8e6df, false); c.geometry = new T.CylinderGeometry(size[0] * 0.7071, size[0] * 0.7071, 12, 4); c.geometry.rotateY(Math.PI / 4); c.geometry.scale(1, 1, size[1] / size[0]); plug.add(c); G.add(plug); } } const on1 = u > 0 && u < 1; const n = Math.max(1, Math.floor(ease(u) * m.userData.rings)); m.visible = on1; m.geometry.setDrawRange(0, n * m.userData.per); if (plug) { plug.visible = on1; const a = V(P[n]); const b = V(P[Math.max(0, n - 1)]); plug.position.copy(a); plug.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), a.clone().sub(b).normalize()); } names.forEach((q) => shown(q, u >= 1)); }, `<b>${w.id}</b> ${w.gates.length ? `through a ${Math.min(...w.gates.map((g) => g.wide))} mm opening` : 'laid along its route'}`);
-        } else if (names.length) add(0.6, (u) => names.forEach((q) => shown(q, u > 0)), `<b>${w.id}</b>`); else add(1.1, () => {}, `<b>${w.id}</b> isn't drawn in the model yet`);
-        for (const o of w.order.slice(w.gates.length ? 2 : 2)) if (/crimp/i.test(o)) add(1.2, () => {}, o);
+          const restText = w.gates.length ? ` through a ${Math.min(...w.gates.map((g) => g.wide))} mm opening` : ' laid along its route';
+          add(2.6, (u) => {
+            if (!m) {
+              m = tube(P, r, 0x3f8fd0); G.add(m);
+              if (size && !w.bare && size[0] > 0) {
+                plug = new T.Group();
+                const pg = new T.CylinderGeometry(size[0] * 0.7071, size[0] * 0.7071, 12, 4);
+                pg.rotateY(Math.PI / 4);
+                pg.scale(1, 1, (size[1] || size[0]) / size[0]);
+                const pm = new T.Mesh(pg, new T.MeshPhongMaterial({ color: 0xe8e6df, shininess: 40, specular: 0x333333 }));
+                pm.position.set(0, 0, 6);
+                pm.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(0, 0, 1));
+                plug.add(pm); G.add(plug);
+              }
+            }
+            const on1 = u > 0 && u < 1; const n = Math.max(1, Math.floor(ease(u) * m.userData.rings)); m.visible = on1; m.geometry.setDrawRange(0, n * m.userData.per);
+            if (plug) { plug.visible = on1; const a = V(P[n]); const b = V(P[Math.max(0, n - 1)]); const d = a.clone().sub(b); if (d.lengthSq() > 1e-10) { plug.position.copy(a); plug.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), d.normalize()); } }
+            names.forEach((q) => shown(q, u >= 1));
+          }, makeSay(w.id, restText));
+        } else if (names.length) add(0.6, (u) => names.forEach((q) => shown(q, u > 0)), makeSay(w.id));
+        else add(1.1, () => {}, makeSay(w.id, " isn't drawn in the model yet"));
+        for (const o of w.order.slice(w.gates.length ? 2 : 2)) if (/crimp/i.test(o)) add(1.2, () => {}, String(o));
       }
       const list = []; const left = s.screws.slice(); let p = null; // screws of one tool together, then the nearest one next
       while (left.length) { let b = 0; let bd = Infinity; left.forEach((q, j) => { const d = (p && q.tool === p.tool ? 0 : 1e6) + (p ? Math.hypot(...q.at.map((v, k) => v - p.at[k])) : 0); if (d < bd) { bd = d; b = j; } }); p = left.splice(b, 1)[0]; list.push(p); }
       const each = Math.max(0.42, Math.min(1.15, 9 / Math.max(1, list.length)));
       list.forEach((q, k) => {
         const z = V(q.axis).normalize(); const up = q.length + 14; const tool = q.tool ? toolOf(q.tool, q.head) : null; const meta = q.tool ? R.gear[q.tool] : null; const pitch = 5; const press = q.kind === 'press' || q.kind === 'insert';
-        const words = press ? `Push in ${q.kind === 'press' ? 'the pin or magnet' : 'the insert'}` : q.held ? 'The nut sits in its pocket' : q.tool ? `${q.late ? 'Start it by hand, then ' : ''}<b>${label(q.tool)}</b>${q.bit ? `, ${q.bit}` : ''}${q.torque ? `, ${q.torque} N·m` : ''}${(q.move || []).length ? '. Slide the carriage clear first' : ''}` : '<b>No tool reaches this one</b>';
-        add(each, (u) => {
+        const sub = `${k + 1} of ${list.length}`;
+        const msg = press
+          ? { rest: `Push in ${q.kind === 'press' ? 'the pin or magnet' : 'the insert'}`, sub }
+          : q.held
+            ? { rest: 'The nut sits in its pocket', sub }
+            : q.tool
+              ? { prefix: q.late ? 'Start it by hand, then ' : '', bold: label(q.tool), rest: `${q.bit ? `, ${q.bit}` : ''}${q.torque ? `, ${q.torque} N·m` : ''}${(q.move || []).length ? '. Slide the carriage clear first' : ''}`, sub }
+              : { bold: 'No tool reaches this one', sub };
+        add(each, (u, wantHide) => {
           shown(q.body, u > 0); const a = ease(Math.min(1, u / 0.35)); const d = ease(Math.max(0, Math.min(1, (u - 0.35) / 0.5))); const h = u >= 1 ? 0 : (1 - a) * 26 + (1 - d) * up; const ang = press || u >= 1 ? 0 : -(1 - d) * q.length * pitch;
           put(q.body, z.clone().multiplyScalar(h), press ? null : { z, a: ang, c: V(q.at) });
-          const with1 = !q.late || d > 0.92; for (const b of q.move || []) { const off = u > 0 && u < 1 && with1; if (off && !gone.has(b)) { slid.add(b); shown(b, false); } else if (!off && slid.delete(b)) shown(b, true); }
+          const with1 = !q.late || d > 0.92;
+          if (u > 0 && u < 1 && with1 && wantHide) for (const b of q.move || []) wantHide.add(b);
           if (tool) { const vis = u > 0 && u < 1 && with1; if (vis) { if (tool.parent !== G) G.add(tool); tool.visible = true; tool.userData.by = q.body; const back = Math.max(Math.max(0, (u - 0.85) / 0.15), 1 - a) * 8; const sweep = meta.swing ? Math.sin(d * Math.PI * 6) * Math.min(meta.swing, 60) * 0.5 * (meta.turns / 360) : 0; pose(tool, q, (q.turn || 0) + sweep, meta.turns, q.late ? 0 : h, back, shaftOf(meta)); } else if (tool.userData.by === q.body) tool.visible = false; }
-        }, `${words}<br><span style="color:var(--ink3)">${k + 1} of ${list.length}</span>`);
+        }, msg);
       });
-      for (const d of s.do || []) add(1.6, () => {}, `<b>${{ crimp: 'Crimp', solder: 'Solder', plug: 'Plug in', glue: 'Glue', insert: 'Press the inserts in', tap: 'Tap the holes', test: 'Test', note: 'Note' }[d.what]}</b>${d.harness ? ` ${d.harness}` : ''}`);
+      const doMap = { crimp: 'Crimp', solder: 'Solder', plug: 'Plug in', glue: 'Glue', insert: 'Press the inserts in', tap: 'Tap the holes', test: 'Test', note: 'Note' };
+      for (const d of s.do || []) add(1.6, () => {}, makeSay(doMap[d.what] || d.what, d.harness ? ` ${d.harness}` : ''));
       total = t + 0.15;
     }
 
     const slid = new Set(); // carriages put aside for a moment, so a tool gets past
-    function clear() { slid.clear(); if (G) while (G.children.length) G.remove(G.children[0]); say.textContent = ''; }
+    let lastSayKey = '';
+    function clear() {
+      for (const b of slid) shown(b, true);
+      slid.clear();
+      if (G) {
+        const cached = new Set(Object.values(tools));
+        while (G.children.length) {
+          const ch = G.children[0];
+          G.remove(ch);
+          if (!cached.has(ch)) disposeObject(ch, false);
+        }
+      }
+      lastSayKey = '';
+      say.replaceChildren();
+    }
     /** Everything in place up to step i, on the same bench. Other benches are put away. */
     function setup(i) {
       const s = R.steps[i]; const there = new Set(); const home = new Map();
       for (let k = 0; k < i; k++) { const q = R.steps[k]; for (const b of [...q.bodies, ...q.screws.map((x) => x.body), ...(q.wires || []).flatMap((w) => w.bodies)]) home.set(b, q.bench); for (const j of q.joins) for (const [b, h] of home) if (h === j) home.set(b, q.bench); }
       for (const [b, h] of home) if (h === s.bench) there.add(b);
-      if (s.joins.length) for (const [b, h] of home) if (s.joins.includes(h) && !s.bodies.includes(b)) s.bodies.push(b);
-      ghosts.clear(); if (around) for (const w of s.wires || []) for (const q of w.round || []) if (!there.has(q) && !s.bodies.includes(q)) ghosts.add(q);
+      stepBodies = [...s.bodies];
+      if (s.joins.length) for (const [b, h] of home) if (s.joins.includes(h) && !stepBodies.includes(b)) stepBodies.push(b);
+      const prevGhosts = [...ghosts];
+      ghosts.clear(); if (around) for (const w of s.wires || []) for (const q of w.round || []) if (!there.has(q) && !stepBodies.includes(q)) ghosts.add(q);
+      for (const n of prevGhosts) { const r = recs.get(n); if (r) vp._applyBodyVisualState(r); }
       for (const n of recs.keys()) { put(n); shown(n, there.has(n) || ghosts.has(n)); vp._applyBodyVisualState(recs.get(n)); }
       return there;
     }
     function look(there) {
-      const s = R.steps[at]; const names = [...s.bodies, ...s.screws.map((q) => q.body), ...(s.wires || []).flatMap((w) => w.bodies)]; const b = boxOf(names) || boxOf([...there]); if (!b || !follow) return;
-      const dir = new T.Vector3(-0.62, -0.68, 0.42); const v = new T.Vector3(); for (const q of s.screws) v.add(V(q.axis)); if (s.screws.length && v.length() > 0.3) { v.normalize(); dir.multiplyScalar(0.75).add(v); } else if (s.bodies.length) dir.addScaledVector(V(s.from_).normalize(), 0.5); if (dir.length() < 0.2) dir.set(-0.6, -0.7, 0.5); dir.normalize(); if (Math.abs(dir.z) > 0.93) dir.set(-0.3, -0.3, Math.sign(dir.z) * 0.9).normalize();
+      const s = R.steps[at]; const names = [...stepBodies, ...s.screws.map((q) => q.body), ...(s.wires || []).flatMap((w) => w.bodies)]; const b = boxOf(names) || boxOf([...there]); if (!b || !follow) return;
+      const dir = new T.Vector3(-0.62, -0.68, 0.42); const v = new T.Vector3(); for (const q of s.screws) v.add(V(q.axis)); if (s.screws.length && v.length() > 0.3) { v.normalize(); dir.multiplyScalar(0.75).add(v); } else if (stepBodies.length) dir.addScaledVector(V(s.from_).normalize(), 0.5); if (dir.length() < 0.2) dir.set(-0.6, -0.7, 0.5); dir.normalize(); if (Math.abs(dir.z) > 0.93) dir.set(-0.3, -0.3, Math.sign(dir.z) * 0.9).normalize();
       const r = Math.max(60, b.r * 1.15 + (s.screws.length ? 70 : 18)); const f = (vp.camera.fov * Math.PI) / 360; const far = (r / Math.sin(f)) * Math.max(1, 1 / vp.camera.aspect) * 0.92; const c = V(b.c); const p0 = vp.camera.position.clone(); const t0 = vp.controls.target.clone(); const p1 = c.clone().addScaledVector(dir, far); const st = performance.now(); const mine = ++flight;
+      const d0 = p0.clone().sub(t0); const L0 = d0.length() || far; if (d0.lengthSq() > 1e-8) d0.divideScalar(L0); else d0.copy(dir);
+      const d1 = p1.clone().sub(c); const L1 = d1.length() || far; if (d1.lengthSq() > 1e-8) d1.divideScalar(L1); else d1.copy(dir);
+      const dot = Math.max(-1, Math.min(1, d0.dot(d1)));
+      const qRot = new T.Quaternion();
+      if (dot < -0.999) {
+        const perp = Math.abs(d0.z) < 0.9 ? new T.Vector3(0, 0, 1) : new T.Vector3(1, 0, 0);
+        qRot.setFromAxisAngle(new T.Vector3().crossVectors(d0, perp).normalize(), Math.PI);
+      } else {
+        qRot.setFromUnitVectors(d0, d1);
+      }
+      const qId = new T.Quaternion();
+      const qCur = new T.Quaternion();
       const quick = matchMedia('(prefers-reduced-motion:reduce)').matches;
-      (function go() { if (mine !== flight) return; const u = quick ? 1 : ease((performance.now() - st) / 650); vp.controls.target.lerpVectors(t0, c, u); const o = p0.clone().sub(t0).lerp(p1.clone().sub(c), u); const L = p0.distanceTo(t0) * (1 - u) + p1.distanceTo(c) * u; vp.camera.position.copy(vp.controls.target).add(o.normalize().multiplyScalar(L)); vp.controls.update(); if (u < 1) requestAnimationFrame(go); })();
+      (function go() {
+        if (mine !== flight || !vp || !vp.camera) return;
+        const u = quick ? 1 : ease((performance.now() - st) / 650);
+        vp.controls.target.lerpVectors(t0, c, u);
+        qCur.slerpQuaternions(qId, qRot, u);
+        const o = d0.clone().applyQuaternion(qCur);
+        const L = L0 * (1 - u) + L1 * u;
+        vp.camera.position.copy(vp.controls.target).addScaledVector(o, L);
+        vp.controls.update();
+        if (vp.requestRender) vp.requestRender();
+        if (u < 1) requestAnimationFrame(go);
+      })();
     }
     let flight = 0;
     bridge.host.addEventListener('pointerdown', () => { flight++; }, true);
 
     function seek(t) {
-      now = Math.max(0, Math.min(total, t)); let text = '';
-      for (const s of segs) { const u = (now - s.t0) / (s.t1 - s.t0); s.f(Math.max(0, Math.min(1, u))); if (now >= s.t0 && now <= s.t1 && s.text) text = s.text; }
-      if (say.innerHTML !== text) say.innerHTML = text; seekR.value = total ? now / total : 0; if (vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
+      now = Math.max(0, Math.min(total, t)); let msg = '';
+      const wantHide = new Set();
+      for (const s of segs) { const u = (now - s.t0) / (s.t1 - s.t0); s.f(Math.max(0, Math.min(1, u)), wantHide); if (now >= s.t0 && now <= s.t1 && s.text) msg = s.text; }
+      // Aggregate carriage hide/restore across all segments so multiple screws sharing a carriage don't fight
+      for (const b of [...slid]) if (!wantHide.has(b)) { slid.delete(b); shown(b, true); }
+      for (const b of wantHide) if (!slid.has(b) && !gone.has(b)) { slid.add(b); shown(b, false); }
+      const k = sayKey(msg);
+      if (k !== lastSayKey) { lastSayKey = k; renderSay(msg); }
+      seekR.value = total ? now / total : 0;
+      if (vp && vp._activeClipPlanes && vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
+      if (vp && vp.requestRender) vp.requestRender();
     }
     function stop() { running = false; play.textContent = '▶'; play.title = 'Play'; if (on.moving) on.moving(false); }
     function start() { if (running) return; running = true; last = performance.now(); play.textContent = '⏸'; play.title = 'Pause'; if (on.moving) on.moving(true); requestAnimationFrame(tick); }
@@ -138,14 +260,34 @@
 
     return {
       gone, ghosts, get around() { return around; }, set around(v) { around = v; },
-      load(r) { R = r; tools = {}; at = -1; },
+      load(r) { clear(); disposeTools(); R = r; at = -1; },
       /** Show a step. `go` starts it, otherwise it stands finished. */
       step(i, go) {
         if (!R || !R.steps[i] || !ready()) return false; stop(); at = i; clear(); const there = setup(i); build(i); bar.hidden = false; count.textContent = `${i + 1} of ${R.steps.length}`; prev.disabled = i === 0; next.disabled = i === R.steps.length - 1; look(there); seek(go ? 0 : total); if (go) start(); return true;
       },
       again() { if (at >= 0) { const t = now; clear(); build(at); seek(Math.min(t, total)); } },
-      all() { stop(); clear(); ghosts.clear(); at = -1; bar.hidden = true; if (!ready()) return; for (const n of recs.keys()) { put(n); shown(n, true); } },
-      close() { stop(); clear(); ghosts.clear(); at = -1; bar.hidden = true; if (vp) { for (const n of [...gone]) shown(n, true); for (const n of base.keys()) put(n); } gone.clear(); },
+      all() {
+        flight++; stop(); clear();
+        const prevGhosts = [...ghosts]; ghosts.clear();
+        at = -1; bar.hidden = true; if (!ready()) return;
+        for (const n of prevGhosts) { const r = recs.get(n); if (r) vp._applyBodyVisualState(r); }
+        for (const n of recs.keys()) { put(n); shown(n, true); }
+        if (vp.requestRender) vp.requestRender();
+      },
+      close() {
+        flight++; stop(); clear();
+        const prevGhosts = [...ghosts]; ghosts.clear();
+        disposeTools();
+        at = -1; bar.hidden = true;
+        if (vp) {
+          for (const n of [...gone]) shown(n, true);
+          for (const n of prevGhosts) { const r = recs.get(n); if (r) vp._applyBodyVisualState(r); }
+          for (const n of base.keys()) put(n);
+          if (vp._activeClipPlanes && vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
+          if (vp.requestRender) vp.requestRender();
+        }
+        gone.clear();
+      },
       auto(v) { auto = v; }, get at() { return at; }, playing: () => running, _seek: seek, _total: () => total,
     };
   }

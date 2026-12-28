@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from inventory_adapters.base import InventoryAdapter, register_inventory_adapter
-from inventory_core.schema import DesignPolicy, InventoryItem, LocationNode, slugify_id
+from inventory_core.elevation import enforce_known_cots_guardrail
+from inventory_core.schema import DesignPolicy, InventoryItem, LocationNode, VALID_CATEGORIES, slugify_id
 
 COLUMN_PRESETS: Dict[str, Dict[str, str]] = {
     "google_sheets": {
@@ -113,17 +114,20 @@ def _rows_from_file(path: Path) -> List[Dict[str, str]]:
         import openpyxl
 
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        ws = wb.active
-        rows = list(ws.iter_rows(values_only=True))
-        if not rows:
-            return []
-        headers = [str(c or "").strip() for c in rows[0]]
-        out: List[Dict[str, str]] = []
-        for r in rows[1:]:
-            if not any(r):
-                continue
-            out.append({headers[i]: ("" if i >= len(r) or r[i] is None else str(r[i])) for i in range(len(headers)) if headers[i]})
-        return out
+        try:
+            ws = wb.active
+            rows = list(ws.iter_rows(values_only=True))
+            if not rows:
+                return []
+            headers = [str(c or "").strip() for c in rows[0]]
+            out: List[Dict[str, str]] = []
+            for r in rows[1:]:
+                if not any(r):
+                    continue
+                out.append({headers[i]: ("" if i >= len(r) or r[i] is None else str(r[i])) for i in range(len(headers)) if headers[i]})
+            return out
+        finally:
+            wb.close()
 
     with path.open("r", encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
@@ -151,8 +155,9 @@ class CsvSheetsAdapter(InventoryAdapter):
         col = {f: _pick_col(headers, f, cmap) for f in _SYNONYMS}
         loc_map: Dict[str, LocationNode] = {}
         items: List[InventoryItem] = []
+        seen_ids: set[str] = set()
 
-        for idx, row in enumerate(rows):
+        for row in rows:
             name = row.get(col["name"] or "", "").strip()
             mpn = row.get(col["mpn"] or "", "").strip()
             if not name and not mpn:
@@ -166,34 +171,46 @@ class CsvSheetsAdapter(InventoryAdapter):
             except ValueError:
                 qty_val = None
 
+            cat_raw = row.get(col["category"] or "", "").strip().lower()
+            cat = cat_raw if cat_raw in VALID_CATEGORIES else "misc"
+            datasheet = row.get(col["datasheet_url"] or "", "").strip()
+            part_num = row.get(col["part_number"] or "", "").strip()
+
             pol_raw = row.get(col["design_policy"] or "", "").strip().lower()
             if pol_raw not in {p.value for p in DesignPolicy}:
-                cat_guess = row.get(col["category"] or "", "").strip().lower()
-                if cat_guess in ("fastener", "connector", "wire"):
+                if cat in ("fastener", "connector", "wire"):
                     pol_raw = DesignPolicy.DESIGN_DEFAULT.value
-                elif mpn:
+                elif mpn and datasheet:
                     pol_raw = DesignPolicy.KNOWN_COTS.value
                 else:
                     pol_raw = DesignPolicy.PROTOTYPE_ONLY.value
 
-            iid = slugify_id(f"{name}_{mpn}_{idx}", "csv")
-            items.append(
-                InventoryItem(
-                    id=iid,
-                    part_number=row.get(col["part_number"] or "", "").strip(),
-                    name=name,
-                    category=row.get(col["category"] or "", "").strip().lower() or "misc",
-                    location_id=loc_id,
-                    mpn=mpn,
-                    manufacturer=row.get(col["manufacturer"] or "", "").strip(),
-                    datasheet_url=row.get(col["datasheet_url"] or "", "").strip(),
-                    design_policy=pol_raw,
-                    quantity=qty_val,
-                    quantity_estimate="exact" if qty_val is not None else "unknown",
-                    location_confidence="verified" if loc_id else "photo_inferred",
-                    notes=row.get(col["notes"] or "", "").strip(),
-                )
+            base_key = part_num or (f"{mpn}_{name}" if mpn else name)
+            iid = slugify_id(base_key, "csv")
+            if iid in seen_ids:
+                suf = 2
+                while f"{iid}_{suf}" in seen_ids:
+                    suf += 1
+                iid = f"{iid}_{suf}"
+            seen_ids.add(iid)
+
+            item = InventoryItem(
+                id=iid,
+                part_number=part_num,
+                name=name,
+                category=cat,
+                location_id=loc_id,
+                mpn=mpn,
+                manufacturer=row.get(col["manufacturer"] or "", "").strip(),
+                datasheet_url=datasheet,
+                design_policy=pol_raw,
+                quantity=qty_val,
+                quantity_estimate="exact" if qty_val is not None else "unknown",
+                location_confidence="verified" if loc_id else "photo_inferred",
+                notes=row.get(col["notes"] or "", "").strip(),
             )
+            enforce_known_cots_guardrail(item, strict_all_categories=True)
+            items.append(item)
         return {"items": items, "locations": list(loc_map.values())}
 
     def export_items(

@@ -27,7 +27,12 @@ def score_cleanup_candidate(
     if item.lifecycle == ItemLifecycle.SNOOZED.value and item.snooze_until:
         try:
             snooze_dt = datetime.fromisoformat(item.snooze_until.replace("Z", "+00:00"))
-            if snooze_dt > (now or datetime.now(timezone.utc)):
+            if snooze_dt.tzinfo is None:
+                snooze_dt = snooze_dt.replace(tzinfo=timezone.utc)
+            ref_now = now or datetime.now(timezone.utc)
+            if ref_now.tzinfo is None:
+                ref_now = ref_now.replace(tzinfo=timezone.utc)
+            if snooze_dt > ref_now:
                 return {"score": 0, "action": "keep", "rationale": f"Snoozed until {item.snooze_until[:10]}."}
         except Exception:
             pass

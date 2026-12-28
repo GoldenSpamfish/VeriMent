@@ -160,14 +160,44 @@ def detect_buildplate_fillet_overhangs(
     if cand_idx.size < 6:
         return []
 
-    # Check which candidate triangles sit near a true bed-contact perimeter (within 3.0 mm XY of bed-flat face)
+    # Check which candidate triangles sit near a true bed-contact perimeter using:
+    #   (1) direct 1-hop/2-hop face adjacency to `bed_flat` faces, AND
+    #   (2) cKDTree over densely sampled boundary edges & vertices of `bed_flat` (never just face centroids,
+    #       which lie 35+ mm inward from the perimeter on large flat bases!)
     bed_flat = (fh <= 0.15) & (n_up <= -0.95)
     if not np.any(bed_flat):
         return []
-    bed_pts = fc[bed_flat]
+    bed_fids = np.flatnonzero(bed_flat)
+    adj_all = mesh.face_adjacency
+    bed_adj_mask = np.zeros(len(mesh.faces), dtype=bool)
+    bed_adj_mask[bed_fids] = True
+    if len(adj_all) > 0:
+        for _ in range(2):
+            hit_a = bed_adj_mask[adj_all[:, 0]]
+            hit_b = bed_adj_mask[adj_all[:, 1]]
+            bed_adj_mask[adj_all[hit_a, 1]] = True
+            bed_adj_mask[adj_all[hit_b, 0]] = True
+
+    # Sample all vertices + boundary edges of bed_flat triangles every ~1.0 mm
+    bed_tris = mesh.faces[bed_fids]
+    bed_edges = np.vstack([bed_tris[:, [0, 1]], bed_tris[:, [1, 2]], bed_tris[:, [2, 0]]])
+    bed_edges_s = np.sort(bed_edges, axis=1)
+    uniq_be, cnt_be = np.unique(bed_edges_s, axis=0, return_counts=True)
+    bnd_be = uniq_be[cnt_be == 1]
+    sample_chunks: List[np.ndarray] = [mesh.vertices[np.unique(bed_tris)]]
+    if len(bnd_be) > 0:
+        p0_e = mesh.vertices[bnd_be[:, 0]]
+        p1_e = mesh.vertices[bnd_be[:, 1]]
+        elens = np.linalg.norm(p1_e - p0_e, axis=1)
+        for idx_e in range(len(bnd_be)):
+            n_seg = max(1, min(200, int(math.ceil(float(elens[idx_e]) / 1.0))))
+            if n_seg > 1:
+                ts = np.linspace(0.0, 1.0, n_seg + 1)[1:-1, None]
+                sample_chunks.append(p0_e[idx_e] + ts * (p1_e[idx_e] - p0_e[idx_e]))
+    bed_pts = np.vstack(sample_chunks)
     bed_tree = cKDTree(bed_pts)
     d_bed, _ = bed_tree.query(fc[cand_idx], k=1)
-    near_bed_mask = d_bed <= 4.5
+    near_bed_mask = (d_bed <= 4.5) | bed_adj_mask[cand_idx]
     cand_idx = cand_idx[near_bed_mask]
     if cand_idx.size < 6:
         return []
@@ -330,16 +360,17 @@ def detect_bore_sidewall_blowthrough(
                     })
                     continue
             if f["code"] == "THIN_HOLE_WALL" and dia_mm >= 7.5:
-                # Non-fastener large channel (e.g. Ø8.0 mm wire chase T-junction into Ø8.2 mm vertical chase)
+                # Only suppress verified multi-axis wire-chase T-intersections (open arc < 210 deg AND low ortho < 55%),
+                # never near-360° M8/M10 structural fastener bores adjacent to pockets or curved walls!
                 arc_sweep, ortho_pct, n_cf = _measure_local_bore_arc_sweep(mesh, pt, dia_mm)
-                if n_cf >= 12 and ortho_pct < 68.0:
+                if n_cf >= 12 and ortho_pct < 55.0 and arc_sweep < 210.0:
                     suppressed.append({
                         "code": "WIRE_CHASE_TEE_FP",
                         "original_code": f["code"],
                         "xyz_mm": [round(float(x), 2) for x in pt],
                         "reason": (
-                            f"Filtered large non-fastener channel T-junction (Ø{dia_mm:.1f} mm >= 7.5 mm, "
-                            f"multi-axis ortho={ortho_pct:.0f}%)."
+                            f"Filtered large multi-axis channel T-junction (Ø{dia_mm:.1f} mm >= 7.5 mm, "
+                            f"arc_sweep={arc_sweep:.0f} deg < 210 deg, multi-axis ortho={ortho_pct:.0f}% < 55%)."
                         ),
                     })
                     continue
@@ -402,19 +433,26 @@ def detect_bore_sidewall_blowthrough(
                         if tot_l < 3.5:
                             continue
                         pts_c = mids[loc]
-                        # Measure 3D non-planarity of the bore-to-fillet intersection arc via SVD
+                        # Measure mesh-density-invariant 3D non-planarity (max orthogonal distance to best-fit plane)
                         ctr = pts_c.mean(axis=0)
-                        _, svals, vh = np.linalg.svd(pts_c - ctr, full_matrices=False)
+                        centered = pts_c - ctr
+                        _, svals, vh = np.linalg.svd(centered, full_matrices=False)
                         ext_c = pts_c.max(axis=0) - pts_c.min(axis=0)
                         diam_est = float(np.max(ext_c))
-                        nonplanarity = float(svals[-1]) if len(svals) == 3 else 0.0
-                        # Small fastener/heat-set bore (2.2..12 mm) intersecting a curved fillet non-planarly!
+                        plane_n = vh[-1] if vh.shape[0] >= 3 else np.array([0.0, 0.0, 1.0])
+                        orth_dev = np.abs(centered @ plane_n)
+                        nonplanarity = float(np.max(orth_dev)) if len(orth_dev) > 0 else 0.0
+                        # Small fastener/heat-set bore (2.2..12.5 mm) intersecting a curved fillet non-planarly!
                         if 2.2 <= diam_est <= 12.5 and nonplanarity >= 0.22:
                             if any(np.linalg.norm(ctr - sp) < 7.0 for sp in seen_pts):
                                 continue
                             seen_pts.append(ctr)
-                            e_fids = adj_faces[rim_idx[blow_mask][loc], 1]
-                            n_avg = mesh.face_normals[e_fids].mean(axis=0)
+                            # Always select the outward fillet_face normal (not bore interior face) for camera aiming
+                            blow_rids = rim_idx[blow_mask][loc]
+                            bf0 = adj_faces[blow_rids, 0]
+                            bf1 = adj_faces[blow_rids, 1]
+                            out_fids = np.where(fillet_face[bf1], bf1, bf0)
+                            n_avg = mesh.face_normals[out_fids].mean(axis=0)
                             n_norm = float(np.linalg.norm(n_avg))
                             n_out = n_avg / n_norm if n_norm > 1e-6 else np.array([0.0, 0.0, -1.0])
                             out.append({
@@ -483,7 +521,7 @@ def detect_floating_or_gapped_ribs(
                 continue
             normal = np.zeros(3)
             normal[ax_idx] = 1.0
-            heights = np.linspace(bmin[ax_idx] + 0.08 * ext[ax_idx], bmax[ax_idx] - 0.08 * ext[ax_idx], 18)
+            heights = np.linspace(bmin[ax_idx] + 0.08 * ext[ax_idx], bmax[ax_idx] - 0.08 * ext[ax_idx], 10)
             for h in heights:
                 orig = np.zeros(3)
                 orig[ax_idx] = float(h)
@@ -531,8 +569,10 @@ def detect_floating_or_gapped_ribs(
                     "feature_size_mm": 8.0,
                     "summary": f"Narrow rib/fin separated by {g_d:.2f} mm air gap from parent wall ({desc}) — check for unattached rib or clipping clearance!",
                 })
-    except Exception:
-        pass
+    except ImportError as exc:
+        print(f"  [WARN] 2D rib-gap slice check skipped (missing dependency): {exc}", file=sys.stderr, flush=True)
+    except Exception as exc:
+        print(f"  [WARN] 2D rib-gap slice check error: {exc}", file=sys.stderr, flush=True)
     return findings
 
 
@@ -662,8 +702,10 @@ def detect_silly_notches_and_nubs(
                 })
                 if len(findings) >= 2:
                     break
-    except Exception:
-        pass
+    except ImportError as exc:
+        print(f"  [WARN] 2D rib-gap slice check skipped (missing dependency): {exc}", file=sys.stderr, flush=True)
+    except Exception as exc:
+        print(f"  [WARN] 2D rib-gap slice check error: {exc}", file=sys.stderr, flush=True)
     return findings
 
 
@@ -675,6 +717,7 @@ def render_aesthetic_ortho_sheet(
     *,
     tile_w: int = 640,
     tile_h: int = 480,
+    body_names: Optional[Sequence[str]] = None,
 ) -> Path:
     """Render a 2x2 studio-clay orthographic silhouette sheet (Front, Side, Top, Underside) for Vision Critic aesthetics."""
     bmin, bmax = mesh.bounds
@@ -688,13 +731,16 @@ def render_aesthetic_ortho_sheet(
         ("ORTHO UNDERSIDE (-Z)",  {"target": ctr, "yaw": -math.pi / 2.0, "pitch": -1.48, "distance": dist}),
     ]
     clay_cmds: List[SC.Cmd] = []
-    try:
-        ev_c = SC.eval_design(sc_path)
-        bnames = [b["name"] for b in ev_c.get("bodies", [])]
-        if bnames:
-            clay_cmds.append(SC.assign_appearance(color=[156, 166, 178], bodies=bnames))
-    except Exception:
-        pass
+    if body_names:
+        clay_cmds.append(SC.assign_appearance(color=[156, 166, 178], bodies=list(body_names)))
+    else:
+        try:
+            ev_c = SC.eval_design(sc_path)
+            bnames = [b["name"] for b in ev_c.get("bodies", [])]
+            if bnames:
+                clay_cmds.append(SC.assign_appearance(color=[156, 166, 178], bodies=bnames))
+        except Exception:
+            pass
     tiles: List[Image.Image] = []
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
@@ -735,20 +781,39 @@ def render_aesthetic_ortho_sheet(
 # EXISTING VERIMENT INTEGRATIONS (agcad-dfm + thin_wall_audit + seam_protrusion)
 # ==============================================================================
 
-def run_agcad_dfm_parse(sc_path: Path) -> Tuple[str, Dict[str, int], List[Dict[str, Any]]]:
-    """Run agcad-dfm and parse best FDM orientation, counts, and structured findings with XYZ."""
+def run_agcad_dfm_parse(
+    sc_path: Path,
+    *,
+    fallback_xyz: Optional[Sequence[float]] = None,
+) -> Tuple[str, Dict[str, int], List[Dict[str, Any]]]:
+    """Run agcad-dfm and parse best FDM orientation, counts, and structured findings (preserving non-XYZ findings)."""
+    fb_xyz = [round(float(x), 2) for x in (fallback_xyz if fallback_xyz is not None else (0.0, 0.0, 0.0))]
     if not AGCAD_DFM_EXE.exists():
-        return "-Z", {"CRIT": 0, "FAIL": 0, "WARN": 0}, []
+        return (
+            "-Z",
+            {"CRIT": 0, "FAIL": 0, "WARN": 1, "unverified": True},
+            [{"severity": "WARN", "code": "UNVERIFIED_DFM", "xyz_mm": fb_xyz, "message": f"agcad-dfm binary not found at {AGCAD_DFM_EXE}; B-Rep DFM lint unverified"}],
+        )
     try:
         r = subprocess.run([str(AGCAD_DFM_EXE), str(sc_path), "--no-fail-exit"], capture_output=True, text=True, timeout=75)
         out = r.stdout + "\n" + r.stderr
     except subprocess.TimeoutExpired:
-        return "-Z", {"CRIT": 0, "FAIL": 0, "WARN": 0}, []
+        return (
+            "-Z",
+            {"CRIT": 0, "FAIL": 0, "WARN": 1, "unverified": True},
+            [{"severity": "WARN", "code": "UNVERIFIED_DFM", "xyz_mm": fb_xyz, "message": f"agcad-dfm timed out after 75s on {sc_path.name}; B-Rep DFM lint unverified"}],
+        )
+    except OSError as exc:
+        return (
+            "-Z",
+            {"CRIT": 0, "FAIL": 0, "WARN": 1, "unverified": True},
+            [{"severity": "WARN", "code": "UNVERIFIED_DFM", "xyz_mm": fb_xyz, "message": f"agcad-dfm launch error: {exc}"}],
+        )
     bed_face = "-Z"
     m_bed = re.search(r"C4 FDM:\s*([+-][XYZ][^|]*)", out)
     if m_bed:
         bed_face = m_bed.group(1).strip()
-    counts = {"CRIT": 0, "FAIL": 0, "WARN": 0}
+    counts: Dict[str, Any] = {"CRIT": 0, "FAIL": 0, "WARN": 0}
     m_cnt = re.search(r"CRIT=(\d+)\s+FAIL=(\d+)\s+WARN=(\d+)", out)
     if m_cnt:
         counts = {"CRIT": int(m_cnt.group(1)), "FAIL": int(m_cnt.group(2)), "WARN": int(m_cnt.group(3))}
@@ -760,9 +825,8 @@ def run_agcad_dfm_parse(sc_path: Path) -> Tuple[str, Dict[str, int], List[Dict[s
             continue
         sev, code, msg = m.group(1), m.group(2), m.group(3).strip()
         m_xyz = re.search(r"at\s*\(\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*\)", msg)
-        xyz = [float(m_xyz.group(1)), float(m_xyz.group(2)), float(m_xyz.group(3))] if m_xyz else None
-        if xyz is not None:
-            parsed.append({"severity": sev, "code": code, "xyz_mm": xyz, "message": msg})
+        xyz = [float(m_xyz.group(1)), float(m_xyz.group(2)), float(m_xyz.group(3))] if m_xyz else list(fb_xyz)
+        parsed.append({"severity": sev, "code": code, "xyz_mm": xyz, "message": msg, "xyz_inferred": m_xyz is None})
     return bed_face, counts, parsed
 
 
@@ -860,6 +924,7 @@ def render_qa_contact_sheet(
     max_macros: int = 3,
     tile_w: int = 640,
     tile_h: int = 480,
+    body_names: Optional[Sequence[str]] = None,
 ) -> Path:
     """Render 3 standalone full-part angles + up to `max_macros` auto-aimed Vulkan GPU pathology zooms."""
     bmin, bmax = mesh.bounds
@@ -909,13 +974,16 @@ def render_qa_contact_sheet(
 
     # High-contrast neutral studio clay override so dark PA-CF edges, hole blowthroughs & fillets pop cleanly!
     clay_cmds: List[SC.Cmd] = []
-    try:
-        ev_c = SC.eval_design(sc_path)
-        bnames = [b["name"] for b in ev_c.get("bodies", [])]
-        if bnames:
-            clay_cmds.append(SC.assign_appearance(color=[150, 160, 172], bodies=bnames))
-    except Exception:
-        pass
+    if body_names:
+        clay_cmds.append(SC.assign_appearance(color=[150, 160, 172], bodies=list(body_names)))
+    else:
+        try:
+            ev_c = SC.eval_design(sc_path)
+            bnames = [b["name"] for b in ev_c.get("bodies", [])]
+            if bnames:
+                clay_cmds.append(SC.assign_appearance(color=[150, 160, 172], bodies=bnames))
+        except Exception:
+            pass
     tiles: List[Image.Image] = []
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
@@ -1045,25 +1113,40 @@ def audit_single_part(
     process = classify_part_process(sc_path, project_root=project_root)
     is_sm = process in ("sheetmetal", "cnc")
 
-    # 1. Obtain fresh STL (use existing if newer than .sc, otherwise export cleanly!)
+    # 1. Obtain content-hashed cached STL (use existing if newer than .sc, else env_core.stl_cache!)
     stl_path = None
     if existing_stl_dir is not None:
         cand = existing_stl_dir / f"{stem}.stl"
         if cand.exists() and cand.stat().st_mtime >= sc_path.stat().st_mtime:
             stl_path = cand
     if stl_path is None:
+        from env_core.stl_cache import file_content_sha256
+
         stl_cache_dir.mkdir(parents=True, exist_ok=True)
-        stl_path = stl_cache_dir / f"{stem}.stl"
-        SC.run_script([], in_file=sc_path, out_files=[stl_path], timeout=120)
+        sc_sha = file_content_sha256(sc_path)[:16]
+        stl_path = stl_cache_dir / f"{stem}_{sc_sha}.stl"
+        if not stl_path.exists():
+            SC.run_script([], in_file=sc_path, out_files=[stl_path], timeout=120)
 
     loaded = trimesh.load(str(stl_path), force="mesh")
     if isinstance(loaded, trimesh.Scene):
-        mesh = trimesh.util.concatenate(list(loaded.geometry.values()))
+        geoms = list(loaded.geometry.values())
+        mesh = trimesh.util.concatenate(geoms) if geoms else trimesh.Trimesh()
     else:
         mesh = loaded
 
+    fallback_ctr = (
+        [float(x) for x in (0.5 * (mesh.bounds[0] + mesh.bounds[1]))]
+        if (isinstance(mesh, trimesh.Trimesh) and len(mesh.faces) > 0 and mesh.bounds is not None)
+        else [0.0, 0.0, 0.0]
+    )
+
     # 2. Run agcad-dfm (B-Rep) — skip FDM linter for sheet-metal/CNC parts
-    bed_face, dfm_counts, dfm_findings = run_agcad_dfm_parse(sc_path) if (run_dfm and not is_sm) else ("N/A" if is_sm else "-Z", {"CRIT": 0, "FAIL": 0, "WARN": 0}, [])
+    bed_face, dfm_counts, dfm_findings = (
+        run_agcad_dfm_parse(sc_path, fallback_xyz=fallback_ctr)
+        if (run_dfm and not is_sm)
+        else ("N/A" if is_sm else "-Z", {"CRIT": 0, "FAIL": 0, "WARN": 0}, [])
+    )
 
     # 3. Run Veriment thin_wall_audit (process-aware!) & seam_protrusion_audit.audit_mesh_transitions
     tw_pol = dict(TWA.DEFAULT_POLICY)
@@ -1072,13 +1155,14 @@ def audit_single_part(
     tw_res = TWA.analyze_mesh(mesh, stem, policy=tw_pol)
     tr_res = SPA.audit_mesh_transitions(mesh)
 
-    # 4. Run our 5 user-defect detectors (with precision false-positive filtering!)
-    exp_bodies = 1
+    # 4. Single eval_design call reused for body count AND contact-sheet clay appearance!
+    body_names: List[str] = []
     try:
         ev_b = SC.eval_design(sc_path)
-        exp_bodies = max(1, len(ev_b.get("bodies", [])))
+        body_names = [str(b["name"]) for b in ev_b.get("bodies", []) if b.get("name")]
     except Exception:
         pass
+    exp_bodies = max(1, len(body_names))
     f_bed_fil = detect_buildplate_fillet_overhangs(mesh, bed_face, is_sheetmetal=is_sm)
     f_blow, suppressed_fps = detect_bore_sidewall_blowthrough(mesh, dfm_findings)
     f_ribs = detect_floating_or_gapped_ribs(mesh, is_sheetmetal=is_sm, expected_bodies=exp_bodies)
@@ -1155,11 +1239,17 @@ def audit_single_part(
                 "summary": f"{code} ({', '.join(detail_bits)})",
             })
 
-    # Add agcad-dfm partial fillet breaks & sliver steps (deduped against already-added blowthroughs)
+    # Add agcad-dfm partial fillet breaks, sliver steps & unverified DFM notices
     for df in dfm_findings:
-        if df["code"] in ("INCONSISTENT_PARTIAL_FILLET", "SLIVER_STEP_ARTIFACT", "UNFILLETED_INTERIOR_CORNER", "CHAMFER_CHAIN_BREAK"):
+        if df["code"] in (
+            "INCONSISTENT_PARTIAL_FILLET",
+            "SLIVER_STEP_ARTIFACT",
+            "UNFILLETED_INTERIOR_CORNER",
+            "CHAMFER_CHAIN_BREAK",
+            "UNVERIFIED_DFM",
+        ):
             pt = np.array(df["xyz_mm"], dtype=float)
-            if any(np.linalg.norm(pt - np.array(x["xyz_mm"])) < 4.5 for x in all_findings):
+            if df["code"] != "UNVERIFIED_DFM" and any(np.linalg.norm(pt - np.array(x["xyz_mm"])) < 4.5 for x in all_findings):
                 continue
             n_out = _nearest_face_normal(mesh, pt, fc_tree)
             all_findings.append({
@@ -1168,7 +1258,7 @@ def audit_single_part(
                 "xyz_mm": [round(float(x), 2) for x in pt],
                 "normal": [round(float(x), 3) for x in n_out],
                 "feature_size_mm": 6.5,
-                "summary": df["message"][:120],
+                "summary": df["message"][:160],
             })
 
     all_findings.extend(f_sharp)
@@ -1235,27 +1325,57 @@ def audit_single_part(
 
     if render_sheet:
         sheet_p = sheet_out_dir / f"qa_{stem}.png"
-        render_qa_contact_sheet(sc_path, mesh, report, sheet_p)
+        render_qa_contact_sheet(sc_path, mesh, report, sheet_p, body_names=body_names)
         report["contact_sheet_png"] = str(sheet_p)
     if render_aesthetic:
         ortho_p = sheet_out_dir / f"qa_ortho_{stem}.png"
-        render_aesthetic_ortho_sheet(sc_path, mesh, report, ortho_p)
+        render_aesthetic_ortho_sheet(sc_path, mesh, report, ortho_p, body_names=body_names)
         report["aesthetic_sheet_png"] = str(ortho_p)
 
     return report
 
 
-def discover_project_parts(project_root: Path, include_prefixes: Sequence[str] = ("01_", "02_")) -> List[Path]:
+def _load_project_ignore_patterns(project_root: Path) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    """Read optional `mechanical.visual_qa.ignore_patterns` and `thin_wall_policy.ignore_prefixes` from `system.yaml`."""
+    sy = project_root / "system.yaml"
+    if not sy.exists():
+        return (), ()
+    try:
+        import yaml
+
+        data = yaml.safe_load(sy.read_text(encoding="utf-8")) or {}
+        mech = data.get("mechanical") or {}
+        vqa = mech.get("visual_qa") or {}
+        twp = mech.get("thin_wall_policy") or {}
+        ign_pat = tuple(str(x) for x in (vqa.get("ignore_patterns") or ()) if str(x).strip())
+        ign_pre = tuple(str(x) for x in (twp.get("ignore_prefixes") or ()) if str(x).strip())
+        return ign_pat, ign_pre
+    except Exception:
+        return (), ()
+
+
+def discover_project_parts(
+    project_root: Path,
+    include_prefixes: Sequence[str] = ("01_", "02_"),
+    ignore_patterns: Optional[Sequence[str]] = None,
+) -> List[Path]:
+    """Discover `.sc` part files in `cad/parts/` without any hardcoded project-specific skip lists."""
     parts_dir = project_root / "cad" / "parts"
     if not parts_dir.exists():
         return []
-    skip_sub = ("_snippet", "_custom", "_plate", "_quad_structure", "_lg_motor_bracket", "_lg_tens_housing", "_saddle_pacf", "_z_motor_plate", "_ztruss_lower_y", "_ztruss_upper_x", "_hose_", "_ptfe", "_cables_", "_cots_")
+    cfg_patterns, cfg_prefixes = _load_project_ignore_patterns(project_root)
+    skip_patterns = tuple(ignore_patterns) if ignore_patterns is not None else cfg_patterns
     found: List[Path] = []
     for p in sorted(parts_dir.glob("*.sc")):
         nm = p.stem
-        if not any(nm.startswith(pref) for pref in include_prefixes):
+        if include_prefixes and not any(nm.startswith(pref) for pref in include_prefixes):
             continue
-        if any(sk in nm for sk in skip_sub):
+        if any(nm.startswith(pref) for pref in cfg_prefixes):
+            print(f"  [SKIP] {p.name} (matched system.yaml thin_wall_policy.ignore_prefixes)", flush=True)
+            continue
+        matched_pat = next((pat for pat in skip_patterns if pat in nm), None)
+        if matched_pat is not None:
+            print(f"  [SKIP] {p.name} (matched ignore pattern '{matched_pat}')", flush=True)
             continue
         found.append(p)
     return found

@@ -71,6 +71,54 @@ _HARDWARE_FILE_EXTS = {
     ".stp",
 }
 
+_HARDWARE_FILENAMES = {
+    "system.yaml",
+    "parts.yaml",
+    "assembly.yaml",
+    "interfaces.yaml",
+}
+
+_READ_ONLY_TOOLS = {
+    "read_file",
+    "read",
+    "view_file",
+    "view_file_outline",
+    "view_code_item",
+    "grep",
+    "grep_search",
+    "ripgrep",
+    "glob",
+    "find_by_name",
+    "list_dir",
+    "ls",
+    "search_web",
+    "websearch",
+    "webfetch",
+    "list_resources",
+    "read_resource",
+    "list_plugin_accounts",
+    "update_focus",
+    "manage_task",
+}
+
+_EXEC_TOOL_NAMES = {
+    "run_command",
+    "bash",
+    "shell",
+    "exec",
+    "terminal",
+    "execute_command",
+    "powershell",
+    "cmd",
+    "command_status",
+}
+
+_VERIFY_MCP_TOOLS = {
+    "open_review_summary",
+    "open_review_pane",
+    "publish_scene3d",
+}
+
 _VERIFY_TOOL_HINTS = (
     "env-grade",
     "env-tolerance",
@@ -78,6 +126,17 @@ _VERIFY_TOOL_HINTS = (
     "env-cfd",
     "env-cad-gate",
     "env-visual-qa",
+    "env-build",
+    "env-pcb-check",
+    "env-pcb-export",
+    "env-reqs",
+    "env-view",
+    "env-make",
+    "env-emissions",
+    "env-sitl",
+    "env-snapshot",
+    "env-validate",
+    "multi_agent_icd",
     "agcad-verify",
     "agcad-dfm",
     "agcad-fea",
@@ -90,6 +149,8 @@ _VERIFY_TOOL_HINTS = (
     "build_cad_scene",
     "publish_scene3d",
 )
+
+_HOOK_ERROR_LOG_MAX_BYTES = 262_144  # 256 KiB cap for hook_errors.log
 
 _NON_NORMAL_STOP_REASONS = {
     "USER_CANCELED",
@@ -131,8 +192,22 @@ def _atomic_write_json(path: Path, data: Any, *, indent: Optional[int] = None) -
     text = json.dumps(data, ensure_ascii=False, indent=indent)
     if indent is not None:
         text += "\n"
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt >= 5:
+                    raise
+                time.sleep(0.005 * (attempt + 1))
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _read_json_safe(path: Path, default: Any = None) -> Any:
@@ -724,6 +799,7 @@ def _consume_steer_notes(live_dir: Path, *, conv_id: str, host: str = "") -> Lis
             continue
 
         moved = False
+        already_taken = False
         for attempt in range(8):
             try:
                 os.replace(src, dst)
@@ -732,10 +808,17 @@ def _consume_steer_notes(live_dir: Path, *, conv_id: str, host: str = "") -> Lis
             except PermissionError:
                 time.sleep(0.005 * (attempt + 1))
             except FileNotFoundError:
-                moved = True
+                # Another process already consumed `src`; remove our empty claim file and skip
+                already_taken = True
                 break
             except OSError:
                 break
+        if already_taken:
+            try:
+                dst.unlink(missing_ok=True)
+            except OSError:
+                pass
+            continue
         if not moved:
             try:
                 dst.write_text(json.dumps(preview, ensure_ascii=False), encoding="utf-8")
@@ -770,16 +853,91 @@ def _join_notes(notes: List[str]) -> str:
 def _is_hardware_design_path(rel_path: str) -> bool:
     norm = rel_path.replace("\\", "/").strip()
     low = norm.lower()
-    if low == "system.yaml" or low.endswith("/system.yaml"):
+    base = low.rsplit("/", 1)[-1]
+    if base in _HARDWARE_FILENAMES:
         return True
-    if low.startswith("sim/") and low.endswith(".py"):
+    if (low.startswith("views/") or "/views/" in low) and low.endswith((".yaml", ".yml")):
         return True
-    if "/sim/" in low and low.endswith(".py"):
-        return True
+    for folder in ("sim", "cad", "eda", "pcb"):
+        if (low.startswith(f"{folder}/") or f"/{folder}/" in low) and low.endswith(".py"):
+            return True
     for ext in _HARDWARE_FILE_EXTS:
         if low.endswith(ext):
             return True
     return False
+
+
+def _tool_call_succeeded(data: Dict[str, Any]) -> bool:
+    """Return False if hook payload indicates the tool call errored or exited non-zero."""
+    if data.get("error") or data.get("isError") or data.get("is_error"):
+        return False
+    for key in ("exitCode", "exit_code", "returnCode", "returncode"):
+        val = data.get(key)
+        if isinstance(val, int) and not isinstance(val, bool) and val != 0:
+            return False
+    for rkey in ("toolResponse", "tool_response", "result", "response", "output"):
+        resp = data.get(rkey)
+        if isinstance(resp, dict):
+            if resp.get("isError") or resp.get("is_error") or resp.get("error"):
+                return False
+            for ek in ("exitCode", "exit_code", "returnCode", "returncode"):
+                ev = resp.get(ek)
+                if isinstance(ev, int) and not isinstance(ev, bool) and ev != 0:
+                    return False
+            txt = str(resp.get("stdout") or resp.get("output") or resp.get("text") or "")
+            if txt:
+                if re.search(r"\bexited with code [1-9]\d*\b", txt, flags=re.IGNORECASE) or "NO_GO" in txt:
+                    return False
+        elif isinstance(resp, str) and resp:
+            if re.search(r"\bexited with code [1-9]\d*\b", resp, flags=re.IGNORECASE) or "NO_GO" in resp:
+                return False
+    return True
+
+
+def _can_record_verification_stamp(tool_name: str, tool_args: Dict[str, Any], data: Dict[str, Any]) -> bool:
+    """True only for successful shell/command or verification MCP executions matching a verify hint."""
+    if not _tool_call_succeeded(data):
+        return False
+    tlow = tool_name.strip().lower()
+    if not tlow or tlow in _READ_ONLY_TOOLS:
+        return False
+    # Check MCP verification tools by suffix (e.g., `veriment_review:open_review_summary`)
+    base_name = tlow.rsplit(":", 1)[-1].rsplit("__", 1)[-1]
+    if base_name in _VERIFY_MCP_TOOLS:
+        return True
+    # Only shell/command execution tools may satisfy CLI verification hints (never edit_file/write_file/grep!)
+    if tlow not in _EXEC_TOOL_NAMES and base_name not in _EXEC_TOOL_NAMES:
+        return False
+    cmd_text = str(
+        tool_args.get("CommandLine")
+        or tool_args.get("command")
+        or tool_args.get("cmd")
+        or tool_args.get("script")
+        or ""
+    ).lower()
+    if not cmd_text:
+        cmd_text = json.dumps(tool_args, default=str).lower()
+    return any(hint in cmd_text for hint in _VERIFY_TOOL_HINTS)
+
+
+def _has_pending_steer_files(live_dir: Path) -> bool:
+    steer_dir = live_dir / "steer"
+    try:
+        with os.scandir(steer_dir) as it:
+            for entry in it:
+                if entry.is_file() and entry.name.lower().endswith(".json") and not entry.name.startswith("."):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _tool_touched_system_yaml(tool_name: str, tool_args: Dict[str, Any]) -> bool:
+    tlow = tool_name.strip().lower()
+    if tlow in _READ_ONLY_TOOLS:
+        return False
+    blob = json.dumps(tool_args, default=str).lower()
+    return "system.yaml" in blob
 
 
 def _detect_modified_hardware_files(
@@ -819,35 +977,35 @@ def _detect_modified_hardware_files(
                         if s not in explicit:
                             explicit.append(s)
 
-    # 2. Fast `git status --porcelain` check
-    if (project_root / ".git").exists() or _resolve_git_toplevel(project_root) is not None:
-        if shutil.which("git"):
-            try:
-                proc = subprocess.run(
-                    ["git", "status", "--porcelain"],
-                    cwd=str(project_root),
-                    capture_output=True,
-                    text=True,
-                    timeout=1.5,
-                )
-                if proc.returncode == 0:
-                    for raw in proc.stdout.splitlines():
-                        if len(raw) < 4:
-                            continue
-                        path_part = raw[3:].strip()
-                        if " -> " in path_part:
-                            path_part = path_part.split(" -> ", 1)[1].strip()
-                        path_part = path_part.strip('"')
-                        if _is_hardware_design_path(path_part) and path_part not in git_dirty:
-                            git_dirty.append(path_part)
-            except Exception:
-                pass
+    # 2. Fast `git status --porcelain -uall -- .` check scoped to `project_root`
+    git_root = _resolve_git_toplevel(project_root)
+    if git_root is not None and shutil.which("git"):
+        try:
+            proc = subprocess.run(
+                ["git", "status", "--porcelain", "-uall", "--", "."],
+                cwd=str(project_root),
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            if proc.returncode == 0:
+                for raw in proc.stdout.splitlines():
+                    if len(raw) < 4:
+                        continue
+                    path_part = raw[3:].strip()
+                    if " -> " in path_part:
+                        path_part = path_part.split(" -> ", 1)[1].strip()
+                    path_part = path_part.strip('"')
+                    if _is_hardware_design_path(path_part) and path_part not in git_dirty:
+                        git_dirty.append(path_part)
+        except Exception:
+            pass
 
-    def _file_mtime(rel_or_abs: str) -> float:
+    def _file_mtime(rel_or_abs: str, *, base_dir: Path = project_root) -> float:
         try:
             p = Path(rel_or_abs)
             if not p.is_absolute():
-                p = project_root / p
+                p = base_dir / p
             if p.is_file():
                 return float(p.stat().st_mtime)
         except OSError:
@@ -858,15 +1016,18 @@ def _detect_modified_hardware_files(
     max_mtime = 0.0
 
     for s in explicit:
-        mt = _file_mtime(s)
+        mt = _file_mtime(s, base_dir=project_root)
+        if mt == 0.0 and git_root is not None and git_root != project_root:
+            mt = _file_mtime(s, base_dir=git_root)
         found.append(s)
         if mt > max_mtime:
             max_mtime = mt
 
+    git_base = git_root or project_root
     for s in git_dirty:
         if s in found:
             continue
-        mt = _file_mtime(s)
+        mt = _file_mtime(s, base_dir=git_base)
         # Skip pre-existing dirty files modified before this session started
         if session_started_ts is not None and mt > 0.0 and mt < (session_started_ts - 2.0):
             continue
@@ -1061,11 +1222,35 @@ def run_hook_event(
         return {}
 
     project_root: Path = ws["project_root"]
-    from env_core import project_git
+    common_dir = _resolve_git_common_dir(project_root)
 
-    # Before anything is stored beside it: with Git, that place is inside .git. Also catches a system.yaml an agent has just written
-    git_said = project_git.started_text(project_git.start(project_root, later=True)) if ev in ("session-start", "post-tool") else ""
-    live_dir = resolve_project_live_dir(project_root)
+    # Ultra-fast path for pure read-only PostToolUse calls (< 1 ms, zero YAML/git imports!)
+    if ev == "post-tool":
+        tool_name, tool_args = _extract_tool_info(data)
+        if tool_name.strip().lower() in _READ_ONLY_TOOLS:
+            if h == "antigravity":
+                return {}
+            live_dir = (common_dir / "veriment_live").resolve() if common_dir is not None else (project_root / ".veriment" / "live").resolve()
+            if not _has_pending_steer_files(live_dir):
+                return {}
+            notes = _consume_steer_notes(live_dir, conv_id=conv_id, host=h)
+            return _format_context_injection(h, ev, _join_notes(notes)) if notes else {}
+
+    git_said = ""
+    if ev == "session-start" and (common_dir is None or not (project_root / ".git").exists()):
+        from env_core import project_git
+
+        git_said = project_git.started_text(project_git.start(project_root, later=True))
+        common_dir = _resolve_git_common_dir(project_root)
+    elif ev == "post-tool" and common_dir is None:
+        tool_name_chk, tool_args_chk = _extract_tool_info(data)
+        if _tool_touched_system_yaml(tool_name_chk, tool_args_chk):
+            from env_core import project_git
+
+            project_git.start(project_root, later=True)
+            common_dir = _resolve_git_common_dir(project_root)
+
+    live_dir = (common_dir / "veriment_live").resolve() if common_dir is not None else (project_root / ".veriment" / "live").resolve()
 
     # 1. SESSION-START
     if ev == "session-start":
@@ -1087,8 +1272,12 @@ def run_hook_event(
         from env_core import comments
 
         if (project_root / "system.yaml").is_file():
-            from env_core import requirement_checks
+            from env_core import folders, requirement_checks
 
+            try:
+                lines.extend(folders.brief(project_root))
+            except Exception as exc:  # noqa: BLE001 - a broken settings file must not stop the session
+                lines.append(f"Folders can't be read: {str(exc)[:120]}")
             req = requirement_checks.load(project_root)
             lines.append("Requirements: " + (requirement_checks.summary(req) if req["total"] else requirement_checks.NONE_WRITTEN)
                          + (f" {len(req['problems'])} gap(s) in the list." if req["total"] and req["problems"] else "") + " List them with: env-reqs . --check")
@@ -1096,24 +1285,9 @@ def run_hook_event(
         if waiting:
             shown = ", ".join(f"#{n}" for n in waiting[:8])
             lines.append(f"Open user comments on the 3D model: {len(waiting)} ({shown}). Read them with: {comments._command()} list")
-        git_lines = _read_git_status_lines(project_root, max_lines=8)
-        if git_lines:
-            lines.append(f"Git ({len(git_lines)} shown): " + " | ".join(git_lines[:4]))
-            if len(git_lines) > 4:
-                lines.append("  More: " + " | ".join(git_lines[4:8]))
-        else:
-            lines.append("Git: clean working tree (or non-git workspace).")
-
         if git_said:
             lines.append(git_said)
         lines.extend(_read_project_state_summary(project_root))
-        if (project_root / "system.yaml").is_file():
-            from env_core import folders
-
-            try:
-                lines.extend(folders.brief(project_root))
-            except Exception as exc:  # noqa: BLE001 - a broken settings file must not stop the session
-                lines.append(f"Folders can't be read: {str(exc)[:120]}")
 
         handoff = _read_json_safe(live_dir / "handoff.json")
         if isinstance(handoff, dict) and handoff.get("summary"):
@@ -1125,6 +1299,14 @@ def run_hook_event(
         if peers:
             lines.append(f"Parallel chats ({len(peers)}): " + " ; ".join(peers[:3]))
 
+        git_lines = _read_git_status_lines(project_root, max_lines=8)
+        if git_lines:
+            lines.append(f"Git ({len(git_lines)} shown): " + " | ".join(git_lines[:4]))
+            if len(git_lines) > 4:
+                lines.append("  More: " + " | ".join(git_lines[4:8]))
+        else:
+            lines.append("Git: clean working tree (or non-git workspace).")
+
         lines.append(
             "Veriment tools: `env-workbench` (live 3D+2D UI), `env-grade system.yaml --discipline <scope>`, "
             "`agcad-collab status <file.sc>` (protect human CAD edits), `PROMOTION_QUEUE.md` (core upgrades)."
@@ -1133,7 +1315,11 @@ def run_hook_event(
             "Workflow: read `PROJECT_STATE.md`, check `interfaces.yaml` before parallel edits, verify before stopping."
         )
         # The last two lines protect people's CAD edits, so they always make it in
-        msg = "\n".join(lines[:-2][:14] + lines[-2:])
+        body = lines[:-2]
+        if len(body) > 14:
+            omitted = len(body) - 13
+            body = body[:13] + [f"... (+{omitted} line(s) omitted)"]
+        msg = "\n".join(body + lines[-2:])
         return _format_context_injection(h, ev, msg)
 
     # 2. PRE-INVOCATION & POST-TOOL
@@ -1144,17 +1330,17 @@ def run_hook_event(
         now_text = _describe_activity(ev, tool_name, tool_args, data)
         _update_chat_status(live_dir, conv_id=conv_id, host=h, status="running", now_text=now_text, discipline=disc)
 
-        # Track fast verification / review tool executions for the Stop gate
-        if ev == "post-tool" and not data.get("error"):
-            tool_blob = f"{tool_name} {json.dumps(tool_args, default=str)}".lower()
-            if any(hint in tool_blob for hint in _VERIFY_TOOL_HINTS):
-                _record_verification_stamp(live_dir, tool_name=tool_name or "verify", detail=now_text)
+        # Track genuine verification / review tool executions for the Stop gate (never reads or failed runs!)
+        if ev == "post-tool" and _can_record_verification_stamp(tool_name, tool_args, data):
+            _record_verification_stamp(live_dir, tool_name=tool_name or "verify", detail=now_text)
 
         # On Antigravity, PostToolUse can ONLY overwrite tool results (never inject context cleanly),
         # so leave steer/*.json unconsumed for the immediately following PreInvocation hook!
         if ev == "post-tool" and h == "antigravity":
             return {}
 
+        if not _has_pending_steer_files(live_dir):
+            return {}
         notes = _consume_steer_notes(live_dir, conv_id=conv_id, host=h)
         if not notes:
             return {}
@@ -1453,6 +1639,7 @@ def install_hooks(
     *,
     python_cmd: Optional[str] = None,
     repo_root: Optional[str | Path] = None,
+    update_repo_plugin: bool = False,
 ) -> Dict[str, Any]:
     """Safely merge Veriment lifecycle hooks into Antigravity, Claude Code, and Codex configs.
 
@@ -1472,15 +1659,15 @@ def install_hooks(
 
     if norm_scope == "global":
         if "antigravity" in norm_hosts:
-            # 1. Checked-in plugin/hooks.json (only when not isolated to home_override, or when repo_root explicit)
-            if home_override is None or repo_root is not None:
+            # 1. Checked-in plugin/hooks.json (only when explicitly requested via repo_root or update_repo_plugin)
+            if repo_root is not None or update_repo_plugin:
                 targets.append(_merge_antigravity_file(effective_repo / "plugin" / "hooks.json", portable_plugin_runner, dry_run))
-            # 2. Installed Antigravity plugin dir (~/.gemini/config/plugins/veriment/hooks.json) if it exists
+            # 2. Installed Antigravity plugin dir (~/.gemini/config/plugins/veriment/hooks.json) if present,
+            #    otherwise user-level ~/.gemini/config/hooks.json so global installs always wire Antigravity!
             installed_plugin_dir = home / ".gemini" / "config" / "plugins" / "veriment"
             if installed_plugin_dir.is_dir():
                 targets.append(_merge_antigravity_file(installed_plugin_dir / "hooks.json", local_runner, dry_run))
-            elif home_override is not None and repo_root is None:
-                # Fallback global Antigravity config path when testing with isolated home_override
+            else:
                 targets.append(_merge_antigravity_file(home / ".gemini" / "config" / "hooks.json", local_runner, dry_run))
 
         if "claude" in norm_hosts:
@@ -1509,6 +1696,23 @@ def install_hooks(
 # CLI Entrypoint (`env-hooks` / `python -m env_core.agent_hooks`)
 # ---------------------------------------------------------------------------
 
+def _log_hook_error(event: str, host: str, exc: BaseException) -> None:
+    """Append a 1-line summary of unexpected hook failures to a size-capped `<veriment_home>/hook_errors.log`."""
+    try:
+        log_path = _get_veriment_home() / "hook_errors.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if log_path.is_file() and log_path.stat().st_size > _HOOK_ERROR_LOG_MAX_BYTES:
+            try:
+                os.replace(log_path, log_path.with_suffix(".log.1"))
+            except OSError:
+                pass
+        line = f"{_utc_now_iso()} event={event} host={host} {type(exc).__name__}: {str(exc).replace(chr(10), ' ')[:240]}\n"
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except Exception:
+        pass
+
+
 def _cmd_install(args: argparse.Namespace) -> int:
     scope = "project" if args.project is not None else "global"
     proj_root = args.project if (args.project and args.project != "__CWD__") else None
@@ -1518,6 +1722,7 @@ def _cmd_install(args: argparse.Namespace) -> int:
         hosts=args.hosts,
         dry_run=args.dry_run,
         python_cmd=args.python_cmd,
+        update_repo_plugin=bool(getattr(args, "update_repo_plugin", False)),
     )
     if args.json:
         print(json.dumps(res, indent=2))
@@ -1546,8 +1751,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
             payload = {}
     try:
         out = run_hook_event(args.event, args.host, payload)
-    except Exception:
-        # Fail-open safety: never break an agent loop on unexpected hook error
+    except Exception as exc:
+        # Fail-open safety: never break an agent loop on unexpected hook error, but leave a trail
+        _log_hook_error(str(args.event), str(args.host), exc)
         out = {}
     sys.stdout.write(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n")
     return 0
@@ -1560,10 +1766,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
     checks = [
         ("antigravity (plugin)", Path(__file__).resolve().parent.parent / "plugin" / "hooks.json"),
         ("antigravity (installed)", home / ".gemini" / "config" / "plugins" / "veriment" / "hooks.json"),
+        ("antigravity (user)", home / ".gemini" / "config" / "hooks.json"),
         ("claude (global)", home / ".claude" / "settings.json"),
         ("codex (global)", home / ".codex" / "hooks.json"),
     ]
-    print("=== Veriment Cross-Host Hooks Status ===")
+    rows: List[Dict[str, Any]] = []
     for label, p in checks:
         installed = False
         if p.is_file():
@@ -1573,8 +1780,23 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 or (VERIMENT_CLI_MARKER in txt)
                 or (ANTIGRAVITY_HOOK_NAME in txt)
             )
-        tag = "[OK]" if installed else "[--]"
-        print(f"  {tag} {label:24s} | {p}")
+        rows.append({"label": label, "path": str(p), "installed": installed})
+    if getattr(args, "json", False):
+        out: Dict[str, Any] = {
+            "hooks": rows,
+            "workspace": {
+                "project_name": ws["project_name"],
+                "project_root": str(ws["project_root"]),
+                "live_dir": str(resolve_project_live_dir(ws["project_root"])),
+                "markers": ws["markers"],
+            } if ws else None,
+        }
+        print(json.dumps(out, indent=2))
+        return 0
+    print("=== Veriment Cross-Host Hooks Status ===")
+    for r in rows:
+        tag = "[OK]" if r["installed"] else "[--]"
+        print(f"  {tag} {r['label']:24s} | {r['path']}")
     if ws:
         live = resolve_project_live_dir(ws["project_root"])
         print(f"\nWorkspace: {ws['project_name']} ({ws['project_root']})")
@@ -1604,6 +1826,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_inst.add_argument("--hosts", nargs="+", choices=list(SUPPORTED_HOSTS), default=list(SUPPORTED_HOSTS))
     p_inst.add_argument("--dry-run", action="store_true", help="Preview merged configs without writing files.")
     p_inst.add_argument("--python-cmd", default=None, help="Override python executable used in hook commands.")
+    p_inst.add_argument("--update-repo-plugin", action="store_true", help="Also rewrite tracked Veriment plugin/hooks.json.")
     p_inst.add_argument("--json", action="store_true", help="Print JSON summary.")
     p_inst.set_defaults(func=_cmd_install)
 
@@ -1614,6 +1837,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     p_st = sub.add_parser("status", help="Inspect hook installation and live workspace state.")
     p_st.add_argument("--cwd", default=None, help="Workspace path to inspect.")
+    p_st.add_argument("--json", action="store_true", help="Print JSON summary.")
     p_st.set_defaults(func=_cmd_status)
 
     args = ap.parse_args(list(argv) if argv is not None else None)

@@ -7,6 +7,7 @@ Saves optional user preferences into the user's standalone personal workspace re
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import http.server
 import json
 import mimetypes
@@ -121,7 +122,14 @@ def create_setup_handler():
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
-            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(400, {"error": "Invalid Content-Length header"})
+                return
+            if length < 0 or length > 5 * 1024 * 1024:
+                self._send_json(413, {"error": "Request body too large"})
+                return
             raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 body = json.loads(raw.decode("utf-8"))
@@ -135,6 +143,7 @@ def create_setup_handler():
                     if not isinstance(prof, dict):
                         self._send_json(400, {"error": "Expected `profile` object"})
                         return
+                    prev_prof = load_profile()
                     ws_dir = body.get("workspace_dir")
                     if ws_dir:
                         init_personal_workspace(ws_dir, init_git=True, link_as_active=True)
@@ -144,11 +153,16 @@ def create_setup_handler():
                             ws_dir or build_setup_state(backends_cache=_get_backends())["workspace_dir"],
                             inventory_dir=inv_dir,
                         )
+                    now_iso = datetime.now(timezone.utc).isoformat()
                     prof["onboarding_completed"] = True
+                    prof["updated_at"] = now_iso
                     prov = prof.setdefault("field_provenance", {})
+                    if not isinstance(prov, dict):
+                        prov = {}
+                        prof["field_provenance"] = prov
                     for key in ("identity", "skills", "conventions", "collaboration", "software", "workspace_integrations", "vendors", "manufacturing", "inventory"):
-                        if key in prof:
-                            prov[key] = {"source": "user_set", "updated_at": prof.get("updated_at", "")}
+                        if key in prof and prof.get(key) != prev_prof.get(key):
+                            prov[key] = {"source": "user_set", "updated_at": now_iso}
                     saved_path = save_profile(prof, ensure_workspace=True)
                     self._send_json(200, {"saved_path": str(saved_path), "state": build_setup_state(backends_cache=_get_backends())})
                 except Exception as exc:

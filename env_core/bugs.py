@@ -29,8 +29,32 @@ from env_core.user_profile import GITHUB_REPO_URL
 REPO = Path(__file__).resolve().parents[1]
 GUIDE = "docs/FIXING_BUGS.md"
 MINE = "my-fixes"  # the branch of the Veriment in use, once it has a fix of its own
+_SEG = r"[^\s\\/\r\n\"'<>|,;:=?()]+(?: [^\s\\/\r\n\"'<>|,;:=?()]+)*"
+_PATH_WIN_BS = re.compile(rf"(?:file://)?[A-Za-z]:(?:\\\\|\\)(?:{_SEG}(?:\\\\|\\))+([^\s\\/\r\n\"'<>|,;:=?()]+)")
+_PATH_SLASH = re.compile(rf"(?:file://)?(?:/home/|/root/|/Users/|/mnt/|/tmp/|/private/|/var/folders/|[A-Za-z]:/)(?:{_SEG}/)*([^\s\\/\r\n\"'<>|,;:=?()]+)")
 _PATH = re.compile(r"(?:file://)?(?:/home/|/root\b|/Users/|/mnt/|/tmp/|/private/|/var/folders/|[A-Za-z]:(?:\\\\|\\|/))[^\s\"'<>|,;)]*")
 _SECRET = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|xox[abpr]-|AKIA)[A-Za-z0-9_-]{8,}")
+_BEARER = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{6,}", re.I)
+_TOKEN_QS = re.compile(r"([?&](?:token|access_token|auth|key)=)[^&\s\"'<>]+", re.I)
+_COOKIE_TOK = re.compile(r"\b(veriment_(?:wb_)?token=)[^\s;\"'<>]+", re.I)
+_LOCAL_OR_LAN_URL = re.compile(
+    r"https?://(?:"
+    r"127\.0\.0\.1|localhost|\[::1\]"
+    r"|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3}"
+    r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}"
+    r")(?::\d+)?",
+    re.I,
+)
+_LAN_IP = re.compile(
+    r"(?<![\d.])(?:"
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3}"
+    r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}"
+    r")(?::\d+)?(?![\d.])"
+)
 _KEYS = ("what", "should", "tab", "browser")
 
 
@@ -45,10 +69,23 @@ def _git(*a: str, cwd: Path = REPO) -> subprocess.CompletedProcess:
 
 
 def clean(text: Any, names: Sequence[str] = ()) -> str:
-    """Take out folders, web addresses on this computer, keys and the project's name."""
+    """Take out folders, web addresses on this computer/LAN, keys/tokens and the project's name."""
     t = str(text or "").replace("\r", "").strip()
     t = _SECRET.sub("[key]", t)
-    t = re.sub(r"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?", "", t)
+    t = _BEARER.sub("Bearer [redacted]", t)
+    t = _TOKEN_QS.sub(r"\1[redacted]", t)
+    t = _COOKIE_TOK.sub(r"\1[redacted]", t)
+    t = _LOCAL_OR_LAN_URL.sub("", t)
+    t = _LAN_IP.sub("[host]", t)
+    try:
+        home_str = str(Path.home())
+        for prefix in {home_str, home_str.replace("\\", "/")}:
+            if prefix and len(prefix) > 3:
+                t = re.sub(re.escape(prefix), "~", t, flags=re.I)
+    except OSError:
+        pass
+    t = _PATH_WIN_BS.sub(lambda m: m.group(1) or "folder", t)
+    t = _PATH_SLASH.sub(lambda m: m.group(1) or "folder", t)
     t = _PATH.sub(lambda m: re.split(r"[\\/]+", m.group(0).rstrip("\\/"))[-1] or "folder", t)
     t = re.sub(r"/api/project/[^/\s\"']+", "/api/project/x", t)
     for n in sorted({n for n in names if n and len(n) > 2}, key=len, reverse=True):
@@ -119,8 +156,11 @@ def text(b: Mapping[str, Any]) -> str:
 
 def url(b: Mapping[str, Any]) -> str:
     """GitHub's form with the report filled in. The person reads it there and sends it."""
-    title = (b["what"].splitlines()[0])[:80]
-    return f"{GITHUB_REPO_URL}/issues/new?" + urlencode({"template": "problem.yml", "title": title, "what": b["what"][:2500], "right": (b.get("should") or "")[:1200], "details": details(b)[:1500]})
+    what = clean(b["what"])
+    right = clean(b.get("should") or "")
+    det = clean(details(b))
+    title = (what.splitlines()[0] if what else "Report")[:80]
+    return f"{GITHUB_REPO_URL}/issues/new?" + urlencode({"template": "problem.yml", "title": title, "what": what[:2500], "right": right[:1200], "details": det[:1500]})
 
 
 def ask(b: Mapping[str, Any]) -> str:

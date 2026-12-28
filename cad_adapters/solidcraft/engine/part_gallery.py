@@ -63,30 +63,32 @@ def analyze_mesh_walls_and_wedges(mesh: trimesh.Trimesh, *, samples: int = 10000
 
     pts, fidx = trimesh.sample.sample_surface(mesh, samples)
     nrm = mesh.face_normals[fidx]
+    n_pts = len(pts)
     tree = cKDTree(pts)
-    dists, idxs = tree.query(pts, k=40, distance_upper_bound=22.0)
+    k_q = min(40, max(1, n_pts))
+    dists, idxs = tree.query(pts, k=k_q, distance_upper_bound=22.0)
+    if k_q == 1:
+        dists = dists[:, None]
+        idxs = idxs[:, None]
 
-    thick: List[float] = []
-    thin_pts: List[Tuple[float, np.ndarray]] = []
-    for i in range(len(pts)):
-        p0, n0 = pts[i], nrm[i]
-        best = 999.0
-        for d, j in zip(dists[i], idxs[i]):
-            if j >= len(pts) or d < 0.20:
-                continue
-            if float(np.dot(n0, nrm[j])) < -0.75:
-                vec = pts[j] - p0
-                proj = float(np.dot(vec, -n0))
-                if proj > 0.18 and (proj / d) > 0.75:
-                    if d < best:
-                        best = float(d)
-                    break
-        if best < 999.0:
-            thick.append(best)
-            if best < 1.2:
-                thin_pts.append((best, p0))
-
-    arr = np.asarray(thick, dtype=float) if thick else np.asarray([99.0])
+    # Vectorized opposing-normal medial thickness filter (replaces 400k-iter nested Python loop)
+    valid = (idxs < n_pts) & (dists >= 0.20)
+    safe_idxs = np.where(valid, idxs, 0)
+    n_nbr = nrm[safe_idxs]  # (N, K, 3)
+    dot_n = np.einsum("ij,ikj->ik", nrm, n_nbr)
+    vec = pts[safe_idxs] - pts[:, None, :]
+    proj = np.einsum("ikj,ij->ik", vec, -nrm)
+    ok_mask = valid & (dot_n < -0.75) & (proj > 0.18) & ((proj / np.maximum(dists, 1e-9)) > 0.75)
+    has_hit = np.any(ok_mask, axis=1)
+    first_col = np.argmax(ok_mask, axis=1)
+    hit_rows = np.nonzero(has_hit)[0]
+    arr = dists[hit_rows, first_col[hit_rows]].astype(float) if len(hit_rows) else np.asarray([99.0], dtype=float)
+    thin_mask = arr < 1.2
+    thin_pts: List[Tuple[float, np.ndarray]] = (
+        [(float(d), pts[int(r)]) for d, r in zip(arr[thin_mask], hit_rows[thin_mask])]
+        if len(hit_rows) and np.any(thin_mask)
+        else []
+    )
     p1 = float(np.percentile(arr, 1))
     p5 = float(np.percentile(arr, 5))
     med = float(np.median(arr))
@@ -152,7 +154,7 @@ def render_part_contact_sheet(
     try:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
-            stl_p = td_p / f"{body_name}.stl"
+            stl_p = td_p / f"{SC.sanitize_filename(body_name)}.stl"
 
             if warm_sess is not None:
                 insp = warm_sess.inspect_design(measure=False, sketches=False)
@@ -301,7 +303,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if shared_sess is not None and sc_p.resolve() != current_sc:
                 shared_sess.open_design(sc_p)
                 current_sc = sc_p.resolve()
-            png = args.out_dir / f"gallery_{bname}.png"
+            png = args.out_dir / f"gallery_{SC.sanitize_filename(bname)}.png"
             m = render_part_contact_sheet(
                 sc_p, bname, png, color=col, bed_mm=args.bed_mm, session=shared_sess, use_warm=use_warm
             )

@@ -56,26 +56,56 @@ VIA_PLATING_MM = 0.025      # IPC-6012 Class 2/3 nominal barrel plating (25 um)
 def ipc2221b_min_clearance_mm(voltage_peak: float, surface_class: str = "B2") -> float:
     """Return IPC-2221B Table 6-1 minimum conductor spacing (mm) for peak working voltage.
 
-    surface_class:
+    surface_class (all 7 IPC-2221B Table 6-1 columns):
       - "B1": Internal conductors
       - "B2": External conductors, uncoated, sea level to 3050 m
+      - "B3": External conductors, uncoated, over 3050 m
       - "B4": External conductors with permanent polymer / soldermask coating (over bare copper)
-      - "A6": External component lead/pad uncoated, conformal coated assembly (per design)
+      - "A5": External conductors with conformal coating over assembly
+      - "A6": External component lead/termination, uncoated
+      - "A7": External component lead/termination, with conformal coating
     """
     v = abs(float(voltage_peak))
-    cls = surface_class.upper()
-    if cls == "B1":  # Internal layers
-        table = [(15, 0.05), (30, 0.05), (50, 0.10), (100, 0.10), (150, 0.20), (170, 0.20), (250, 0.20), (300, 0.20), (500, 0.25)]
-        slope = 0.0025
-    elif cls == "B4":  # Soldermask-coated external traces
-        table = [(15, 0.05), (30, 0.05), (50, 0.13), (100, 0.13), (150, 0.40), (170, 0.40), (250, 0.40), (300, 0.40), (500, 0.80)]
-        slope = 0.00305
-    elif cls == "A6":  # External component lead/pad uncoated, conformal coated assembly
-        table = [(15, 0.13), (30, 0.13), (50, 0.13), (100, 0.13), (150, 0.40), (170, 0.40), (250, 0.40), (300, 0.80), (500, 1.50)]
-        slope = 0.00305
-    else:  # "B2" external uncoated
-        table = [(15, 0.10), (30, 0.10), (50, 0.60), (100, 0.60), (150, 0.60), (170, 1.25), (250, 1.25), (300, 1.25), (500, 2.50)]
-        slope = 0.0050
+    cls = str(surface_class or "").strip().upper()
+    _class_map = {
+        "B1": (True, "uncoated", 0.0, False),
+        "B2": (False, "uncoated", 0.0, False),
+        "B3": (False, "uncoated", 4000.0, False),
+        "B4": (False, "soldermask", 0.0, False),
+        "A5": (False, "conformal", 0.0, False),
+        "A6": (False, "uncoated", 0.0, True),
+        "A7": (False, "conformal", 0.0, True),
+    }
+    if cls not in _class_map:
+        raise ValueError(
+            f"Unknown IPC-2221B Table 6-1 surface class: {surface_class!r}. "
+            "Expected one of B1, B2, B3, B4, A5, A6, A7."
+        )
+    try:
+        from env_core.electronics_lib import ipc2221_clearance_mm
+        internal, coating, alt_m, comp_lead = _class_map[cls]
+        return float(
+            ipc2221_clearance_mm(
+                v,
+                internal=internal,
+                coating=coating,
+                altitude_m=alt_m,
+                component_lead=comp_lead,
+            )
+        )
+    except Exception:
+        pass
+
+    _tables: Dict[str, Tuple[List[Tuple[float, float]], float]] = {
+        "B1": ([(15, 0.05), (30, 0.05), (50, 0.10), (100, 0.10), (150, 0.20), (170, 0.20), (250, 0.20), (300, 0.20), (500, 0.25)], 0.0025),
+        "B2": ([(15, 0.10), (30, 0.10), (50, 0.60), (100, 0.60), (150, 0.60), (170, 1.25), (250, 1.25), (300, 1.25), (500, 2.50)], 0.0050),
+        "B3": ([(15, 0.10), (30, 0.10), (50, 0.60), (100, 1.50), (150, 3.20), (170, 3.20), (250, 6.40), (300, 12.50), (500, 12.50)], 0.0250),
+        "B4": ([(15, 0.05), (30, 0.05), (50, 0.13), (100, 0.13), (150, 0.40), (170, 0.40), (250, 0.40), (300, 0.40), (500, 0.80)], 0.00305),
+        "A5": ([(15, 0.13), (30, 0.13), (50, 0.13), (100, 0.13), (150, 0.40), (170, 0.40), (250, 0.40), (300, 0.40), (500, 0.80)], 0.00305),
+        "A6": ([(15, 0.13), (30, 0.25), (50, 0.40), (100, 0.50), (150, 0.80), (170, 0.80), (250, 0.80), (300, 0.80), (500, 1.50)], 0.00305),
+        "A7": ([(15, 0.13), (30, 0.13), (50, 0.13), (100, 0.13), (150, 0.40), (170, 0.40), (250, 0.40), (300, 0.80), (500, 0.80)], 0.00305),
+    }
+    table, slope = _tables[cls]
     for vmax, sp in table:
         if v <= vmax:
             return sp
@@ -101,15 +131,58 @@ def iec62368_creepage_mm(
     reinforced: bool = False,
     pollution_degree: int = 2,
 ) -> float:
-    """IEC 62368-1 / IEC 60664-1 basic/reinforced creepage (Pollution Degree 1/2/3, Material Group I..IIIb)."""
+    """IEC 62368-1 / IEC 60664-1 Table F.4 basic/reinforced creepage (Pollution Degree 1/2/3, Material Group I..IIIb)."""
     v = abs(float(v_rms_or_dc))
-    # Pollution Degree 2, Material Group IIIb (FR4 CTI 175-400) conservative interpolation
-    pts = [(10, 0.04), (50, 0.56), (100, 0.90), (160, 1.60), (250, 2.50), (320, 3.20), (400, 4.00), (630, 6.30), (1000, 10.0)]
-    if cti_group.upper() in ("I", "II"):
-        scale = 0.72
-    else:
-        scale = 1.0
-    pd_mult = {1: 0.72, 2: 1.0, 3: 1.4}.get(int(pollution_degree), 1.0)
+    pd = int(pollution_degree)
+    grp = str(cti_group or "IIIb").strip().upper()
+
+    # Exact IEC 60664-1 Table F.4 minimum creepage distance tables (mm vs V_rms/DC)
+    if pd <= 1:
+        # Pollution Degree 1 is identical across Material Groups I, II, IIIa, IIIb
+        pts = [
+            (10.0, 0.025), (25.0, 0.04), (50.0, 0.08), (100.0, 0.14), (160.0, 0.25),
+            (250.0, 0.56), (320.0, 0.75), (400.0, 1.00), (500.0, 1.30), (630.0, 1.80),
+            (800.0, 2.40), (1000.0, 3.20),
+        ]
+    elif pd >= 3:
+        if grp == "I":
+            pts = [
+                (10.0, 0.08), (50.0, 1.50), (63.0, 1.60), (80.0, 1.70), (100.0, 1.80),
+                (125.0, 1.90), (160.0, 2.00), (200.0, 2.50), (250.0, 3.20), (320.0, 4.00),
+                (400.0, 5.00), (500.0, 6.30), (630.0, 8.00), (800.0, 10.0), (1000.0, 12.5),
+            ]
+        elif grp == "II":
+            pts = [
+                (10.0, 0.08), (50.0, 1.70), (63.0, 1.80), (80.0, 1.90), (100.0, 2.00),
+                (125.0, 2.10), (160.0, 2.20), (200.0, 2.80), (250.0, 3.60), (320.0, 4.50),
+                (400.0, 5.60), (500.0, 7.10), (630.0, 9.00), (800.0, 11.0), (1000.0, 14.0),
+            ]
+        else:  # IIIa / IIIb
+            pts = [
+                (10.0, 0.08), (50.0, 1.90), (63.0, 2.00), (80.0, 2.10), (100.0, 2.20),
+                (125.0, 2.40), (160.0, 2.50), (200.0, 3.20), (250.0, 4.00), (320.0, 5.00),
+                (400.0, 6.30), (500.0, 8.00), (630.0, 10.0), (800.0, 12.5), (1000.0, 16.0),
+            ]
+    else:  # Pollution Degree 2 (default)
+        if grp == "I":
+            pts = [
+                (10.0, 0.04), (50.0, 0.60), (63.0, 0.63), (80.0, 0.67), (100.0, 0.71),
+                (125.0, 0.75), (160.0, 0.80), (200.0, 1.00), (250.0, 1.25), (320.0, 1.60),
+                (400.0, 2.00), (500.0, 2.50), (630.0, 3.20), (800.0, 4.00), (1000.0, 5.00),
+            ]
+        elif grp == "II":
+            pts = [
+                (10.0, 0.04), (50.0, 0.85), (63.0, 0.90), (80.0, 0.95), (100.0, 1.00),
+                (125.0, 1.05), (160.0, 1.10), (200.0, 1.40), (250.0, 1.80), (320.0, 2.20),
+                (400.0, 2.80), (500.0, 3.60), (630.0, 4.50), (800.0, 5.60), (1000.0, 7.10),
+            ]
+        else:  # IIIa / IIIb (standard FR-4 CTI 175-400)
+            pts = [
+                (10.0, 0.04), (50.0, 1.20), (63.0, 1.25), (80.0, 1.30), (100.0, 1.40),
+                (125.0, 1.50), (160.0, 1.60), (200.0, 2.00), (250.0, 2.50), (320.0, 3.20),
+                (400.0, 4.00), (500.0, 5.00), (630.0, 6.30), (800.0, 8.00), (1000.0, 10.0),
+            ]
+
     if v <= pts[0][0]:
         base = pts[0][1]
     elif v >= pts[-1][0]:
@@ -120,26 +193,50 @@ def iec62368_creepage_mm(
             if v0 <= v <= v1:
                 base = d0 + (d1 - d0) * (v - v0) / (v1 - v0)
                 break
-    return round(base * scale * pd_mult * (2.0 if reinforced else 1.0), 3)
+    return round(base * (2.0 if reinforced else 1.0), 3)
 
 
-def ipc2152_trace_current_a(width_mm: float, copper_thick_mm: float, dT_c: float = 20.0, *, internal: bool = False) -> float:
-    """Conservative IPC-2152 trace current capacity (A) via universal cross-section correlation."""
-    # Area in mil^2: 1 mm = 39.3700787 mil
-    area_mm2 = max(width_mm * copper_thick_mm, 1e-6)
-    area_mil2 = area_mm2 * (39.3700787 ** 2)
-    # IPC-2221/IPC-2152 universal external curve closely bounded by k * dT^0.44 * A^0.725
-    # Adjusted slightly conservative for isolated FR4 internal (k=0.024) vs external (k=0.048)
-    k = 0.024 if internal else 0.048
-    return float(k * (max(dT_c, 1.0) ** 0.44) * (area_mil2 ** 0.725))
+def _load_ipc2152_universal_params() -> Tuple[float, float, float, float, float, float]:
+    """Load IPC-2152 universal power-law fit parameters from `library/pcb/pcb_standards.yaml`."""
+    try:
+        from env_core.electronics_lib import _ipc2152_params
+        _, k, b, c, int_mult, plane_mult, via_mult = _ipc2152_params()
+        return k, b, c, int_mult, plane_mult, via_mult
+    except Exception:
+        return 0.0647, 0.4281, 0.6732, 0.80, 1.38, 0.82
 
 
-def ipc2152_temp_rise_c(current_a: float, width_mm: float, copper_thick_mm: float, *, internal: bool = False) -> float:
-    """Inverse IPC-2152/2221 temperature rise estimate (deg C) for a uniform trace."""
-    area_mil2 = max(width_mm * copper_thick_mm, 1e-6) * (39.3700787 ** 2)
-    k = 0.024 if internal else 0.048
-    denom = k * (area_mil2 ** 0.725)
-    return float((max(abs(current_a), 1e-6) / max(denom, 1e-9)) ** (1.0 / 0.44))
+def ipc2152_trace_current_a(
+    width_mm: float,
+    copper_thick_mm: float,
+    dT_c: float = 20.0,
+    *,
+    internal: bool = False,
+    with_plane: bool = False,
+) -> float:
+    """IPC-2152 (2009) universal trace current capacity (A) backed by `library/pcb/pcb_standards.yaml`."""
+    area_mm2 = max(float(width_mm) * float(copper_thick_mm), 1e-6)
+    area_mil2 = area_mm2 / (0.0254 * 0.0254)
+    k, b, c, int_mult, plane_mult, _ = _load_ipc2152_universal_params()
+    mult = (int_mult if internal else 1.0) * (plane_mult if with_plane else 1.0)
+    return float(k * mult * (max(float(dT_c), 1.0) ** b) * (area_mil2 ** c))
+
+
+def ipc2152_temp_rise_c(
+    current_a: float,
+    width_mm: float,
+    copper_thick_mm: float,
+    *,
+    internal: bool = False,
+    with_plane: bool = False,
+) -> float:
+    """Inverse IPC-2152 (2009) steady-state temperature rise estimate (deg C) for a uniform trace."""
+    area_mm2 = max(float(width_mm) * float(copper_thick_mm), 1e-6)
+    area_mil2 = area_mm2 / (0.0254 * 0.0254)
+    k, b, c, int_mult, plane_mult, _ = _load_ipc2152_universal_params()
+    mult = (int_mult if internal else 1.0) * (plane_mult if with_plane else 1.0)
+    denom = k * mult * (area_mil2 ** c)
+    return float((max(abs(float(current_a)), 1e-6) / max(denom, 1e-9)) ** (1.0 / b))
 
 
 def onderdonk_fusing_current_a(area_mm2: float, t_sec: float = 1.0, t_amb_c: float = 25.0) -> float:
@@ -149,10 +246,27 @@ def onderdonk_fusing_current_a(area_mm2: float, t_sec: float = 1.0, t_amb_c: flo
     return float(c_mil * math.sqrt(term / (33.0 * max(t_sec, 1e-6))))
 
 
-def via_barrel_ampacity_a(drill_mm: float, plating_mm: float = VIA_PLATING_MM, dT_c: float = 30.0) -> float:
-    """Plated via / THT barrel ampacity (A) from mean annular circumference * plating cross-section."""
-    circ_mm = math.pi * (max(float(drill_mm), 0.05) + max(float(plating_mm), 0.005))
-    return ipc2152_trace_current_a(circ_mm, max(float(plating_mm), 0.005), dT_c=dT_c, internal=False)
+def via_barrel_ampacity_a(
+    drill_mm: float,
+    plating_mm: float = VIA_PLATING_MM,
+    dT_c: float = 30.0,
+    *,
+    with_plane: bool = False,
+) -> float:
+    """Conservative IPC-2152 plated via / THT barrel ampacity (A) for embedded cylindrical copper barrels.
+
+    Accounts for embedded FR-4 thermal confinement and pad-to-barrel knee current crowding (~0.55x external
+    IPC-2152 universal curve without planes, yielding ~1.8 A for a 0.30 mm drill / 25 um via at 30 C rise;
+    scaled by IPC-2152 plane proximity multiplier when tied to filled internal/external planes).
+    """
+    d_eff = max(float(drill_mm), 0.05)
+    t_eff = max(float(plating_mm), 0.005)
+    area_mm2 = math.pi * (d_eff + t_eff) * t_eff
+    area_mil2 = area_mm2 / (0.0254 * 0.0254)
+    k, b, c, int_mult, plane_mult, via_mult = _load_ipc2152_universal_params()
+    # Embedded barrel derating: internal confinement * cylindrical crowding (~0.55 without plane)
+    barrel_mult = min(0.55, int_mult * via_mult) * (plane_mult if with_plane else 1.0)
+    return float(k * barrel_mult * (max(float(dT_c), 1.0) ** b) * (area_mil2 ** c))
 
 
 # ==============================================================================
@@ -170,48 +284,66 @@ def _seg_dist_grid(xg: np.ndarray, yg: np.ndarray, x1: float, y1: float, x2: flo
 
 
 def _points_in_poly_even_odd(pts: np.ndarray, poly: np.ndarray) -> np.ndarray:
-    """Winding-independent even-odd ray-casting point-in-polygon check."""
+    """Vectorized winding-independent even-odd ray-casting point-in-polygon check."""
     if len(pts) == 0 or len(poly) < 3:
         return np.zeros(len(pts), dtype=bool)
-    x = pts[:, 0]
-    y = pts[:, 1]
-    vx = poly[:, 0]
-    vy = poly[:, 1]
-    vx2 = np.roll(vx, -1)
-    vy2 = np.roll(vy, -1)
-    inside = np.zeros(len(pts), dtype=bool)
-    for i in range(len(vx)):
-        x1, y1 = float(vx[i]), float(vy[i])
-        x2, y2 = float(vx2[i]), float(vy2[i])
-        if abs(y1 - y2) <= 1e-12:
-            continue
-        cond = (y1 > y) != (y2 > y)
-        if np.any(cond):
-            xc = x1 + (y[cond] - y1) * (x2 - x1) / (y2 - y1)
-            inside[cond] ^= (x[cond] < xc)
+    x = pts[:, 0:1]  # (N, 1)
+    y = pts[:, 1:2]  # (N, 1)
+    vx1 = poly[:, 0]
+    vy1 = poly[:, 1]
+    vx2 = np.roll(vx1, -1)
+    vy2 = np.roll(vy1, -1)
+    dy = vy2 - vy1
+    valid_e = np.abs(dy) > 1e-12
+    if not np.any(valid_e):
+        return np.zeros(len(pts), dtype=bool)
+    vx1 = vx1[valid_e][None, :]
+    vy1 = vy1[valid_e][None, :]
+    vx2 = vx2[valid_e][None, :]
+    vy2 = vy2[valid_e][None, :]
+    dy_v = dy[valid_e][None, :]
+    # Chunk large point sets to cap peak memory at ~8 MB
+    n_pts = len(pts)
+    n_edges = vx1.shape[1]
+    chunk = max(1, min(n_pts, int(1_000_000 // max(n_edges, 1))))
+    inside = np.zeros(n_pts, dtype=bool)
+    for start in range(0, n_pts, chunk):
+        end = min(n_pts, start + chunk)
+        xc_s = x[start:end]
+        yc_s = y[start:end]
+        cond = (vy1 > yc_s) != (vy2 > yc_s)
+        x_int = vx1 + (yc_s - vy1) * (vx2 - vx1) / dy_v
+        crossings = np.sum(cond & (xc_s < x_int), axis=1)
+        inside[start:end] = (crossings & 1).astype(bool)
     return inside
 
 
 def _point_to_poly_edge_dist(pts: np.ndarray, poly: np.ndarray) -> np.ndarray:
-    """Minimum Euclidean distance from each point in `pts` (N,2) to closed polygon edges."""
+    """Vectorized minimum Euclidean distance from each point in `pts` (N,2) to closed polygon edges."""
     if len(pts) == 0 or len(poly) < 2:
         return np.full(len(pts), 1e9, dtype=float)
-    x = pts[:, 0]
-    y = pts[:, 1]
-    min_d2 = np.full(len(pts), 1e18, dtype=float)
-    n_v = len(poly)
-    for i in range(n_v):
-        x1, y1 = float(poly[i, 0]), float(poly[i, 1])
-        x2, y2 = float(poly[(i + 1) % n_v, 0]), float(poly[(i + 1) % n_v, 1])
-        dx, dy = x2 - x1, y2 - y1
-        l2 = dx * dx + dy * dy
-        if l2 <= 1e-12:
-            d2 = (x - x1) ** 2 + (y - y1) ** 2
-        else:
-            t = np.clip(((x - x1) * dx + (y - y1) * dy) / l2, 0.0, 1.0)
-            d2 = (x - (x1 + t * dx)) ** 2 + (y - (y1 + t * dy)) ** 2
-        min_d2 = np.minimum(min_d2, d2)
-    return np.sqrt(min_d2)
+    x = pts[:, 0:1]
+    y = pts[:, 1:2]
+    x1 = poly[:, 0][None, :]
+    y1 = poly[:, 1][None, :]
+    x2 = np.roll(poly[:, 0], -1)[None, :]
+    y2 = np.roll(poly[:, 1], -1)[None, :]
+    dx = x2 - x1
+    dy = y2 - y1
+    l2 = dx * dx + dy * dy
+    safe_l2 = np.where(l2 > 1e-12, l2, 1.0)
+    n_pts = len(pts)
+    n_edges = x1.shape[1]
+    chunk = max(1, min(n_pts, int(1_000_000 // max(n_edges, 1))))
+    out = np.empty(n_pts, dtype=float)
+    for start in range(0, n_pts, chunk):
+        end = min(n_pts, start + chunk)
+        px = x[start:end]
+        py = y[start:end]
+        t = np.where(l2 > 1e-12, np.clip(((px - x1) * dx + (py - y1) * dy) / safe_l2, 0.0, 1.0), 0.0)
+        d2 = (px - (x1 + t * dx)) ** 2 + (py - (y1 + t * dy)) ** 2
+        out[start:end] = np.sqrt(np.min(d2, axis=1))
+    return out
 
 
 def _via_spanned_layers(via: ViaGeom, cu_layers: Sequence[str]) -> Tuple[str, ...]:
@@ -380,7 +512,7 @@ def _rasterize_copper_layer(
                     for vx, vy in verts
                 ]
                 if len(pts_px) >= 3:
-                    draw.polygon(pts_px, fill=1, outline=1)
+                    draw.polygon(pts_px, fill=1)
                 arr = np.asarray(img, dtype=float)
                 if n_zsub > 1:
                     cov_z = arr.reshape(h_c, n_zsub, w_c, n_zsub).mean(axis=(1, 3))
@@ -417,22 +549,28 @@ def _rasterize_copper_layer(
         if ix1 <= ix0 or iy1 <= iy0:
             continue
         sub_x, sub_y = np.meshgrid(xs[ix0:ix1], ys[iy0:iy1])
-        # Adaptive local VOF sub-grid guarantees exact copper width integral (zero double-counting!)
+        # Adaptive vectorized 3D VOF sub-grid (replaces 81x Python loop)
         n_sub = max(fill_fraction_subsamples, min(9, int(math.ceil(1.6 * max(dx, dy) / max(trk.width_mm, 0.08)))))
         s_offs = np.linspace(-0.5 + 0.5 / n_sub, 0.5 - 0.5 / n_sub, n_sub)
-        acc = np.zeros_like(sub_x, dtype=float)
+        ox_g, oy_g = np.meshgrid(s_offs * dx, s_offs * dy)
+        ox_3d = ox_g.ravel()[:, None, None]
+        oy_3d = oy_g.ravel()[:, None, None]
         eff_hw = max(hw, 0.52 * max(dx, dy) / n_sub)
         scale_w = min(1.0, hw / eff_hw)
-        for oy in s_offs:
-            for ox in s_offs:
-                d = _seg_dist_grid(sub_x + ox * dx, sub_y + oy * dy, trk.x1, trk.y1, trk.x2, trk.y2)
-                acc += (d <= eff_hw).astype(float)
-        cov_trk = (acc / (n_sub ** 2)) * scale_w
+        d_all = _seg_dist_grid(sub_x[None, :, :] + ox_3d, sub_y[None, :, :] + oy_3d, trk.x1, trk.y1, trk.x2, trk.y2)
+        cov_trk = np.mean(d_all <= eff_hw, axis=0) * scale_w
         cov[iy0:iy1, ix0:ix1] = np.maximum(cov[iy0:iy1, ix0:ix1], cov_trk)
 
-        # Ensure thin tracks (<= dx_mm, including 45 deg <= 0.17 mm traces) never open-circuit
+        # Ensure thin tracks (<= dx_mm, including 45 deg traces) stay conductive with exact diagonal resistance scaling
         if trk.width_mm < max(dx, dy):
-            cov_min_sc = min(1.0, max(trk.width_mm, 0.05) / max(dx, dy))
+            seg_len = trk.length_mm
+            if seg_len > 1e-6:
+                ux_t = abs(trk.x2 - trk.x1) / seg_len
+                uy_t = abs(trk.y2 - trk.y1) / seg_len
+                diag_corr = 1.0 / (ux_t + uy_t) if (ux_t > 0.05 and uy_t > 0.05) else 1.0
+            else:
+                diag_corr = 1.0
+            cov_min_sc = min(1.0, (max(trk.width_mm, 0.05) / max(dx, dy)) * diag_corr)
             for cy, cx in _supercover_cells(trk.x1, trk.y1, trk.x2, trk.y2, xs, ys):
                 if cov[cy, cx] < cov_min_sc:
                     cov[cy, cx] = cov_min_sc
@@ -523,6 +661,7 @@ class DCIRResult:
     via_currents: List[Dict[str, Any]] = field(default_factory=list)
     p_joule_layer_maps_w_m2: Dict[str, np.ndarray] = field(default_factory=dict)
     v_max_v: float = 0.0
+    worst_sink_ref: str = ""
 
 
 def _match_pad_selector(pad: PadGeom, sel: str) -> bool:
@@ -575,8 +714,8 @@ def solve_dc_ir_drop(
         if t_src.shape == (ny, nx):
             return np.where(np.isnan(t_src), float(t_uniform_c), t_src)
         src_ny, src_nx = t_src.shape
-        iy_s = np.clip(np.linspace(0, src_ny - 1, ny), 0, src_ny - 1).astype(int)
-        ix_s = np.clip(np.linspace(0, src_nx - 1, nx), 0, src_nx - 1).astype(int)
+        iy_s = np.clip(np.round(np.linspace(0, src_ny - 1, ny)).astype(int), 0, src_ny - 1)
+        ix_s = np.clip(np.round(np.linspace(0, src_nx - 1, nx)).astype(int), 0, src_nx - 1)
         t_res = t_src[np.ix_(iy_s, ix_s)]
         return np.where(np.isnan(t_res), float(t_uniform_c), t_res)
 
@@ -745,7 +884,7 @@ def solve_dc_ir_drop(
         raise ValueError(f"No copper DOFs matched source_pads={list(source_pads)} on net {net_name!r}")
 
     total_i = 0.0
-    sink_groups: List[Tuple[List[int], float]] = []
+    sink_groups: List[Tuple[str, List[int], float]] = []
     sink_dofs_all: List[int] = []
     for sel, i_amp in sinks.items():
         matched_pads = [p for p in net_pads if _match_pad_selector(p, sel)]
@@ -753,14 +892,16 @@ def solve_dc_ir_drop(
         if not dofs_sel:
             raise ValueError(f"No copper DOFs matched sink {sel!r} on net {net_name!r}")
         total_i += float(i_amp)
-        sink_groups.append((dofs_sel, float(i_amp)))
+        sink_groups.append((str(sel), dofs_sel, float(i_amp)))
         sink_dofs_all.extend(dofs_sel)
 
-    # Check reachability on pure copper graph BEFORE equal-potential sink terminal coupling
+    # Check reachability per SINK GROUP on pure copper graph BEFORE equal-potential sink terminal coupling
     from scipy.sparse.csgraph import connected_components
     _, labels = connected_components(G, directed=False)
     src_comps = {int(labels[d]) for d in src_dofs}
-    disconnected_sink_count = sum(1 for d in sink_dofs_all if int(labels[d]) not in src_comps)
+    disconnected_sink_count = sum(
+        1 for _sel, dofs_sel, _ia in sink_groups if not any(int(labels[d]) in src_comps for d in dofs_sel)
+    )
 
     # Couple multi-cell source/sink pads via equal-potential conductance (auxiliary terminal nodes for sinks)
     n_sinks = len(sink_groups)
@@ -773,7 +914,7 @@ def solve_dc_ir_drop(
     aug_vals = list(vals)
     b_aug = np.zeros(n_aug, dtype=float)
 
-    for s_idx, (dofs_sel, i_amp) in enumerate(sink_groups):
+    for s_idx, (_sel, dofs_sel, i_amp) in enumerate(sink_groups):
         k_sink = n_dof + s_idx
         b_aug[k_sink] -= float(i_amp)
         d_arr = np.array(dofs_sel, dtype=np.int32)
@@ -829,7 +970,8 @@ def solve_dc_ir_drop(
         t_cu_mm = layer_thick_m[cu_layers[l_idx]] * 1e3
         w_edge_mm = dy if orient == 0 else dx
         area_edge_mm2 = np.maximum(f_edge, 1e-4) * w_edge_mm * t_cu_mm
-        j_edge_amm2 = np.abs(g * dv) / area_edge_mm2
+        # Signed current density preserves vector cancellation at T-junctions & pads
+        j_edge_amm2 = (g * dv) / area_edge_mm2
 
         if orient == 0:
             np.add.at(p_cell_w[l_idx], (r_idx, c_idx), 0.5 * p_e)
@@ -852,6 +994,7 @@ def solve_dc_ir_drop(
         j_maps[ly] = np.hypot(jx, jy)
 
     # Via & plated THT barrel currents & Joule heating
+    has_board_planes = any(not z.is_keepout and bool(z.filled_polygons) for z in geom.zones)
     i_via_max = 0.0
     i_via_worst_xy: Optional[Tuple[float, float]] = None
     via_results: List[Dict[str, Any]] = []
@@ -867,7 +1010,7 @@ def solve_dc_ir_drop(
             if iv > max_seg_i:
                 max_seg_i = iv
         area_mm2 = math.pi * (max(float(ve["drill_mm"]), 0.05) + plating_mm) * plating_mm
-        amp_a = via_barrel_ampacity_a(ve["drill_mm"], plating_mm=plating_mm)
+        amp_a = via_barrel_ampacity_a(ve["drill_mm"], plating_mm=plating_mm, with_plane=has_board_planes)
         via_results.append({
             "tag": ve["tag"],
             "kind": "tht" if ve["tag"].startswith("tht_") else "via",
@@ -895,13 +1038,25 @@ def solve_dc_ir_drop(
             j_max = val
             j_xyz = (float(xs[ix_m]), float(ys[iy_m]), ly)
 
-    # Sink voltages & power drop (handles GND return nets where v_nom_v == 0.0 or i_amp < 0!)
+    # Sink voltages & power drop (handles GND return nets & bipolar canceling sink currents!)
     sink_vs = [float(V_dof[d]) for d in sink_dofs_all] if sink_dofs_all else [float(np.nanmin(V_dof))]
     v_min_sink = min(sink_vs)
     v_max_sink = max(sink_vs)
     v_drop_mv = max(abs(v_max_sink - float(v_nom_v)), abs(float(v_nom_v) - v_min_sink)) * 1e3
+    worst_sink_ref = ""
+    worst_sink_dv = -1.0
+    for s_sel, dofs_sel, _ia in sink_groups:
+        svs = [float(V_dof[d]) for d in dofs_sel]
+        dv_s = max(abs(max(svs) - float(v_nom_v)), abs(float(v_nom_v) - min(svs)))
+        if dv_s > worst_sink_dv:
+            worst_sink_dv = dv_s
+            worst_sink_ref = s_sel
     p_joule_w = float(np.sum(p_cell_w))
-    r_eff_mohm = (p_joule_w / (total_i ** 2) * 1e3) if abs(total_i) > 1e-6 else 0.0
+    if abs(total_i) > 1e-6:
+        r_eff_mohm = (p_joule_w / (total_i ** 2)) * 1e3
+    else:
+        i_bip = 0.5 * sum(abs(ia) for _, _, ia in sink_groups)
+        r_eff_mohm = (p_joule_w / (i_bip ** 2)) * 1e3 if i_bip > 1e-6 else 0.0
     cell_area_m2 = (dx * 1e-3) * (dy * 1e-3)
     p_map_w_m2 = np.sum(p_cell_w, axis=0) / max(cell_area_m2, 1e-12)
     p_layer_maps_w_m2 = {ly: p_cell_w[l_idx] / max(cell_area_m2, 1e-12) for l_idx, ly in enumerate(cu_layers)}
@@ -930,6 +1085,7 @@ def solve_dc_ir_drop(
         via_currents=via_results,
         p_joule_layer_maps_w_m2=p_layer_maps_w_m2,
         v_max_v=float(v_max_sink),
+        worst_sink_ref=worst_sink_ref,
     )
 
 
@@ -982,21 +1138,30 @@ def solve_pcb_thermal(
     dy = float(ys[1] - ys[0])
     dx_m, dy_m = dx * 1e-3, dy * 1e-3
 
-    # Winding-independent board outline mask with slight edge margin
+    # Winding-independent board outline mask minus milled cutouts/slots
     gx, gy = np.meshgrid(xs, ys)
+    pts_grid = np.column_stack([gx.ravel(), gy.ravel()])
     if len(geom.board_outline) >= 3:
         bpoly = np.asarray(geom.board_outline, dtype=float)
-        pts = np.column_stack([gx.ravel(), gy.ravel()])
-        inside = _points_in_poly_even_odd(pts, bpoly)
+        inside = _points_in_poly_even_odd(pts_grid, bpoly)
         if not np.all(inside):
             outside_idx = np.where(~inside)[0]
-            edge_d = _point_to_poly_edge_dist(pts[outside_idx], bpoly)
+            edge_d = _point_to_poly_edge_dist(pts_grid[outside_idx], bpoly)
             inside[outside_idx] = edge_d <= (0.45 * dx)
         board_mask = inside.reshape(ny, nx)
         if not np.any(board_mask):
             board_mask = np.ones((ny, nx), dtype=bool)
     else:
         board_mask = np.ones((ny, nx), dtype=bool)
+
+    cutout_polys = _extract_cutout_polygons(geom)
+    if cutout_polys:
+        cut_mask = np.zeros(len(pts_grid), dtype=bool)
+        for cpoly in cutout_polys:
+            cut_mask |= _points_in_poly_even_odd(pts_grid, cpoly)
+        masked_cut = board_mask & (~cut_mask.reshape(ny, nx))
+        if np.any(masked_cut):
+            board_mask = masked_cut
 
     # Compute stackup dielectric intervals between consecutive copper layers
     z_spans = geom.stackup.copper_z_spans_mm()
@@ -1047,7 +1212,10 @@ def solve_pcb_thermal(
     q_w_3d = np.zeros((nl, ny, nx), dtype=float)
     diagnostics: List[str] = []
 
-    # 1. Joule heat from every solved DC IR rail onto its exact layers (preserving total Watts)
+    # 1. Joule heat from every solved DC IR rail onto its exact layers (snapping out-of-mask edge watts to conserve total W)
+    rc_board = np.argwhere(board_mask)
+    board_xy = np.column_stack([xs[rc_board[:, 1]], ys[rc_board[:, 0]]])
+    board_tree = cKDTree(board_xy)
     for ir in ir_results:
         ix_map = np.clip(np.round((ir.xs - x0) / dx).astype(int), 0, nx - 1)
         iy_map = np.clip(np.round((ir.ys - y0) / dy).astype(int), 0, ny - 1)
@@ -1065,9 +1233,22 @@ def solve_pcb_thermal(
             for l_idx in range(nl):
                 np.add.at(q_w_3d[l_idx], (iy_grid, ix_grid), cell_watts)
 
-    # 2. Deposit discrete component power over actual component pads on their mounted layer
+    # Snap any out-of-mask Joule heat cells to the nearest in-mask board cell so total Watts are conserved
+    out_mask = ~board_mask
+    if np.any(out_mask):
+        for l_idx in range(nl):
+            leak_rc = np.argwhere(out_mask & (q_w_3d[l_idx] > 1e-12))
+            if len(leak_rc):
+                leak_xy = np.column_stack([xs[leak_rc[:, 1]], ys[leak_rc[:, 0]]])
+                _, nearest_i = board_tree.query(leak_xy, k=1)
+                for (ly_r, lx_c), ni in zip(leak_rc, nearest_i):
+                    w_val = float(q_w_3d[l_idx, ly_r, lx_c])
+                    q_w_3d[l_idx, ly_r, lx_c] = 0.0
+                    ny_i, nx_i = int(rc_board[ni, 0]), int(rc_board[ni, 1])
+                    q_w_3d[l_idx, ny_i, nx_i] += w_val
+
+    # 2. Deposit discrete component power weighted by true physical pad area (prevents tiny signal pins stealing QFN/D2PAK pad heat)
     if component_power_w:
-        rc_board = np.argwhere(board_mask)
         for ref, pw in component_power_w.items():
             if pw <= 0:
                 continue
@@ -1078,7 +1259,7 @@ def solve_pcb_thermal(
                 diagnostics.append(msg)
                 continue
             mount_idx = cu_layers.index(fp.layer) if fp.layer in cu_layers else 0
-            pad_cells: set[Tuple[int, int, int]] = set()
+            pad_entries: List[Tuple[float, List[Tuple[int, int, int]]]] = []
             for p in fp.pads:
                 if p.pad_type == "np_thru_hole":
                     continue
@@ -1115,28 +1296,35 @@ def solve_pcb_thermal(
                     ix_c = int(np.clip(round((p.x - x0) / dx), 0, nx - 1))
                     iy_c = int(np.clip(round((p.y - y0) / dy), 0, ny - 1))
                     if not board_mask[iy_c, ix_c]:
-                        dists_b = (xs[rc_board[:, 1]] - p.x) ** 2 + (ys[rc_board[:, 0]] - p.y) ** 2
-                        iy_c, ix_c = map(int, rc_board[int(np.argmin(dists_b))])
+                        _, ni = board_tree.query([p.x, p.y], k=1)
+                        iy_c, ix_c = int(rc_board[ni, 0]), int(rc_board[ni, 1])
                     hit_xy.append((iy_c, ix_c))
+                p_cells: List[Tuple[int, int, int]] = []
                 for tly in target_layers:
                     li = cu_layers.index(tly)
                     for hy_i, hx_i in hit_xy:
-                        pad_cells.add((li, hy_i, hx_i))
+                        p_cells.append((li, hy_i, hx_i))
+                if p_cells:
+                    p_area = max(float(p.size_x) * float(p.size_y), 0.04)
+                    pad_entries.append((p_area, p_cells))
 
-            if not pad_cells:
+            if not pad_entries:
                 msg = f"component_power_w ref {ref!r} has no copper pads; depositing at footprint origin on {cu_layers[mount_idx]}."
                 _LOG.warning(msg)
                 diagnostics.append(msg)
                 ix_c = int(np.clip(round((fp.x - x0) / dx), 0, nx - 1))
                 iy_c = int(np.clip(round((fp.y - y0) / dy), 0, ny - 1))
                 if not board_mask[iy_c, ix_c]:
-                    dists_b = (xs[rc_board[:, 1]] - fp.x) ** 2 + (ys[rc_board[:, 0]] - fp.y) ** 2
-                    iy_c, ix_c = map(int, rc_board[int(np.argmin(dists_b))])
+                    _, ni = board_tree.query([fp.x, fp.y], k=1)
+                    iy_c, ix_c = int(rc_board[ni, 0]), int(rc_board[ni, 1])
                 q_w_3d[mount_idx, iy_c, ix_c] += float(pw)
             else:
-                share_w = float(pw) / len(pad_cells)
-                for li, hy_i, hx_i in pad_cells:
-                    q_w_3d[li, hy_i, hx_i] += share_w
+                tot_pad_area = sum(pa for pa, _ in pad_entries)
+                for p_area, p_cells in pad_entries:
+                    p_watts = float(pw) * (p_area / max(tot_pad_area, 1e-9))
+                    share_w = p_watts / len(p_cells)
+                    for li, hy_i, hx_i in p_cells:
+                        q_w_3d[li, hy_i, hx_i] += share_w
 
     # Build stacked N-layer 3D sparse thermal network (nl * n_2d DOFs)
     n_2d = int(np.sum(board_mask))
@@ -1247,17 +1435,49 @@ def solve_pcb_thermal(
     conv_da = h_conv_arr * (dx_m * dy_m)
     t_amb_4 = T_amb_k ** 4
 
-    for _ in range(5):
+    nr_converged = False
+    nr_last_diff = 0.0
+    for _ in range(15):
         # Exact Newton-Raphson linearization of Stefan-Boltzmann radiation: 4*T^3*T_new - (3*T^4 + T_amb^4)
         t3 = T_k * T_k * T_k
         h_diag = conv_da + 4.0 * rad_coef * t3
         A = (K_cond + sparse.diags(h_diag, format="csc")).tocsc()
         rhs = q_dof + conv_da * T_amb_k + rad_coef * (3.0 * t3 * T_k + t_amb_4)
         T_new = np.maximum(spsolve(A, rhs, permc_spec="MMD_AT_PLUS_A"), 100.0)
-        if np.max(np.abs(T_new - T_k)) < 0.15:
-            T_k = T_new
-            break
+        nr_last_diff = float(np.max(np.abs(T_new - T_k)))
         T_k = T_new
+        if nr_last_diff < 0.05:
+            nr_converged = True
+            break
+    if not nr_converged and nr_last_diff >= 0.15:
+        diagnostics.append(
+            f"Thermal radiation Newton-Raphson did not reach <0.15 K residual in 15 iterations (last delta={nr_last_diff:.2f} K)."
+        )
+
+    # Populate IPC-2152 & Onderdonk bottleneck trace cross-checks for solved IR rails
+    ipc2152_checks: List[Dict[str, Any]] = []
+    has_planes_th = any(not z.is_keepout and bool(z.filled_polygons) for z in geom.zones)
+    for ir in ir_results:
+        rail_trks = geom.tracks_for_net(ir.net_name)
+        if not rail_trks or abs(ir.total_current_a) <= 1e-6:
+            continue
+        narrow = min(rail_trks, key=lambda t: t.width_mm)
+        t_cu_n = geom.copper_thickness_mm(narrow.layer)
+        is_int_n = narrow.layer not in (cu_layers[0], cu_layers[-1])
+        i_abs = abs(ir.total_current_a)
+        cap_20c = ipc2152_trace_current_a(narrow.width_mm, t_cu_n, dT_c=20.0, internal=is_int_n, with_plane=has_planes_th)
+        dt_est = ipc2152_temp_rise_c(i_abs, narrow.width_mm, t_cu_n, internal=is_int_n, with_plane=has_planes_th)
+        i_fuse_1s = onderdonk_fusing_current_a(narrow.width_mm * t_cu_n, t_sec=1.0, t_amb_c=t_amb_c)
+        ipc2152_checks.append({
+            "net": ir.net_name,
+            "narrowest_width_mm": round(narrow.width_mm, 3),
+            "layer": narrow.layer,
+            "copper_mm": round(t_cu_n, 4),
+            "current_a": round(i_abs, 2),
+            "ipc2152_ampacity_20c_a": round(cap_20c, 2),
+            "ipc2152_est_dt_c": round(min(dt_est, 999.0), 1),
+            "onderdonk_1s_fusing_a": round(i_fuse_1s, 1),
+        })
 
     t_maps_by_layer: Dict[str, np.ndarray] = {}
     t_stack = np.full((nl, ny, nx), np.nan, dtype=float)
@@ -1287,22 +1507,29 @@ def solve_pcb_thermal(
         xs=xs,
         ys=ys,
         t_map_c=t_map,
+        ipc2152_checks=ipc2152_checks,
         t_maps_by_layer=t_maps_by_layer,
         diagnostics=diagnostics,
     )
 
 
 def _plate_check(geom: PCBGeometry, th: PCBThermalResult, h_air: float = 22.0, emissivity: float = 0.88) -> List[Dict[str, Any]]:
-    """Average temperature of the board as one evenly warm plate that loses heat from both faces."""
-    x0, y0, x1, y1 = geom.bbox_mm
-    area = (x1 - x0) * (y1 - y0) * 1e-6
+    """Average temperature of the board as one evenly warm plate (using true board area & custom h_air)."""
+    valid_cells = int(np.sum(~np.isnan(th.t_map_c)))
+    if valid_cells > 0 and len(th.xs) > 1 and len(th.ys) > 1:
+        dx_m = abs(float(th.xs[1] - th.xs[0])) * 1e-3
+        dy_m = abs(float(th.ys[1] - th.ys[0])) * 1e-3
+        area = valid_cells * dx_m * dy_m
+    else:
+        x0, y0, x1, y1 = geom.bbox_mm
+        area = (x1 - x0) * (y1 - y0) * 1e-6
     amb = th.t_amb_c + 273.15
     if area <= 0 or th.total_power_w <= 0:
         return []
     t = amb + 10.0
     for _ in range(40):
         t = amb + th.total_power_w / (area * (h_air + 2 * emissivity * SIGMA_SB * (t * t + amb * amb) * (t + amb)))
-    return [{"what": "Average board temperature", "by_hand": round(t - 273.15, 1), "solved": round(th.t_mean_c, 1), "unit": "°C", "how": f"Heat ÷ (area × air and radiation on both faces), as one even plate of {area * 1e4:.0f} cm²"}]
+    return [{"what": "Average board temperature", "by_hand": round(t - 273.15, 1), "solved": round(th.t_mean_c, 1), "unit": "°C", "how": f"Heat ÷ (area × air h={h_air:g} W/m²K and radiation on both faces), true plate area {area * 1e4:.1f} cm²"}]
 
 
 def solve_coupled_electro_thermal(
@@ -1593,25 +1820,37 @@ def _slot_detour_distance(
         for v in poly:
             nodes.append((float(v[0]), float(v[1])))
 
-    def _visible(u_pt: Tuple[float, float], v_pt: Tuple[float, float]) -> bool:
-        samples = np.array([
-            [u_pt[0] + 0.25 * (v_pt[0] - u_pt[0]), u_pt[1] + 0.25 * (v_pt[1] - u_pt[1])],
-            [u_pt[0] + 0.50 * (v_pt[0] - u_pt[0]), u_pt[1] + 0.50 * (v_pt[1] - u_pt[1])],
-            [u_pt[0] + 0.75 * (v_pt[0] - u_pt[0]), u_pt[1] + 0.75 * (v_pt[1] - u_pt[1])],
-        ], dtype=float)
+    vis_cache: Dict[Tuple[int, int], bool] = {}
+
+    def _visible(u_idx: int, v_idx: int) -> bool:
+        key = (u_idx, v_idx) if u_idx < v_idx else (v_idx, u_idx)
+        if key in vis_cache:
+            return vis_cache[key]
+        u_pt, v_pt = nodes[u_idx], nodes[v_idx]
+        ts = np.linspace(0.125, 0.875, 7)
+        samples = np.column_stack([
+            u_pt[0] + ts * (v_pt[0] - u_pt[0]),
+            u_pt[1] + ts * (v_pt[1] - u_pt[1]),
+        ])
+        ok = True
         for poly in active_slots:
             in_s = _points_in_poly_even_odd(samples, poly)
             if np.any(in_s):
                 ed = _point_to_poly_edge_dist(samples[in_s], poly)
                 if np.any(ed > 1e-5):
-                    return False
+                    ok = False
+                    break
             n_v = len(poly)
             for k in range(n_v):
                 e0 = (float(poly[k, 0]), float(poly[k, 1]))
                 e1 = (float(poly[(k + 1) % n_v, 0]), float(poly[(k + 1) % n_v, 1]))
                 if _seg_strictly_crosses_seg(u_pt, v_pt, e0, e1):
-                    return False
-        return True
+                    ok = False
+                    break
+            if not ok:
+                break
+        vis_cache[key] = ok
+        return ok
 
     n_nodes = len(nodes)
     dist = [1e18] * n_nodes
@@ -1631,7 +1870,7 @@ def _slot_detour_distance(
             nd = d_u + w_uv
             if nd >= dist[v] - 1e-12 or nd >= dist[1]:
                 continue
-            if _visible(u_pt, nodes[v]):
+            if _visible(u, v):
                 dist[v] = nd
                 heapq.heappush(pq, (nd, v))
 
@@ -1720,7 +1959,18 @@ def audit_hv_clearance_creepage(
         | {p.net_name for fp in geom.footprints for p in fp.pads if p.net_name}
         | {z.net_name for z in geom.zones if not z.is_keepout and z.net_name}
     )
+    hv_diagnostics: List[str] = []
     v_of = {n: float(net_voltages.get(n, 0.0)) for n in all_nets}
+    # Flag unlisted power/HV/switching nets that silently defaulted to 0.0 V
+    unlisted_pwr = [
+        n for n in all_nets
+        if n not in net_voltages
+        and any(tok in n.upper() for tok in ("VBUS", "VBAT", "HV", "MAINS", "AC_", "PHASE", "MOTOR", "SW_", "_SW", "48V", "24V", "100V", "230V"))
+    ]
+    if unlisted_pwr:
+        hv_diagnostics.append(
+            f"Unlisted power/switching nets defaulted to 0.0 V in HV audit: {', '.join(unlisted_pwr[:8])} — add them to `net_voltages` to prevent false/missed HV checks."
+        )
     hv_nets = [n for n, vv in net_voltages.items() if n in all_nets and abs(vv) >= min_delta_v * 0.5]
     gnd_zero_nets = [n for n in all_nets if abs(v_of[n]) <= 1.0]
     compare_nets = sorted(set(all_nets)) if not extra_check_nets else sorted(set(hv_nets) | set(extra_check_nets) | set(gnd_zero_nets))
@@ -1817,10 +2067,24 @@ def audit_hv_clearance_creepage(
     reinf_mult = 2.0 if (reinforced and is_iec) else 1.0
 
     def _layer_has_mask(ly: str) -> bool:
+        stack_lys = geom.stackup.layers
+        cu_idx_map = [i for i, s in enumerate(stack_lys) if s.kind == "copper"]
+        first_cu = cu_idx_map[0] if cu_idx_map else -1
+        last_cu = cu_idx_map[-1] if cu_idx_map else -1
         if ly == "F.Cu":
-            return any(s.kind == "mask" and ("F" in s.name or not s.name) for s in geom.stackup.layers)
+            for idx_s, s in enumerate(stack_lys):
+                if s.kind == "mask":
+                    sn = (s.name or "").lower()
+                    if idx_s < first_cu or sn.startswith("f.") or "top" in sn or not sn:
+                        return True
+            return False
         if ly == "B.Cu":
-            return any(s.kind == "mask" and ("B" in s.name or not s.name) for s in geom.stackup.layers)
+            for idx_s, s in enumerate(stack_lys):
+                if s.kind == "mask":
+                    sn = (s.name or "").lower()
+                    if idx_s > last_cu or sn.startswith("b.") or "bot" in sn or not sn:
+                        return True
+            return False
         return False
 
     def _eval_creepage(
@@ -1985,7 +2249,8 @@ def audit_hv_clearance_creepage(
                 is_int = ly not in ("F.Cu", "B.Cu")
 
                 if is_int:
-                    req_clr = ipc2221b_min_clearance_mm(dv, "B1") * alt_mult * reinf_mult
+                    # Solid internal FR-4 does not depend on air pressure (IEC 60664 altitude factor applies ONLY to air!)
+                    req_clr = ipc2221b_min_clearance_mm(dv, "B1") * reinf_mult
                     dists, idxs = cb["tree_all"].query(ca["pts"], k=1)
                     gaps = dists - ca["rad"] - cb["rad"][idxs]
                     k_min = int(np.argmin(gaps))
@@ -2083,8 +2348,8 @@ def audit_hv_clearance_creepage(
                         )
                     )
 
-            # Vertical inter-layer dielectric check across adjacent stackup dielectric layers
-            req_b1_v = ipc2221b_min_clearance_mm(dv, "B1") * alt_mult * reinf_mult
+            # Vertical inter-layer solid FR-4 dielectric check (no air-pressure altitude factor on solid insulation)
+            req_b1_v = ipc2221b_min_clearance_mm(dv, "B1") * reinf_mult
             req_bd_v = (dv / 1000.0) / 15.0  # <= 15 kV/mm FR-4 dielectric breakdown limit
             req_dti = 0.40 if (reinforced and is_iec) else 0.0
             req_vert = max(req_b1_v, req_bd_v, req_dti)
@@ -2158,6 +2423,7 @@ def audit_hv_clearance_creepage(
         violations=violations,
         pair_summaries=sorted(pair_summaries, key=lambda d: d["margin_mm"]),
         vertical_checks=vertical_checks,
+        diagnostics=hv_diagnostics,
     )
 
 
@@ -2178,6 +2444,7 @@ def extract_loop_inductance(
     divides via inductance by parallel via count, and includes enclosed loop area flux.
     """
     matched_pads: List[PadGeom] = []
+    missing_nodes: List[str] = []
     for node in loop_nodes:
         if "." in node:
             ref, pin = node.split(".", 1)
@@ -2186,10 +2453,28 @@ def extract_loop_inductance(
             matches = geom.find_pad(node)
         if matches:
             matched_pads.append(matches[0])
-    if len(matched_pads) < 2:
-        return {"loop_length_mm": 0.0, "loop_area_mm2": 0.0, "l_loop_nh": 0.0, "v_overshoot_v": 0.0}
+        else:
+            missing_nodes.append(str(node))
+    if missing_nodes or len(matched_pads) < 2:
+        err_msg = (
+            f"Unmatched hot-loop pad(s): {', '.join(missing_nodes)}"
+            if missing_nodes
+            else f"Hot-loop requires >= 2 valid pads (matched {len(matched_pads)})"
+        )
+        return {
+            "loop_nodes": list(loop_nodes),
+            "missing_nodes": missing_nodes,
+            "valid": False,
+            "error": err_msg,
+            "loop_length_mm": 0.0,
+            "loop_area_mm2": 0.0,
+            "l_loop_nh": 0.0,
+            "v_overshoot_v": 0.0,
+        }
 
     cu_layers = tuple(geom.copper_layer_names) or ("F.Cu",)
+    z_spans_cu = geom.stackup.copper_z_spans_mm()
+    z_mids_cu = {ly: 0.5 * (z0 + z1) for ly, (z0, z1) in z_spans_cu.items()}
     _, h_nom_mm, _, _ = geom.stackup.nearest_reference_plane_gap(trace_layer)
 
     def _trace_net_route(p_a: PadGeom, p_b: PadGeom) -> Optional[List[Dict[str, Any]]]:
@@ -2231,7 +2516,7 @@ def extract_loop_inductance(
         if not a_nodes or not b_nodes:
             return None
 
-        # Via barrel transitions + parallel via clustering
+        # Via barrel transitions + parallel via clustering (recording actual physical layer-to-layer dz_mm)
         via_nodes_by_layer: Dict[str, List[Tuple[int, ViaGeom]]] = {}
         for v in vias:
             sp_lys = _via_spanned_layers(v, cu_layers)
@@ -2239,38 +2524,42 @@ def extract_loop_inductance(
             for ly_v, nid_v in zip(sp_lys, v_ids):
                 via_nodes_by_layer.setdefault(ly_v, []).append((nid_v, v))
             n_par = sum(1 for vv in vias if math.hypot(vv.x - v.x, vv.y - v.y) <= 3.5)
-            for u_v, w_v in zip(v_ids[:-1], v_ids[1:]):
-                _add_undir(u_v, w_v, 0.25, {
+            for (la_v, u_v), (lb_v, w_v) in zip(zip(sp_lys[:-1], v_ids[:-1]), zip(sp_lys[1:], v_ids[1:])):
+                dz_v_mm = abs(z_mids_cu.get(lb_v, 0.4) - z_mids_cu.get(la_v, 0.0)) if (la_v in z_mids_cu and lb_v in z_mids_cu) else max(h_nom_mm, 0.2)
+                _add_undir(u_v, w_v, max(dz_v_mm, 0.15), {
                     "kind": "via", "x": v.x, "y": v.y, "drill_mm": v.drill_mm,
-                    "n_par": max(1, n_par), "len_mm": 0.0,
+                    "dz_mm": max(dz_v_mm, 0.10), "n_par": max(1, n_par), "len_mm": 0.0,
                 })
 
-        # Connect nearby same-layer nodes (pads, track endpoints, vias) within copper contact radius
+        # Connect nearby same-layer nodes via cKDTree.query_pairs() O(M log M)
         pad_tol_a = max(p_a.size_x, p_a.size_y) * 0.5 + 0.35
         pad_tol_b = max(p_b.size_x, p_b.size_y) * 0.5 + 0.35
+        a_set = set(a_nodes)
+        b_set_loc = set(b_nodes)
+        max_r_bridge = max(0.25, pad_tol_a, pad_tol_b)
         nodes_by_ly: Dict[str, List[int]] = {}
         for idx_n, (_, _, ly_n) in enumerate(pts_nodes):
             nodes_by_ly.setdefault(ly_n, []).append(idx_n)
 
         for ly_n, id_list in nodes_by_ly.items():
-            m = len(id_list)
-            for i in range(m):
-                ni = id_list[i]
+            if len(id_list) < 2:
+                continue
+            coords_ly = np.array([(pts_nodes[ni][0], pts_nodes[ni][1]) for ni in id_list], dtype=float)
+            for li, lj in cKDTree(coords_ly).query_pairs(r=max_r_bridge):
+                ni, nj = id_list[li], id_list[lj]
                 xi, yi, _ = pts_nodes[ni]
-                for j in range(i + 1, m):
-                    nj = id_list[j]
-                    xj, yj, _ = pts_nodes[nj]
-                    d_ij = math.hypot(xj - xi, yj - yi)
-                    tol_ij = 0.25
-                    if ni in a_nodes or nj in a_nodes:
-                        tol_ij = max(tol_ij, pad_tol_a)
-                    if ni in b_nodes or nj in b_nodes:
-                        tol_ij = max(tol_ij, pad_tol_b)
-                    if d_ij <= tol_ij:
-                        _add_undir(ni, nj, d_ij, {
-                            "kind": "bridge", "x1": xi, "y1": yi, "x2": xj, "y2": yj,
-                            "width_mm": 1.0, "layer": ly_n, "len_mm": d_ij,
-                        })
+                xj, yj, _ = pts_nodes[nj]
+                d_ij = math.hypot(xj - xi, yj - yi)
+                tol_ij = 0.25
+                if ni in a_set or nj in a_set:
+                    tol_ij = max(tol_ij, pad_tol_a)
+                if ni in b_set_loc or nj in b_set_loc:
+                    tol_ij = max(tol_ij, pad_tol_b)
+                if d_ij <= tol_ij:
+                    _add_undir(ni, nj, d_ij, {
+                        "kind": "bridge", "x1": xi, "y1": yi, "x2": xj, "y2": yj,
+                        "width_mm": 1.0, "layer": ly_n, "len_mm": d_ij,
+                    })
 
         # Connect pads sharing a filled copper pour on the same layer
         for ly_z in cu_layers:
@@ -2338,13 +2627,14 @@ def extract_loop_inductance(
         routed_len += seg_len
         ref_ly, h_seg, _, _ = geom.stackup.nearest_reference_plane_gap(ly)
         has_ref = bool(ref_ly and geom.filled_zones_for(ref_ly))
+        t_cu_seg = geom.copper_thickness_mm(ly)
         l_base_per_mm = 1.257 * h_seg / max(w_mm + h_seg, 0.15)
         if not has_ref:
             all_solid_plane = False
-            h_eff = max(h_seg, 6.0)
-            l_no_plane = 0.2 * (math.log(max(2.0 * h_eff / max(w_mm, 0.1), 1.5)) + 0.5)
+            # Unreferenced straight conductor self-inductance (Grover): 0.2 * (ln(2*L / (w + t)) + 0.5) nH/mm
+            l_no_plane = 0.2 * (math.log(max(2.0 * max(seg_len, 10.0) / max(w_mm + t_cu_seg, 0.10), 1.5)) + 0.5)
             l_trace_nh += seg_len * l_base_per_mm
-            l_plane_detour_nh += seg_len * max(0.0, l_no_plane - l_base_per_mm)
+            l_plane_detour_nh += seg_len * max(0.45, l_no_plane - l_base_per_mm)
             return
 
         n_s = max(2, int(math.ceil(seg_len / 0.45)) + 1)
@@ -2365,18 +2655,35 @@ def extract_loop_inductance(
         pb = matched_pads[(k + 1) % len(matched_pads)]
         routed = _trace_net_route(pa, pb)
         if routed:
+            # Accumulate contiguous via segments along the SAME via barrel into total traversed dz_mm
+            pending_via: Optional[Dict[str, Any]] = None
+
+            def _flush_via() -> None:
+                nonlocal l_via_nh, pending_via
+                if pending_via is None:
+                    return
+                vx, vy = pending_via["x"], pending_via["y"]
+                if not any(math.hypot(vx - cx, vy - cy) <= 1.5 for cx, cy in via_clusters_seen):
+                    via_clusters_seen.append((vx, vy))
+                    n_par = max(1, int(pending_via["n_par"]))
+                    par_via_counts.append(n_par)
+                    dz_tot = max(float(pending_via["dz_mm"]), 0.10)
+                    l_single = 0.2 * dz_tot * (math.log(max(4.0 * dz_tot / max(pending_via["drill_mm"], 0.20), 1.2)) + 1.0)
+                    l_via_nh += l_single / n_par
+                pending_via = None
+
             for seg in routed:
                 if seg["kind"] in ("track", "bridge", "zone"):
+                    _flush_via()
                     _accumulate_copper_segment(seg["x1"], seg["y1"], seg["x2"], seg["y2"], seg["width_mm"], seg["layer"])
                     loop_poly_pts.append((seg["x2"], seg["y2"]))
                 elif seg["kind"] == "via":
-                    vx, vy = seg["x"], seg["y"]
-                    if not any(math.hypot(vx - cx, vy - cy) <= 1.5 for cx, cy in via_clusters_seen):
-                        via_clusters_seen.append((vx, vy))
-                        n_par = max(1, int(seg["n_par"]))
-                        par_via_counts.append(n_par)
-                        l_single = 0.2 * h_nom_mm * (math.log(max(4.0 * h_nom_mm / max(seg["drill_mm"], 0.20), 1.2)) + 1.0)
-                        l_via_nh += l_single / n_par
+                    if pending_via is not None and math.hypot(seg["x"] - pending_via["x"], seg["y"] - pending_via["y"]) <= 0.1:
+                        pending_via["dz_mm"] += float(seg.get("dz_mm", h_nom_mm))
+                    else:
+                        _flush_via()
+                        pending_via = dict(seg)
+            _flush_via()
         else:
             # Component body bridge or unrouted chord leg
             w_leg = max(0.8, 0.5 * (max(pa.size_x, pa.size_y) + max(pb.size_x, pb.size_y)))
@@ -2384,15 +2691,18 @@ def extract_loop_inductance(
             _accumulate_copper_segment(pa.x, pa.y, pb.x, pb.y, w_leg, ly_leg)
             loop_poly_pts.append((pb.x, pb.y))
 
-        # Check parallel plane-stitching vias near non-THT pads if no explicit via was traversed
-        if not pa.is_tht and pa.net_name and "In1.Cu" not in pa.layers:
+        # Check parallel plane-stitching vias near non-THT pads using actual nearest reference plane (never hardcoded In1.Cu)
+        pa_ly = pa.layers[0] if pa.layers else trace_layer
+        ref_ly_pa, h_pa_ref, _, _ = geom.stackup.nearest_reference_plane_gap(pa_ly)
+        if not pa.is_tht and pa.net_name and (not ref_ly_pa or ref_ly_pa not in pa.layers):
             near_v = [vv for vv in geom.vias_for_net(pa.net_name) if math.hypot(vv.x - pa.x, vv.y - pa.y) <= 3.5]
             if near_v and not any(math.hypot(pa.x - cx, pa.y - cy) <= 3.5 for cx, cy in via_clusters_seen):
                 via_clusters_seen.append((pa.x, pa.y))
                 n_par = len(near_v)
                 par_via_counts.append(n_par)
                 d_v = float(np.median([vv.drill_mm for vv in near_v]))
-                l_single = 0.2 * h_nom_mm * (math.log(max(4.0 * h_nom_mm / max(d_v, 0.20), 1.2)) + 1.0)
+                dz_stitch = max(h_pa_ref, 0.15)
+                l_single = 0.2 * dz_stitch * (math.log(max(4.0 * dz_stitch / max(d_v, 0.20), 1.2)) + 1.0)
                 l_via_nh += l_single / n_par
 
     # Enclosed shoelace loop area across full routed polyline
@@ -2409,6 +2719,7 @@ def extract_loop_inductance(
 
     return {
         "loop_nodes": list(loop_nodes),
+        "valid": True,
         "loop_perimeter_mm": round(routed_len, 2),
         "routed_length_mm": round(routed_len, 2),
         "loop_area_mm2": round(area_mm2, 2),
@@ -2425,12 +2736,12 @@ def extract_loop_inductance(
 
 
 # ==============================================================================
-# 7. Dark-Orange Minimal Engineering 4-Panel Dashboard
+# 7. Veriment Dark Engineering 4-Panel Dashboard
 # ==============================================================================
 
 def plot_pcb_power_thermal_dashboard(
     geom: PCBGeometry,
-    primary_ir: DCIRResult,
+    primary_ir: Optional[DCIRResult],
     thermal: PCBThermalResult,
     hv_audit: HVClearanceAudit,
     out_png: Path | str,
@@ -2438,20 +2749,20 @@ def plot_pcb_power_thermal_dashboard(
     board_name: str = "PCB Power & Thermal",
     all_ir: Sequence[DCIRResult] = (),
 ) -> Path:
-    """Render Veriment Minimal Dark-Orange 4-panel DC IR / Current Crowding / 2.5D Thermal / Margin report."""
+    """Render Veriment dark 4-panel DC IR / Current Crowding / 2.5D Thermal / Margin report (supports thermal-only boards)."""
     out_p = Path(out_png)
     out_p.parent.mkdir(parents=True, exist_ok=True)
 
-    fig, axs = plt.subplots(2, 2, figsize=(13.8, 9.2), dpi=140, facecolor="#121212")
+    fig, axs = plt.subplots(2, 2, figsize=(13.8, 9.2), dpi=140, facecolor="#141414")
     fig.suptitle(
         f"{board_name} — Multi-Layer DC IR-Drop, Current Crowding & Coupled 2.5D Thermal",
-        fontsize=12.5, fontweight="bold", color="#f26c1d", y=0.975,
+        fontsize=12.5, fontweight="bold", color="#e6e6e6", y=0.975,
     )
     for ax in axs.flat:
-        ax.set_facecolor("#1a1a1a")
+        ax.set_facecolor("#1e1e1e")
         ax.tick_params(colors="#d4d4d4", labelsize=8.3)
         for sp in ax.spines.values():
-            sp.set_color("#333333")
+            sp.set_color("#4b4b4b")
 
     ext = [geom.bbox_mm[0], geom.bbox_mm[2], geom.bbox_mm[3], geom.bbox_mm[1]]  # KiCad Y-down origin top-left
     bpoly = np.asarray(geom.board_outline + [geom.board_outline[0]]) if geom.board_outline else None
@@ -2465,73 +2776,92 @@ def plot_pcb_power_thermal_dashboard(
 
     # Panel 1: DC IR-Drop / bounce map on worst/primary layer (mV magnitude from V_nom)
     ax = axs[0, 0]
-    drop_layers = {ly: np.abs(primary_ir.v_nom_v - vm) * 1e3 for ly, vm in primary_ir.v_maps.items()}
-    best_ly = max(drop_layers.keys(), key=lambda k: float(np.nanmax(drop_layers[k])) if not np.all(np.isnan(drop_layers[k])) else -1.0)
-    im1 = ax.imshow(drop_layers[best_ly], extent=ext, origin="upper", cmap="inferno", aspect="equal")
-    _draw_outline(ax)
-    cb1 = fig.colorbar(im1, ax=ax, fraction=0.045, pad=0.03)
-    cb1.ax.tick_params(colors="#d4d4d4", labelsize=7.5)
-    cb1.set_label("IR Drop (mV)", color="#cccccc", fontsize=8)
-    ax.set_title(
-        f"1. DC IR-Drop [{primary_ir.net_name} on {best_ly}] | Peak ΔV={primary_ir.v_drop_mv:.1f} mV",
-        color="#e6e6e6", fontsize=9.8, fontweight="bold",
-    )
+    if primary_ir is not None:
+        drop_layers = {ly: np.abs(primary_ir.v_nom_v - vm) * 1e3 for ly, vm in primary_ir.v_maps.items()}
+        best_ly = max(drop_layers.keys(), key=lambda k: float(np.nanmax(drop_layers[k])) if not np.all(np.isnan(drop_layers[k])) else -1.0)
+        im1 = ax.imshow(drop_layers[best_ly], extent=ext, origin="upper", cmap="inferno", aspect="equal")
+        _draw_outline(ax)
+        cb1 = fig.colorbar(im1, ax=ax, fraction=0.045, pad=0.03)
+        cb1.ax.tick_params(colors="#d4d4d4", labelsize=7.5)
+        cb1.set_label("IR Drop (mV)", color="#cccccc", fontsize=8)
+        ax.set_title(
+            f"1. DC IR-Drop [{primary_ir.net_name} on {best_ly}] | Peak ΔV={primary_ir.v_drop_mv:.1f} mV",
+            color="#e6e6e6", fontsize=9.8, fontweight="bold",
+        )
+    else:
+        ax.text(0.5, 0.5, "Thermal-Only Mode\n(No DC IR Rails Configured)", ha="center", va="center", color="#9ca3af", transform=ax.transAxes)
+        ax.set_title("1. DC IR-Drop Map (N/A)", color="#e6e6e6", fontsize=9.8, fontweight="bold")
 
     # Panel 2: Peak Current Density J across all layers + hotspot marker
     ax = axs[0, 1]
-    j_comb = np.zeros_like(next(iter(primary_ir.j_maps.values())))
-    for jm in primary_ir.j_maps.values():
-        j_comb = np.maximum(j_comb, jm)
-    im2 = ax.imshow(j_comb, extent=ext, origin="upper", cmap="magma", aspect="equal")
-    ax.scatter([primary_ir.j_max_xyz[0]], [primary_ir.j_max_xyz[1]], s=75, facecolors="none", edgecolors="#f26c1d", lw=2.0, label=f"Peak J={primary_ir.j_max_a_mm2:.1f} A/mm² ({primary_ir.j_max_xyz[2]})")
-    if primary_ir.i_via_worst_xy:
-        ax.scatter([primary_ir.i_via_worst_xy[0]], [primary_ir.i_via_worst_xy[1]], s=55, marker="^", color="#4ec968", label=f"Max Via={primary_ir.i_via_max_a:.2f} A")
-    _draw_outline(ax)
-    cb2 = fig.colorbar(im2, ax=ax, fraction=0.045, pad=0.03)
-    cb2.ax.tick_params(colors="#d4d4d4", labelsize=7.5)
-    cb2.set_label("Current Density (A/mm²)", color="#cccccc", fontsize=8)
-    ax.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.5, loc="lower right")
+    if primary_ir is not None and primary_ir.j_maps:
+        j_comb = np.zeros_like(next(iter(primary_ir.j_maps.values())))
+        for jm in primary_ir.j_maps.values():
+            j_comb = np.maximum(j_comb, jm)
+        im2 = ax.imshow(j_comb, extent=ext, origin="upper", cmap="magma", aspect="equal")
+        ax.scatter([primary_ir.j_max_xyz[0]], [primary_ir.j_max_xyz[1]], s=75, facecolors="none", edgecolors="#38b6ff", lw=2.0, label=f"Peak J={primary_ir.j_max_a_mm2:.1f} A/mm² ({primary_ir.j_max_xyz[2]})")
+        if primary_ir.i_via_worst_xy:
+            ax.scatter([primary_ir.i_via_worst_xy[0]], [primary_ir.i_via_worst_xy[1]], s=55, marker="^", color="#5fb38a", label=f"Max Via={primary_ir.i_via_max_a:.2f} A")
+        _draw_outline(ax)
+        cb2 = fig.colorbar(im2, ax=ax, fraction=0.045, pad=0.03)
+        cb2.ax.tick_params(colors="#d4d4d4", labelsize=7.5)
+        cb2.set_label("Current Density (A/mm²)", color="#cccccc", fontsize=8)
+        ax.legend(facecolor="#1e1e1e", edgecolor="#4b4b4b", labelcolor="#d4d4d4", fontsize=7.5, loc="lower right")
+    else:
+        ax.text(0.5, 0.5, "Thermal-Only Mode\n(No DC Current Density)", ha="center", va="center", color="#9ca3af", transform=ax.transAxes)
     ax.set_title("2. Current Density & Via Crowding (All Layers Max)", color="#e6e6e6", fontsize=9.8, fontweight="bold")
 
     # Panel 3: Coupled 2.5D Thermal Map
     ax = axs[1, 0]
     im3 = ax.imshow(thermal.t_map_c, extent=ext, origin="upper", cmap="hot", aspect="equal")
-    ax.scatter([thermal.t_hotspot_xy[0]], [thermal.t_hotspot_xy[1]], s=80, marker="x", color="#4ec968", lw=2.0, label=f"Tmax={thermal.t_max_c:.1f} °C (+{thermal.t_rise_c:.1f} K)")
+    ax.scatter([thermal.t_hotspot_xy[0]], [thermal.t_hotspot_xy[1]], s=80, marker="x", color="#5fb38a", lw=2.0, label=f"Tmax={thermal.t_max_c:.1f} °C (+{thermal.t_rise_c:.1f} K)")
     _draw_outline(ax)
     cb3 = fig.colorbar(im3, ax=ax, fraction=0.045, pad=0.03)
     cb3.ax.tick_params(colors="#d4d4d4", labelsize=7.5)
     cb3.set_label("Board Temp (°C)", color="#cccccc", fontsize=8)
-    ax.legend(facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.5, loc="lower right")
+    ax.legend(facecolor="#1e1e1e", edgecolor="#4b4b4b", labelcolor="#d4d4d4", fontsize=7.5, loc="lower right")
     ax.set_title(f"3. Coupled 2.5D Electro-Thermal (P_tot={thermal.total_power_w:.2f} W, Tamb={thermal.t_amb_c:.0f} °C)", color="#e6e6e6", fontsize=9.8, fontweight="bold")
 
-    # Panel 4: Rail & HV Clearance Audit Summary Bars
+    # Panel 4: Rail & HV Clearance Audit Summary Bars (with +20% xlim padding & left-aligned negative labels)
     ax = axs[1, 1]
-    ax.grid(True, axis="x", color="#2a2a2a", alpha=0.7, lw=0.6)
+    ax.grid(True, axis="x", color="#2d2d2d", alpha=0.75, lw=0.6)
     items: List[Tuple[str, float, str]] = []
-    for ir in (all_ir if all_ir else [primary_ir]):
-        items.append((f"{ir.net_name}\nΔV (mV)", ir.v_drop_mv, "#f26c1d"))
+    ir_show = list(all_ir) if all_ir else ([primary_ir] if primary_ir is not None else [])
+    for ir in ir_show:
+        items.append((f"{ir.net_name}\nΔV (mV)", ir.v_drop_mv, "#38b6ff"))
         items.append((f"{ir.net_name}\nR (mΩ)", ir.r_path_mohm, "#e5b53a"))
-    items.append(("Thermal\nRise (K)", thermal.t_rise_c, "#e05252" if thermal.t_rise_c > 55 else "#4ec968"))
+    items.append(("Thermal\nRise (K)", thermal.t_rise_c, "#e05252" if thermal.t_rise_c > 55 else "#5fb38a"))
     if hv_audit.pairs_checked > 0:
         hv_show = min(hv_audit.min_margin_mm, 10.0)
-        items.append(("HV Min\nMargin (mm)", hv_show, "#e05252" if hv_show < 0 else "#4ec968"))
+        items.append(("HV Min\nMargin (mm)", hv_show, "#e05252" if hv_show < 0 else "#5fb38a"))
 
     labels = [it[0] for it in items]
     vals = [it[1] for it in items]
     cols = [it[2] for it in items]
     y_pos = np.arange(len(items))
-    bars = ax.barh(y_pos, vals, color=cols, edgecolor="#333333", height=0.58)
+    bars = ax.barh(y_pos, vals, color=cols, edgecolor="#4b4b4b", height=0.58)
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels, color="#d4d4d4", fontsize=8.0)
     ax.invert_yaxis()
     ax.axvline(0.0, color="#666666", lw=0.9)
+    vmax_p = max([v for v in vals if v > 0.0], default=1.0)
+    vmin_n = min([v for v in vals if v < 0.0], default=0.0)
+    span_x = max(vmax_p - vmin_n, 1.0)
+    x_lo = (vmin_n - 0.22 * span_x) if vmin_n < 0.0 else 0.0
+    x_hi = vmax_p + 0.22 * span_x
+    ax.set_xlim(x_lo, x_hi)
+    pad_txt = 0.025 * span_x
     for b, v in zip(bars, vals):
-        ax.text(max(v, 0.0) + max(abs(max(vals, default=1.0)) * 0.02, 0.1), b.get_y() + b.get_height() * 0.5, f"{v:.2f}", va="center", color="#e6e6e6", fontsize=8.0)
+        ymid = b.get_y() + b.get_height() * 0.5
+        if v < 0.0:
+            ax.text(v - pad_txt, ymid, f"{v:.2f}", va="center", ha="right", color="#e6e6e6", fontsize=8.0)
+        else:
+            ax.text(v + pad_txt, ymid, f"{v:.2f}", va="center", ha="left", color="#e6e6e6", fontsize=8.0)
     ax.set_xlabel("Measured Value (mV / mΩ / K / mm)", color="#cccccc", fontsize=8.5)
     ax.set_title(f"4. Multi-Rail Power, Thermal & HV Clearance ({len(hv_audit.violations)} viol)", color="#e6e6e6", fontsize=9.8, fontweight="bold")
 
     fig.tight_layout(rect=[0, 0, 1, 0.945])
-    fig.savefig(out_p, dpi=140, facecolor="#121212")
+    fig.savefig(out_p, dpi=140, facecolor="#141414")
     plt.close(fig)
     return out_p
 
@@ -2599,10 +2929,30 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         h_top = float(cfg.get("h_conv_top_w_m2k", 12.0))
         h_bot = float(cfg.get("h_conv_bot_w_m2k", 10.0))
 
+        valid_rails: List[Dict[str, Any]] = []
         if rails:
+            # Pre-validate rails individually so one typoed rail/pad fails closed without crashing multi-board solves
+            for rcfg in rails:
+                try:
+                    solve_dc_ir_drop(
+                        geom,
+                        net_name=rcfg["net"],
+                        source_pads=rcfg["source_pads"],
+                        sinks=rcfg["sinks"],
+                        v_nom_v=float(rcfg.get("v_nom_v", 24.0)),
+                        dx_mm=rcfg.get("dx_mm"),
+                        t_uniform_c=t_amb,
+                    )
+                    valid_rails.append(rcfg)
+                except ValueError as exc:
+                    culprits.append(
+                        Culprit(f"{bname}:{rcfg.get('net', 'Rail')}", f"DC IR setup error: {exc}", Status.FAIL)
+                    )
+
+        if valid_rails:
             passes_val = int(cfg["passes"]) if "passes" in cfg else None
             ir_list, th_res = solve_coupled_electro_thermal(
-                geom, rails, component_power_w=comp_pwr, t_amb_c=t_amb,
+                geom, valid_rails, component_power_w=comp_pwr, t_amb_c=t_amb,
                 h_conv_top_w_m2k=h_top, h_conv_bot_w_m2k=h_bot,
                 passes=passes_val,
                 max_passes=int(cfg.get("max_passes", 8)),
@@ -2620,7 +2970,7 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         has_explicit_via_limit = "max_via_current_a" in cfg
         via_limit_a = float(cfg.get("max_via_current_a", 4.5))
 
-        for ir, rcfg in zip(ir_list, rails):
+        for ir, rcfg in zip(ir_list, valid_rails):
             max_vdrop = float(rcfg.get("max_vdrop_mv", cfg.get("max_vdrop_mv", 350.0)))
             worst_vdrop_mv = max(worst_vdrop_mv, ir.v_drop_mv)
             worst_j_amm2 = max(worst_j_amm2, ir.j_max_a_mm2)
@@ -2628,23 +2978,25 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             if ir.disconnected_sinks > 0:
                 culprits.append(Culprit(f"{bname}:{ir.net_name}", f"{ir.disconnected_sinks} sink pad(s) disconnected from source!", Status.FAIL))
             if ir.v_drop_mv > max_vdrop:
-                culprits.append(Culprit(f"{bname}:{ir.net_name}", f"DC IR drop {ir.v_drop_mv:.1f} mV > limit {max_vdrop:.1f} mV!", Status.FAIL))
+                sink_tag = f", worst sink={ir.worst_sink_ref}" if ir.worst_sink_ref else ""
+                culprits.append(
+                    Culprit(
+                        f"{bname}:{ir.net_name}",
+                        f"DC IR drop {ir.v_drop_mv:.1f} mV > limit {max_vdrop:.1f} mV (R_path={ir.r_path_mohm:.2f} mΩ, I={ir.total_current_a:.1f} A{sink_tag})!",
+                        Status.FAIL,
+                    )
+                )
             if ir.j_max_a_mm2 > j_limit_amm2:
                 jx, jy, jly = ir.j_max_xyz
                 culprits.append(Culprit(f"{bname}:{ir.net_name}", f"Current density crowding {ir.j_max_a_mm2:.1f} A/mm² > {j_limit_amm2:.1f} A/mm² at ({jx:.1f},{jy:.1f} {jly})!", Status.FAIL))
 
-            # Per-via / plated-THT barrel ampacity scaled by plated Cu area alongside 4.5 A default
+            # Per-via / plated-THT barrel ampacity: NEVER allow max_via_current_a to exceed physical barrel ampacity!
             worst_vr: Optional[Dict[str, Any]] = None
             worst_vr_ratio = 0.0
             worst_vr_lim = via_limit_a
             for vr in ir.via_currents:
                 amp_area = float(vr.get("ampacity_a", via_limit_a))
-                if vr.get("kind") == "tht":
-                    lim_vr = max(via_limit_a, amp_area)
-                elif has_explicit_via_limit:
-                    lim_vr = min(via_limit_a, amp_area) if float(vr.get("drill_mm", 0.6)) < 0.55 else via_limit_a
-                else:
-                    lim_vr = amp_area
+                lim_vr = min(via_limit_a, amp_area) if has_explicit_via_limit else amp_area
                 ratio = float(vr["current_a"]) / max(lim_vr, 1e-6)
                 if ratio > 1.0 and ratio > worst_vr_ratio:
                     worst_vr_ratio = ratio
@@ -2661,22 +3013,52 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
 
         worst_t_max_c = max(worst_t_max_c, th_res.t_max_c)
         if th_res.t_max_c > t_limit_c:
-            culprits.append(Culprit(f"{bname}:Thermal", f"Peak PCB temperature {th_res.t_max_c:.1f} °C > limit {t_limit_c:.1f} °C at {th_res.t_hotspot_xy}!", Status.FAIL))
+            hx, hy = th_res.t_hotspot_xy
+            near_fp = min(
+                geom.footprints,
+                key=lambda fp: math.hypot(fp.x - hx, fp.y - hy),
+                default=None,
+            )
+            near_str = ""
+            if near_fp is not None and math.hypot(near_fp.x - hx, near_fp.y - hy) <= 10.0:
+                near_str = f" near {near_fp.ref} ({near_fp.layer})"
+            culprits.append(
+                Culprit(
+                    f"{bname}:Thermal",
+                    f"Peak PCB temperature {th_res.t_max_c:.1f} °C > limit {t_limit_c:.1f} °C at ({hx:.1f}, {hy:.1f}) mm{near_str}!",
+                    Status.FAIL,
+                )
+            )
         for dmsg in th_res.diagnostics:
             culprits.append(Culprit(f"{bname}:ThermalDiag", dmsg, Status.WARN))
 
-        net_voltages = {str(k): float(v) for k, v in (cfg.get("net_voltages") or {}).items()}
         hv_min_dv = float(cfg.get("min_delta_v", 30.0))
-        hv_audit = audit_hv_clearance_creepage(
-            geom,
-            net_voltages,
-            standard=str(cfg.get("hv_standard", "IPC2221B")),
-            min_delta_v=hv_min_dv,
-            altitude_m=float(cfg.get("altitude_m", 2000.0)),
-            reinforced=bool(cfg.get("reinforced", False)),
-            cti_group=str(cfg.get("cti_group", "IIIb")),
-            pollution_degree=int(cfg.get("pollution_degree", 2)),
-        )
+        has_nv_key = "net_voltages" in cfg and cfg.get("net_voltages") is not None
+        net_voltages = {str(k): float(v) for k, v in (cfg.get("net_voltages") or {}).items()}
+        max_rail_v = max((abs(float(r.get("v_nom_v", 0.0))) for r in rails), default=0.0)
+        if (not has_nv_key) and max_rail_v < hv_min_dv:
+            hv_audit = HVClearanceAudit(
+                passed=True,
+                min_margin_mm=99.0,
+                pairs_checked=0,
+                violations=[],
+                pair_summaries=[],
+                diagnostics=[f"Low-voltage board (max rail {max_rail_v:.1f} V < {hv_min_dv:.1f} V) with no `net_voltages` declared; HV audit skipped."],
+            )
+        else:
+            hv_audit = audit_hv_clearance_creepage(
+                geom,
+                net_voltages,
+                standard=str(cfg.get("hv_standard", "IPC2221B")),
+                min_delta_v=hv_min_dv,
+                altitude_m=float(cfg.get("altitude_m", 2000.0)),
+                reinforced=bool(cfg.get("reinforced", False)),
+                cti_group=str(cfg.get("cti_group", "IIIb")),
+                pollution_degree=int(cfg.get("pollution_degree", 2)),
+            )
+        for hv_diag in hv_audit.diagnostics:
+            if has_nv_key or max_rail_v >= hv_min_dv:
+                culprits.append(Culprit(f"{bname}:HV_Diag", hv_diag, Status.WARN))
         if (
             len(net_voltages) >= 2
             and (max(net_voltages.values()) - min(net_voltages.values())) >= hv_min_dv
@@ -2702,7 +3084,7 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 )
             )
 
-        # Hot-loop inductance audits
+        # Hot-loop inductance audits (fail closed on missing/typoed loop nodes!)
         loops_out = []
         for lcfg in cfg.get("hot_loops", []):
             lres = extract_loop_inductance(
@@ -2710,15 +3092,20 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 di_dt_a_ns=float(lcfg.get("di_dt_a_ns", 1.0)),
                 trace_layer=str(lcfg.get("layer", "F.Cu")),
             )
-            max_over_v = lcfg.get("max_overshoot_v")
-            if max_over_v is not None and lres["v_overshoot_v"] > float(max_over_v):
-                culprits.append(Culprit(f"{bname}:{lcfg.get('name', 'HotLoop')}", f"Switching loop L={lres['l_loop_nh']:.1f} nH gives {lres['v_overshoot_v']:.1f} V > {max_over_v} V!", Status.FAIL))
+            lname = str(lcfg.get("name", "HotLoop"))
+            if lres.get("valid") is False or lres.get("error"):
+                culprits.append(Culprit(f"{bname}:{lname}", f"Invalid hot-loop definition: {lres.get('error')}", Status.FAIL))
+            else:
+                max_over_v = lcfg.get("max_overshoot_v")
+                if max_over_v is not None and lres["v_overshoot_v"] > float(max_over_v):
+                    culprits.append(Culprit(f"{bname}:{lname}", f"Switching loop L={lres['l_loop_nh']:.1f} nH gives {lres['v_overshoot_v']:.1f} V > {max_over_v} V!", Status.FAIL))
             loops_out.append(lres)
 
-        if ir_list:
-            slug = bname.lower().replace(" ", "_")
+        slug = bname.lower().replace(" ", "_")
+        prim_ir_plot = max(ir_list, key=lambda r: r.p_joule_w) if ir_list else None
+        if ir_list or comp_pwr:
             dash = plot_pcb_power_thermal_dashboard(
-                geom, max(ir_list, key=lambda r: r.p_joule_w), th_res, hv_audit,
+                geom, prim_ir_plot, th_res, hv_audit,
                 out_dir / f"pcb_power_thermal_{slug}.png",
                 board_name=bname, all_ir=ir_list,
             )
@@ -2754,7 +3141,7 @@ def run_pcb_power_thermal(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     "assumes": "Still air, bare board. No enclosure or heat sink",
                     "accuracy": "Parts are flat heat patches, so a chip's own case runs hotter. Not checked on a real board",
                 },
-                hand=_plate_check(geom, th_res),
+                hand=_plate_check(geom, th_res, h_air=h_top + h_bot),
             )
             scene_p = Path(out_dir) / f"pcb_thermal_{slug3}_scene3d.json"
             scene_p.write_text(json.dumps(scene, ensure_ascii=False), encoding="utf-8")

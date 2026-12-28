@@ -7,7 +7,9 @@ Claude Code Remote Control, and Codex all render identical zero-bloat decision b
 
 from __future__ import annotations
 
+import argparse
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import re
 import secrets
@@ -21,6 +23,7 @@ from env_core.review_widget import compute_row_gradient_crop
 
 
 BRIEFING_SCHEMA = "veriment.briefing.v1"
+MAX_RETAINED_BRIEFS = 50
 
 
 def _utc_now_iso() -> str:
@@ -75,7 +78,12 @@ def _compress_brief_image(
     if not src_path.is_file():
         return None
     with Image.open(src_path) as raw_im:
-        im = raw_im.convert("RGB")
+        if raw_im.mode in ("RGBA", "LA") or (raw_im.mode == "P" and "transparency" in raw_im.info):
+            rgba = raw_im.convert("RGBA")
+            canvas = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+            im = Image.alpha_composite(canvas, rgba).convert("RGB")
+        else:
+            im = raw_im.convert("RGB")
         orig_w, orig_h = im.size
         cropped = False
         if auto_crop and min(orig_w, orig_h) >= 64:
@@ -250,4 +258,54 @@ def build_static_briefing(
 
     _atomic_write_json(manifest_path, manifest)
     _atomic_write_json(briefs_dir / "latest.json", manifest)
+    _prune_old_briefs(briefs_dir, keep=MAX_RETAINED_BRIEFS)
     return manifest
+
+
+def _prune_old_briefs(briefs_dir: Path, keep: int = MAX_RETAINED_BRIEFS) -> None:
+    """Keep only the newest `keep` brief manifests and their associated images."""
+    try:
+        manifests = sorted(
+            (p for p in briefs_dir.glob("*.json") if p.name != "latest.json"),
+            key=lambda p: p.stat().st_mtime_ns,
+            reverse=True,
+        )
+        for stale in manifests[max(1, int(keep)):]:
+            stem = stale.stem
+            stale.unlink(missing_ok=True)
+            for img in briefs_dir.glob(f"{stem}_img*"):
+                img.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Thin CLI entrypoint (`python -m env_core.briefing`) for emitting 4-line mobile briefings."""
+    ap = argparse.ArgumentParser(prog="env-brief", description="Generate a 4-line static mobile briefing + cropped WebP visuals.")
+    ap.add_argument("--project", default=".", help="Hardware project directory.")
+    ap.add_argument("--title", required=True, help="Briefing title.")
+    ap.add_argument("--delta", action="append", default=[], help="Delta bullet (repeatable).")
+    ap.add_argument("--option", action="append", default=[], help="Decision option label (repeatable).")
+    ap.add_argument("--image", action="append", default=[], help="Source image path (repeatable, max 2).")
+    ap.add_argument("--scene", default=None, help="Optional 3D scene id.")
+    ap.add_argument("--url", default=None, help="Optional Workbench URL.")
+    ap.add_argument("--json", action="store_true", help="Emit JSON manifest instead of Markdown.")
+    args = ap.parse_args(list(argv) if argv is not None else None)
+    manifest = build_static_briefing(
+        args.project,
+        title=args.title,
+        delta_lines=args.delta,
+        options=args.option,
+        image_paths=args.image,
+        scene_id=args.scene,
+        workbench_url=args.url,
+    )
+    if args.json:
+        print(json.dumps(manifest, indent=2))
+    else:
+        print(manifest["markdown"])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

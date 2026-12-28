@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -184,12 +185,14 @@ class SolverRegistry:
         cache_dir = out_dir / ".cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
 
-        selected = set(only_solvers) if only_solvers else None
+        selected = set(only_solvers) if only_solvers is not None else None
         cards: List[GradeCard] = []
 
         self.load_project_plugins(design)
 
-        # Collect all referenced CAD, KiCad, lockfile, report & plugin files so cache auto-invalidates on ANY edit!
+        from env_core import check_freshness
+
+        # Collect all referenced CAD, KiCad, lockfile, evidence, CFD, report & plugin files so cache auto-invalidates on ANY edit!
         tracked_files: List[Path] = []
         if design.domain_blueprint:
             tracked_files.append(design.resolve_path(design.domain_blueprint))
@@ -198,16 +201,23 @@ class SolverRegistry:
         lock_fp = design.manifest_path.parent / "requirements.lock.json"
         if lock_fp.exists():
             tracked_files.append(lock_fp)
+        ev_fp = design.project_root / "evidence.yaml"
+        if ev_fp.exists():
+            tracked_files.append(ev_fp)
         mech = design.mechanical or {}
-        if "assembly_sc" in mech:
+        if "assembly_sc" in mech and mech["assembly_sc"]:
             tracked_files.append(design.resolve_path(mech["assembly_sc"]))
         for cfg_k in ("retention_config", "cavity_config"):
-            if cfg_k in mech:
+            if cfg_k in mech and mech[cfg_k]:
                 tracked_files.append(design.resolve_path(mech[cfg_k]))
         for pf in mech.get("part_files", []):
             tracked_files.append(design.resolve_path(pf))
         for rp in (mech.get("reports") or {}).values():
-            tracked_files.append(design.resolve_path(rp))
+            if rp:
+                tracked_files.append(design.resolve_path(rp))
+        # Include recursively linked .sc child parts so child edits invalidate solver caches
+        cad_file_map = check_freshness.cad_files(design.project_root)
+        tracked_files.extend(cad_file_map.values())
         elec = design.electronics or {}
         elec_entries = [elec]
         raw_boards = elec.get("boards")
@@ -221,17 +231,68 @@ class SolverRegistry:
                     if p.parent.exists():
                         tracked_files.extend(sorted(p.parent.glob("*.kicad_sch")))
                         tracked_files.extend(sorted(p.parent.glob("*.kicad_pcb")))
-        if "wire_lengths_json" in (design.harness or {}):
+        if "wire_lengths_json" in (design.harness or {}) and design.harness["wire_lengths_json"]:
             tracked_files.append(design.resolve_path(design.harness["wire_lengths_json"]))
-        for fp_spec in (design.fluids or {}).get("force_plugins", []):
+        fluids_cfg = design.fluids or {}
+        for fp_spec in fluids_cfg.get("force_plugins", []):
             rel = fp_spec["path"] if isinstance(fp_spec, dict) else fp_spec
-            tracked_files.append(design.resolve_path(rel))
+            if rel:
+                tracked_files.append(design.resolve_path(rel))
+        cfd_cfg = fluids_cfg.get("cfd") if isinstance(fluids_cfg.get("cfd"), dict) else {}
+        for cfd_k in ("hull_stl", "stl_path"):
+            if cfd_cfg.get(cfd_k):
+                tracked_files.append(design.resolve_path(cfd_cfg[cfd_k]))
+        comp_stls = cfd_cfg.get("component_stls")
+        if isinstance(comp_stls, dict):
+            for sp in comp_stls.values():
+                if sp:
+                    tracked_files.append(design.resolve_path(sp))
+        elif isinstance(comp_stls, list):
+            for sp in comp_stls:
+                if sp:
+                    tracked_files.append(design.resolve_path(sp))
+        # Include adversarial critic ledger candidate paths so ledger updates always invalidate solver caches
+        raw_proj = design.raw.get("project") if isinstance(design.raw.get("project"), dict) else {}
+        explicit_critic = raw_proj.get("critic_ledger") or (mech.get("reports") or {}).get("adversarial_critic_ledger")
+        if explicit_critic:
+            tracked_files.append(design.resolve_path(explicit_critic))
+        for critic_rel in (
+            "reports/adversarial_critic_ledger.json",
+            "reports/env_dossier/adversarial_critic_ledger.json",
+        ):
+            tracked_files.append(design.project_root / critic_rel)
+        tracked_files.append(out_dir / "adversarial_critic_ledger.json")
+        # Include software.emulation / software.sitl report, plugin, binary, and source files
+        sw_cfg = design.software or {}
+        emul_cfgs = [c for c in (sw_cfg.get("emulation"), sw_cfg.get("sitl")) if isinstance(c, dict)]
+        for ecfg in emul_cfgs:
+            for sk in ("report_json", "plant_plugin", "parm_file", "firmware_binary", "elf_path", "hex_path"):
+                if ecfg.get(sk):
+                    tracked_files.append(design.resolve_path(str(ecfg[sk])))
+            for lk in ("firmware_sources", "lua_scripts"):
+                for item in (ecfg.get(lk) or []):
+                    p = design.resolve_path(str(item))
+                    if p.is_file():
+                        tracked_files.append(p)
+                    elif p.is_dir():
+                        tracked_files.extend(sorted(c for c in p.rglob("*") if c.is_file()))
+            em_target = str(ecfg.get("target") or "mcu_sim").strip().lower()
+            if em_target != "mcu_sim":
+                tracked_files.append(out_dir / f"{em_target}_report.json")
+                tracked_files.append(out_dir / "sitl_report.json")
+                tracked_files.append(out_dir / "emulation_report.json")
+        # Include scripts/build_*.py and shared interfaces.yaml so critic freshness checks never serve stale cache
+        scripts_dir = design.project_root / "scripts"
+        if scripts_dir.exists():
+            tracked_files.extend(sorted(scripts_dir.rglob("build_*.py")))
+        for iface_cand in (design.project_root / "interfaces.yaml", design.project_root.parent / "interfaces.yaml"):
+            if iface_cand.exists():
+                tracked_files.append(iface_cand)
         tracked_files = list(dict.fromkeys(p for p in tracked_files if p.exists() and p.is_file()))
 
-        from env_core import check_freshness
-
         # Taken before the run, so CAD edited while checks are running counts as changed
-        cad_seen = check_freshness.fingerprint(design.project_root)
+        cad_seen = {rel: check_freshness._sha(p) for rel, p in cad_file_map.items()}
+        base_hash = design.content_hash(extra_files=tracked_files)
 
         for spec in self.all_specs():
             if int(spec.tier) > max_tier:
@@ -239,7 +300,7 @@ class SolverRegistry:
             if selected is not None and spec.solver_id not in selected:
                 continue
 
-            ckey = design.content_hash(extra_files=tracked_files, salt=f"{spec.solver_id}:v2")
+            ckey = hashlib.sha256(f"{base_hash}:{spec.solver_id}:v2".encode("utf-8")).hexdigest()[:16]
             cache_file = cache_dir / f"{spec.solver_id}_{ckey}.json"
 
             if use_cache and not force and cache_file.exists():
@@ -275,19 +336,20 @@ class SolverRegistry:
                 cards.extend(produced)
             except Exception as exc:
                 dt = time.perf_counter() - t0
-                cid = spec.check_ids[0] if spec.check_ids else spec.solver_id
-                cards.append(
-                    GradeCard(
-                        check_id=cid,
-                        title=f"Solver Error: {spec.solver_id}",
-                        discipline="system",
-                        tier=spec.tier,
-                        status=Status.ERROR,
-                        summary=f"{type(exc).__name__}: {exc}",
-                        solver=spec.solver_id,
-                        elapsed_s=dt,
+                cids = list(spec.check_ids) if spec.check_ids else [spec.solver_id]
+                for cid in cids:
+                    cards.append(
+                        GradeCard(
+                            check_id=cid,
+                            title=f"Solver Error: {spec.solver_id}",
+                            discipline="system",
+                            tier=spec.tier,
+                            status=Status.ERROR,
+                            summary=f"{type(exc).__name__}: {exc}",
+                            solver=spec.solver_id,
+                            elapsed_s=dt / max(len(cids), 1),
+                        )
                     )
-                )
 
         # Save aggregated cards JSON
         (out_dir / cards_filename).write_text(
@@ -295,7 +357,13 @@ class SolverRegistry:
             encoding="utf-8",
         )
         if cad_seen:
-            check_freshness.record(out_dir, cad_seen, [c.check_id for c in cards if not c.cached])
+            fresh_ids = [
+                c.check_id
+                for c in cards
+                if not c.cached and c.status not in (Status.ERROR, Status.SKIPPED, Status.UNVERIFIED)
+            ]
+            if fresh_ids:
+                check_freshness.record(out_dir, cad_seen, fresh_ids)
         return cards
 
 

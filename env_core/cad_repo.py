@@ -46,6 +46,40 @@ class CadError(ValueError):
     """Shown to the user as is."""
 
 
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    """Windows-safe `os.replace` retrying transient `PermissionError` (e.g. SolidCraft/AV handle)."""
+    for attempt in range(6):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt >= 5:
+                raise
+            time.sleep(0.005 * (attempt + 1))
+
+
+def _links_from_doc(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
+    by_id = {f.get("id"): f for f in doc.get("features") or []}
+    links = doc.get("links")
+    out = []
+    for x in links.values() if isinstance(links, dict) else []:
+        f = by_id.get(x.get("feature")) or {}
+        if x.get("path") and "component" in f:
+            out.append({"component": f["component"], "path": str(x["path"]).replace("\\", "/"), "bodies": f.get("body_names") or []})
+    return out
+
+
+def _links_from_bytes(data: bytes) -> List[Dict[str, Any]]:
+    z = sc_git_filter._read(data)
+    if z is None:
+        return []
+    try:
+        doc = json.loads(z.read("document.json"))
+    except (KeyError, ValueError):
+        return []
+    return _links_from_doc(doc) if isinstance(doc, dict) else []
+
+
 def _git(root: Path, *args: str, stdin: Optional[bytes] = None, timeout: float = 120) -> Optional[bytes]:
     try:
         r = subprocess.run(["git", "-C", str(root), "-c", "core.quotepath=off", *args], capture_output=True, timeout=timeout,
@@ -178,8 +212,11 @@ def setup(root: Path) -> Dict[str, Any]:
             before, after = before + len(data), after + len(zlib.compress(sc_git_filter.slim(data), 1))
         _git(t, "add", "--", ".gitattributes")
         known = [x for x in _text(t, "ls-files", "--", "*.sc").splitlines() if x]
-        if known and _git(t, "add", "--renormalize", "--", *known, timeout=1800) is None:
-            raise CadError("Git couldn't store the CAD files without their drawn shapes")
+        if known:
+            # Feed paths on stdin via --pathspec-from-file=- to avoid Windows 32,767-char CLI limit
+            pathspec = ("\n".join(known) + "\n").encode("utf-8")
+            if _git(t, "add", "--renormalize", "--pathspec-from-file=-", stdin=pathspec, timeout=1800) is None:
+                raise CadError("Git couldn't store the CAD files without their drawn shapes")
         notes.append("Commit this to finish: git commit -m \"Keep drawn CAD shapes out of Git\"")
     return {"before": before, "after": after, "notes": notes}
 
@@ -247,9 +284,13 @@ def draw(p: Path) -> bool:
         if sc_git_filter.slim(data) != small:
             return False
         mode = p.stat().st_mode
-        part = p.with_name(f".{p.name}.part")
-        part.write_bytes(data)
-        os.replace(part, p)
+        part = p.with_name(f".{p.name}.{os.getpid()}.{time.time_ns()}.part")
+        try:
+            part.write_bytes(data)
+            _replace_with_retry(part, p)
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
         p.chmod(mode)
         try:
             sc_git_filter.store(str(p.parent)).put(data, small)
@@ -264,15 +305,7 @@ def draw(p: Path) -> bool:
 
 
 def _links(p: Path) -> List[Dict[str, Any]]:
-    doc = cad_context._document(p)
-    by_id = {f.get("id"): f for f in doc.get("features") or []}
-    links = doc.get("links")
-    out = []
-    for x in links.values() if isinstance(links, dict) else []:
-        f = by_id.get(x.get("feature")) or {}
-        if x.get("path") and "component" in f:
-            out.append({"component": f["component"], "path": str(x["path"]).replace("\\", "/"), "bodies": f.get("body_names") or []})
-    return out
+    return _links_from_doc(cad_context._document(p))
 
 
 def _exact(p: Path) -> bool:
@@ -358,7 +391,7 @@ def relink(root: Path, asm: Path, moves: Dict[int, Path]) -> None:
 
     guard(root, asm)
     # The path is written relative to where the result is saved, so it is saved beside the original and moved over it
-    beside = asm.with_name(f".{asm.stem}.veriment_edit.sc")
+    beside = asm.with_name(f".{asm.stem}.{os.getpid()}.{time.time_ns()}.veriment_edit.sc")
     try:
         cmds = [{"command": "component.relink", "params": {"component": c, "path": str(p)}} for c, p in moves.items()]
         r = subprocess.run([resolve_solidcraft_exe(), "run", "-", "--in", str(asm), "--save", str(beside), "--results", "--quiet"],
@@ -366,7 +399,7 @@ def relink(root: Path, asm: Path, moves: Dict[int, Path]) -> None:
         if r.returncode or not beside.is_file():
             raise CadError(f"SolidCraft couldn't point {asm.name} at the new files: {' '.join((r.stderr or r.stdout).split())[:300]}")
         snapshot_design(asm, tag="pre_relink")
-        os.replace(beside, asm)
+        _replace_with_retry(beside, asm)
     finally:
         beside.unlink(missing_ok=True)
 
@@ -424,7 +457,19 @@ def move(root: Path, old: str, new: str) -> Dict[str, Any]:
         doc["part"] = _rel(root, b)
         _save(_record(root, _rel(root, b)), doc)
         r.unlink()
-    text = [_rel(root, q) for q in root.glob("*.yaml") if a.name in q.read_text(encoding="utf-8", errors="ignore")]
+    ref_candidates: List[Path] = [*root.glob("*.yaml"), *root.glob("*.yml")]
+    for sub, pat in (("views", "*.yaml"), ("views", "*.yml"), ("blockouts", "*.yaml"), ("cad", "*.py"), ("scripts", "*.py")):
+        sub_dir = root / sub
+        if sub_dir.is_dir():
+            ref_candidates.extend(sub_dir.glob(pat))
+    ps_md = root / "PROJECT_STATE.md"
+    if ps_md.is_file():
+        ref_candidates.append(ps_md)
+    text = sorted({
+        _rel(root, q)
+        for q in ref_candidates
+        if q.is_file() and a.name in q.read_text(encoding="utf-8", errors="ignore")
+    })
     return {"files": [_rel(root, b), *[_rel(root, q) for q, _ in users]],
             "warnings": [f"{', '.join(text)} still says {a.name}. Change it there too."] if text else []}
 
@@ -515,13 +560,37 @@ def used(root: Path, rel: str, roots: Iterable[Path] = ()) -> List[Dict[str, Any
             memo[p] = sum(x["times"] * ((x["path"] == target) + count(x["path"], (*trail, p))) for x in links[p])
         return memo[p]
 
-    out = [{"project": root.name, "path": _rel(root, p), "times": count(p), "direct": any(x["path"] == target for x in links[p])} for p in all_files if p != target and count(p)]
-    mine = design(target) if roots else ""
-    for other in roots:
-        other = Path(other).resolve()
-        if other == root:
-            continue
-        out += [{"project": other.name, "path": _rel(other, p), "times": 0, "direct": False, "copy": True} for p in files(other) if p.name == target.name or design(p) == mine]
+    out = [
+        {"project": root.name, "path": _rel(root, p), "times": n, "direct": any(x["path"] == target for x in links[p])}
+        for p in all_files
+        if p != target and (n := count(p))
+    ]
+    if roots:
+        mine = design(target)
+        target_doc_size = 0
+        try:
+            with zipfile.ZipFile(target) as zt:
+                target_doc_size = zt.getinfo("document.json").file_size
+        except (OSError, KeyError, zipfile.BadZipFile):
+            target_doc_size = 0
+        for other in roots:
+            other = Path(other).resolve()
+            if other == root:
+                continue
+            for p in files(other):
+                if p.name == target.name:
+                    out.append({"project": other.name, "path": _rel(other, p), "times": 0, "direct": False, "copy": True})
+                    continue
+                # Quick pre-filter on uncompressed document.json size before slim+SHA-256
+                if target_doc_size > 0:
+                    try:
+                        with zipfile.ZipFile(p) as zp:
+                            if abs(zp.getinfo("document.json").file_size - target_doc_size) > max(256, int(target_doc_size * 0.2)):
+                                continue
+                    except (OSError, KeyError, zipfile.BadZipFile):
+                        continue
+                if design(p) == mine:
+                    out.append({"project": other.name, "path": _rel(other, p), "times": 0, "direct": False, "copy": True})
     return sorted(out, key=lambda r: (r["project"] != root.name, not r["direct"], r["path"]))
 
 
@@ -740,9 +809,13 @@ def check_commit(root: Path) -> List[str]:
     gone = {k for k, v in kinds.items() if v == "D"}
     look = set(kinds) - gone | ({k for k in staged} if gone else set())
     for key in sorted(look):
-        if not (t / key).is_file():
+        blob_oid = staged.get(key)
+        if not blob_oid:
             continue
-        for ln in _links(t / key):
+        blob_bytes = _git(t, "cat-file", "blob", blob_oid)
+        if not blob_bytes:
+            continue
+        for ln in _links_from_bytes(blob_bytes):
             p = os.path.normpath(os.path.join(os.path.dirname(key), ln["path"])).replace(os.sep, "/")
             if p not in staged:
                 there = (t / p).is_file()
@@ -808,6 +881,7 @@ def _mb(n: float) -> str:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="env-cad", description="CAD files in Git: links, revisions, search, and small repositories.")
     ap.add_argument("--project", default=".", help="Project folder (default: here)")
+    ap.add_argument("--json", action="store_true", help="Emit JSON output where supported")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup", help="Keep drawn shapes out of Git and guard commits")
     sub.add_parser("status", help="Broken links, revisions and space")
@@ -838,12 +912,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"CAD in Git: {_mb(got['before'])} before, {_mb(got['after'])} now")
             print("\n".join(got["notes"]) or "Already set up")
         elif a.cmd == "status":
-            s, b = saving(root), broken(root)
-            print("Drawn shapes stay out of Git" if s.get("on") else f"{_mb(s.get('drawn', 0))} of {_mb(s.get('total', 0))} of CAD is drawn shape that Git doesn't need. Run: env-cad setup")
-            for x in b:
-                print(f"BROKEN LINK {x['assembly']}: {x['path']}" + (f" -> {x['to']} ({x['why']})" if x["to"] else f" {x['why'] or 'not found'}"))
-            for rel, x in released(root).items():
-                print(f"{x['label']:<28} {rel}")
+            s, b, revs = saving(root), broken(root), released(root)
+            if a.json:
+                print(json.dumps({"saving": s, "broken": b, "revisions": revs}, indent=2))
+            else:
+                print("Drawn shapes stay out of Git" if s.get("on") else f"{_mb(s.get('drawn', 0))} of {_mb(s.get('total', 0))} of CAD is drawn shape that Git doesn't need. Run: env-cad setup")
+                for x in b:
+                    print(f"BROKEN LINK {x['assembly']}: {x['path']}" + (f" -> {x['to']} ({x['why']})" if x["to"] else f" {x['why'] or 'not found'}"))
+                for rel, x in revs.items():
+                    print(f"{x['label']:<28} {rel}")
             return 1 if b else 0
         elif a.cmd == "draw":
             todo = undrawn(root)
@@ -863,11 +940,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             got = move(root, a.old, a.new)
             print("\n".join([f"Moved to {got['files'][0]}", *[f"Updated {f}" for f in got["files"][1:]], *got["warnings"]]))
         elif a.cmd == "find":
-            for r in find([root, *map(Path, a.roots)], " ".join(a.words)):
-                print(f"{r['project']}/{r['path']}  [{r['revision']}]" + ("" if r["kind"] == "file" else f"  {r['kind']}: {r['match']}"))
+            hits = find([root, *map(Path, a.roots)], " ".join(a.words))
+            if a.json:
+                print(json.dumps({"hits": hits}, indent=2))
+            else:
+                for r in hits:
+                    print(f"{r['project']}/{r['path']}  [{r['revision']}]" + ("" if r["kind"] == "file" else f"  {r['kind']}: {r['match']}"))
         elif a.cmd == "used":
             rows = used(root, a.part, map(Path, a.roots))
-            print("\n".join(f"{r['project']}/{r['path']}  " + ("the same part" if r.get("copy") else f"{r['times']} time{'s' if r['times'] != 1 else ''}{'' if r['direct'] else ', inside another assembly'}") for r in rows) or "Not used anywhere")
+            if a.json:
+                print(json.dumps({"used": rows}, indent=2))
+            else:
+                print("\n".join(f"{r['project']}/{r['path']}  " + ("the same part" if r.get("copy") else f"{r['times']} time{'s' if r['times'] != 1 else ''}{'' if r['direct'] else ', inside another assembly'}") for r in rows) or "Not used anywhere")
         elif a.cmd == "combine":
             from env_core import cad_merge
 

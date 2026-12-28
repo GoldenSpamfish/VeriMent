@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import struct
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 HEAD1 = 0xA3
@@ -71,12 +71,12 @@ class ArduPilotLogWriter:
         # Always define FMT (type 128) first per ArduPilot DataFlash specification
         self._register_fmt(128, "FMT", "BBnNZ", ["Type", "Length", "Name", "Format", "Columns"])
 
-        # Standard ArduSub / ArduPilot log message schemas
-        self._register_fmt(1, "ATT", "QccccCCCBB", ["TimeUS", "DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw", "ErrRP", "ErrYaw", "AEKF"])
+        # Standard ArduPilot DataFlash log message schemas (AP_Logger/LogStructure.h)
+        self._register_fmt(1, "ATT", "QccccCCCCB", ["TimeUS", "DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw", "ErrRP", "ErrYaw", "AEKF"])
         self._register_fmt(2, "RATE", "Qffffffffffff", ["TimeUS", "RDes", "R", "ROut", "PDes", "P", "POut", "YDes", "Y", "YOut", "ADes", "A", "AOut"])
-        self._register_fmt(3, "BARO", "QBfcfIffBf", ["TimeUS", "I", "Alt", "Press", "Temp", "CRt", "SMS", "Offset", "GndTemp", "Health"])
+        self._register_fmt(3, "BARO", "QBffcfIffB", ["TimeUS", "I", "Alt", "Press", "Temp", "CRt", "SMS", "Offset", "GndTemp", "Health"])
         self._register_fmt(4, "RCOU", "QHHHHHHHHHHHHHH", ["TimeUS", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11", "C12", "C13", "C14"])
-        self._register_fmt(5, "BAT", "QBfffffIfhB", ["TimeUS", "Inst", "Volt", "VoltR", "Curr", "CurrTot", "EnrgTot", "Temp", "Res", "RemPct", "Health"])
+        self._register_fmt(5, "BAT", "QBfffffcfhB", ["TimeUS", "Inst", "Volt", "VoltR", "Curr", "CurrTot", "EnrgTot", "Temp", "Res", "RemPct", "Health"])
         self._register_fmt(6, "IMU", "QBffffffIIfBB", ["TimeUS", "I", "GyrX", "GyrY", "GyrZ", "AccX", "AccY", "AccZ", "EG", "EA", "T", "GH", "AH"])
         self._register_fmt(7, "ESC", "QBifffhf", ["TimeUS", "Instance", "RPM", "RawRPM", "Volt", "Curr", "Temp", "CTot"])
         self._register_fmt(8, "MODE", "QMBB", ["TimeUS", "Mode", "ModeNum", "Rsn"])

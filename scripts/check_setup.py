@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -12,12 +13,18 @@ os.environ.setdefault("VERIMENT_LIVE_DISABLE", "1")
 bad = 0
 
 
+class _SkippedStep(Exception):
+    """Raised when an optional check cannot run yet and should be reported as SKIPPED."""
+
+
 def step(name, work):
     global bad
     t = time.time()
     try:
         said = work()
         print(f"  works    {name}: {said} ({time.time() - t:.0f} s)", flush=True)
+    except _SkippedStep as exc:
+        print(f"  SKIPPED  {name}: {str(exc).strip()[:300]} ({time.time() - t:.0f} s)", flush=True)
     except Exception as exc:  # noqa: BLE001 - every line should be tried
         bad += 1
         print(f"  FAILED   {name}: {type(exc).__name__}: {str(exc).strip()[:300]}", flush=True)
@@ -49,19 +56,37 @@ def main() -> int:
 
             from solvers.calculix_fea import run_calculix_fea
 
-            m = trimesh.load(d / "bar.stl", force="mesh")
+            bar_stl = d / "bar.stl"
+            if bar_stl.is_file():
+                m = trimesh.load(bar_stl, force="mesh")
+            else:
+                # Decouple FEA verification from cad() so a CAD error doesn't cause a spurious FileNotFoundError
+                m = trimesh.creation.box(extents=[12.0, 8.0, 100.0])
             s = run_calculix_fea(m, d / "fea", name="Bar", material="asa_fdm_bambu", mesh_size_mm=3.0, fixed_regions=[{"kind": "plane", "axis": "z", "side": "min"}], load_regions=[{"kind": "plane", "axis": "z", "side": "max", "center": [0, 0, 50], "force_N": [10, 0, 0]}])
-            hand = s["hand"][0]
-            if abs(hand["by_hand"] / hand["solved"] - 1) > 0.1:
-                raise RuntimeError(f"solved {hand['solved']} mm, but a hand calculation gives {hand['by_hand']} mm")
-            return f"bends {hand['solved']:.2f} mm, {hand['by_hand']:.2f} mm by hand"
+            hands = s.get("hand") or []
+            if not hands:
+                raise RuntimeError("CalculiX returned no hand-check comparison entries")
+            hand = hands[0]
+            solved = float(hand.get("solved", 0.0) or 0.0)
+            by_hand = float(hand.get("by_hand", 0.0) or 0.0)
+            if abs(solved) < 1e-12:
+                raise RuntimeError(f"CalculiX returned zero deflection (solved={solved} mm, hand={by_hand} mm)")
+            if abs(by_hand / solved - 1.0) > 0.1:
+                raise RuntimeError(f"solved {solved} mm, but a hand calculation gives {by_hand} mm")
+            return f"bends {solved:.2f} mm, {by_hand:.2f} mm by hand"
 
         def circuit():
-            (d / "rc.cir").write_text("RC\nV1 a 0 5\nR1 a b 1k\nR2 b 0 1k\n.op\n.print op v(b)\n.end\n")
+            (d / "rc.cir").write_text("RC\nV1 a 0 5\nR1 a b 1k\nR2 b 0 1k\n.op\n.print op v(b)\n.end\n", encoding="utf-8")
             r = subprocess.run(["ngspice", "-b", str(d / "rc.cir")], capture_output=True, text=True, timeout=60)
-            if "2.500000e+00" not in r.stdout:
-                raise RuntimeError(r.stderr or "no answer")
-            return "a divider gives 2.5 V"
+            if r.returncode != 0:
+                raise RuntimeError(f"ngspice exited with code {r.returncode}: {(r.stderr or r.stdout).strip()[:200]}")
+            m = re.search(r"v\(b\)\s*=\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)", r.stdout, re.IGNORECASE)
+            if not m:
+                raise RuntimeError(r.stderr or "could not parse v(b) from ngspice output")
+            vb = float(m.group(1))
+            if abs(vb - 2.5) > 1e-3:
+                raise RuntimeError(f"expected v(b)=2.5 V, got {vb:.6g} V")
+            return f"a divider gives {vb:.2f} V"
 
         def board():
             import runpy
@@ -71,7 +96,7 @@ def main() -> int:
             if not has_parts():
                 import cad_adapters.kicad.pcb_builder  # noqa: F401
 
-                return "ready. The parts library (10 MB) comes with your first new board"
+                raise _SkippedStep("KiCad parts library (10 MB) not downloaded yet; downloads on first new board")
 
             got = runpy.run_path(str(Path(__file__).resolve().parents[1] / "examples" / "fan_switch_board.py"))["build"](d / "board")
             if got["drc_errors"] or got["erc_errors"] or got["unconnected_items"] or not Path(got["exports"]["gerbers_zip"]).is_file():

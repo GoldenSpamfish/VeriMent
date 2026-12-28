@@ -31,6 +31,8 @@ FIRST = {
 }
 _lock = threading.Lock()
 _now: Dict[str, Dict[str, "Wait"]] = {}
+_file_cache_key: Optional[tuple[str, int, int]] = None
+_file_cache_val: Dict[str, List[List[Any]]] = {}
 
 
 def _file() -> Path:
@@ -38,9 +40,21 @@ def _file() -> Path:
 
 
 def _load() -> Dict[str, List[List[Any]]]:
+    global _file_cache_key, _file_cache_val
+    p = _file()
     try:
-        d = json.loads(_file().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
+        st = p.stat()
+    except OSError:
+        return {}
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    if _file_cache_key == key:
+        return {k: list(v) for k, v in _file_cache_val.items()}
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        out = d if isinstance(d, dict) else {}
+        _file_cache_key = key
+        _file_cache_val = out
+        return {k: list(v) for k, v in out.items()}
     except (OSError, ValueError):
         return {}
 
@@ -64,16 +78,21 @@ def guess(kind: str, size: float = 0, what: str = "") -> Optional[Dict[str, Any]
 
 
 def learn(kind: str, size: float, what: str, took: float) -> None:
+    global _file_cache_key, _file_cache_val
     with _lock:
         d = _load()
-        rows = [r for r in d.get(kind) or [] if r[0] != _id(what)]
+        raw_rows = d.get(kind) or []
+        rows = [r for r in raw_rows if isinstance(r, list) and len(r) == 3 and r[0] != _id(what)]
         d[kind] = [*rows, [_id(what), size, round(took, 2)]][-KEEP:]
         p = _file()
         try:
             p.parent.mkdir(parents=True, exist_ok=True)
-            t = p.with_suffix(f".{os.getpid()}.tmp")
+            t = p.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
             t.write_text(json.dumps(d), encoding="utf-8")
             os.replace(t, p)
+            st = p.stat()
+            _file_cache_key = (str(p), st.st_mtime_ns, st.st_size)
+            _file_cache_val = d
         except OSError:
             pass  # an estimate is never worth an error
 
@@ -105,8 +124,11 @@ def on(live_dir: Any, key: str, *, kind: str, size: float = 0, what: str = "") -
         learn(kind, size, what or key, time.time() - w.t)  # not after an error, which ends early
     finally:
         with _lock:
-            if _now.get(at, {}).get(key) is w:
-                del _now[at][key]
+            bucket = _now.get(at)
+            if bucket is not None and bucket.get(key) is w:
+                del bucket[key]
+                if not bucket:
+                    del _now[at]
 
 
 def active(live_dir: Any) -> List[Dict[str, Any]]:

@@ -60,31 +60,14 @@ def strip_studio_gradient(
     diff = np.linalg.norm(arr[:, :, :3] - row_bg[:, None, :], axis=2)
     is_bg_like = diff <= float(tol)
 
-    visited = np.zeros((h, w), dtype=bool)
-    q: deque[Tuple[int, int]] = deque()
-
-    def _enqueue(y: int, x: int) -> None:
-        if not visited[y, x] and is_bg_like[y, x]:
-            visited[y, x] = True
-            q.append((y, x))
-
-    for x in range(w):
-        _enqueue(0, x)
-        _enqueue(h - 1, x)
-    for y in range(h):
-        _enqueue(y, 0)
-        _enqueue(y, w - 1)
-
-    while q:
-        cy, cx = q.popleft()
-        if cy > 0:
-            _enqueue(cy - 1, cx)
-        if cy + 1 < h:
-            _enqueue(cy + 1, cx)
-        if cx > 0:
-            _enqueue(cy, cx - 1)
-        if cx + 1 < w:
-            _enqueue(cy, cx + 1)
+    # Fast C-level 4-connected border-touching background mask (~50x faster than Python deque BFS)
+    struct4 = ndimage.generate_binary_structure(2, 1)
+    labels, _ = ndimage.label(is_bg_like, structure=struct4)
+    border_labels = np.unique(
+        np.concatenate([labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]])
+    )
+    border_labels = border_labels[border_labels > 0]
+    visited = np.isin(labels, border_labels) if border_labels.size > 0 else np.zeros((h, w), dtype=bool)
 
     out = arr.astype(np.uint8)
     out[visited, 3] = 0

@@ -31,11 +31,15 @@ import argparse
 import csv
 from fnmatch import fnmatchcase
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
+import threading
+import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+import uuid
 import zipfile
 
 import yaml
@@ -177,8 +181,33 @@ def plan(root: Path, model: Optional[Path] = None, sets: int = 1) -> Dict[str, A
                 r["bodies"] += t["bodies"] if whole else [b]
     parts = sorted(rows.values(), key=lambda r: (list(KINDS).index(r["kind"]), r["body"]))
     boards = []
-    for pcb in sorted(root.glob("eda/*/*.kicad_pcb")) + sorted(root.glob("electronics/*/*.kicad_pcb")):
-        boards.append({"file": pcb.relative_to(root).as_posix(), "name": pcb.stem.replace("_", " "), "qty": sets})
+    seen_pcbs: set[str] = set()
+    skip_dirs = {".git", ".venv", "venv", "__pycache__", "node_modules", ".pytest_cache", "backups"}
+    for eda_base in (root / "eda", root / "electronics"):
+        if not eda_base.is_dir():
+            continue
+        stack: List[Tuple[Path, int]] = [(eda_base, 0)]
+        found_pcbs: List[Path] = []
+        while stack:
+            cur, depth = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for ent in it:
+                        nm = ent.name
+                        if nm.startswith("."):
+                            continue
+                        if ent.is_dir(follow_symlinks=False):
+                            if depth < 3 and nm not in skip_dirs:
+                                stack.append((Path(ent.path), depth + 1))
+                        elif ent.is_file(follow_symlinks=False) and nm.lower().endswith(".kicad_pcb") and not nm.startswith("_autosave"):
+                            found_pcbs.append(Path(ent.path))
+            except OSError:
+                continue
+        for pcb in sorted(found_pcbs):
+            rel = pcb.relative_to(root).as_posix()
+            if rel not in seen_pcbs:
+                seen_pcbs.add(rel)
+                boards.append({"file": rel, "name": pcb.stem.replace("_", " "), "qty": sets})
     wires = []
     for f in sorted((root / views.DIR).glob("*.yaml")):
         try:
@@ -222,11 +251,9 @@ def wire_files(wires: Sequence[Mapping[str, Any]], out: Path) -> Dict[str, Any]:
     """A page for each harness with every wire from pin to pin, and one list of every wire to cut."""
     import textwrap
 
-    import matplotlib
-
-    matplotlib.use("Agg")
-    from matplotlib.backends.backend_pdf import PdfPages
-    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_pdf import FigureCanvasPdf, PdfPages
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Rectangle
 
     out.mkdir(parents=True, exist_ok=True)
     rows, bare = [], []
@@ -241,11 +268,12 @@ def wire_files(wires: Sequence[Mapping[str, Any]], out: Path) -> Dict[str, Any]:
                 rows.append([h["id"], i + 1, each, p.get("color", ""), _mm(h.get("length")) or "", p.get("a", ""), p.get("b", ""), h.get("qty", 1)])
             for start in range(0, max(1, len(pins)), 24):
                 some = pins[start : start + 24]
-                fig = plt.figure(figsize=(11.69, 8.27))
+                fig = Figure(figsize=(11.69, 8.27))
+                FigureCanvasPdf(fig)
                 ax = fig.add_axes((0, 0, 1, 1))
                 ax.set(xlim=(0, 297), ylim=(0, 210))
                 ax.axis("off")
-                ax.add_patch(plt.Rectangle((10, 10), 277, 190, fill=False, lw=1))
+                ax.add_patch(Rectangle((10, 10), 277, 190, fill=False, lw=1))
                 ax.text(16, 189, h["id"], size=17, weight="bold", va="center")
                 ax.text(16, 181, "\n".join(textwrap.wrap(str(h.get("label") or ""), 120)[:2]), size=9, va="top")
                 for x, word, val in ((16, "Wire", h.get("gauge")), (90, "Cut length", h.get("length")), (150, "Make", h.get("qty", 1)), (180, "Protection", "\n".join(textwrap.wrap(str(h.get("protection") or "None"), 62)[:3]))):
@@ -261,7 +289,7 @@ def wire_files(wires: Sequence[Mapping[str, Any]], out: Path) -> Dict[str, Any]:
                     ax.text(209, y, str(p.get("b", "")), size=8, va="center")
                 low = top - max(0, len(some) - 1) * gap - 5
                 for x in (22, 205):
-                    ax.add_patch(plt.Rectangle((x, low), 70, top - low + 5, fill=False, lw=0.8, color="#444"))
+                    ax.add_patch(Rectangle((x, low), 70, top - low + 5, fill=False, lw=0.8, color="#444"))
                 for x, word, val in ((22, "End A", ends[0]), (205, "End B", ends[1])):
                     ax.text(x, top + 7, word, size=9, weight="bold")
                     ax.text(x, low - 3, "\n".join(textwrap.wrap(val, 46)[:4]), size=7, va="top")
@@ -270,7 +298,7 @@ def wire_files(wires: Sequence[Mapping[str, Any]], out: Path) -> Dict[str, Any]:
                 if h.get("note"):
                     ax.text(16, 22, "\n".join(textwrap.wrap(str(h["note"]), 190)[:3]), size=6.5, va="center")
                 pdf.savefig(fig)
-                plt.close(fig)
+                fig.clear()
     with open(out / "wire_cut_list.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["Harness", "Wire", "Gauge", "Color", "Cut length mm", "From", "To", "Quantity"])
@@ -299,6 +327,50 @@ def _stock(name: str) -> List[Dict[str, Any]]:
         return []
 
 
+def _out_names(parts: Sequence[Mapping[str, Any]]) -> Dict[Tuple[str, str], str]:
+    """Disambiguate output file stems when different .sc files contain same-named bodies."""
+    counts: Dict[Tuple[str, str], int] = {}
+    for r in parts:
+        if r.get("kind") == "buy":
+            continue
+        key = (str(r.get("kind") or ""), _name(str(r.get("body") or "")))
+        counts[key] = counts.get(key, 0) + 1
+    used: Dict[str, set[str]] = {}
+    out: Dict[Tuple[str, str], str] = {}
+    for r in parts:
+        if r.get("kind") == "buy":
+            continue
+        kind = str(r.get("kind") or "")
+        base = _name(str(r.get("body") or ""))
+        if counts.get((kind, base), 0) > 1:
+            stem = _name(Path(str(r.get("file") or "")).stem)
+            cand = f"{stem}__{base}" if stem and stem.lower() != base.lower() else base
+        else:
+            cand = base
+        taken = used.setdefault(kind, set())
+        final = cand
+        i = 2
+        while final.lower() in taken:
+            final = f"{cand}_{i}"
+            i += 1
+        taken.add(final.lower())
+        out[(str(r.get("file") or ""), str(r.get("body") or ""))] = final
+    return out
+
+
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    last_exc: Optional[OSError] = None
+    for attempt in range(6):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            last_exc = exc
+            time.sleep(0.005 * (attempt + 1))
+    if last_exc is not None:
+        raise last_exc
+
+
 def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), formats: Sequence[str] = ("step",), sets: int = 1, model: Optional[Path] = None, tell=lambda _t: None) -> Dict[str, Any]:
     """Write the folder. A part that can't be written is listed with the reason, never left out quietly."""
     root = Path(root).resolve()
@@ -307,6 +379,7 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
         raise ValueError(f"Unknown format {', '.join(bad)}. Choose from {', '.join(FORMATS)}")
     want = set(only or KINDS)
     d = plan(root, model, sets)
+    out_names = _out_names(d["parts"])
     out.mkdir(parents=True, exist_ok=True)
     for old in ("print", "cnc", "sheet", "cut", "other", "undecided", "boards", "wires"):
         if old in want and (out / old / ".made-by-veriment").is_file():
@@ -332,15 +405,21 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
 
     from cad_adapters.solidcraft.engine.sc_client import SolidCraftSession
 
-    for n, r in enumerate(todo):
-        tell(f"{n + 1} of {len(todo)}: {r['body']}")
-        r["files"], r["problems"] = [], []
-        try:
-            _part(cad(r["file"]), r, folder(r["kind"]), formats, tools, cuts)
-        except Exception as exc:  # noqa: BLE001 - one bad part mustn't lose the rest, and it's reported
-            r["problems"].append(str(exc).splitlines()[0][:240] if str(exc) else type(exc).__name__)
-    for old in open_.values():
-        old.close()
+    try:
+        for n, r in enumerate(todo):
+            tell(f"{n + 1} of {len(todo)}: {r['body']}")
+            r["files"], r["problems"] = [], []
+            try:
+                _part(cad(r["file"]), r, folder(r["kind"]), formats, tools, cuts, out_name=out_names.get((r["file"], r["body"])))
+            except Exception as exc:  # noqa: BLE001 - one bad part mustn't lose the rest, and it's reported
+                r["problems"].append(str(exc).splitlines()[0][:240] if str(exc) else type(exc).__name__)
+    finally:
+        for old in open_.values():
+            try:
+                old.close()
+            except Exception:
+                pass
+        open_.clear()
     if cuts:
         _cut_list(cuts, folder("cut"), d)
     if "boards" in want:
@@ -394,15 +473,22 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
     for b in d["boards"] if "boards" not in want else []:
         b.update({k: v for o in was.get("boards") or [] if o["file"] == b["file"] for k, v in o.items() if k in ("files", "problems")})
     slim = json.loads(json.dumps(d, default=str))
-    (out / "make.json").write_text(json.dumps(slim, indent=1) + "\n", encoding="utf-8")
+    mj = out / "make.json"
+    tmp_mj = out / f".make.json.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp_mj.write_text(json.dumps(slim, indent=1) + "\n", encoding="utf-8")
+        _replace_with_retry(tmp_mj, mj)
+    except Exception:
+        tmp_mj.unlink(missing_ok=True)
+        raise
     d["out"] = str(out)
     return d
 
 
-def _part(s: Any, r: Dict[str, Any], to: Path, formats: Sequence[str], tools: Sequence[Mapping[str, Any]], cuts: Dict[Tuple[str, float], List[Tuple[float, str]]]) -> None:
+def _part(s: Any, r: Dict[str, Any], to: Path, formats: Sequence[str], tools: Sequence[Mapping[str, Any]], cuts: Dict[Tuple[str, float], List[Tuple[float, str]]], *, out_name: Optional[str] = None) -> None:
     from env_core import drawings
 
-    name, kind, say = _name(r["body"]), r["kind"], dict(r["say"])
+    name, kind, say = out_name or _name(r["body"]), r["kind"], dict(r["say"])
     step = to / f"{name}.step"
     s.call_command("file.export", {"path": str(step), "bodies": [r["body"]]})
     for f in dict.fromkeys([*formats, *(["3mf"] if kind == "print" else [])]):
@@ -429,11 +515,9 @@ def _part(s: Any, r: Dict[str, Any], to: Path, formats: Sequence[str], tools: Se
 
 
 def _size(step: Path) -> Tuple[List[float], float]:
-    import gmsh
+    from env_core.drawings import gmsh_session
 
-    gmsh.initialize(interruptible=False)
-    try:
-        gmsh.option.setNumber("General.Terminal", 0)
+    with gmsh_session() as gmsh:
         gmsh.model.occ.importShapes(str(step))
         gmsh.model.occ.synchronize()
         solids = gmsh.model.getEntities(3)
@@ -441,8 +525,6 @@ def _size(step: Path) -> Tuple[List[float], float]:
             raise ValueError("the part isn't a closed solid")
         x = gmsh.model.getBoundingBox(-1, -1)
         return [x[k + 3] - x[k] for k in range(3)], sum(gmsh.model.occ.getMass(3, t) for _, t in solids)
-    finally:
-        gmsh.finalize()
 
 
 def _flat(step: Path, dxf: Path, r: Dict[str, Any], _thin: float) -> List[str]:
@@ -460,21 +542,24 @@ def _flat(step: Path, dxf: Path, r: Dict[str, Any], _thin: float) -> List[str]:
 
 def _plate(step: Path, thick: float, dxf: Path) -> bool:
     """A part with no bends: its largest face is what gets cut. False when it isn't one."""
-    import gmsh
+    from env_core.drawings import gmsh_session
 
-    gmsh.initialize(interruptible=False)
-    try:
-        gmsh.option.setNumber("General.Terminal", 0)
+    with gmsh_session() as gmsh:
         gmsh.model.occ.importShapes(str(step))
         gmsh.model.occ.synchronize()
         solids = gmsh.model.getEntities(3)
-        area, face = max((gmsh.model.occ.getMass(2, t), t) for _, t in gmsh.model.getEntities(2) if gmsh.model.getType(2, t) == "Plane")
-        if len(solids) != 1 or abs(gmsh.model.occ.getMass(3, solids[0][1]) - area * thick) > 0.004 * area * thick:
+        planes = [(gmsh.model.occ.getMass(2, t), t) for _, t in gmsh.model.getEntities(2) if gmsh.model.getType(2, t) == "Plane"]
+        if not planes or len(solids) != 1 or thick <= 0:
+            return False
+        area, face = max(planes)
+        if area <= 0 or abs(gmsh.model.occ.getMass(3, solids[0][1]) - area * thick) > 0.004 * area * thick:
             return False
         lo, hi = gmsh.model.getParametrizationBounds(2, face)
         n, o = gmsh.model.getNormal(face, [(a + b) / 2 for a, b in zip(lo, hi)]), gmsh.model.getValue(2, face, [0, 0])
         x = [a - b for a, b in zip(gmsh.model.getValue(2, face, [1, 0]), o)]
         k = sum(q * q for q in x) ** 0.5
+        if k <= 1e-12:
+            return False
         x = [q / k for q in x]
         y = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]]
         flat = lambda p: (sum(a * (b - c) for a, b, c in zip(x, p, o)), sum(a * (b - c) for a, b, c in zip(y, p, o)))  # noqa: E731
@@ -493,31 +578,36 @@ def _plate(step: Path, thick: float, dxf: Path) -> bool:
                 out += ["0", "LINE", "8", "CUT", "10", f"{x1:.5f}", "20", f"{y1:.5f}", "11", f"{x2:.5f}", "21", f"{y2:.5f}"]
         dxf.write_text("\n".join([*out, "0", "ENDSEC", "0", "EOF"]) + "\n", encoding="ascii")
         return True
-    finally:
-        gmsh.finalize()
 
 
 def _thickness(step: Path) -> float:
     """Sheet thickness: twice the volume over the area of its two faces, nearly exact for sheet."""
-    import gmsh
+    from env_core.drawings import gmsh_session
 
-    gmsh.initialize(interruptible=False)
-    try:
-        gmsh.option.setNumber("General.Terminal", 0)
+    with gmsh_session() as gmsh:
         gmsh.model.occ.importShapes(str(step))
         gmsh.model.occ.synchronize()
         v = sum(gmsh.model.occ.getMass(3, t) for _, t in gmsh.model.getEntities(3))
+        total_area = sum(gmsh.model.occ.getMass(2, t) for _, t in gmsh.model.getEntities(2))
+        if total_area <= 0:
+            return 0.0
+        guess = 2 * v / total_area
         flat = sorted((gmsh.model.occ.getMass(2, t), t) for _, t in gmsh.model.getEntities(2) if gmsh.model.getType(2, t) == "Plane")
+        if not flat:
+            return guess
         t = flat[-1][1]
         box = gmsh.model.getParametrizationBounds(2, t)
         mid = [(a + b) / 2 for a, b in zip(*box)]
         n, p = gmsh.model.getNormal(t, mid), gmsh.model.getValue(2, t, mid)
-        away = [abs(sum((q - w) * m for q, w, m in zip(gmsh.model.getValue(2, u, [(a + b) / 2 for a, b in zip(*gmsh.model.getParametrizationBounds(2, u))]), p, n))) for _, u in flat[:-1] if abs(abs(sum(a * b for a, b in zip(gmsh.model.getNormal(u, mid), n))) - 1) < 1e-6]
-        guess = 2 * v / sum(gmsh.model.occ.getMass(2, t) for _, t in gmsh.model.getEntities(2))
+        away = []
+        for _, u in flat[:-1]:
+            umid = [(a + b) / 2 for a, b in zip(*gmsh.model.getParametrizationBounds(2, u))]
+            nu = gmsh.model.getNormal(u, umid)
+            if abs(abs(sum(a * b for a, b in zip(nu, n))) - 1) < 1e-6:
+                pu = gmsh.model.getValue(2, u, umid)
+                away.append(abs(sum((q - w) * m for q, w, m in zip(pu, p, n))))
         near = [a for a in away if a > 0.2 and abs(a - guess) < 0.35 * guess]
         return min(near, key=lambda a: abs(a - guess)) if near else guess
-    finally:
-        gmsh.finalize()
 
 
 def _cut_list(cuts: Mapping[Tuple[str, float], List[Tuple[float, str]]], to: Path, d: Dict[str, Any]) -> None:
@@ -574,7 +664,8 @@ def one(root: Path, file: str, body: str, fmt: str) -> str:
     root = Path(root).resolve()
     if fmt not in FORMATS:
         raise ValueError(f"Unknown format {fmt}")
-    r = next((r for r in plan(root)["parts"] if r["file"] == file and r["body"] == body and r["kind"] != "buy"), None)
+    planned = plan(root)["parts"]
+    r = next((r for r in planned if r["file"] == file and r["body"] == body and r["kind"] != "buy"), None)
     if not r:
         raise ValueError("That part isn't in the design any more")
     from cad_adapters.solidcraft.engine.sc_client import SolidCraftSession
@@ -582,7 +673,8 @@ def one(root: Path, file: str, body: str, fmt: str) -> str:
     to = root / "make" / r["kind"]
     to.mkdir(parents=True, exist_ok=True)
     (to / ".made-by-veriment").touch()
-    out = to / f"{_name(body)}.{fmt}"
+    stem = _out_names(planned).get((file, body), _name(body))
+    out = to / f"{stem}.{fmt}"
     s = SolidCraftSession(root / file)
     try:
         s.call_command("file.export", {"path": str(out), "bodies": [body]})
@@ -592,12 +684,33 @@ def one(root: Path, file: str, body: str, fmt: str) -> str:
 
 
 def pack(out: Path) -> Path:
-    """The folder as one zip."""
+    """The folder as one zip, cached by max source mtime and written atomically."""
+    out = Path(out).resolve()
     to = out.with_suffix(".zip")
-    with zipfile.ZipFile(to, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted(out.rglob("*")):
-            if f.is_file() and not f.name.startswith("."):
-                z.write(f, f"{out.name}/{f.relative_to(out).as_posix()}")
+    src_files = [f for f in sorted(out.rglob("*")) if f.is_file() and not f.name.startswith(".")]
+    max_mtime_ns = 0
+    for f in src_files:
+        try:
+            mt = f.stat().st_mtime_ns
+            if mt > max_mtime_ns:
+                max_mtime_ns = mt
+        except OSError:
+            continue
+    try:
+        if to.is_file() and to.stat().st_mtime_ns >= max_mtime_ns and zipfile.is_zipfile(to):
+            return to
+    except OSError:
+        pass
+    tmp = to.parent / f".{to.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in src_files:
+                if f.is_file():
+                    z.write(f, f"{out.name}/{f.relative_to(out).as_posix()}")
+        _replace_with_retry(tmp, to)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     return to
 
 

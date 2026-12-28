@@ -10,9 +10,17 @@ import shutil
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from PIL import ExifTags, Image, ImageDraw, ImageFont, ImageOps
+from PIL import ExifTags, Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
-from inventory_core.elevation import approve_item_elevation, infer_missing_specs
+try:
+    import pillow_heif  # type: ignore
+
+    pillow_heif.register_heif_opener()
+    _HEIF_AVAILABLE = True
+except Exception:
+    _HEIF_AVAILABLE = False
+
+from inventory_core.elevation import approve_item_elevation, enforce_known_cots_guardrail, infer_missing_specs
 from inventory_core.part_numbers import assign_part_number
 from inventory_core.schema import (
     BBox,
@@ -27,7 +35,7 @@ from inventory_core.schema import (
 )
 from inventory_core.store import InventoryStore
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif"}
 VIDEO_EXTS = {".mov", ".mp4", ".m4v", ".mkv", ".webm", ".avi"}
 
 
@@ -167,7 +175,14 @@ def ingest_video(
     if not src.exists() or not src.is_file():
         raise FileNotFoundError(f"Video file not found: {src}")
 
-    probe = subprocess.run([ff, "-i", str(src)], capture_output=True, text=True, timeout=30)
+    probe = subprocess.run(
+        [ff, "-i", str(src)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
     probe_txt = probe.stderr or ""
     is_hdr = any(tok in probe_txt.lower() for tok in ("bt2020", "arib-std-b67", "smpte2084", "yuv420p10"))
     has_audio = "Audio:" in probe_txt
@@ -191,6 +206,8 @@ def ingest_video(
             [ff, "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", str(audio_dst)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
         )
         if aproc.returncode == 0 and audio_dst.exists() and audio_dst.stat().st_size > 0:
@@ -206,6 +223,8 @@ def ingest_video(
         [ff, "-y", "-i", str(src), "-vf", vf, "-q:v", "3", str(tmp_dir / "f_%05d.jpg")],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=300,
     )
     if fproc.returncode != 0:
@@ -282,8 +301,6 @@ def ingest_video(
         })
 
     shutil.rmtree(tmp_dir, ignore_errors=True)
-    if src.parent.resolve() == (store.root / "inbox").resolve():
-        src.unlink(missing_ok=True)
 
     contact_sheets = _build_contact_sheets(store, ingested, run_dir) if ingested else []
     if ingested or narration_rel:
@@ -305,6 +322,9 @@ def ingest_video(
         (run_dir / "intake_queue.json").write_text(json.dumps(queue_doc, indent=2), encoding="utf-8")
 
     store.save()
+    # Defer inbox deletion until AFTER intake_queue.json and store.save() succeed
+    if src.parent.resolve() == (store.root / "inbox").resolve():
+        src.unlink(missing_ok=True)
     return {
         "run_id": run_id,
         "kind": "video_walkthrough",
@@ -377,51 +397,74 @@ def ingest_photos(
 
     ingested: List[Dict[str, Any]] = []
     skipped_duplicates: List[str] = []
+    skipped_corrupt: List[Dict[str, str]] = []
+    inbox_to_unlink: List[Path] = []
+    inbox_dir = (store.root / "inbox").resolve()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
 
-    for idx, src in enumerate(sources):
-        with Image.open(src) as im_raw:
-            ts = _read_exif_timestamp(im_raw, src)
-            im_t = ImageOps.exif_transpose(im_raw).convert("RGB")
-            dhash = _dhash64(im_t)
-
-            if dhash in hashes and not attach_followup_id:
-                skipped_duplicates.append(src.name)
+    def _is_near_duplicate(cand_hash: str) -> bool:
+        if cand_hash in hashes:
+            return True
+        for existing_h in hashes:
+            try:
+                if len(existing_h) == 16 and _hamming64(cand_hash, existing_h) <= 2:
+                    return True
+            except ValueError:
                 continue
+        return False
 
-            slug = slugify_id(src.stem, "photo")
-            orig_dst = store.root / "photos" / "originals" / f"{stamp}_{idx:02d}_{slug}{src.suffix.lower()}"
-            web_dst = store.root / "photos" / "web" / f"{stamp}_{idx:02d}_{slug}.jpg"
-            orig_dst.parent.mkdir(parents=True, exist_ok=True)
-            web_dst.parent.mkdir(parents=True, exist_ok=True)
-            if src.resolve() != orig_dst.resolve():
-                shutil.copy2(src, orig_dst)
-
-            web_im = im_t.copy()
-            web_im.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
-            web_im.save(web_dst, format="JPEG", quality=jpeg_q, optimize=True)
-
-            web_rel = web_dst.relative_to(store.root).as_posix()
-            orig_rel = orig_dst.relative_to(store.root).as_posix()
-            hashes[dhash] = web_rel
-
-            ingested.append({
-                "code": f"P{len(ingested) + 1:02d}",
-                "original_name": src.name,
-                "original_photo": orig_rel,
-                "web_photo": web_rel,
-                "captured_at": ts.isoformat(),
-                "_ts_epoch": ts.timestamp(),
-                "dhash": dhash,
-                "width": web_im.width,
-                "height": web_im.height,
-                "parent_location_id": parent_location_id,
-                "followup_id": attach_followup_id,
+    for idx, src in enumerate(sources):
+        if src.suffix.lower() in (".heic", ".heif") and not _HEIF_AVAILABLE:
+            skipped_corrupt.append({
+                "file": src.name,
+                "reason": "HEIC/HEIF image requires optional `pillow-heif` package (`pip install pillow-heif`) or JPEG conversion.",
             })
+            continue
+        try:
+            with Image.open(src) as im_raw:
+                ts = _read_exif_timestamp(im_raw, src)
+                im_t = ImageOps.exif_transpose(im_raw).convert("RGB")
+                dhash = _dhash64(im_t)
 
-            # Remove consumed inbox file cleanly after saving to originals/
-            if src.parent.resolve() == (store.root / "inbox").resolve():
-                src.unlink(missing_ok=True)
+                if _is_near_duplicate(dhash) and not attach_followup_id:
+                    skipped_duplicates.append(src.name)
+                    continue
+
+                slug = slugify_id(src.stem, "photo")
+                orig_dst = store.root / "photos" / "originals" / f"{stamp}_{idx:02d}_{slug}{src.suffix.lower()}"
+                web_dst = store.root / "photos" / "web" / f"{stamp}_{idx:02d}_{slug}.jpg"
+                orig_dst.parent.mkdir(parents=True, exist_ok=True)
+                web_dst.parent.mkdir(parents=True, exist_ok=True)
+                if src.resolve() != orig_dst.resolve():
+                    shutil.copy2(src, orig_dst)
+
+                web_im = im_t.copy()
+                web_im.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+                web_im.save(web_dst, format="JPEG", quality=jpeg_q, optimize=True)
+
+                web_rel = web_dst.relative_to(store.root).as_posix()
+                orig_rel = orig_dst.relative_to(store.root).as_posix()
+                hashes[dhash] = web_rel
+
+                ingested.append({
+                    "code": f"P{len(ingested) + 1:02d}",
+                    "original_name": src.name,
+                    "original_photo": orig_rel,
+                    "web_photo": web_rel,
+                    "captured_at": ts.isoformat(),
+                    "_ts_epoch": ts.timestamp(),
+                    "dhash": dhash,
+                    "width": web_im.width,
+                    "height": web_im.height,
+                    "parent_location_id": parent_location_id,
+                    "followup_id": attach_followup_id,
+                })
+
+                if src.parent.resolve() == inbox_dir:
+                    inbox_to_unlink.append(src)
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            skipped_corrupt.append({"file": src.name, "reason": f"Unreadable image: {exc}"})
+            continue
 
     # Sort by capture timestamp and group EXIF bursts
     ingested.sort(key=lambda e: e["_ts_epoch"])
@@ -452,25 +495,31 @@ def ingest_photos(
         }
         (run_dir / "intake_queue.json").write_text(json.dumps(queue_doc, indent=2), encoding="utf-8")
 
-    # Auto-attach to follow-up / elevation target when requested
+    # Auto-attach ALL ingested photos to follow-up / elevation target when requested
     if attach_followup_id and ingested:
         fu = store.followups.get(attach_followup_id)
-        new_rel = ingested[0]["web_photo"]
         if fu is not None:
-            if new_rel not in fu.attached_photos:
-                fu.attached_photos.append(new_rel)
+            for ent in ingested:
+                new_rel = ent["web_photo"]
+                if new_rel not in fu.attached_photos:
+                    fu.attached_photos.append(new_rel)
+                if fu.target_item_id and fu.target_item_id in store.items:
+                    it = store.items[fu.target_item_id]
+                    if new_rel not in it.verification_photos:
+                        it.verification_photos.append(new_rel)
+                    it.elevation_status = ElevationStatus.PHOTO_SUBMITTED.value
             fu.status = "photo_attached"
-            if fu.target_item_id and fu.target_item_id in store.items:
-                it = store.items[fu.target_item_id]
-                if new_rel not in it.verification_photos:
-                    it.verification_photos.append(new_rel)
-                it.elevation_status = ElevationStatus.PHOTO_SUBMITTED.value
 
     store.save()
+    # Defer inbox deletion until AFTER intake_queue.json and store.save() succeed
+    for consumed in inbox_to_unlink:
+        consumed.unlink(missing_ok=True)
+
     return {
         "run_id": run_id if ingested else (video_runs[0]["run_id"] if video_runs else None),
         "ingested_count": len(ingested) + sum(v["ingested_count"] for v in video_runs),
         "skipped_duplicates": skipped_duplicates,
+        "skipped_corrupt": skipped_corrupt,
         "photos": ingested,
         "contact_sheets": contact_sheets,
         "video_runs": video_runs,
@@ -528,20 +577,8 @@ def apply_classification_proposal(
     for raw_item in data.get("items") or []:
         item = InventoryItem.from_dict(raw_item)
         # Hard anti-scrap guardrail: never allow unverified motors/bearings/electronics into known_cots
-        if (
-            item.design_policy == DesignPolicy.KNOWN_COTS.value
-            and item.category in ELEVATION_WORTHY_CATEGORIES
-            and (not item.mpn or (not item.datasheet_url and not item.key_specs))
-        ):
-            item.design_policy = DesignPolicy.PROTOTYPE_ONLY.value
-            item.missing_specs = infer_missing_specs(item)
-            item.elevation_status = ElevationStatus.CANDIDATE.value
+        if enforce_known_cots_guardrail(item):
             safety_downgrades.append(item.id)
-        elif item.design_policy == DesignPolicy.PROTOTYPE_ONLY.value and item.category in ELEVATION_WORTHY_CATEGORIES:
-            if not item.missing_specs:
-                item.missing_specs = infer_missing_specs(item)
-            if item.elevation_status == ElevationStatus.NONE.value:
-                item.elevation_status = ElevationStatus.CANDIDATE.value
 
         assign_part_number(store, item, overwrite=False)
         store.items[item.id] = item

@@ -1,8 +1,8 @@
 """The assembled board as one STEP file, for any CAD program: `env-pcb-cad board.kicad_pcb`.
 
 The board and every part are solids with their own names (`U1 LM5164`), so a mechanical engineer can measure to them, mate to
-them, or hide them. KiCad's models go in exactly as they are; other parts are the simple shapes from `parts3d.py`. With
-`--rooms`, the space each plug and its wires need is added as extra bodies called `ROOM J1`.
+them, or hide them. KiCad's models go in accurately (including non-unit `(scale ...)` via OCC scaling); other parts are the
+procedural shapes from `parts3d.py`. With `--rooms`, the space each plug and its wires need is added as extra bodies called `ROOM J1`.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from cad_adapters.kicad import board_model, parts3d
 from cad_adapters.kicad.sexpr import child_float, first_child, iter_children, parse_sexpr
+from cad_adapters.kicad.stackup import solder_mask_palette
 
 WORD = re.compile(r"'(?:[^']|'')*'|#(\d+)")
 
@@ -62,6 +63,22 @@ class Step:
         return [int(m[1]) for m in WORD.finditer(body) if m[1]]
 
     def rename(self, name: str) -> None:
+        """Rename the root PRODUCT associated with `self.definition` (safe on multi-product STEP assemblies — KICAD-22)."""
+        # Follow PRODUCT_DEFINITION -> PRODUCT_DEFINITION_FORMATION -> PRODUCT
+        pd_body = self.rows.get(self.definition, "")
+        for ref_pdf in self._refs(pd_body):
+            pdf_body = self.rows.get(ref_pdf, "")
+            if pdf_body.startswith("PRODUCT_DEFINITION_FORMATION"):
+                for ref_prod in self._refs(pdf_body):
+                    prod_body = self.rows.get(ref_prod, "")
+                    if prod_body.startswith("PRODUCT("):
+                        self.rows[ref_prod] = re.sub(
+                            r"^PRODUCT\('(?:[^']|'')*','(?:[^']|'')*'",
+                            lambda _: f"PRODUCT('{_say(name)}','{_say(name)}'",
+                            prod_body,
+                        )
+                        return
+        # Fallback: first PRODUCT entity
         for i, b in self.rows.items():
             if b.startswith("PRODUCT("):
                 self.rows[i] = re.sub(r"^PRODUCT\('(?:[^']|'')*','(?:[^']|'')*'", lambda _: f"PRODUCT('{_say(name)}','{_say(name)}'", b)
@@ -72,8 +89,15 @@ def _say(t: str) -> str:
     return "".join(c if " " <= c <= "~" else f"\\X2\\{ord(c):04X}\\X0\\" if ord(c) < 65536 else "?" for c in t).replace("'", "''")
 
 
+def _unit(v: Sequence[float]) -> List[float]:
+    ln = math.sqrt(sum(float(x) ** 2 for x in v))
+    if ln <= 1e-12:
+        return [1.0, 0.0, 0.0]
+    return [float(x) / ln for x in v]
+
+
 def _make(jobs: Sequence[Mapping[str, Any]]) -> None:
-    """Solids to STEP files, joined where they share a color. Runs in a program of its own, like the mesher."""
+    """Solids (or scaled STEP files) to STEP files, joined where they share a color. Runs in its own process."""
     import gmsh
 
     gmsh.initialize(interruptible=False)
@@ -82,13 +106,41 @@ def _make(jobs: Sequence[Mapping[str, Any]]) -> None:
         occ = gmsh.model.occ
         for job in jobs:
             gmsh.clear()
+            if "scale_step" in job:
+                # Apply non-unit 3D model scale geometrically via OCC so ISO 10303-21 DIRECTION vectors stay unit length (KICAD-22)
+                sx, sy, sz = [float(v) for v in job["scale"]]
+                ents = occ.importShapes(str(job["scale_step"]), highestDimOnly=False)
+                occ.dilate(ents, 0.0, 0.0, 0.0, sx, sy, sz)
+                occ.synchronize()
+                gmsh.write(job["out"])
+                continue
             if "outline" in job:
                 _plate(occ, job)
-                tones = [[0.09, 0.33, 0.22]]
+                tones = [list(job.get("board_rgb") or [0.09, 0.33, 0.22])]
             else:
                 by: Dict[Tuple[float, ...], List[Tuple[int, int]]] = {}
                 for s in job["solids"]:
-                    t = occ.addBox(s[1], s[2], s[3], s[4] - s[1], s[5] - s[2], s[6] - s[3]) if s[0] == "box" else occ.addCylinder(*s[1:8])
+                    if s[0] == "box":
+                        dx, dy, dz = s[4] - s[1], s[5] - s[2], s[6] - s[3]
+                        if abs(dx) < 1e-6 or abs(dy) < 1e-6 or abs(dz) < 1e-6:
+                            continue
+                        t = occ.addBox(s[1], s[2], s[3], dx, dy, dz)
+                    elif s[0] == "poly":
+                        pts2d, z0, z1 = s[1], float(s[2]), float(s[3])
+                        if len(pts2d) < 3 or abs(z1 - z0) < 1e-6:
+                            continue
+                        p_tags = [occ.addPoint(float(px), float(py), z0) for px, py in pts2d]
+                        loop = occ.addCurveLoop([occ.addLine(p_tags[i], p_tags[(i + 1) % len(p_tags)]) for i in range(len(p_tags))])
+                        surf = occ.addPlaneSurface([loop])
+                        ext = [e for e in occ.extrude([(2, surf)], 0, 0, z1 - z0) if e[0] == 3]
+                        if not ext:
+                            continue
+                        t = ext[0][1]
+                    else:
+                        L = math.sqrt(s[4] ** 2 + s[5] ** 2 + s[6] ** 2)
+                        if L < 1e-6 or s[7] < 1e-6:
+                            continue
+                        t = occ.addCylinder(*s[1:8])
                     by.setdefault(tuple(s[-1]), []).append((3, t))
                 of: Dict[int, Tuple[float, ...]] = {}
                 for tone, l in by.items():
@@ -103,7 +155,7 @@ def _make(jobs: Sequence[Mapping[str, Any]]) -> None:
 
 
 def _plate(occ: Any, job: Mapping[str, Any]) -> None:
-    """The bare board, with every hole big enough to matter."""
+    """The bare board, cutting ALL holes & slots via robust 3D boolean `occ.cut()` (safe on edge-touching slots — KICAD-22)."""
     z, h = -job["thick"], job["thick"]
 
     def ring(r: Sequence[float]) -> int:
@@ -111,21 +163,20 @@ def _plate(occ: Any, job: Mapping[str, Any]) -> None:
         return occ.addCurveLoop([occ.addLine(p[i], p[(i + 1) % len(p)]) for i in range(len(p))])
 
     loops = [ring(r) for r in job["outline"]]
-    slots = []
-    for d, x0, y0, x1, y1 in job["holes"]:
-        if math.hypot(x1 - x0, y1 - y0) < 1e-3:
-            loops.append(occ.addCurveLoop([occ.addCircle(x0, -y0, z, d / 2)]))
-        else:
-            slots.append((d, x0, y0, x1, y1))
     body = [e for e in occ.extrude([(2, occ.addPlaneSurface(loops))], 0, 0, h) if e[0] == 3]
-    tools = []
-    for d, x0, y0, x1, y1 in slots:
-        n = math.hypot(x1 - x0, y1 - y0)
-        tools += [(3, occ.addCylinder(x, -y, z - 1, 0, 0, h + 2, d / 2)) for x, y in ((x0, y0), (x1, y1))]
-        b = occ.addBox(-n / 2, -d / 2, z - 1, n, d, h + 2)
-        occ.rotate([(3, b)], 0, 0, 0, 0, 0, 1, math.atan2(-(y1 - y0), x1 - x0))
-        occ.translate([(3, b)], (x0 + x1) / 2, -(y0 + y1) / 2, 0)
-        tools.append((3, b))
+    tools: List[Tuple[int, int]] = []
+    for d, x0, y0, x1, y1 in job["holes"]:
+        if d <= 1e-4:
+            continue
+        if math.hypot(x1 - x0, y1 - y0) < 1e-3:
+            tools.append((3, occ.addCylinder(x0, -y0, z - 1.0, 0.0, 0.0, h + 2.0, d / 2.0)))
+        else:
+            n = math.hypot(x1 - x0, y1 - y0)
+            tools += [(3, occ.addCylinder(x, -y, z - 1.0, 0.0, 0.0, h + 2.0, d / 2.0)) for x, y in ((x0, y0), (x1, y1))]
+            b = occ.addBox(-n / 2.0, -d / 2.0, z - 1.0, n, d, h + 2.0)
+            occ.rotate([(3, b)], 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, math.atan2(-(y1 - y0), x1 - x0))
+            occ.translate([(3, b)], (x0 + x1) / 2.0, -(y0 + y1) / 2.0, 0.0)
+            tools.append((3, b))
     if tools:
         occ.cut(body, tools)
 
@@ -143,25 +194,49 @@ def _color(s: Step, solid: int, rgb: Sequence[float], n: int, clear: float = 0.0
     return n + len(rows)
 
 
+def _has_non_unit_scale(model: Mapping[str, Any]) -> bool:
+    sc = model.get("scale") or [1.0, 1.0, 1.0]
+    return any(abs(float(v) - 1.0) > 1e-4 for v in sc)
+
+
 def write(pcb: Path, out: Path, rooms: Optional[Mapping[str, Sequence[float]]] = None) -> Dict[str, Any]:
     pcb, out = Path(pcb), Path(out)
     tree = parse_sexpr(pcb.read_text(encoding="utf-8"), coerce_numbers=True)
     from cad_adapters.kicad.fab import Fab
 
-    fab = Fab(pcb)
+    fab = Fab(pcb, tree=tree)
     thick = child_float(first_child(tree, "general") or [None], "thickness", 1.6)
-    pairs = parts3d.footprints(pcb)
-    shape = parts3d.shapes([p for _, p in pairs])
+    board_rgb, _, _, _ = solder_mask_palette(fab.mask_color)
+    pairs = parts3d.footprints(pcb, tree=tree)
+    shape = parts3d.shapes([p for _, p in pairs], board_thick=thick)
     bodies: Dict[int, str] = {}
-    n = 60  # room for the assembly's own first entities
+    n = 60
     kinds: Dict[str, Tuple[Step, str]] = {}
     with tempfile.TemporaryDirectory() as tmp:
-        jobs = [{"out": f"{tmp}/board.step", "thick": thick, "outline": board_model._rings(fab.board.outline, 0.005), "holes": [[d, *a, *b] for d, a, b, _, _ in fab.drills if d >= 0.6]}]
-        drawn = {name: s for name, s in shape.items() if s["source"] in ("drawn", "estimate")}
-        for i, (name, s) in enumerate(drawn.items()):
+        jobs: List[Dict[str, Any]] = [{
+            "out": f"{tmp}/board.step",
+            "thick": thick,
+            "board_rgb": list(board_rgb),
+            "outline": board_model._rings(fab.board.outline, 0.005),
+            "holes": [[d, *a, *b] for d, a, b, _, _ in fab.drills if d >= 0.6],
+        }]
+        seen_keys = list(dict.fromkeys(p.shape_key() for _, p in pairs))
+        drawn = {skey: shape[skey] for skey in seen_keys if shape[skey]["source"] in ("drawn", "estimate")}
+        for i, (skey, s) in enumerate(drawn.items()):
             jobs.append({"out": f"{tmp}/{i}.step", "solids": s["solids"]})
+
+        # Pre-scale any KiCad STEP model that specifies non-unit `(scale (xyz ...))` (KICAD-22)
+        scaled_kicad: Dict[str, str] = {}
+        for i, skey in enumerate(seen_keys):
+            s = shape[skey]
+            if s["source"] == "kicad" and _has_non_unit_scale(s["model"]):
+                out_scaled = f"{tmp}/scaled_{i}.step"
+                jobs.append({"out": out_scaled, "scale_step": s["file"], "scale": s["model"]["scale"]})
+                scaled_kicad[skey] = out_scaled
+
         for i, (ref, r) in enumerate((rooms or {}).items()):
             jobs.append({"out": f"{tmp}/r{i}.step", "solids": [["box", *r, [0.23, 0.51, 0.96]]]})
+
         r = subprocess.run([sys.executable, "-m", "cad_adapters.kicad.board_step", "--make"], input=json.dumps(jobs), capture_output=True, text=True, timeout=600, cwd=Path(__file__).resolve().parents[2])
         if not all(Path(j["out"]).is_file() for j in jobs):
             raise RuntimeError(f"A shape couldn't be made: {(r.stderr or '').strip()[-200:]}")
@@ -183,22 +258,31 @@ def write(pcb: Path, out: Path, rooms: Optional[Mapping[str, Sequence[float]]] =
             return s
 
         use: List[Tuple[Step, str, Any]] = [(take(f"{tmp}/board.step", f"{pcb.stem} board"), "Board", None)]
-        for i, (name, s) in enumerate(drawn.items()):
-            kinds[name] = (take(f"{tmp}/{i}.step", name.split(":")[-1]), name)
-        for name, s in shape.items():
+        for i, (skey, s) in enumerate(drawn.items()):
+            base_name = skey.split("@@", 1)[0].split(":")[-1]
+            kinds[skey] = (take(f"{tmp}/{i}.step", base_name), skey)
+        for skey in seen_keys:
+            s = shape[skey]
             if s["source"] == "kicad":
-                kinds[name] = (take(s["file"], name.split(":")[-1]), name)
+                base_name = skey.split("@@", 1)[0].split(":")[-1]
+                step_src = scaled_kicad.get(skey, s["file"])
+                kinds[skey] = (take(step_src, base_name), skey)
+
         for g, p in pairs:
-            if p.name not in kinds:
+            skey = p.shape_key()
+            if skey not in kinds:
                 continue
             words = {str(q[1]).lower(): str(q[2]) for q in [*iter_children(g, "property"), *iter_children(g, "fp_text")] if len(q) > 2}
             m = board_model.matrix(g, thick)
-            if shape[p.name]["source"] == "kicad":  # and what the footprint itself does to its model
-                t = parts3d.spin(shape[p.name]["model"])
+            if shape[skey]["source"] == "kicad":
+                # Scale was already baked into geometry via OCC if non-unit, so apply pure rotation + offset here
+                m_rot_only = {**shape[skey]["model"], "scale": [1.0, 1.0, 1.0]}
+                t = parts3d.spin(m_rot_only)
                 m = [[sum(m[i][k] * t[k][j] for k in range(3)) + (m[i][3] if j == 3 else 0) for j in range(4)] for i in range(3)]
-            use.append((kinds[p.name][0], f"{words.get('reference', '?')} {words.get('value', '')}".strip(), m))
+            use.append((kinds[skey][0], f"{words.get('reference', '?')} {words.get('value', '')}".strip(), m))
         for i, ref in enumerate(rooms or {}):
             use.append((take(f"{tmp}/r{i}.step", f"ROOM {ref}", 0.75), f"ROOM {ref}", None))
+
     head = {
         1: "APPLICATION_CONTEXT('automotive design')", 2: "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#1)", 3: "PRODUCT_CONTEXT('',#1,'mechanical')", 4: f"PRODUCT('{_say(pcb.stem)}','{_say(pcb.stem)}','',(#3))",
         5: "PRODUCT_DEFINITION_FORMATION('','',#4)", 6: "PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design')", 7: "PRODUCT_DEFINITION('design','',#5,#6)", 8: "PRODUCT_DEFINITION_SHAPE('','',#7)", 9: "PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#4))",
@@ -212,13 +296,24 @@ def write(pcb: Path, out: Path, rooms: Optional[Mapping[str, Sequence[float]]] =
         if m is not None:
             num = lambda v: f"{v + 0.0:.7f}".rstrip("0") if v else "0."  # noqa: E731
             pt = lambda v: "(" + ",".join(num(round(q, 7)) for q in v) + ")"  # noqa: E731
-            bodies.update({n + 1: f"CARTESIAN_POINT('',{pt([m[k][3] for k in range(3)])})", n + 2: f"DIRECTION('',{pt([m[k][2] for k in range(3)])})", n + 3: f"DIRECTION('',{pt([m[k][0] for k in range(3)])})", n + 4: f"AXIS2_PLACEMENT_3D('',#{n + 1},#{n + 2},#{n + 3})"})
+            # Strictly unit-normalized DIRECTION vectors per ISO 10303-21 (KICAD-22)
+            z_dir = _unit([m[k][2] for k in range(3)])
+            x_dir = _unit([m[k][0] for k in range(3)])
+            bodies.update({
+                n + 1: f"CARTESIAN_POINT('',{pt([m[k][3] for k in range(3)])})",
+                n + 2: f"DIRECTION('',{pt(z_dir)})",
+                n + 3: f"DIRECTION('',{pt(x_dir)})",
+                n + 4: f"AXIS2_PLACEMENT_3D('',#{n + 1},#{n + 2},#{n + 3})",
+            })
             at = n + 4
             n += 4
             frames.append(at)
         bodies.update({
-            n + 1: f"NEXT_ASSEMBLY_USAGE_OCCURRENCE('{i}','{_say(name)}','',#7,#{s.definition},$)", n + 2: f"PRODUCT_DEFINITION_SHAPE('Placement','Placement of an item',#{n + 1})",
-            n + 3: f"ITEM_DEFINED_TRANSFORMATION('','',#{s.origin},#{at})", n + 4: f"( REPRESENTATION_RELATIONSHIP('','',#{s.shape},#19) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{n + 3}) SHAPE_REPRESENTATION_RELATIONSHIP() )", n + 5: f"CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{n + 4},#{n + 2})",
+            n + 1: f"NEXT_ASSEMBLY_USAGE_OCCURRENCE('{i}','{_say(name)}','',#7,#{s.definition},$)",
+            n + 2: f"PRODUCT_DEFINITION_SHAPE('Placement','Placement of an item',#{n + 1})",
+            n + 3: f"ITEM_DEFINED_TRANSFORMATION('','',#{s.origin},#{at})",
+            n + 4: f"( REPRESENTATION_RELATIONSHIP('','',#{s.shape},#19) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{n + 3}) SHAPE_REPRESENTATION_RELATIONSHIP() )",
+            n + 5: f"CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{n + 4},#{n + 2})",
         })
         n += 5
     head[19] = f"SHAPE_REPRESENTATION('',({','.join(f'#{k}' for k in frames)}),#14)"
@@ -229,7 +324,7 @@ def write(pcb: Path, out: Path, rooms: Optional[Mapping[str, Sequence[float]]] =
         for k in sorted({**head, **bodies}):
             f.write(f"#{k} = {head[k] if k in head else bodies[k]};\n")
         f.write("ENDSEC;\nEND-ISO-10303-21;\n")
-    return {"step": str(out), "parts": len(use), "estimate": sorted({p.name.split(":")[-1] for _, p in pairs if shape[p.name]["source"] == "estimate"})}
+    return {"step": str(out), "parts": len(use), "estimate": sorted({p.name.split(":")[-1] for _, p in pairs if shape[p.shape_key()]["source"] == "estimate"})}
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

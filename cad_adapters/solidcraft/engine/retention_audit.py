@@ -45,7 +45,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 import trimesh
 
-from antigravity_cad import sc_client as SC
+from . import sc_client as SC
 
 Vec3 = Tuple[float, float, float]
 
@@ -634,8 +634,14 @@ def audit_retention(
             adj[b].append(e)
 
     # 5. Global Connectivity BFS from GROUND bodies
-    ground_bodies = [b for b in cfg.get("ground_bodies", []) if b in struct_set]
-    if not ground_bodies and structural_bodies:
+    cfg_ground = list(cfg.get("ground_bodies", []) or [])
+    ground_bodies = [b for b in cfg_ground if b in struct_set]
+    if cfg_ground and not ground_bodies:
+        findings.append(Finding(
+            "CRITICAL", "INVALID_GROUND_BODIES", str(cfg_ground[0]),
+            f"Configured ground_bodies {cfg_ground} matched 0 structural bodies in assembly (fail-closed)!",
+        ))
+    elif not cfg_ground and not ground_bodies and structural_bodies:
         ground_bodies = [structural_bodies[0]]
     ground_set = set(ground_bodies)
 
@@ -678,37 +684,78 @@ def audit_retention(
         ))
 
     # 6. Per-Body 6-DOF Spin / Under-Constraint Check (for every grounded non-ground body!)
-    #    A body retained ONLY by bolted edges needs either:
-    #      - >= 2 bolts whose lines are NOT strictly collinear (spacing >= 5 mm OR angled axes), OR
-    #      - a declared mechanical capture/keyway alongside its bolt!
+    #    Evaluate ONLY the support cut separating `b` (and any ungrounded children dangling off `b`)
+    #    from `GROUND` — i.e., edges connecting `b` to neighbors that can still reach `GROUND`
+    #    WITHOUT traversing `b`. This closes both bypasses:
+    #      (a) child-body bolts joining `b` to its own ungrounded child `C` CANNOT satisfy `b`'s spin check;
+    #      (b) a declared joint to a child `C` (or an unverified/rotary declared joint) CANNOT exempt `b`!
+    _NON_ANTI_ROT_DECLARED = frozenset({
+        "DECLARED_PHYS",
+        "DECLARED_UNVERIFIED",
+        "DECLARED_UNKNOWN",
+        "DECLARED_PIVOT",
+        "DECLARED_HINGE",
+        "DECLARED_REVOLUTE",
+        "DECLARED_PIN",
+        "DECLARED_SINGLE_PIN",
+        "DECLARED_SLIP",
+        "DECLARED_SLIP_FIT",
+        "DECLARED_ADHESIVE_UNVERIFIED",
+    })
+
+    def _grounded_without(excluded: str) -> Set[str]:
+        reach: Set[str] = set(g for g in ground_set if g != excluded)
+        dq_g: deque[str] = deque(reach)
+        while dq_g:
+            cur_g = dq_g.popleft()
+            for eg in adj[cur_g]:
+                ng = eg.b if eg.a == cur_g else eg.a
+                if ng != excluded and ng not in reach:
+                    reach.add(ng)
+                    dq_g.append(ng)
+        return reach
+
     keyed_bodies = set(cfg.get("keyed_or_captured_bodies", ()))
     for b in structural_bodies:
         if b in ground_set or b not in visited:
             continue
-        inc = adj[b]
-        has_non_bolt = any(not e.kind.startswith("BOLTED") for e in inc)
+        support_nodes = _grounded_without(b)
+        support_edges = [
+            e for e in adj[b]
+            if (e.b if e.a == b else e.a) in support_nodes
+        ]
+        has_verified_non_bolt = any(
+            (not e.kind.startswith("BOLTED"))
+            and (e.kind.upper() not in _NON_ANTI_ROT_DECLARED)
+            for e in support_edges
+        )
         all_pts: List[Vec3] = []
         all_axes: List[Vec3] = []
-        for e in inc:
+        for e in support_edges:
             if e.kind == "BOLTED":
                 all_pts.extend(e.bolt_points)
                 all_axes.extend(e.bolt_axes)
-        if not has_non_bolt and b not in keyed_bodies:
+        if not has_verified_non_bolt and b not in keyed_bodies:
             if len(all_pts) == 1:
                 findings.append(Finding(
                     "FAIL", "SINGLE_BOLT_SPIN_DOF", b,
-                    f"Body `{b}` is attached by only 1 bolt with no anti-rotation key or second fastener (free to spin!).",
+                    f"Body `{b}` is attached to grounded structure by only 1 bolt with no verified anti-rotation key or second fastener (free to spin!).",
                 ))
             elif len(all_pts) >= 2:
-                # Verify bolts are not all strictly collinear along one single axis!
+                # Verify bolts in the support cut are not all strictly collinear along one single axis!
                 p0, a0 = all_pts[0], all_axes[0]
                 max_perp = max(_line_point_dist(p, p0, a0) for p in all_pts[1:])
                 min_align = min(abs(_vdot(a, a0)) for a in all_axes[1:])
                 if max_perp < 4.0 and min_align > 0.98:
                     findings.append(Finding(
                         "FAIL", "COLLINEAR_BOLTS_SPIN_DOF", b,
-                        f"Body `{b}` has {len(all_pts)} bolts all collinear within {max_perp:.2f} mm (free to spin around bolt axis!).",
+                        f"Body `{b}` has {len(all_pts)} support bolts all collinear within {max_perp:.2f} mm (free to spin around bolt axis!).",
                     ))
+            elif len(all_pts) == 0:
+                findings.append(Finding(
+                    "FAIL", "UNVERIFIED_NON_BOLT_RETENTION", b,
+                    f"Body `{b}` has 0 bolts to grounded structure and only unverified/rotary declared joint(s) ({[e.kind for e in support_edges]}).",
+                ))
 
     # 7. Exact 3D Own-Joint Tool-Access Raycast Check (catches trapped screws walled over by their own part!)
     # 8. Exact Unused / Orphan Hole Check (`UNUSED_ORPHAN_HOLE` — catches forgotten C4-duplicate or abandoned bores!)
@@ -729,7 +776,7 @@ def audit_retention(
             if bb and (roles.get(mn) == "ignore" or mn.startswith("Ref_")):
                 occupant_boxes.append((mn, np.asarray(bb["min"], dtype=float), np.asarray(bb["max"], dtype=float)))
 
-    if (check_tool_access or check_orphan_holes or check_seats) and screws:
+    if (check_orphan_holes and structural_bodies) or ((check_tool_access or check_seats) and screws):
         printed_non_ref = [b for b in structural_bodies if not b.startswith("Ref_")]
         captive_extra: Set[str] = set()
         for sc in screws:
@@ -780,7 +827,7 @@ def audit_retention(
                     return float(np.min(t[mask])) if np.any(mask) else None
 
                 # --- CHECK 7: Own-Joint Tool-Access Raycast (with Captive Pre-Installed Shear/Drive Pin Path) ---
-                if check_tool_access:
+                if check_tool_access and screws:
                     for sc in screws:
                         cspec = _match_captive_pin_spec(sc.body, captive_pin_map)
                         if cspec is not None:
@@ -833,7 +880,7 @@ def audit_retention(
                                 ))
 
                 # --- CHECK 9: Fastener Head Bearing-Seat Contact (360-deg ring check) ---
-                if check_seats:
+                if check_seats and screws:
                     for sc in screws:
                         if _match_captive_pin_spec(sc.body, captive_pin_map) is not None:
                             continue  # Cylindrical shear/dowel pins have no screw head bearing seat!

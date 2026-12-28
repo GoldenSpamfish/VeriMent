@@ -45,7 +45,7 @@ STATUSES = ("fixed", "flexible", "open")
 HOW = ("calculation", "cad", "simulation", "test", "measurement", "inspection", "quote", "user")
 WORD = {"failed": "Not met", "failed_paper": "Misses on paper", "open": "Not decided", "not_checked": "Not checked", "paper": "On paper", "met": "Met"}
 NONE_WRITTEN = "No requirements are written in system.yaml, so nothing can say whether the design is what was asked for."
-_SIGN = {"<=": "or less", ">=": "or more"}
+_SIGN = {"<=": "or less", ">=": "or more", "<": "less than", ">": "more than"}
 
 
 def _yaml(p: Path) -> Dict[str, Any]:
@@ -90,8 +90,18 @@ def holds(r: Dict[str, Any], result: Any) -> Optional[bool]:
     v, x = number(r.get("value")), number(result)
     if v is None or x is None:
         return None
-    op = str(r.get("operator") or ">=")
-    return x >= v if op == ">=" else x <= v if op == "<=" else abs(x - v) <= 1e-6 * max(1.0, abs(v))
+    op = str(r.get("operator") or ">=").strip()
+    if op == ">=":
+        return x >= v
+    if op == "<=":
+        return x <= v
+    if op == ">":
+        return x > v
+    if op == "<":
+        return x < v
+    if op == "!=":
+        return abs(x - v) > 1e-6 * max(1.0, abs(v))
+    return abs(x - v) <= 1e-6 * max(1.0, abs(v))
 
 
 def _sha(p: Path) -> str:
@@ -134,8 +144,13 @@ def load(root: Path, cards: Sequence[Dict[str, Any]] = (), outdated: Sequence[st
         final, met, old, why = False, None, [], ""
         d = {"result": "", "says": "", "how": "", "date": "", "files": []}
         card = by_card.get(str(r.get("by_check") or ""))
-        if card and str(card.get("status") or "").upper() in ("PASS", "WARN", "MARGINAL", "FAIL"):
-            met, final = str(card["status"]).upper() != "FAIL", True
+        card_st = str(card.get("status") or "").upper() if card else ""
+        if card and card_st in ("PASS", "WARN", "MARGINAL", "FAIL", "ERROR"):
+            met, final = card_st not in ("FAIL", "ERROR"), True
+            if card_st in ("WARN", "MARGINAL"):
+                why = f"Veriment check returned {card_st}."
+            elif card_st == "ERROR":
+                why = "Veriment check crashed with ERROR."
             old = ["the CAD"] if card.get("check_id") in outdated else []
             d.update(says=str(card.get("summary") or ""), how="veriment", date=str(card.get("timestamp_utc") or "")[:10])
         elif e:
@@ -218,10 +233,19 @@ def record(root: Path, rid: str, *, how: str, result: Any = None, met: Optional[
         raise ValueError("Give the file it came from (--file) or say what was seen (--says)")
     stamp: Dict[str, str] = {}
     for f in files:
-        p = Path(f) if Path(f).is_absolute() else root / f
+        raw_p = Path(f)
+        if raw_p.is_absolute():
+            p = raw_p
+        else:
+            cand = root / raw_p
+            p = cand if cand.is_file() else raw_p.resolve()
         if not p.is_file():
             raise ValueError(f"{f} isn't there")
-        stamp[Path(os.path.relpath(p, root)).as_posix()] = _sha(p)
+        try:
+            rel_key = Path(os.path.relpath(p, root)).as_posix()
+        except ValueError:
+            rel_key = p.resolve().as_posix()
+        stamp[rel_key] = _sha(p)
     e: Dict[str, Any] = {"id": str(r.get("id") or r.get("name")), "how": how}
     if number(result) is not None:
         e["result"] = number(result)
@@ -317,16 +341,29 @@ def write_table(root: Path, rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
 
 def print_state(root: Path, as_json: bool = False) -> int:
     """List every requirement. 1 when the list has problems or something isn't met, so a script or an agent notices."""
+    import sys
     from env_core.workbench_modes import requirements
 
     d = requirements(root)
     if as_json:
-        print(json.dumps(d, indent=1, ensure_ascii=False))
+        text = json.dumps(d, indent=1, ensure_ascii=False)
+        try:
+            print(text)
+        except UnicodeEncodeError:
+            print(json.dumps(d, indent=1, ensure_ascii=True))
     else:
+        enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+
+        def _safe_print(line: str) -> None:
+            try:
+                print(line)
+            except UnicodeEncodeError:
+                print(line.encode(enc, errors="replace").decode(enc, errors="replace"))
+
         for x in d["items"]:
-            print(f"  {x['id']:14s} {x['word']:16s} {x['name'][:44]:44s} {x['target'][:44]:44s} {(x['result'] or x['says'])[:40]}{'  (old: ' + ', '.join(x['outdated']) + ' changed)' if x['outdated'] else ''}")
+            _safe_print(f"  {x['id']:14s} {x['word']:16s} {x['name'][:44]:44s} {x['target'][:44]:44s} {(x['result'] or x['says'])[:40]}{'  (old: ' + ', '.join(x['outdated']) + ' changed)' if x['outdated'] else ''}")
         if d["total"]:
-            print(f"\n{summary(d)}.")
+            _safe_print(f"\n{summary(d)}.")
         for p in d["problems"]:
-            print(f"  fix: {p}")
+            _safe_print(f"  fix: {p}")
     return 1 if d["problems"] or d["count"]["failed"] or d["count"]["failed_paper"] else 0

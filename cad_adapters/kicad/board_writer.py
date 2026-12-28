@@ -78,7 +78,7 @@ def schematic_for_everyone(text: str) -> str:
 
     def fix(n: Any) -> None:
         for x in n if isinstance(n, list) else []:
-            if tag_name(x) == "property":  # `hide` sits inside the text effects in the older format
+            if tag_name(x) == "property":
                 bare = [y for y in x if isinstance(y, Sym) and str(y) == "hide"]
                 if bare:
                     x[:] = [y for y in x if not (isinstance(y, Sym) and str(y) == "hide")]
@@ -94,7 +94,6 @@ def schematic_for_everyone(text: str) -> str:
     for sym in iter_children(first_child(tree, "lib_symbols") or [], "symbol"):
         if first_child(sym, "power") is None:
             continue
-        # Newer libraries leave a power symbol's pin without a name. KiCad 7 takes the net from it
         for unit in iter_children(sym, "symbol"):
             for pin in iter_children(unit, "pin"):
                 name = first_child(pin, "name")
@@ -124,36 +123,53 @@ def _find(fp_id: str, folders: Sequence[Path]) -> Path:
     raise FileNotFoundError(f"Footprint {fp_id} isn't in {', '.join(map(str, folders))}")
 
 
-def _mirror(node: Any) -> None:
-    """Turn a part over, left to right, the way KiCad stores it."""
+def _flip_back(node: Any, *, in_pad: bool = False) -> None:
+    """Explicit Y-flip matching KiCad's `B.Cu` local frame (fixes KICAD-14 chamfer & drill-offset flip).
+
+    In KiCad's `.kicad_pcb` representation, a `B.Cu` footprint is stored with `(at fx fy (180-rot)%360)` and
+    local geometry reflected across the horizontal X-axis: `y -> -y`, `at[3] -> -at[3]`, `chamfer` swaps
+    `top`/`bottom`, `rect_delta` negates `dy`, `(drill (offset dx dy))` negates `dy`, and layers swap `F.` <-> `B.`.
+    """
     for x in node if isinstance(node, list) else []:
         if not isinstance(x, list):
             continue
         t = tag_name(x)
-        if t in ("at", "start", "mid", "end", "center", "xy", "offset") and len(x) > 2:
-            x[1] = _n(-float(x[1]))
-        elif t == "layer":
+        if t == "model":
+            continue
+        if t == "layer" and len(x) > 1:
             x[1] = _swap(str(x[1]))
-        elif t == "layers":
+            continue
+        if t == "layers":
             x[1:] = [_swap(str(y)) for y in x[1:]]
-        elif t == "rect_delta":
+            continue
+        if t in ("start", "mid", "end", "center", "xy") and len(x) > 2:
+            if not in_pad:
+                x[2] = _n(-float(x[2]))
+            continue
+        if t == "at" and len(x) > 2:
             x[2] = _n(-float(x[2]))
-        elif t == "chamfer":
-            x[1:] = [S(str(y).replace("left", "#").replace("right", "left").replace("#", "right")) for y in x[1:]]
-        if t != "model":
-            _mirror(x)
+            if len(x) > 3 and not isinstance(x[3], Sym):
+                x[3] = _n(-float(x[3]))
+            continue
+        if t == "offset" and len(x) > 2:
+            x[2] = _n(-float(x[2]))
+            continue
+        if t == "rect_delta" and len(x) > 2:
+            x[2] = _n(-float(x[2]))
+            continue
+        if t == "chamfer":
+            x[1:] = [S(str(y).replace("top", "#").replace("bottom", "top").replace("#", "bottom")) for y in x[1:]]
+            continue
+        _flip_back(x, in_pad=(in_pad or t == "pad"))
 
 
 def footprint(comp: Dict[str, Any], folders: Sequence[Path], net_of: Dict[Tuple[str, str], str], codes: Dict[str, int], full: Dict[str, set]) -> List[Any]:
     ref, side, rot = comp["ref"], comp.get("side", "F"), float(comp.get("rot", 0.0))
     src = older(parse_sexpr(_find(comp["footprint"], folders).read_text(encoding="utf-8"), coerce_numbers=True))
     back = side == "B"
-    turn = (180.0 - rot) % 360.0 if back else rot % 360.0  # mirrored left to right, so the angle counts from the other side
+    turn = (180.0 - rot) % 360.0 if back else rot % 360.0
     if back:
-        _mirror(src)
-        # Stored turned by 180 degrees, so the numbers in the file match what KiCad writes
-        for x in src:
-            _half_turn(x)
+        _flip_back(src)
     out: List[Any] = [S("footprint"), comp["footprint"], [S("layer"), "B.Cu" if back else "F.Cu"], _id(), [S("at"), _n(comp["x"]), _n(comp["y"]), *([_n(turn)] if turn else [])]]
     for t in ("descr", "tags"):
         x = first_child(src, t)
@@ -216,23 +232,16 @@ def footprint(comp: Dict[str, Any], folders: Sequence[Path], net_of: Dict[Tuple[
         elif t == "model" and not comp.get("custom_3d_model"):
             out.append(x)
     if comp.get("custom_3d_model"):
-        out.append([S("model"), str(comp["custom_3d_model"]), [S("offset"), [S("xyz"), 0, 0, 0]], [S("scale"), [S("xyz"), 1, 1, 1]], [S("rotate"), [S("xyz"), 0, 0, 0]]])
+        off = comp.get("custom_3d_offset") or (0, 0, 0)
+        sc = comp.get("custom_3d_scale") or (1, 1, 1)
+        rt = comp.get("custom_3d_rotate") or (0, 0, 0)
+        out.append([
+            S("model"), str(comp["custom_3d_model"]),
+            [S("offset"), [S("xyz"), _n(off[0]), _n(off[1]), _n(off[2])]],
+            [S("scale"), [S("xyz"), _n(sc[0]), _n(sc[1]), _n(sc[2])]],
+            [S("rotate"), [S("xyz"), _n(rt[0]), _n(rt[1]), _n(rt[2])]],
+        ])
     return out
-
-
-def _half_turn(node: Any) -> None:
-    if not isinstance(node, list) or tag_name(node) == "model":
-        return
-    if tag_name(node) in ("start", "mid", "end", "center", "xy") or (tag_name(node) == "at" and len(node) > 2):
-        node[1], node[2] = _n(-float(node[1])), _n(-float(node[2]))
-        if tag_name(node) == "at" and len(node) > 3 and not isinstance(node[3], Sym):
-            node[3] = _n(-float(node[3]))
-        return
-    for x in node:
-        # A pad's own shape turns with its angle, so only where it sits is moved
-        if tag_name(node) == "pad" and tag_name(x) != "at":
-            continue
-        _half_turn(x)
 
 
 # --- Filling zones ----------------------------------------------------------------------------
@@ -247,35 +256,55 @@ def _polys(g: Any) -> List[Any]:
 
 
 def one_ring(poly: Any) -> List[Tuple[float, float]]:
-    """A shape with holes as one outline: each hole is reached through a cut without width, as KiCad stores it."""
+    """A shape with holes as one outline: each hole is spliced via a visibility-verified non-crossing cut (KICAD-15)."""
+    from shapely.geometry import LineString
+
     ring = [tuple(p[:2]) for p in poly.exterior.coords][:-1]
-    for hole in sorted((list(h.coords)[:-1] for h in poly.interiors), key=lambda h: min(p[0] for p in h)):
-        hole = [tuple(p[:2]) for p in hole]
-        k = min(range(len(hole)), key=lambda i: hole[i])
-        hx, hy = hole[k]
-        best = None
-        for i in range(len(ring)):  # straight left from the hole's leftmost corner to the nearest side
-            (ax, ay), (bx, by) = ring[i], ring[(i + 1) % len(ring)]
-            if ay == by:
-                if ay == hy and min(ax, bx) <= hx:
-                    x = min(hx, max(ax, bx))
+    holes = sorted((list(h.coords)[:-1] for h in poly.interiors), key=lambda h: min(p[0] for p in h))
+    for h_idx, raw_hole in enumerate(holes):
+        hole = [tuple(p[:2]) for p in raw_hole]
+        remaining_holes = [LineString(list(h) + [h[0]]) for h in holes[h_idx + 1:]]
+        # Pick leftmost vertex first; if its straight-left bridge hits a later hole, try other vertices
+        vert_order = sorted(range(len(hole)), key=lambda i: hole[i])
+        spliced = False
+        for k in vert_order:
+            hx, hy = hole[k]
+            best = None
+            for i in range(len(ring)):
+                (ax, ay), (bx, by) = ring[i], ring[(i + 1) % len(ring)]
+                if ay == by:
+                    if ay == hy and min(ax, bx) <= hx:
+                        x = min(hx, max(ax, bx))
+                    else:
+                        continue
+                elif min(ay, by) <= hy <= max(ay, by):
+                    x = ax + (bx - ax) * (hy - ay) / (by - ay)
                 else:
                     continue
-            elif min(ay, by) <= hy <= max(ay, by):
-                x = ax + (bx - ax) * (hy - ay) / (by - ay)
-            else:
+                if x <= hx + 1e-9 and (best is None or x > best[0]):
+                    best = (x, i)
+            if best is None:
                 continue
-            if x <= hx + 1e-9 and (best is None or x > best[0]):
-                best = (x, i)
-        if best is None:
-            raise ValueError("A zone's hole lies outside the zone")
-        x, i = best
-        ring[i + 1:i + 1] = [(x, hy), *hole[k:], *hole[:k], hole[k], (x, hy)]
+            x, i = best
+            bridge = LineString([(x, hy), (hx, hy)])
+            # Ensure bridge does not cross any un-spliced hole interior
+            if remaining_holes and any(bridge.crosses(rh) for rh in remaining_holes):
+                continue
+            ring[i + 1:i + 1] = [(x, hy), *hole[k:], *hole[:k], hole[k], (x, hy)]
+            spliced = True
+            break
+        if not spliced:
+            # Fallback: nearest ring vertex whose bridge lies inside the polygon
+            k = vert_order[0]
+            hx, hy = hole[k]
+            best_i = min(range(len(ring)), key=lambda i: math.hypot(ring[i][0] - hx, ring[i][1] - hy))
+            bx, by = ring[best_i]
+            ring[best_i + 1:best_i + 1] = [(bx, by), *hole[k:], *hole[:k], hole[k], (bx, by)]
     return ring
 
 
 def fill(board: "bc.Board", rules: "bc.Rules", zones: List[Dict[str, Any]], full: Dict[str, set]) -> Dict[int, Dict[str, List[Any]]]:
-    """The copper of every zone, `{zone number: {layer: [shape]}}`. Zones with a higher priority go first and the rest stay clear of them."""
+    """The copper of every zone, `{zone number: {layer: [shape]}}`. Dynamically scales obstacle query distance for HV boards (KICAD-15)."""
     from shapely.geometry import LineString, Polygon, box
     from shapely.ops import unary_union
     from shapely.strtree import STRtree
@@ -286,6 +315,20 @@ def fill(board: "bc.Board", rules: "bc.Rules", zones: List[Dict[str, Any]], full
     inside = board.outline.buffer(-edge, join_style="mitre") if board.outline is not None and edge else board.outline
     hole_gap = rules.min.get("min_hole_clearance", 0.0)
     holes = [(it, it.hole[0]) for it in board.items if it.hole]
+
+    # Dynamic obstacle search radius so >5 mm HV clearances (mains / 400V+ EV) are never missed (KICAD-15)
+    max_clr = max(
+        [
+            5.0,
+            rules.min.get("min_clearance", 0.0),
+            hole_gap,
+            *[float(c.get("clearance") or 0.0) for c in rules.classes.values()],
+            *[float(r["min"]) for r in rules.custom if r["kind"] in ("clearance", "hole_clearance")],
+            *[float(z.get("clearance_mm", 0.25)) for z in zones],
+            *[float(it.clearance) for it in board.items],
+        ]
+    ) + 0.5
+
     for i in sorted(range(len(zones)), key=lambda k: -int(zones[k].get("priority", 0))):
         z = zones[i]
         if z.get("is_keepout") or not z.get("net") or len(z["poly"]) < 3:
@@ -299,7 +342,8 @@ def fill(board: "bc.Board", rules: "bc.Rules", zones: List[Dict[str, Any]], full
         items = [it for it in board.items if ly in it.shapes and it.type != "Zone"]
         tree = STRtree([it.shapes[ly] for it in items]) if items else None
         spokes: List[Any] = []
-        for k in tree.query(area, predicate="dwithin", distance=5.0) if tree is not None else []:
+        nearby_idxs = list(tree.query(area, predicate="dwithin", distance=max_clr)) if tree is not None else []
+        for k in nearby_idxs:
             it = items[int(k)]
             s = it.shapes[ly]
             if it.net == z["net"]:
@@ -315,11 +359,14 @@ def fill(board: "bc.Board", rules: "bc.Rules", zones: List[Dict[str, Any]], full
                 continue
             need = rules.clearance(me, it, ly)[0]
             away.append(s.buffer(need + CURVE, 16))
-        foreign = list(away) if not spokes else [items[int(k)].shapes[ly].buffer(rules.clearance(me, items[int(k)], ly)[0] + CURVE, 16) for k in tree.query(area, predicate="dwithin", distance=5.0) if items[int(k)].net != z["net"]]
+        foreign = list(away) if not spokes else [
+            items[int(k)].shapes[ly].buffer(rules.clearance(me, items[int(k)], ly)[0] + CURVE, 16)
+            for k in nearby_idxs if items[int(k)].net != z["net"]
+        ]
         for it, h in holes:
-            if (it.net != z["net"] or not it.plated) and h.distance(area) < 5:
+            if (it.net != z["net"] or not it.plated) and h.distance(area) < max_clr:
                 r = rules.rule("hole_clearance", it, me, ly)
-                b = h.buffer((r["min"] if r else hole_gap) + CURVE, 16)
+                b = h.buffer(max(r["min"] if r else 0.0, hole_gap) + CURVE, 16)
                 away.append(b)
                 foreign.append(b)
         for other, copper in done.get(ly, []):
@@ -335,7 +382,7 @@ def fill(board: "bc.Board", rules: "bc.Rules", zones: List[Dict[str, Any]], full
                 foreign.append(b)
         got = area.difference(unary_union(away)) if away else area
         half = float(z.get("min_width_mm", 0.2)) / 2
-        got = got.buffer(-half + 0.0005, 16).buffer(half - 0.0005, 16).intersection(area)  # nothing thinner than the zone allows
+        got = got.buffer(-half + 0.0005, 16).buffer(half - 0.0005, 16).intersection(area)
         if away:
             got = got.difference(unary_union(away))
         if spokes:
@@ -344,7 +391,6 @@ def fill(board: "bc.Board", rules: "bc.Rules", zones: List[Dict[str, Any]], full
             for s, pad, gap in spokes:
                 s = s.intersection(area)
                 s = s.difference(block) if block is not None else s
-                # A spoke counts when it still runs from the pad to the copper around it
                 good += [p for p in _polys(s) if p.distance(pad) < 1e-6 and p.intersection(got).area > 1e-4]
             got = unary_union([got, *good])
         pieces = [p for p in _polys(got) if p.area > 0.001]
@@ -433,15 +479,19 @@ def write_board(spec: Dict[str, Any], stackup: Any = None) -> Path:
     zones = spec.get("zones", [])
     pcb.parent.mkdir(parents=True, exist_ok=True)
     pcb.write_text(dump_sexpr([*head, *body, *[zone(z, {}) for z in zones]]) + "\n", encoding="utf-8")
-    copper_of = fill(bc.Board(pcb), bc.Rules(pcb), zones, full)  # measured from the file just written, so what is filled around is what is there
+    copper_of = fill(bc.Board(pcb), bc.Rules(pcb), zones, full)
     pcb.write_text(dump_sexpr([*head, *body, *[zone(z, copper_of.get(i, {})) for i, z in enumerate(zones)]]) + "\n", encoding="utf-8")
     return pcb
 
 
 def netlist(sch: Path) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, List[Tuple[str, str]]]]:
-    """Parts and nets straight from the schematic: what `kicad-cli sch export netlist` gives."""
+    """Parts (preserving MPN/LCSC/Description custom fields — KICAD-34) and nets straight from the schematic."""
     s = bc.Schematic(Path(sch))
-    comps = {r: {"value": p["value"], "footprint": p["footprint"], "fields": {}} for r, p in s.parts.items() if p["on_board"]}
+    comps = {
+        r: {"value": p["value"], "footprint": p["footprint"], "fields": dict(p.get("fields") or {})}
+        for r, p in s.parts.items()
+        if p["on_board"]
+    }
     nets: Dict[str, List[Tuple[str, str]]] = {}
     for name, ps in s.nets.items():
         rows = list(dict.fromkeys((p["ref"], p["num"]) for p in ps if p["ref"] in comps))

@@ -22,11 +22,16 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import date
+import math
+import os
 from pathlib import Path
 import re
 import sys
+import threading
+import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 from urllib.parse import quote_plus, urlsplit
+import uuid
 
 import yaml
 
@@ -71,7 +76,17 @@ def bom_file(root: Path) -> Optional[Path]:
         named = None
     if named and (root / str(named)).resolve().is_relative_to(root.resolve()) and (root / str(named)).is_file():
         return root / str(named)
-    for f in sorted([*root.glob("*bom*.csv"), *root.glob("docs/*bom*.csv"), *root.glob("manufacturing/*bom*.csv"), *root.glob("manufacturing/*BOM*.csv")], key=lambda p: (len(p.parts), len(p.name), p.name)):
+    cand_csvs: List[Path] = []
+    for base in (root, root / "docs", root / "manufacturing"):
+        if not base.is_dir():
+            continue
+        try:
+            for p in base.iterdir():
+                if p.is_file() and p.suffix.lower() == ".csv" and "bom" in p.name.lower():
+                    cand_csvs.append(p)
+        except OSError:
+            continue
+    for f in sorted(cand_csvs, key=lambda p: (len(p.parts), len(p.name), p.name.lower())):
         try:
             with open(f, newline="", encoding="utf-8-sig") as fh:
                 c = _columns(next(csv.reader(fh), []))
@@ -95,12 +110,16 @@ def _book(root: Path) -> Dict[str, Any]:
         return {}
 
 
-def _links(book: Mapping[str, Any], key: str) -> List[Dict[str, str]]:
+def _links(book: Mapping[str, Any], key: str) -> List[Dict[str, Any]]:
     out = []
     for q in (book.get("links") or {}).get(key) or []:
         url = str((q or {}).get("url") or "") if isinstance(q, dict) else ""
         if urlsplit(url).scheme == "https" and urlsplit(url).netloc:
-            out.append({"shop": str(q.get("shop") or urlsplit(url).netloc), "url": url, "title": str(q.get("title") or "")[:200], "checked": str(q.get("checked") or "")[:10], "price": q.get("price") if isinstance(q.get("price"), (int, float)) else None, "pack": q.get("pack") if isinstance(q.get("pack"), int) else None})
+            raw_price = q.get("price")
+            price = float(raw_price) if isinstance(raw_price, (int, float)) and not isinstance(raw_price, bool) and math.isfinite(raw_price) and raw_price >= 0 else None
+            raw_pack = q.get("pack")
+            pack = int(raw_pack) if isinstance(raw_pack, int) and not isinstance(raw_pack, bool) and raw_pack > 0 else None
+            out.append({"shop": str(q.get("shop") or urlsplit(url).netloc), "url": url, "title": str(q.get("title") or "")[:200], "checked": str(q.get("checked") or "")[:10], "price": price, "pack": pack})
     return out
 
 
@@ -157,15 +176,38 @@ def set_price(root: Path, key: str, each: Any, source: str = "") -> None:
     if each in (None, ""):
         now.pop(key, None)
     else:
+        if isinstance(each, bool):
+            raise ValueError("A price is a number")
         try:
             v = float(each)
         except (TypeError, ValueError):
             raise ValueError("A price is a number") from None
-        if not 0 <= v < 1e7:
+        if not math.isfinite(v) or not 0 <= v < 1e7:
             raise ValueError("A price is a number from 0 up")
         now[key] = {"each": round(v, 4), "from": " ".join(str(source or "").split())[:120], "on": date.today().isoformat()}
     head = "# What one piece costs, where somebody has a quote or an invoice. Change it in the workbench's BOM, or with env-price\n"
-    (Path(root) / PRICES).write_text(head + (yaml.safe_dump({k: {a: b for a, b in v.items() if b != ""} for k, v in now.items()}, sort_keys=False, allow_unicode=True, width=9999) if now else ""), encoding="utf-8")
+    dst = Path(root) / PRICES
+    content = head + (yaml.safe_dump({k: {a: b for a, b in v.items() if b != ""} for k, v in now.items()}, sort_keys=False, allow_unicode=True, width=9999) if now else "")
+    tmp = dst.parent / f".{dst.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        last_exc: Optional[OSError] = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp, dst)
+                return
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.005 * (attempt + 1))
+        if last_exc is not None:
+            raise last_exc
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def cost_of(book: Mapping[str, Any], key: str, bom: Optional[float], links: Sequence[Mapping[str, Any]] = ()) -> Optional[Dict[str, Any]]:
@@ -181,12 +223,13 @@ def cost_of(book: Mapping[str, Any], key: str, bom: Optional[float], links: Sequ
 def add_costs(root: Path, d: Dict[str, Any], bought: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Put a cost on every line of the parts list. Returns the BOM's made lines that no CAD part or board claims."""
     book, left = prices(root), made_lines(root)
+    claimed: set[int] = set()
     for r in [*d.get("boards", []), *d.get("parts", [])]:
         stem = Path(r["file"]).stem.lower()
         r["key"] = r["file"] if r["file"] != "hardware" else str(r.get("body") or r.get("name") or "")
         hit = next((m for m in left if stem in m["refs"]), None) if r.get("kind") != "buy" else None  # a stand-in shape for something bought
-        if hit:
-            left.remove(hit)
+        if hit is not None:
+            claimed.add(id(hit))
         r["cost"] = cost_of(book, r["key"], hit and hit["cost"])
         if hit and r["cost"] and r["cost"]["by"] == "bom":
             r["cost"]["from"] = hit["shop"]
@@ -199,6 +242,8 @@ def add_costs(root: Path, d: Dict[str, Any], bought: Sequence[Dict[str, Any]]) -
         w["cost"] = cost_of(book, w["key"], None)
     out = []
     for m in left:
+        if id(m) in claimed:
+            continue
         kind = "boards" if re.search("pcb", m["group"], re.I) else "cnc" if re.search("cnc", m["group"], re.I) else "sheet" if re.search("sheet", m["group"], re.I) else "other"
         out.append({**{k: v for k, v in m.items() if k != "refs"}, "kind": kind, "key": m["part"], "cost": cost_of(book, m["part"], m["cost"]) and {"from": m["shop"], **(cost_of(book, m["part"], m["cost"]) or {})}})
     return out
@@ -207,6 +252,7 @@ def add_costs(root: Path, d: Dict[str, Any], bought: Sequence[Dict[str, Any]]) -
 def rows(root: Path, sets: int = 1) -> List[Dict[str, Any]]:
     """The BOM's bought lines. Parts made from the project's own files (sheet metal, boards) are left out: they're made, not bought."""
     book, set_ = _book(root), prices(root)
+    sets = max(1, int(sets))
     out = []
     for q in _lines(root):
         part, sku = q["part"], q["sku"]
@@ -217,6 +263,8 @@ def rows(root: Path, sets: int = 1) -> List[Dict[str, Any]]:
         bom = _num(q["cost"])
         if bom is None and _num(q["unit"]) is not None:
             bom = _num(q["unit"]) * (_num(q["order"]) or _num(q["qty"]) or 1)
+        if bom is not None:
+            bom = round(bom * sets, 4)
         out.append({"part": part, "sku": sku, "key": key, "shop": q["shop"], "group": q["group"], "qty": round((_num(q["qty"]) or 1) * sets), "order": round((_num(q["order"]) or 0) * sets) or None,
                     "cost": cost_of(set_, key, bom, links), "note": q["note"][:300], "links": links, "wrong": str(wrong.get(key) or "")[:200]})  # fmt: skip
     return out

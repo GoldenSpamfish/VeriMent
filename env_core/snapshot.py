@@ -12,6 +12,7 @@ is always the same workbench. It holds the whole project, so treat the folder li
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 from pathlib import Path
@@ -64,7 +65,7 @@ window.fetch=async(u,o={})=>{
 </script>"""
 NOTE = '<div id="snapNote" role="status" style="position:fixed;right:12px;bottom:46px;z-index:9;max-width:min(420px,60vw);background:var(--glass);color:var(--ink2);border:1px solid var(--line);border-radius:8px;padding:5px 12px;font:13px/1.4 system-ui,sans-serif;pointer-events:none;transition:opacity .6s">__TEXT__</div><script>setTimeout(()=>{document.getElementById("snapNote").style.opacity=0},12000)</script>'
 SMALL = 400_000  # bytes
-LEAK = re.compile(r"(?:/home/|/root/|/Users/|[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/))[^\s\"'<>:]*")
+LEAK = re.compile(r"(?:/home/|/root/|/Users/|[A-Za-z]:(?:\\\\|\\|/)(?:Users|Code|Projects|Work|Repos|home)(?:\\\\|\\|/))[^\s\"'<>:]*")
 
 
 class _Ask:
@@ -131,10 +132,17 @@ def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bo
         raise RuntimeError("workbench.html changed how it finds guide pictures. Update snapshot.py")
     if few and not tryout:  # the page to try reads its files by name
         small = {}
-        for u, n in files.items():
-            if (out / n).stat().st_size < SMALL:
-                small[n], files[u] = (out / n).read_text(encoding="utf-8"), "#" + n
-                (out / n).unlink()
+        to_unlink: set[Path] = set()
+        for u, n in list(files.items()):
+            p = out / n
+            if n in small:
+                files[u] = "#" + n
+                continue
+            if p.is_file() and p.stat().st_size < SMALL:
+                small[n], files[u] = p.read_text(encoding="utf-8"), "#" + n
+                to_unlink.add(p)
+        for p in to_unlink:
+            p.unlink(missing_ok=True)
         (out / "data" / "small.json").write_text(json.dumps(small, separators=(",", ":")), encoding="utf-8")
     shim = ('<script src="assets/tryout.js"></script>' if tryout else "") + SHIM
     if tryout:
@@ -143,7 +151,7 @@ def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bo
         shim = shim.replace(k, json.dumps(v))
     page = page.replace(old, "`img/${q.slice(-1).map(" if len(projects) == 1 else "`img/${pid.replace(/[^A-Za-z0-9_-]+/g,'-')}/${q.slice(-1).map(").replace("<head>", "<head>" + shim, 1)
     at = page.rindex("</body>")
-    (out / "index.html").write_text(page[:at] + NOTE.replace("__TEXT__", note) + page[at:], encoding="utf-8")
+    (out / "index.html").write_text(page[:at] + NOTE.replace("__TEXT__", html.escape(note)) + page[at:], encoding="utf-8")
     left = sorted({m.group(0) for f in out.rglob("*") if f.suffix in (".json", ".html") for m in LEAK.finditer(f.read_text(encoding="utf-8", errors="replace"))})
     if left:
         raise RuntimeError(f"Private folder names are still in the copy: {left[:3]}")
@@ -175,7 +183,7 @@ def _one(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, ve
     for u in ("/overview", "/specs", "/build", "/edits", "/comments", "/heartbeat", "/sync", "/changes", "/views", "/cad_tree", "/make", "/folders", "/goals", "/blockouts"):
         got[P + u] = ask.raw(P + u).decode()
     for f in (f for r in json.loads(got[P + "/make"]).get("parts") or [] for f in r.get("files") or [] if f.endswith(".svg")):
-        got[f"{P}/make_file/{f}"] = ask.raw(f"{P}/make_file/{f}").decode()
+        got[f"{P}/make_file/{f}"] = ask.raw(f"{P}/make_file/{quote(f)}").decode()
     make = json.loads(got[P + "/make"])
     ship = [f for r in make.get("parts") or [] if r["kind"] in ("cnc", "sheet") for f in r.get("files") or [] if not f.endswith(".svg")] + [make[k] for k in ("wire_pdf", "wire_csv") if make.get(k)]
     ship += [f for b in make.get("boards") or [] for f in b.get("files") or [] if f.endswith((".zip", ".csv"))]
@@ -259,8 +267,22 @@ def _one(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, ve
 
 def _clean(t: str, project: Path) -> str:
     """Folder names on this computer are nobody's business."""
-    for root, short in ((str(project), project.name), (str(project).replace("\\", "\\\\"), project.name), (str(Path.home()), "~")):
-        t = t.replace(root, short)
+    home = Path.home().resolve()
+    proj_res = Path(project).resolve()
+    pairs = [
+        (str(proj_res), proj_res.name),
+        (str(proj_res).replace("\\", "\\\\"), proj_res.name),
+        (proj_res.as_posix(), proj_res.name),
+        (str(project), project.name),
+        (str(project).replace("\\", "\\\\"), project.name),
+        (project.as_posix(), project.name),
+        (str(home), "~"),
+        (str(home).replace("\\", "\\\\"), "~"),
+        (home.as_posix(), "~"),
+    ]
+    for root_s, short in pairs:
+        if root_s:
+            t = t.replace(root_s, short)
     return LEAK.sub(lambda m: re.split(r"[\\/]+", m.group(0).rstrip("\\/"))[-1], t)
 
 

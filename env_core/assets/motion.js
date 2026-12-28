@@ -10,6 +10,58 @@
 .moAxis .mdNote,.moAxis+.mdNote{margin-top:6px}`;
   const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
+  /** Convert a row-major 3x4 rigid transform's 3x3 rotation block to a unit quaternion [x, y, z, w]. */
+  function matToQuat(m) {
+    const m00 = m[0], m01 = m[1], m02 = m[2];
+    const m10 = m[4], m11 = m[5], m12 = m[6];
+    const m20 = m[8], m21 = m[9], m22 = m[10];
+    const tr = m00 + m11 + m22;
+    let x, y, z, w;
+    if (tr > 0) {
+      const s = Math.sqrt(tr + 1.0) * 2;
+      w = 0.25 * s; x = (m21 - m12) / s; y = (m02 - m20) / s; z = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+      const s = Math.sqrt(1.0 + m00 - m11 - m22) * 2;
+      w = (m21 - m12) / s; x = 0.25 * s; y = (m01 + m10) / s; z = (m02 + m20) / s;
+    } else if (m11 > m22) {
+      const s = Math.sqrt(1.0 + m11 - m00 - m22) * 2;
+      w = (m02 - m20) / s; x = (m01 + m10) / s; y = 0.25 * s; z = (m12 + m21) / s;
+    } else {
+      const s = Math.sqrt(1.0 + m22 - m00 - m11) * 2;
+      w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25 * s;
+    }
+    const l = Math.hypot(x, y, z, w) || 1;
+    return [x / l, y / l, z / l, w / l];
+  }
+
+  function slerpQuat(a, b, t) {
+    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    const s = dot < 0 ? -1 : 1;
+    dot = Math.min(1, Math.abs(dot));
+    const th = Math.acos(dot);
+    const sn = Math.sin(th);
+    const p = sn < 1e-5 ? 1 - t : Math.sin((1 - t) * th) / sn;
+    const q = (sn < 1e-5 ? t : Math.sin(t * th) / sn) * s;
+    const x = a[0] * p + b[0] * q;
+    const y = a[1] * p + b[1] * q;
+    const z = a[2] * p + b[2] * q;
+    const w = a[3] * p + b[3] * q;
+    const l = Math.hypot(x, y, z, w) || 1;
+    return [x / l, y / l, z / l, w / l];
+  }
+
+  function quatPosToMat(q, tx, ty, tz) {
+    const [x, y, z, w] = q;
+    const xx = x * x, yy = y * y, zz = z * z;
+    const xy = x * y, xz = x * z, yz = y * z;
+    const wx = w * x, wy = w * y, wz = w * z;
+    return [
+      1 - 2 * (yy + zz), 2 * (xy - wz), 2 * (xz + wy), tx,
+      2 * (xy + wz), 1 - 2 * (xx + zz), 2 * (yz - wx), ty,
+      2 * (xz - wy), 2 * (yz + wx), 1 - 2 * (xx + yy), tz,
+    ];
+  }
+
   /** 3x4 rows for sliding or turning by `v` from the drawn pose. */
   function given(a, v) {
     const [x, y, z] = a.direction;
@@ -20,7 +72,7 @@
     return r.flatMap((q, i) => [...q, a.point[i] - q[0] * a.point[0] - q[1] * a.point[1] - q[2] * a.point[2]]);
   }
 
-  /** Where each body is when the axis is at `v`: Map of body to 3x4 rows. */
+  /** Where each body is when the axis is at `v`: Map of body to orthonormal 3x4 rows via quaternion SLERP + translation LERP. */
   function poses(a, v) {
     const list = a.result && a.result.poses;
     if (!list) return new Map(a.bodies.map((b) => [b, given(a, v)]));
@@ -31,7 +83,10 @@
     const out = new Map();
     for (const b of new Set([...Object.keys(p.moves), ...Object.keys(q.moves)])) {
       const m = p.moves[b] || I, n = q.moves[b] || I;
-      out.set(b, m.map((x, k) => x + (n[k] - x) * f));
+      if (f <= 0) { out.set(b, m.slice()); continue; }
+      if (f >= 1) { out.set(b, n.slice()); continue; }
+      const qInterp = slerpQuat(matToQuat(m), matToQuat(n), f);
+      out.set(b, quatPosToMat(qInterp, m[3] + (n[3] - m[3]) * f, m[7] + (n[7] - m[7]) * f, m[11] + (n[11] - m[11]) * f));
     }
     return out;
   }
@@ -56,13 +111,38 @@
     let failed = {};
     let moved = false;
 
+    let unsubExplode = null;
+    let hookedVp = null;
+    function detachExplode() {
+      if (unsubExplode) { unsubExplode(); unsubExplode = null; }
+      if (hookedVp && hookedVp._moOnExplode) { hookedVp._moOnExplode = null; }
+      hookedVp = null;
+    }
+    function onVpExplode() {
+      if (moved) {
+        moved = false; at = { id: '', v: 0 };
+        const vp = bridge.vp();
+        if (vp) for (const r of vp._bodyRecords || []) r.wrapper.quaternion.set(0, 0, 0, 1);
+        draw();
+      }
+    }
+
     function place() {
       const vp = bridge.vp();
       if (!vp) return;
-      if (!vp._moHooked) {
-        const plain = vp.setExplode;
-        vp.setExplode = function (t) { if (moved) { moved = false; at = { id: '', v: 0 }; for (const r of this._bodyRecords) r.wrapper.quaternion.set(0, 0, 0, 1); draw(); } return plain.call(this, t); };
-        vp._moHooked = true;
+      if (vp !== hookedVp) {
+        detachExplode();
+        hookedVp = vp;
+        if (typeof vp.addExplodeListener === 'function') {
+          unsubExplode = vp.addExplodeListener(onVpExplode);
+        } else {
+          if (!vp._moHooked) {
+            const plain = vp.setExplode;
+            vp.setExplode = function (t) { if (this._moOnExplode) this._moOnExplode(); return plain.call(this, t); };
+            vp._moHooked = true;
+          }
+          vp._moOnExplode = onVpExplode;
+        }
       }
       const a = list.find((x) => x.id === at.id);
       const on = a && at.v ? poses(a, at.v) : new Map();
@@ -74,6 +154,8 @@
         r.wrapper.position.set(m[3], m[7], m[11]);
       }
       if (vp._selectedMarker) vp._selectedMarker.visible = false;
+      if (vp._activeClipPlanes && vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
+      if (vp.requestRender) vp.requestRender();
       moved = on.size > 0;
       if (bridge.synced) bridge.synced();
     }
@@ -106,14 +188,15 @@
       const ways = r ? r.ways.map((x) => ({ ...x, ...limit(x, a.unit) })) : [];
       const travel = (r && r.travel) || a.travel;
       if (travel) {
-        const s = el('input'); s.type = 'range'; s.min = travel[0]; s.max = travel[1]; s.step = (travel[1] - travel[0]) / 1000;
+        const span = Math.max(0, travel[1] - travel[0]);
+        const s = el('input'); s.type = 'range'; s.min = travel[0]; s.max = travel[1]; s.step = span > 0 ? span / 1000 : 1; s.disabled = span <= 0;
         s.setAttribute('aria-label', `Move ${a.name}`);
         s.value = at.id === a.id ? at.v : 0;
         const tell = () => {
           const v = at.id === a.id ? at.v : 0;
           now.textContent = `${v > 0 ? '+' : ''}${v.toFixed(1)}${unit}`;
           s.setAttribute('aria-valuetext', now.textContent);
-          const e = ways.find((x) => x.bad && at.id === a.id && Math.abs(v - x.end) < 1e-9);
+          const e = ways.find((x) => x.bad && at.id === a.id && Math.abs(v) > 1e-9 && Math.abs(v - x.end) < 1e-9);
           return e;
         };
         s.oninput = () => {
@@ -178,8 +261,8 @@
     return {
       box, load, home: () => { const was = moved || at.id; home(); if (was) draw(); },
       /** A new scene was drawn, so every part is back home. */
-      drawn: () => { moved = false; at = { id: '', v: 0 }; red = false; dirty = true; load(); },
-      project: () => { list = []; failed = {}; working = ''; moved = false; at = { id: '', v: 0 }; draw(); },
+      drawn: () => { detachExplode(); moved = false; at = { id: '', v: 0 }; red = false; dirty = true; load(); },
+      project: () => { detachExplode(); list = []; failed = {}; working = ''; moved = false; at = { id: '', v: 0 }; draw(); },
     };
   }
 

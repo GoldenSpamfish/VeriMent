@@ -9,6 +9,7 @@ orthographic 3D preview PNG for automated or human pre-print verification.
 
 from __future__ import annotations
 
+import math
 import pathlib
 import re
 import time
@@ -35,9 +36,78 @@ CATEGORY_META: Tuple[Tuple[int, str, str, Tuple[int, int, int]], ...] = (
 
 _CAT_PALETTE = np.array([m[3] for m in CATEGORY_META], dtype=np.float32)
 
-_COORD_RE = re.compile(r"([XYZEF])([-+]?(?:\d+\.?\d*|\.\d+))")
+_COORD_RE = re.compile(r"([XYZEFIJR])([-+]?(?:\d+\.?\d*|\.\d+))")
+_MOTION_RE = re.compile(r"^(G0|G1|G2|G3)\b")
 _M620_RE = re.compile(r"^M620\s+S(\d+)")
 _TOOL_RE = re.compile(r"^T(\d+)\b")
+
+
+def _tessellate_xy_arc(
+    x0: float,
+    y0: float,
+    z0: float,
+    x1: float,
+    y1: float,
+    z1: float,
+    *,
+    cw: bool,
+    i_off: Optional[float] = None,
+    j_off: Optional[float] = None,
+    r_val: Optional[float] = None,
+) -> List[Tuple[float, float, float]]:
+    """Tessellate a G2 (CW) or G3 (CCW) XY-plane arc into 3D polyline vertices (including start & end)."""
+    cx: Optional[float] = None
+    cy: Optional[float] = None
+    radius = 0.0
+    if i_off is not None or j_off is not None:
+        cx = x0 + float(i_off or 0.0)
+        cy = y0 + float(j_off or 0.0)
+        radius = math.hypot(x0 - cx, y0 - cy)
+    elif r_val is not None and abs(r_val) > 1e-9:
+        dx = x1 - x0
+        dy = y1 - y0
+        chord = math.hypot(dx, dy)
+        radius = abs(r_val)
+        if chord > 1e-9 and 2.0 * radius >= chord - 1e-6:
+            h = math.sqrt(max(0.0, radius * radius - 0.25 * chord * chord))
+            mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+            ux, uy = -dy / chord, dx / chord
+            # Standard G-code R-arc rule: R > 0 chooses <= 180 deg, R < 0 chooses > 180 deg.
+            # For CCW (G3), center is to the left (+u) for minor arc; for CW (G2), to the right (-u).
+            sign = -1.0 if cw else 1.0
+            if r_val < 0.0:
+                sign = -sign
+            cx = mx + sign * h * ux
+            cy = my + sign * h * uy
+
+    if cx is None or cy is None or radius < 1e-6:
+        return [(x0, y0, z0), (x1, y1, z1)]
+
+    a0 = math.atan2(y0 - cy, x0 - cx)
+    a1 = math.atan2(y1 - cy, x1 - cx)
+    if math.hypot(x1 - x0, y1 - y0) < 1e-6:
+        sweep = -2.0 * math.pi if cw else 2.0 * math.pi
+    else:
+        if cw:
+            sweep = a1 - a0
+            if sweep >= 0.0:
+                sweep -= 2.0 * math.pi
+        else:
+            sweep = a1 - a0
+            if sweep <= 0.0:
+                sweep += 2.0 * math.pi
+
+    arc_len = abs(sweep) * radius
+    n_seg = max(2, int(math.ceil(max(abs(sweep) / math.radians(15.0), arc_len / 1.0))))
+    n_seg = min(n_seg, 72)
+
+    pts: List[Tuple[float, float, float]] = [(x0, y0, z0)]
+    for k in range(1, n_seg):
+        frac = k / n_seg
+        ang = a0 + sweep * frac
+        pts.append((cx + radius * math.cos(ang), cy + radius * math.sin(ang), z0 + (z1 - z0) * frac))
+    pts.append((x1, y1, z1))
+    return pts
 
 
 def _classify_feature(feat_name: str, *, include_prime_tower: bool) -> Optional[int]:
@@ -113,7 +183,7 @@ def parse_bambu_gcode_text(
                     if "prime tower" not in low and "wipe tower" not in low:
                         cat = CAT_OUTER_WALL
                 cur_cat = cat
-            elif line.startswith("; LAYER_HEIGHT:") or line.startswith("; Z_LAYER:"):
+            elif line.startswith("; Z_LAYER:"):
                 try:
                     layer_zs.add(round(float(line.split(":", 1)[1].strip()), 3))
                 except ValueError:
@@ -167,11 +237,16 @@ def parse_bambu_gcode_text(
                 tools_seen.add(idx)
             continue
 
-        if not (line.startswith("G0") or line.startswith("G1")):
+        m_mot = _MOTION_RE.match(line)
+        if not m_mot:
             continue
+        opcode = m_mot.group(1)
 
         nx, ny, nz = x, y, z
         de = 0.0
+        i_off: Optional[float] = None
+        j_off: Optional[float] = None
+        r_val: Optional[float] = None
         for axis, val_s in _COORD_RE.findall(line):
             val = float(val_s)
             if axis == "X":
@@ -180,6 +255,12 @@ def parse_bambu_gcode_text(
                 ny = val if abs_xyz else y + val
             elif axis == "Z":
                 nz = val if abs_xyz else z + val
+            elif axis == "I":
+                i_off = val
+            elif axis == "J":
+                j_off = val
+            elif axis == "R":
+                r_val = val
             elif axis == "E":
                 if rel_e:
                     de = val
@@ -190,7 +271,23 @@ def parse_bambu_gcode_text(
         dx = nx - x
         dy = ny - y
         dz = nz - z
-        if de > 1e-6 and (dx * dx + dy * dy + dz * dz) > 1e-8 and cur_cat is not None:
+        if opcode in ("G2", "G3"):
+            if de > 1e-6 and cur_cat is not None and (i_off is not None or j_off is not None or r_val is not None or (dx * dx + dy * dy + dz * dz) > 1e-8):
+                arc_pts = _tessellate_xy_arc(
+                    x, y, z, nx, ny, nz,
+                    cw=(opcode == "G2"),
+                    i_off=i_off,
+                    j_off=j_off,
+                    r_val=r_val,
+                )
+                layer_zs.add(round(nz, 3))
+                feature_counts[cur_feat] = feature_counts.get(cur_feat, 0) + 1
+                for k in range(len(arc_pts) - 1):
+                    p0_list.append(arc_pts[k])
+                    p1_list.append(arc_pts[k + 1])
+                    cat_list.append(cur_cat)
+                    tool_list.append(cur_tool)
+        elif de > 1e-6 and (dx * dx + dy * dy + dz * dz) > 1e-8 and cur_cat is not None:
             layer_zs.add(round(nz, 3))
             feature_counts[cur_feat] = feature_counts.get(cur_feat, 0) + 1
             p0_list.append((x, y, z))

@@ -34,10 +34,9 @@
     "rotating_gears": [
       {
         "name": "Drive_Pinion_360",
-        "bodies": ["Drive_Pinion"],
+        "body": "Drive_Pinion",
         "origin": [45.0, 0.0, 15.0],
-        "axis": [0.0, 0.0, 1.0],
-        "angles_deg": [0, 45, 90, 135, 180, 225, 270, 315]
+        "axis": [0.0, 0.0, 1.0]
       }
     ]
   },

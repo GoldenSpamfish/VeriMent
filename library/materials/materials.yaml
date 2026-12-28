@@ -2,9 +2,12 @@
 materials:
   asa_fdm_bambu:
     name: ASA (Bambu FDM, 4+ perimeters / 100% flooded shell)
+    category: polymer_fdm
     density_kg_m3: 1070.0
+    E_MPa: 2100.0
     E_xy_MPa: 2100.0
     E_z_MPa: 1470.0
+    nu: 0.35
     nu_xy: 0.35
     yield_MPa: 45.0
     interlayer_yield_MPa: 28.0
@@ -15,9 +18,12 @@ materials:
 
   petg_fdm_bambu:
     name: PETG (Bambu FDM)
+    category: polymer_fdm
     density_kg_m3: 1270.0
+    E_MPa: 2050.0
     E_xy_MPa: 2050.0
     E_z_MPa: 1435.0
+    nu: 0.35
     nu_xy: 0.35
     yield_MPa: 48.0
     interlayer_yield_MPa: 29.0
@@ -27,10 +33,12 @@ materials:
     source: Bambu PETG HF TDS
 
   acrylic_cast_wte:
-    name: Cast Acrylic (PMMA — Blue Robotics 4in WTE)
+    name: Cast Acrylic (PMMA — Pressure Enclosure Tube)
+    category: polymer_machined
     density_kg_m3: 1180.0
     E_MPa: 3100.0
     nu: 0.37
+    yield_MPa: 65.0
     compressive_yield_MPa: 90.0
     tensile_yield_MPa: 65.0
     hdt_c: 90.0
@@ -39,27 +47,38 @@ materials:
 
   aluminum_6061_t6:
     name: 6061-T6 Aluminum (Endcaps / CNC)
+    category: metal
     density_kg_m3: 2700.0
     E_MPa: 68900.0
     nu: 0.33
     yield_MPa: 276.0
+    uts_MPa: 310.0
+    hdt_c: 200.0
     k_thermal_W_mK: 167.0
     source: ASM MatWeb 6061-T6
 
   aluminum_5052_h32:
     name: 5052-H32 Aluminum (SendCutSend Sheet Metal)
+    category: metal
     density_kg_m3: 2680.0
     E_MPa: 70300.0
     nu: 0.33
     yield_MPa: 193.0
+    uts_MPa: 228.0
+    hdt_c: 150.0
     k_thermal_W_mK: 138.0
     source: SendCutSend / ASM 5052-H32
 
   marine_pour_foam_12lb:
     name: 12 lb/ft3 Closed-Cell Marine Urethane Pour Foam
+    category: foam
     density_kg_m3: 192.0
+    E_MPa: 65.0
+    nu: 0.30
+    yield_MPa: 2.2
     compressive_strength_kPa: 2200.0   # ~320 psi typical 12 lb/ft3 marine foam
     recommended_max_depth_m: 40.0
+    hdt_c: 90.0
     k_thermal_W_mK: 0.035
     source: US Composites / Smooth-On 12 lb structural marine foam TDS
 
@@ -83,6 +102,7 @@ materials:
     fatigue_endurance_ratio: 0.42
     brittle_notch_sf_req: 1.8
     ra_um: 6.5
+    hdt_c: 800.0
     k_thermal_W_mK: 16.3
     galvanic_note: Noble stainless steel; galvanically compatible with SS316/A4 fasteners and shafts.
     source: JLC3DP SLM 316L TDS
@@ -104,6 +124,7 @@ materials:
     fatigue_endurance_ratio: 0.35
     brittle_notch_sf_req: 2.0
     ra_um: 6.5
+    hdt_c: 200.0
     k_thermal_W_mK: 140.0
     galvanic_note: Anodic vs stainless steel in saltwater; apply conversion/epoxy coating and freshwater rinse.
     source: JLC3DP SLM AlSi10Mg TDS
@@ -125,6 +146,7 @@ materials:
     fatigue_endurance_ratio: 0.48
     brittle_notch_sf_req: 1.8
     ra_um: 6.5
+    hdt_c: 400.0
     k_thermal_W_mK: 6.7
     galvanic_note: Corrosion-immune in marine service and compatible with SS316 hardware.
     source: JLC3DP SLM TC4 Titanium TDS
@@ -146,6 +168,7 @@ materials:
     fatigue_endurance_ratio: 0.35
     brittle_notch_sf_req: 2.4
     ra_um: 9.5
+    hdt_c: 179.0
     k_thermal_W_mK: 0.30
     galvanic_note: Electrically insulating polymer (zero galvanic corrosion).
     source: JLC3DP SLS PA12-GF TDS
@@ -167,6 +190,7 @@ materials:
     fatigue_endurance_ratio: 0.35
     brittle_notch_sf_req: 2.2
     ra_um: 7.5
+    hdt_c: 175.0
     k_thermal_W_mK: 0.24
     galvanic_note: Electrically insulating polymer (zero galvanic corrosion).
     source: JLC3DP / HP MJF PA12 TDS
@@ -191,6 +215,7 @@ materials:
     fatigue_endurance_ratio: 0.30
     brittle_notch_sf_req: 2.5
     ra_um: 14.0
+    hdt_c: 185.0
     k_thermal_W_mK: 0.35
     galvanic_note: Zero corrosion; watch Z-interlayer strength and stair-stepping roughness Ra on thin hydrofoils/airfoils.
     source: Bambu PAHT-CF / JLC3DP FDM PA12-CF TDS
@@ -212,6 +237,7 @@ materials:
     fatigue_endurance_ratio: 0.25
     brittle_notch_sf_req: 2.5
     ra_um: 1.5
+    hdt_c: 58.0
     k_thermal_W_mK: 0.20
     galvanic_note: Smooth as-printed surface (Ra~1.5 um); avoid prolonged water soak or high shock duty.
     source: JLC3DP SLA 8201 TDS
@@ -238,6 +264,7 @@ materials:
     fatigue_endurance_ratio: 0.38
     brittle_notch_sf_req: 2.2
     ra_um: 8.5
+    hdt_c: 186.0
     k_thermal_W_mK: 0.32
     galvanic_note: Low moisture uptake PA11 composite; insulating polymer (zero galvanic corrosion).
     source: Formlabs Nylon 11 CF Powder TDS
@@ -259,6 +286,7 @@ materials:
     fatigue_endurance_ratio: 0.30
     brittle_notch_sf_req: 3.0
     ra_um: 1.5
+    hdt_c: 218.0
     k_thermal_W_mK: 0.45
     galvanic_note: Very stiff & smooth, but brittle (1.7% elongation); prone to notch fracture on impact/debris strikes.
     source: Formlabs Rigid 10K Resin TDS
@@ -280,6 +308,7 @@ materials:
     fatigue_endurance_ratio: 0.35
     brittle_notch_sf_req: 2.5
     ra_um: 10.0
+    hdt_c: 176.0
     k_thermal_W_mK: 0.28
     galvanic_note: Insulating polymer (zero galvanic corrosion).
     source: Formlabs Nylon 12 GF Powder TDS
@@ -301,6 +330,7 @@ materials:
     fatigue_endurance_ratio: 0.35
     brittle_notch_sf_req: 2.2
     ra_um: 9.0
+    hdt_c: 171.0
     k_thermal_W_mK: 0.24
     galvanic_note: Tough baseline SLS nylon; check deflection/creep under wet service.
     source: Formlabs Nylon 12 Powder TDS
@@ -322,6 +352,320 @@ materials:
     fatigue_endurance_ratio: 0.28
     brittle_notch_sf_req: 2.2
     ra_um: 1.5
+    hdt_c: 63.0
     k_thermal_W_mK: 0.20
     galvanic_note: Ductile ABS-like SLA resin; monitor moisture softening under prolonged submersion.
     source: Formlabs Tough 2000 Resin TDS
+
+  # ============================================================================
+  # Standard Engineering Metals (CNC / Sheet Metal / Bar Stock)
+  # ============================================================================
+  aluminum_7075_t6:
+    name: 7075-T6 Aluminum (High-Strength CNC / Aerospace)
+    category: metal
+    density_kg_m3: 2810.0
+    E_MPa: 71700.0
+    nu: 0.33
+    yield_MPa: 503.0
+    uts_MPa: 572.0
+    elongation_pct: 11.0
+    hdt_c: 150.0
+    k_thermal_W_mK: 130.0
+    source: ASM MatWeb 7075-T6
+
+  stainless_304:
+    name: 304 Stainless Steel (Wrought / Sheet / CNC)
+    category: metal
+    density_kg_m3: 8000.0
+    E_MPa: 193000.0
+    nu: 0.29
+    yield_MPa: 215.0
+    uts_MPa: 505.0
+    elongation_pct: 40.0
+    hdt_c: 800.0
+    k_thermal_W_mK: 16.2
+    source: ASM MatWeb AISI 304 Annealed
+
+  stainless_316l:
+    name: 316L Stainless Steel (Marine / Wrought / CNC)
+    category: metal
+    density_kg_m3: 8000.0
+    E_MPa: 193000.0
+    nu: 0.30
+    yield_MPa: 170.0
+    uts_MPa: 485.0
+    elongation_pct: 40.0
+    hdt_c: 800.0
+    k_thermal_W_mK: 16.3
+    source: ASM MatWeb AISI 316L Annealed
+
+  steel_1018:
+    name: 1018 Cold-Rolled Mild Steel
+    category: metal
+    density_kg_m3: 7870.0
+    E_MPa: 205000.0
+    nu: 0.29
+    yield_MPa: 370.0
+    uts_MPa: 440.0
+    elongation_pct: 15.0
+    hdt_c: 450.0
+    k_thermal_W_mK: 51.9
+    source: ASM MatWeb AISI 1018 Cold Drawn
+
+  steel_4130:
+    name: 4130 Chromoly Alloy Steel (Normalized)
+    category: metal
+    density_kg_m3: 7850.0
+    E_MPa: 205000.0
+    nu: 0.29
+    yield_MPa: 460.0
+    uts_MPa: 670.0
+    elongation_pct: 25.0
+    hdt_c: 450.0
+    k_thermal_W_mK: 42.7
+    source: ASM MatWeb AISI 4130 Normalized
+
+  titanium_ti6al4v:
+    name: Ti-6Al-4V Grade 5 Titanium (Wrought / CNC)
+    category: metal
+    density_kg_m3: 4430.0
+    E_MPa: 113800.0
+    nu: 0.342
+    yield_MPa: 880.0
+    uts_MPa: 950.0
+    elongation_pct: 14.0
+    hdt_c: 400.0
+    k_thermal_W_mK: 6.7
+    source: ASM MatWeb Ti-6Al-4V Annealed Grade 5
+
+  copper_c110:
+    name: C11000 Electrolytic Tough Pitch Copper (Busbars / Heatsinks)
+    category: metal
+    density_kg_m3: 8940.0
+    E_MPa: 117000.0
+    nu: 0.34
+    yield_MPa: 69.0
+    uts_MPa: 220.0
+    elongation_pct: 45.0
+    hdt_c: 200.0
+    k_thermal_W_mK: 391.0
+    source: ASM MatWeb C11000 ETP Copper
+
+  brass_c360:
+    name: C36000 Free-Machining Brass (Inserts / Bushings / CNC)
+    category: metal
+    density_kg_m3: 8500.0
+    E_MPa: 97000.0
+    nu: 0.31
+    yield_MPa: 310.0
+    uts_MPa: 400.0
+    elongation_pct: 25.0
+    hdt_c: 250.0
+    k_thermal_W_mK: 115.0
+    source: ASM MatWeb C36000 Half-Hard Brass
+
+  # ============================================================================
+  # Composites & Electronic Laminates
+  # ============================================================================
+  fr4_pcb:
+    name: FR-4 Woven Glass-Epoxy PCB Laminate (TG150)
+    category: composite
+    density_kg_m3: 1850.0
+    E_MPa: 21000.0
+    E_xy_MPa: 21000.0
+    E_z_MPa: 9500.0
+    nu: 0.14
+    yield_MPa: 280.0
+    hdt_c: 150.0
+    k_thermal_W_mK: 0.30
+    source: Isola FR406 / IPC-4101/21 Laminate TDS
+
+  cfrp_plate_quasi_iso:
+    name: Quasi-Isotropic Carbon Fiber Epoxy Plate (0/90/+/-45, 3K Twill)
+    category: composite
+    density_kg_m3: 1550.0
+    E_MPa: 52000.0
+    E_xy_MPa: 52000.0
+    E_z_MPa: 8500.0
+    nu: 0.30
+    yield_MPa: 550.0
+    uts_MPa: 600.0
+    hdt_c: 120.0
+    k_thermal_W_mK: 5.0
+    source: Toray T300 / Standard Quasi-Isotropic CFRP Laminate Datasheet
+
+  # ============================================================================
+  # Engineering Plastics & Elastomers (Machined / Sheet / Molded)
+  # ============================================================================
+  delrin_pom:
+    name: Delrin / Acetal Homopolymer (POM-H, Machined)
+    category: polymer_machined
+    density_kg_m3: 1410.0
+    E_MPa: 3100.0
+    nu: 0.35
+    yield_MPa: 69.0
+    elongation_pct: 40.0
+    hdt_c: 124.0
+    k_thermal_W_mK: 0.31
+    mu_friction_dry: 0.20
+    source: DuPont Delrin 150 / MatWeb POM-H
+
+  nylon_pa6:
+    name: Nylon 6 (PA6, Dry-As-Molded / Machined)
+    category: polymer_machined
+    density_kg_m3: 1130.0
+    E_MPa: 2900.0
+    nu: 0.39
+    yield_MPa: 75.0
+    elongation_pct: 50.0
+    wet_strength_factor: 0.65
+    wet_modulus_factor: 0.55
+    hdt_c: 160.0
+    k_thermal_W_mK: 0.25
+    mu_friction_dry: 0.22
+    source: MatWeb Cast/Extruded PA6 Dry-As-Molded
+
+  polycarbonate_pc:
+    name: Polycarbonate (PC, Sheet / Machined)
+    category: polymer_machined
+    density_kg_m3: 1200.0
+    E_MPa: 2380.0
+    nu: 0.37
+    yield_MPa: 62.0
+    elongation_pct: 110.0
+    hdt_c: 132.0
+    k_thermal_W_mK: 0.20
+    source: SABIC Lexan / MatWeb Polycarbonate
+
+  pmma_acrylic:
+    name: PMMA Acrylic Sheet (General Optical / Laser-Cut)
+    category: polymer_machined
+    density_kg_m3: 1180.0
+    E_MPa: 3000.0
+    nu: 0.37
+    yield_MPa: 65.0
+    compressive_yield_MPa: 90.0
+    hdt_c: 90.0
+    k_thermal_W_mK: 0.19
+    source: MatWeb Cast/Extruded PMMA
+
+  hdpe:
+    name: High-Density Polyethylene (HDPE, Sheet / Machined)
+    category: polymer_machined
+    density_kg_m3: 955.0
+    E_MPa: 1080.0
+    nu: 0.46
+    yield_MPa: 26.0
+    elongation_pct: 500.0
+    hdt_c: 74.0
+    k_thermal_W_mK: 0.48
+    mu_friction_dry: 0.18
+    source: MatWeb Extruded HDPE
+
+  peek_unfilled:
+    name: PEEK Unfilled High-Temp Engineering Polymer
+    category: polymer_machined
+    density_kg_m3: 1300.0
+    E_MPa: 3900.0
+    nu: 0.38
+    yield_MPa: 100.0
+    elongation_pct: 45.0
+    hdt_c: 152.0
+    k_thermal_W_mK: 0.25
+    source: Victrex PEEK 450G TDS
+
+  silicone_60a:
+    name: Silicone Rubber 60A Shore (Gaskets / O-Rings / Vibration Pads)
+    category: elastomer
+    density_kg_m3: 1180.0
+    E_MPa: 3.5
+    nu: 0.49
+    yield_MPa: 6.5
+    elongation_pct: 300.0
+    hdt_c: 200.0
+    k_thermal_W_mK: 0.20
+    source: Parker / Standard 60A VMQ Silicone Datasheet
+
+  # ============================================================================
+  # Desktop FDM Filaments (Bambu Lab & Standard Open/Enclosed Printers)
+  # ============================================================================
+  pla_fdm_bambu:
+    name: PLA Basic (Bambu FDM)
+    category: polymer_fdm
+    density_kg_m3: 1240.0
+    E_MPa: 2580.0
+    E_xy_MPa: 2580.0
+    E_z_MPa: 1800.0
+    nu: 0.36
+    nu_xy: 0.36
+    yield_MPa: 35.0
+    interlayer_yield_MPa: 24.0
+    hdt_c: 57.0
+    k_thermal_W_mK: 0.13
+    mu_friction_dry: 0.25
+    source: Bambu Lab PLA Basic TDS
+
+  pla_cf_fdm_bambu:
+    name: PLA-CF Carbon-Fiber Reinforced (Bambu FDM)
+    category: fdm_composite
+    density_kg_m3: 1220.0
+    E_MPa: 3950.0
+    E_xy_MPa: 3950.0
+    E_z_MPa: 2100.0
+    nu: 0.35
+    nu_xy: 0.35
+    yield_MPa: 38.0
+    interlayer_yield_MPa: 22.0
+    hdt_c: 55.0
+    k_thermal_W_mK: 0.18
+    mu_friction_dry: 0.24
+    source: Bambu Lab PLA-CF TDS
+
+  petg_cf_fdm_bambu:
+    name: PETG-CF Carbon-Fiber Reinforced (Bambu FDM)
+    category: fdm_composite
+    density_kg_m3: 1250.0
+    E_MPa: 3200.0
+    E_xy_MPa: 3200.0
+    E_z_MPa: 1850.0
+    nu: 0.35
+    nu_xy: 0.35
+    yield_MPa: 42.0
+    interlayer_yield_MPa: 24.0
+    hdt_c: 74.0
+    k_thermal_W_mK: 0.22
+    mu_friction_dry: 0.23
+    source: Bambu Lab PETG-CF TDS
+
+  abs_fdm_bambu:
+    name: ABS Enclosed (Bambu FDM)
+    category: polymer_fdm
+    density_kg_m3: 1050.0
+    E_MPa: 2150.0
+    E_xy_MPa: 2150.0
+    E_z_MPa: 1480.0
+    nu: 0.35
+    nu_xy: 0.35
+    yield_MPa: 39.0
+    interlayer_yield_MPa: 24.0
+    hdt_c: 87.0
+    k_thermal_W_mK: 0.17
+    mu_friction_dry: 0.25
+    source: Bambu Lab ABS TDS
+
+  tpu_95a_fdm:
+    name: TPU 95A Flexible Elastomer (FDM)
+    category: elastomer_fdm
+    density_kg_m3: 1210.0
+    E_MPa: 26.0
+    E_xy_MPa: 26.0
+    E_z_MPa: 20.0
+    nu: 0.48
+    nu_xy: 0.48
+    yield_MPa: 29.0
+    interlayer_yield_MPa: 22.0
+    elongation_pct: 450.0
+    hdt_c: 65.0
+    k_thermal_W_mK: 0.19
+    mu_friction_dry: 0.60
+    source: Bambu Lab TPU 95A HF TDS

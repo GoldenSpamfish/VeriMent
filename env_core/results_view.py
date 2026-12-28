@@ -12,6 +12,7 @@ import gzip
 import html
 import json
 from pathlib import Path
+import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from env_core.live_viewer import SCENE_SCHEMA
@@ -61,7 +62,12 @@ def build_results_html(scenes: Sequence[Dict[str, Any]], *, title: str = "Result
         bodies = [{k: v for k, v in b.items() if not (k == "result_field" and b.get("result_fields"))} for b in s["bodies"]]
         slim.append(_shrink({**s, "bodies": bodies}))
     data = json.dumps({"title": title, "scenes": slim}, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    viewer = (_HERE / "assets" / "three_viewer.min.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
+    viewer = re.sub(
+        r"</script",
+        "<\\/script",
+        (_HERE / "assets" / "three_viewer.min.js").read_text(encoding="utf-8"),
+        flags=re.IGNORECASE,
+    )
     page = (_HERE / "results_view.html").read_text(encoding="utf-8")
     head, rest = page.replace("__TITLE__", html.escape(title), 1).split("<!--__VIEWER__-->")
     mid, tail = rest.split("<!--__DATA__-->")

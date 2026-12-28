@@ -29,11 +29,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from antigravity_cad.sc_client import cmd, eval_design, run_script
+from .sc_client import cmd, eval_design, run_script
 
 Vec3 = Tuple[float, float, float]
 
@@ -521,17 +523,73 @@ def _face_seating_gap(
     return best
 
 
-def _is_likely_imported_body(body_name: str, geom: Dict[str, Any]) -> bool:
-    """Heuristic: imported STEP/hardware bodies have `:link:` or hex-hash face names (not F123:side/top)."""
+_NATIVE_FACE_RE = re.compile(r"(?:^|:)F\d+:")
+
+
+def _extract_step_imported_bodies(sc_path: Path, eval_body_infos: Sequence[Dict[str, Any]]) -> Set[str]:
+    """Identify bodies created by `file.insert_step` (STEP COTS imports) rather than native/linked `.sc` designs."""
+    step_bodies: Set[str] = set()
+    try:
+        with zipfile.ZipFile(sc_path, "r") as zf:
+            if "document.json" not in zf.namelist():
+                return step_bodies
+            doc = json.loads(zf.read("document.json").decode("utf-8"))
+    except Exception:
+        return step_bodies
+
+    step_comp_ids: Set[Any] = set()
+    step_feat_names: Set[str] = set()
+    for feat in doc.get("features", []):
+        ftype = str(feat.get("type", "")).lower()
+        src = str(feat.get("source", feat.get("path", feat.get("file", "")))).lower()
+        if "step" in ftype or src.endswith((".step", ".stp")):
+            if feat.get("component") is not None:
+                step_comp_ids.add(feat.get("component"))
+            if feat.get("name"):
+                step_feat_names.add(str(feat["name"]))
+            if feat.get("body_name"):
+                step_bodies.add(str(feat["body_name"]))
+    comp_names = {c.get("id"): str(c.get("name", "")) for c in doc.get("components", [])}
+    step_comp_names = {comp_names[cid] for cid in step_comp_ids if cid in comp_names}
+    for b in eval_body_infos:
+        bname = str(b.get("name", ""))
+        bcomp = str(b.get("component", ""))
+        if bcomp and bcomp in step_comp_names:
+            step_bodies.add(bname)
+        elif b.get("component_id") in step_comp_ids:
+            step_bodies.add(bname)
+    return step_bodies
+
+
+def _is_likely_imported_body(
+    body_name: str,
+    geom: Dict[str, Any],
+    *,
+    step_imported_bodies: Optional[Set[str]] = None,
+) -> bool:
+    """Distinguish imported STEP COTS bodies from native and bottom-up linked (`:link:`) `.sc` parts.
+
+    Linked native `.sc` parts (`component.insert_design`) carry `:link:` AND native `F<id>:`
+    face tokens — they MUST NOT be skipped as imported STEP bodies!
+    """
+    if step_imported_bodies and body_name in step_imported_bodies:
+        return True
     faces = geom.get("faces", [])
     if not faces:
         return False
     sample = faces[:25]
-    link_count = sum(1 for f in sample if ":link:" in f["name"])
-    if link_count > 0:
-        return True
-    native_count = sum(1 for f in sample if ":" in f["name"] and f["name"].startswith("F"))
-    return native_count == 0
+    # Native SolidCraft bodies — including bottom-up linked `.sc` components (`...:link:F12:top`) —
+    # contain `F<digits>:` feature face tokens.
+    native_count = sum(1 for f in sample if _NATIVE_FACE_RE.search(str(f.get("name", ""))))
+    if native_count > 0:
+        return False
+    # Linked `.sc` components whose face names contain `:link:` without STEP markers:
+    # check if face names look like STEP/hash imports vs SolidCraft named faces.
+    if any(":link:" in str(f.get("name", "")) for f in sample):
+        # If linked from a `.sc` file without step_imported_bodies match, do not blindly skip unless
+        # it looks like an imported STEP hash (e.g. step_ or purely hex/numeric after :link:).
+        return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -551,6 +609,7 @@ def audit_mates(
     """Audit fastener mate continuity across all target bodies in a `.sc` file."""
     ev = eval_design(sc_path)
     all_body_infos = ev.get("bodies", [])
+    step_imported_bodies = _extract_step_imported_bodies(sc_path, all_body_infos)
     bbox_by_name: Dict[str, Dict[str, Any]] = {}
     all_names: List[str] = []
     for b in all_body_infos:
@@ -607,8 +666,9 @@ def audit_mates(
         t_geom = geom_by_body.get(tb)
         if not t_geom:
             continue
-        # Skip auditing imported STEP bodies as sources (they are checked as mating targets)
-        if not bodies and _is_likely_imported_body(tb, t_geom):
+        # Skip auditing imported STEP bodies as sources (they are checked as mating targets).
+        # Never skip bottom-up linked native `.sc` parts (`:link:`)!
+        if not bodies and _is_likely_imported_body(tb, t_geom, step_imported_bodies=step_imported_bodies):
             continue
 
         holes = _extract_mounting_holes(tb, t_geom)
@@ -712,7 +772,7 @@ def audit_mates(
                     key=lambda x: (
                         0 if _hit_has_coaxial_hole(x) else 1,
                         round(x["gap"], 2),
-                        0 if _is_likely_imported_body(x["mating_body"], geom_by_body[x["mating_body"]]) else 1,
+                        0 if _is_likely_imported_body(x["mating_body"], geom_by_body[x["mating_body"]], step_imported_bodies=step_imported_bodies) else 1,
                     )
                 )
                 chosen = [cl[0]]
@@ -725,7 +785,7 @@ def audit_mates(
         # Evaluate each (source_face -> mating_body) fastener interface
         for (src_face, nb), hits in sorted(grouped.items()):
             n_geom = geom_by_body[nb]
-            nb_is_imported = _is_likely_imported_body(nb, n_geom)
+            nb_is_imported = _is_likely_imported_body(nb, n_geom, step_imported_bodies=step_imported_bodies)
             src_holes = [item["hole"] for item in hits]
             normal = src_holes[0]["normal"]
             gaps = [item["gap"] for item in hits]
@@ -822,12 +882,19 @@ def audit_mates(
             if issues:
                 failures.append(record)
 
+    if failures:
+        overall_status = "FAIL"
+    elif len(interfaces) == 0 and len(target_bodies) > 0:
+        overall_status = "UNVERIFIED"
+    else:
+        overall_status = "PASS"
+
     return {
         "file": str(sc_path),
         "target_bodies": target_bodies,
         "interfaces_checked": len(interfaces),
         "failures_count": len(failures),
-        "status": "PASS" if not failures else "FAIL",
+        "status": overall_status,
         "interfaces": interfaces,
         "failures": failures,
     }

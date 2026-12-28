@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from inventory_core.schema import BBox
+from inventory_core.schema import BBox, slugify_id
 from inventory_core.store import InventoryStore
 
 FOCAL_ORANGE = (217, 90, 17, 255)
@@ -39,16 +39,15 @@ def _load_font(size: int = 16) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def render_annotated_photo(
+def _render_annotated_image(
     photo_path: str | Path,
     boxes: Sequence[Dict[str, Any]],
     *,
     title: str = "",
     subtitle: str = "",
-    out_path: Optional[str | Path] = None,
     dim_background: bool = True,
-) -> Path:
-    """Draw normalized highlight boxes (`bbox`, `label`, `focal`) onto a photo and save PNG."""
+) -> Image.Image:
+    """Draw normalized highlight boxes (`bbox`, `label`, `focal`) onto a photo and return a PIL Image."""
     src = Path(photo_path)
     with Image.open(src) as im_raw:
         im = ImageOps.exif_transpose(im_raw).convert("RGBA")
@@ -122,6 +121,27 @@ def render_annotated_photo(
         canvas.paste(annotated, (0, header_h))
         annotated = canvas
 
+    return annotated
+
+
+def render_annotated_photo(
+    photo_path: str | Path,
+    boxes: Sequence[Dict[str, Any]],
+    *,
+    title: str = "",
+    subtitle: str = "",
+    out_path: Optional[str | Path] = None,
+    dim_background: bool = True,
+) -> Path:
+    """Draw normalized highlight boxes (`bbox`, `label`, `focal`) onto a photo and save PNG."""
+    src = Path(photo_path)
+    annotated = _render_annotated_image(
+        src,
+        boxes,
+        title=title,
+        subtitle=subtitle,
+        dim_background=dim_background,
+    )
     dest = Path(out_path) if out_path else src.with_name(f"{src.stem}_annotated.png")
     dest.parent.mkdir(parents=True, exist_ok=True)
     annotated.save(dest, format="PNG")
@@ -157,7 +177,7 @@ def render_locator_breadcrumb(
     if item_photo is not None:
         steps.append((f"Step {len(steps) + 1}: {item.name}", store.format_location_path(item.location_id), item_photo, item.bbox))
 
-    dest = Path(out_path) if out_path else (store.root / "overlays" / f"locate_{item.id}.png")
+    dest = Path(out_path) if out_path else (store.root / "overlays" / f"locate_{slugify_id(item.id, 'item')}.png")
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     panel_w, panel_h = 520, 390
@@ -173,12 +193,8 @@ def render_locator_breadcrumb(
 
     rendered_panels: List[Image.Image] = []
     for step_title, step_sub, p_path, bbox in steps:
-        tmp_panel = store.root / "overlays" / f".tmp_step_{len(rendered_panels)}_{item.id}.png"
         boxes = [{"bbox": bbox.to_dict(), "label": step_title.split(": ", 1)[-1], "focal": True}] if bbox else []
-        render_annotated_photo(p_path, boxes, title=step_title, subtitle=step_sub, out_path=tmp_panel)
-        with Image.open(tmp_panel) as pim:
-            pim_copy = pim.copy()
-        tmp_panel.unlink(missing_ok=True)
+        pim_copy = _render_annotated_image(p_path, boxes, title=step_title, subtitle=step_sub)
         pim_copy.thumbnail((panel_w, panel_h), Image.Resampling.LANCZOS)
         rendered_panels.append(pim_copy)
 
@@ -225,7 +241,7 @@ def render_elevation_overlay(
     if item is None:
         raise KeyError(f"Unknown inventory item '{item_id}'.")
 
-    dest = Path(out_path) if out_path else (store.root / "overlays" / f"elevate_{item.id}.png")
+    dest = Path(out_path) if out_path else (store.root / "overlays" / f"elevate_{slugify_id(item.id, 'item')}.png")
     dest.parent.mkdir(parents=True, exist_ok=True)
     photo_p = store.resolve_photo(item.photo)
     if photo_p is None and item.location_id and item.location_id in store.locations:

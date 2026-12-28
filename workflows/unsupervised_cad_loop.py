@@ -2,7 +2,7 @@
 
 Launch via Antigravity's `run_workflow` tool on ANY SolidCraft/VeriMent hardware project:
     run_workflow(
-        ScriptPath="C:/Engineering/VeriMent/workflows/unsupervised_cad_loop.py",
+        ScriptPath="<path-to-veriment>/workflows/unsupervised_cad_loop.py",
         Description="Autonomous CAD QA, Vision Critic & Bounded Self-Healing Loop",
         Args={
             "project": "<path-to-hardware-project>",
@@ -26,10 +26,15 @@ Honors `<out_dir>/steering_overrides.json` (`freeze_parts`, `taste_notes`, `deci
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
-VERIMENT_ROOT = Path(__file__).resolve().parent.parent if "__file__" in globals() else Path(os.environ.get("VERIMENT_ROOT", r"C:\Engineering\VeriMent"))
+VERIMENT_ROOT = (
+    Path(__file__).resolve().parent.parent
+    if "__file__" in globals()
+    else Path(os.environ.get("VERIMENT_ROOT", str(Path.cwd()))).resolve()
+)
 PROJECT = args.get("project", str(Path.cwd()))
 OUT_DIR = args.get("out_dir", str(Path(PROJECT) / "reports" / "unsupervised_qa"))
 PARTS_ARG = args.get("parts", "")
@@ -43,13 +48,30 @@ WAIVE_FLAT = bool(args.get("waive_flat_ceilings", False))
 AESTHETIC = bool(args.get("aesthetic_sheet", True))
 RUN_FINAL_CRITIC = bool(args.get("run_final_critic", True))
 GATE_SCRIPT = args.get("gate_script", str(VERIMENT_ROOT / "solvers" / "unsupervised_cad_gate.py"))
-PY_EXE = args.get("python_exe", str(VERIMENT_ROOT / ".venv" / "Scripts" / "python.exe"))
-SC_EXE = args.get(
-    "solidcraft_exe",
-    os.environ.get("SOLIDCRAFT_EXE")
-    or shutil.which("solidcraft-cli")
-    or str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "SolidCraft" / "solidcraft-cli.exe"),
-)
+
+
+def _default_python() -> str:
+    for rel in (".venv/Scripts/python.exe", ".venv/bin/python"):
+        cand = VERIMENT_ROOT / rel
+        if cand.is_file():
+            return str(cand)
+    return sys.executable
+
+
+def _default_solidcraft() -> str:
+    found = os.environ.get("SOLIDCRAFT_EXE") or shutil.which("solidcraft-cli")
+    if found:
+        return found
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        cand = Path(local_app) / "Programs" / "SolidCraft" / "solidcraft-cli.exe"
+        if cand.is_file():
+            return str(cand)
+    return "solidcraft-cli"
+
+
+PY_EXE = args.get("python_exe", _default_python())
+SC_EXE = args.get("solidcraft_exe", _default_solidcraft())
 
 CHECK_SCHEMA = {
     "type": "object",
@@ -62,6 +84,7 @@ CHECK_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "part": {"type": "string"},
+                    "sc_file": {"type": "string"},
                     "contact_sheet_png": {"type": "string"},
                     "aesthetic_sheet_png": {"type": "string"},
                 },
@@ -149,12 +172,11 @@ for rnd in range(START_ROUND, end_round + 1):
 
     chk = await agent(
         f"""Run the incremental CAD QA Gate for Round {rnd}:
-1. Execute in PowerShell:
-   $env:SOLIDCRAFT_EXE = "{SC_EXE}"
-   & "{PY_EXE}" "{GATE_SCRIPT}" check {flag_str}
+1. Execute with environment variable `SOLIDCRAFT_EXE={SC_EXE}`:
+   "{PY_EXE}" "{GATE_SCRIPT}" check {flag_str}
 2. Read `{OUT_DIR}/action_queue.json` (and `{OUT_DIR}/steering_overrides.json` if present).
 3. Return the structured JSON summary splitting `action_queue` into:
-   - `vision_queue`: items where `gate_status == "DISPATCH_VISION_CRITIC"`
+   - `vision_queue`: items where `gate_status == "DISPATCH_VISION_CRITIC"` (include `sc_file` when present!)
    - `retry_queue`: items where `gate_status == "RETRY_FIX"` (summarize top findings & regressions concisely)
    - `escalations`: part stems where `gate_status == "ESCALATE_TO_HUMAN"`
    - `steering_summary`: short plain-text summary of any `freeze_parts`, `taste_notes`, or resolved `decisions` in `steering_overrides.json` (or "None")
@@ -206,29 +228,47 @@ Return the JSON array matching the schema.""",
 
         shard_results = await parallel(shards, _make_critic)
         all_verdicts = [item for sub in shard_results for item in sub]
-        verdicts_file = str(Path(OUT_DIR) / f"vision_verdicts_r{rnd}.json")
+        verdicts_path = Path(OUT_DIR) / f"vision_verdicts_r{rnd}.json"
+        verdicts_path.parent.mkdir(parents=True, exist_ok=True)
+        verdicts_path.write_text(json.dumps(all_verdicts, indent=2) + "\n", encoding="utf-8")
 
-        # Persist & record hash-pinned Vision Critic verdicts back into qa_state.json
-        await agent(
-            f"""Write this exact JSON array to `{verdicts_file}` and run:
-& "{PY_EXE}" "{GATE_SCRIPT}" record-vision --out-dir "{OUT_DIR}" --verdicts-json "{verdicts_file}" --max-retries {MAX_ROUNDS}
-
-JSON:
-{json.dumps(all_verdicts, indent=2)}""",
-            schema={"type": "string"},
-            role=f"R{rnd} Record Vision",
+        # Persist & record hash-pinned Vision Critic verdicts directly in Python (zero wasted LLM call)
+        rec_env = {**os.environ, "SOLIDCRAFT_EXE": SC_EXE}
+        rec_proc = subprocess.run(
+            [PY_EXE, GATE_SCRIPT, "record-vision", "--out-dir", OUT_DIR, "--verdicts-json", str(verdicts_path), "--max-retries", str(MAX_ROUNDS)],
+            capture_output=True,
+            text=True,
+            env=rec_env,
+            check=False,
         )
+        if rec_proc.returncode != 0:
+            log(f"  WARN: record-vision exited {rec_proc.returncode}: {(rec_proc.stderr or rec_proc.stdout).strip()[:200]}")
+
+        sc_by_part = {it["part"]: it.get("sc_file") for it in chk["vision_queue"] if it.get("sc_file")}
+        sheet_by_part = {it["part"]: it.get("contact_sheet_png") for it in chk["vision_queue"] if it.get("contact_sheet_png")}
         for v in all_verdicts:
             log(f"  Vision [{v['verdict']}] {v['part']}: {v['summary']}")
             if v["verdict"] != "APPROVE":
                 vision_rejects.append(v)
 
+    def _find_sc_file(part_stem: str) -> str:
+        if part_stem in sc_by_part:
+            return str(sc_by_part[part_stem])
+        for cand in (
+            Path(PROJECT) / "cad" / "parts" / f"{part_stem}.sc",
+            Path(PROJECT) / "cad" / f"{part_stem}.sc",
+            Path(PROJECT) / f"{part_stem}.sc",
+        ):
+            if cand.is_file():
+                return str(cand)
+        return str(Path(PROJECT) / "cad" / f"{part_stem}.sc")
+
     # Check convergence!
     needs_fix = list(chk["retry_queue"]) + [
         {
             "part": v["part"],
-            "sc_file": str(Path(PROJECT) / "cad" / "parts" / f"{v['part']}.sc"),
-            "contact_sheet_png": str(Path(OUT_DIR) / "sheets" / f"qa_{v['part']}.png"),
+            "sc_file": _find_sc_file(v["part"]),
+            "contact_sheet_png": str(sheet_by_part.get(v["part"]) or (Path(OUT_DIR) / "sheets" / f"qa_{v['part']}.png")),
             "summary": f"[VISION {v['verdict']}] {v['summary']} | Defects: {json.dumps(v['defects'])}",
         }
         for v in vision_rejects
@@ -249,7 +289,7 @@ Human Steering Overrides & Taste Directives (HONOR STRICTLY — NEVER touch froz
 
 NON-BLOCKING ENGINEERING DECISIONS:
 - If you encounter a genuine architectural trade-off (e.g., stiffness vs weight, aesthetic pocket style, mounting location) rather than a clear bug, DO NOT stall — register it via:
-  & "{PY_EXE}" "{GATE_SCRIPT}" decisions --out-dir "{OUT_DIR}" --add --id DEC-XX --part <part> --question "<question>" --options "<optA,optB>" --auto-default "<safe_opt>" --rationale "<why>"
+  "{PY_EXE}" "{GATE_SCRIPT}" decisions --out-dir "{OUT_DIR}" --add --id DEC-XX --part <part> --question "<question>" --options "<optA,optB>" --auto-default "<safe_opt>" --rationale "<why>"
   and proceed cleanly using the safe `auto-default` so the user can override it at the next check-in if watching!
 
 MANDATORY CAD RULES:
@@ -271,23 +311,20 @@ MANDATORY CAD RULES:
 
     # Step D: Always publish a non-blocking visual check-in checkpoint (`live_checkpoint.md` + staged PNGs)
     phase(f"Round {rnd}/{MAX_ROUNDS} — Publish Non-Blocking Visual Check-In")
-    cp_flags = [
-        f'--out-dir "{OUT_DIR}"',
-        f'--artifact-dir "{ARTIFACT_DIR}"',
-        f"--round {rnd}",
-        f"--grace-seconds {GRACE_SECONDS}",
+    cp_cmd = [
+        PY_EXE, GATE_SCRIPT, "checkpoint",
+        "--out-dir", OUT_DIR,
+        "--artifact-dir", ARTIFACT_DIR,
+        "--round", str(rnd),
+        "--grace-seconds", str(GRACE_SECONDS),
     ]
     if PARTS_ARG:
-        cp_flags.append(f'--parts "{PARTS_ARG}"')
+        cp_cmd.extend(["--parts", PARTS_ARG])
     if HERO_IMAGES:
-        cp_flags.append(f'--hero-images "{HERO_IMAGES}"')
-    await agent(
-        f"""Publish the Round {rnd} non-blocking visual check-in artifact by running:
-& "{PY_EXE}" "{GATE_SCRIPT}" checkpoint {" ".join(cp_flags)}
-Return the single-line checkpoint summary printed by the command.""",
-        schema={"type": "string"},
-        role=f"R{rnd} Checkpoint Publisher",
-    )
+        cp_cmd.extend(["--hero-images", HERO_IMAGES])
+    cp_proc = subprocess.run(cp_cmd, capture_output=True, text=True, check=False)
+    cp_summary = (cp_proc.stdout or cp_proc.stderr or "").strip().splitlines()
+    log(f"Round {rnd} checkpoint: {cp_summary[-1] if cp_summary else f'rc={cp_proc.returncode}'}")
 
     if all_clean:
         break

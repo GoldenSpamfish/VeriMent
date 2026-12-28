@@ -6,7 +6,7 @@ project:
   domain: general          # Composable base — no rigid vehicle/printer template forced upfront
   version: "0.1"
   description: "Short one-line description of what this machine does."
-  modules: []              # Optional explicit capabilities: mechanical, electronics, thermal, software, subsea, motion, rocket
+  modules: []              # Optional explicit capabilities: mechanical, electronics, thermal, software, emulation, tolerance, fea, pressure_vessel, propeller, motion, rocket
 
 # Researched core component specs (populated from real datasheets during Phase 1)
 bom_specs: []

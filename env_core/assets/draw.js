@@ -9,7 +9,7 @@
   const TOOLS = [['pen', 'Pen', PEN], ['polyline', 'Line, corner to corner', 'M4 18l5-9 6 5 5-9M4 18h.01M9 9h.01M15 14h.01M20 5h.01'], ['arrow', 'Arrow', 'M5 19L19 5M10 5h9v9'], ['rectangle', 'Rectangle', 'M4 6h16v12H4z'], ['circle', 'Circle', 'M12 4.5c5 0 8.5 3.2 8.5 7.5s-3.5 7.5-8.5 7.5S3.5 16.3 3.5 12 7 4.5 12 4.5z'], ['triangle', 'Triangle', 'M12 5l8.5 14h-17z'], ['text', 'Text', 'M5 7V5h14v2M12 5v14M9 19h6']];
   const CSS = `
 #dw{position:absolute;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:var(--view);overflow:hidden}
-#dw canvas{max-width:100%;max-height:100%;touch-action:none;cursor:crosshair;display:block}#dw[data-tool=text] canvas{cursor:text}
+#dw canvas{width:auto;height:auto;max-width:100%;max-height:100%;touch-action:none;cursor:crosshair;display:block}#dw[data-tool=text] canvas{cursor:text}
 .dwBar{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:5px;box-shadow:0 8px 28px rgba(0,0,0,.2);max-width:calc(100% - 16px);transition:opacity .12s}
 #dw.busy .dwBar{opacity:.18;pointer-events:none}
 #dwTop{top:12px;flex-wrap:wrap;justify-content:center;width:max-content}#dwEnd{bottom:14px;width:min(600px,calc(100% - 16px));flex-wrap:wrap;padding:8px;gap:8px}
@@ -35,7 +35,19 @@
     const edge = m.color === 'black' ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.6)'; // seen on any background
     if (m.tool === 'text') {
       const s = Math.max(16, Math.min(W, H) / 30); g.font = `600 ${s}px Inter,Segoe UI,system-ui,sans-serif`; g.textBaseline = 'middle';
-      g.lineWidth = s / 5; g.strokeStyle = edge; g.strokeText(m.text, a[0], a[1]); g.fillStyle = HEX[m.color]; g.fillText(m.text, a[0], a[1]); return;
+      g.lineWidth = s / 5; g.strokeStyle = edge; g.fillStyle = HEX[m.color];
+      const pad = 8; const maxW = Math.max(60, W - pad * 2); const words = String(m.text || '').split(/\s+/); const lines = []; let cur = '';
+      for (const word of words) {
+        const next = cur ? `${cur} ${word}` : word;
+        if (cur && g.measureText(next).width > maxW) { lines.push(cur); cur = word; } else cur = next;
+      }
+      if (cur) lines.push(cur);
+      const widest = Math.min(maxW, Math.max(...lines.map((l) => g.measureText(l).width), 0));
+      const tx = Math.max(pad, Math.min(W - pad - widest, a[0]));
+      const lh = s * 1.25; const totalH = lh * lines.length;
+      const ty0 = Math.max(pad + s * 0.5, Math.min(H - pad - totalH + s * 0.5, a[1]));
+      lines.forEach((l, idx) => { const y = ty0 + idx * lh; g.strokeText(l, tx, y, maxW); g.fillText(l, tx, y, maxW); });
+      return;
     }
     for (const [c, k] of [[edge, w + Math.max(2, w * 0.6)], [HEX[m.color], w]]) {
       g.strokeStyle = c; g.lineWidth = k; g.beginPath();
@@ -109,14 +121,18 @@
     }
 
     function redraw() {
-      const { g, base, W, H, marks, live, undo, clear } = now; g.drawImage(base, 0, 0);
-      for (const m of live ? [...marks, live] : marks) paint(g, m, W, H); undo.disabled = clear.disabled = !marks.length && !live;
+      const { g, base, W, H, marks, live, undo, redo, clear, hist, future } = now; g.drawImage(base, 0, 0);
+      for (const m of live ? [...marks, live] : marks) paint(g, m, W, H);
+      undo.disabled = !marks.length && !live && !hist.length;
+      redo.disabled = !future.length;
+      clear.disabled = !marks.length && !live;
       const poly = live && live.tool === 'polyline' && live.set ? live.set.length : 0; now.done.hidden = poly < 2; if (poly > 2) { g.beginPath(); g.arc(live.set[0][0] * W, live.set[0][1] * H, 7 * now.k(), 0, 7); g.lineWidth = 2 * now.k(); g.strokeStyle = '#fff'; g.stroke(); }
     }
-    function add(m) { try { m.on = touched(m); } catch (_) { m.on = { tool: m.tool, color: m.color, text: m.text, parts: [] }; } now.marks.push(m); redraw(); }
+    function snapshotMarks() { now.hist.push(now.marks.slice()); if (now.hist.length > 50) now.hist.shift(); now.future.length = 0; }
+    function add(m) { snapshotMarks(); try { m.on = touched(m); } catch (_) { m.on = { tool: m.tool, color: m.color, text: m.text, parts: [] }; } now.marks.push(m); redraw(); }
     /** Ends the line being drawn. Its last point follows the mouse, so only the ones that were clicked count. */
     function finish(closed) { const L = now && now.live; if (!L || !L.set) return; now.live = null; if (L.set.length > 1) add({ tool: closed ? 'polygon' : 'polyline', color: L.color, pts: L.set }); else redraw(); }
-    function shut() { if (!now) return; now.box.remove(); now.vp._mdBusy = Math.max(0, (now.vp._mdBusy || 1) - 1); now = null; bridge.shell.classList.remove('drawing'); open.classList.remove('on'); open.focus(); }
+    function shut(quiet) { if (!now) return; now.box.remove(); now.vp._mdBusy = Math.max(0, (now.vp._mdBusy || 1) - 1); now = null; bridge.shell.classList.remove('drawing'); open.classList.remove('on'); if (!quiet && open.isConnected && open.offsetParent) open.focus(); }
     /** A drawing takes a while to make, so one stray tap doesn't throw it away. */
     function leave() {
       if (!now || now.sending) return; if (now.live && now.live.set) return finish(); const { marks, note, x } = now;
@@ -125,40 +141,58 @@
     }
 
     function type(p) {
-      const { box, canvas } = now; const r = canvas.getBoundingClientRect(); const b = box.getBoundingClientRect(); const x = el('input'); x.id = 'dwType'; x.maxLength = 120; x.setAttribute('aria-label', 'Text on the drawing');
-      x.style.left = `${Math.max(4, Math.min(b.width - 208, r.left - b.left + p[0] * r.width - 6))}px`; x.style.top = `${r.top - b.top + p[1] * r.height - 14}px`; let over = false;
+      const { box, canvas, topBar, endBar } = now; const r = canvas.getBoundingClientRect(); const b = box.getBoundingClientRect(); const x = el('input'); x.id = 'dwType'; x.maxLength = 120; x.setAttribute('aria-label', 'Text on the drawing');
+      const minY = (topBar ? topBar.offsetHeight : 44) + 18;
+      const maxY = Math.max(minY, b.height - (endBar ? endBar.offsetHeight : 56) - 42);
+      x.style.left = `${Math.max(4, Math.min(b.width - 208, r.left - b.left + p[0] * r.width - 6))}px`;
+      x.style.top = `${Math.max(minY, Math.min(maxY, r.top - b.top + p[1] * r.height - 14))}px`;
+      let over = false;
       const keep = (ok) => { if (over) return; over = true; const w = x.value.trim(); x.remove(); if (ok && w && now) add({ tool: 'text', color, text: w, pts: [p] }); };
       x.onblur = () => keep(true); x.onkeydown = (e) => { if (e.key === 'Enter') keep(true); if (e.key === 'Escape') { e.stopPropagation(); keep(false); } }; box.append(x); setTimeout(() => x.focus());
     }
 
     async function start() {
       if (now) return leave();
-      await bridge.drawn(); const vp = bridge.vp();
+      const pid = bridge.pid();
+      await bridge.drawn();
+      if (pid !== bridge.pid()) return;
+      const vp = bridge.vp();
       if (!vp || !vp.renderer || !vp.renderer.domElement.clientWidth) return bridge.toast('Open the 3D view first');
       vp._mdBusy = (vp._mdBusy || 0) + 1; // the 3D view rests while its picture is up
       const src = vp.renderer.domElement; vp.renderer.render(vp.scene, vp.camera);
       const k = Math.min(1, 1800 / Math.max(src.width, src.height)); const W = Math.round(src.width * k); const H = Math.round(src.height * k);
       const base = el('canvas'); base.width = W; base.height = H; base.getContext('2d').drawImage(src, 0, 0, W, H);
-      const canvas = el('canvas'); canvas.width = W; canvas.height = H; canvas.style.width = `${src.clientWidth}px`; canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', 'A picture of the 3D view to draw on');
+      const canvas = el('canvas'); canvas.width = W; canvas.height = H; canvas.style.aspectRatio = `${W} / ${H}`; canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', 'A picture of the 3D view to draw on');
       vp.camera.updateMatrixWorld(); const camera = vp.camera.clone(); camera.updateMatrixWorld(true);
       const box = el('div'); box.id = 'dw'; box.dataset.tool = tool;
       const top = el('div', 'dwBar'); top.id = 'dwTop'; top.setAttribute('role', 'toolbar'); top.setAttribute('aria-label', 'Drawing tools');
       const b1 = (label, html, run) => { const b = el('button'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.innerHTML = html; b.onclick = run; return b; };
       const press = (all, on) => all.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === on)));
-      const group = (list, val, set) => { const d = el('div', 'dwG'); const all = list.map(([key, label, html]) => { const b = b1(label, html, () => { set(key); press(all, key); }); b.dataset.k = key; return b; }); press(all, val); d.append(...all); return d; };
+      const group = (list, val, set) => { const d = el('div', 'dwG'); const all = list.map(([key, label, html]) => { const b = b1(label, html, () => { set(key); press(all, key); }); b.dataset.k = key; return b; }); press(all, val); d.append(...all); d._all = all; d._set = (key) => { set(key); press(all, key); }; return d; };
       const tools = group(TOOLS.map(([key, l, d]) => [key, l, svg(d)]), tool, (v) => { finish(); tool = v; box.dataset.tool = v; });
       const colors = group(COLORS.map(([n, h]) => [n, n[0].toUpperCase() + n.slice(1), `<i style="background:${h}"></i>`]), color, (v) => { color = v; }); for (const b of colors.children) b.className = 'dwC';
-      const undo = b1('Undo', svg('M9 7L4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-2'), () => { const L = now.live; if (L && L.set) { L.set.pop(); if (L.set.length) L.pts = [...L.set]; else now.live = null; } else now.marks.pop(); redraw(); });
-      const clear = b1('Clear all', 'Clear', () => { now.live = null; now.marks.length = 0; redraw(); });
+      const doUndo = () => {
+        const L = now.live;
+        if (L && L.set) { L.set.pop(); if (L.set.length) L.pts = [...L.set]; else now.live = null; redraw(); return; }
+        if (now.hist.length) { now.future.push(now.marks.slice()); now.marks = now.hist.pop(); redraw(); }
+        else if (now.marks.length) { now.future.push(now.marks.slice()); now.marks.pop(); redraw(); }
+      };
+      const doRedo = () => {
+        if (!now.future.length) return;
+        now.live = null; now.hist.push(now.marks.slice()); now.marks = now.future.pop(); redraw();
+      };
+      const undo = b1('Undo (Ctrl+Z)', svg('M9 7L4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-2'), doUndo);
+      const redo = b1('Redo (Ctrl+Y)', svg('M15 7l4.5 4.5L15 16M19 11.5h-9a5 5 0 0 0 0 10h2'), doRedo);
+      const clear = b1('Clear all', 'Clear', () => { if (!now.marks.length && !now.live) return; if (now.marks.length) snapshotMarks(); now.live = null; now.marks = []; redraw(); });
       const x = b1('Close', '×', leave); const done = b1('Finish this line', 'Done', () => finish()); done.hidden = true; done.className = 'dwDone'; const gap = () => el('span', 'dwGap');
-      const last = el('div', 'dwG'); last.id = 'dwLast'; last.append(done, undo, clear, x); top.append(tools, gap(), colors, gap(), last);
+      const last = el('div', 'dwG'); last.id = 'dwLast'; last.append(done, undo, redo, clear, x); top.append(tools, gap(), colors, gap(), last);
       const end = el('div', 'dwBar'); end.id = 'dwEnd'; const note = el('textarea'); note.placeholder = 'What should change?'; note.setAttribute('aria-label', 'What should change?'); note.maxLength = 4000;
       const send = el('button', 'bt pri', 'Send'); end.append(note, send);
       box.append(canvas, top, end); bridge.host.append(box);
-      now = { vp, camera, W, H, base, canvas, g: canvas.getContext('2d'), marks: [], live: null, box, note, x, undo, clear, done, k: () => W / (canvas.clientWidth || W), anchor: t.anchor() };
+      now = { pid, vp, camera, W, H, base, canvas, g: canvas.getContext('2d'), marks: [], hist: [], future: [], live: null, box, topBar: top, endBar: end, tools, note, x, undo, redo, clear, done, k: () => W / (canvas.clientWidth || W), anchor: t.anchor() };
       bridge.shell.classList.add('drawing'); open.classList.add('on'); redraw();
 
-      const at = (e) => { const r = canvas.getBoundingClientRect(); const c = (v) => Math.max(0, Math.min(1, v)); return [c((e.clientX - r.left) / r.width), c((e.clientY - r.top) / r.height)]; };
+      const at = (e) => { const r = canvas.getBoundingClientRect(); const c = (v) => Math.max(0, Math.min(1, v)); return [c((e.clientX - r.left) / (r.width || 1)), c((e.clientY - r.top) / (r.height || 1))]; };
       let finger = null; let from = null; const px = (p, q) => Math.hypot((p[0] - q[0]) * W, (p[1] - q[1]) * H) / now.k();
       /** Shift: squares, true circles, and lines at even angles. */
       const neat = (p, a, e, kind) => { if (!e.shiftKey) return p; const dx = (p[0] - a[0]) * W; const dy = (p[1] - a[1]) * H; if (kind === 'line') { const r = Math.hypot(dx, dy); const s = Math.PI / 12; const q = Math.round(Math.atan2(dy, dx) / s) * s; return [a[0] + (r * Math.cos(q)) / W, a[1] + (r * Math.sin(q)) / H]; } const m = Math.max(Math.abs(dx), Math.abs(dy)); return [a[0] + (Math.sign(dx) * m) / W, a[1] + (Math.sign(dy) * m) / H]; };
@@ -167,7 +201,7 @@
       canvas.onpointerdown = (e) => {
         if (e.button || finger != null || now.sending) return; if (box.querySelector('#dwType')) return; e.preventDefault(); if (document.activeElement) document.activeElement.blur();
         if (tool === 'text') return type(at(e));
-        finger = e.pointerId; canvas.setPointerCapture(finger); box.classList.add('busy');
+        finger = e.pointerId; try { canvas.setPointerCapture(finger); } catch (_) { /* capture unavailable */ } box.classList.add('busy');
         if (tool === 'polyline') { from = at(e); corner(from, e); return; }
         now.live = { tool, color, pts: [at(e)] }; redraw();
       };
@@ -189,21 +223,37 @@
 
       const go = async () => {
         if (!now || now.sending) return; const typing = box.querySelector('#dwType'); if (typing) typing.blur(); finish();
+        if (bridge.pid() !== now.pid) { shut(true); bridge.toast('Project changed — drawing cancelled'); return; }
         if (!now.marks.length) { bridge.toast('Draw on the picture first'); return; }
         now.sending = true; const me = now;
-        try { const r = await t.send(note.value.trim() || 'Make the change I drew.', me.marks.map((m) => m.on), canvas, me.anchor, { send, box: end }); if (r && now === me) { me.sending = false; shut(); } }
+        try { const r = await t.send(note.value.trim() || 'Make the change I drew.', me.marks.map((m) => m.on), canvas, me.anchor, { send, box: end, pid: me.pid }); if (r && now === me) { me.sending = false; shut(); } }
         catch (_) { bridge.toast('Not sent. Is the workbench still running?'); } finally { me.sending = false; }
       };
       send.onclick = go;
+      const HOTKEYS = { p: 'pen', l: 'polyline', a: 'arrow', r: 'rectangle', c: 'circle', t: 'text', '1': 'pen', '2': 'polyline', '3': 'arrow', '4': 'rectangle', '5': 'circle', '6': 'triangle', '7': 'text' };
       // The 3D view has one-key shortcuts that must not fire here
       box.addEventListener('keydown', (e) => {
         e.stopPropagation(); if (e.target === note && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); return go(); }
-        if (e.target !== note && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo.click(); }
+        if (e.target !== note && !/INPUT|TEXTAREA/.test(e.target.tagName || '')) {
+          const lk = e.key.toLowerCase();
+          if ((e.ctrlKey || e.metaKey) && lk === 'z') { e.preventDefault(); if (e.shiftKey) redo.click(); else undo.click(); }
+          else if ((e.ctrlKey || e.metaKey) && lk === 'y') { e.preventDefault(); redo.click(); }
+          else if (!e.ctrlKey && !e.metaKey && !e.altKey && HOTKEYS[lk]) { e.preventDefault(); tools._set(HOTKEYS[lk]); }
+        }
       });
     }
+    const GLOBAL_HOTKEYS = { p: 'pen', l: 'polyline', a: 'arrow', r: 'rectangle', c: 'circle', t: 'text', '1': 'pen', '2': 'polyline', '3': 'arrow', '4': 'rectangle', '5': 'circle', '6': 'triangle', '7': 'text' };
     addEventListener('keydown', (e) => {
       if (!now) return; const free = !/INPUT|TEXTAREA/.test(e.target.tagName || '');
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (e.target.id === 'dwType') { e.target.value = ''; e.target.blur(); } else leave(); } else if (free && e.key === 'Enter' && now.live && now.live.set) { e.preventDefault(); e.stopPropagation(); finish(); } else if (free && !now.box.contains(e.target)) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); now.undo.click(); } e.stopPropagation(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (e.target.id === 'dwType') { e.target.value = ''; e.target.blur(); } else leave(); }
+      else if (free && e.key === 'Enter' && now.live && now.live.set) { e.preventDefault(); e.stopPropagation(); finish(); }
+      else if (free && !now.box.contains(e.target)) {
+        const lk = e.key.toLowerCase();
+        if ((e.ctrlKey || e.metaKey) && lk === 'z') { e.preventDefault(); if (e.shiftKey) now.redo.click(); else now.undo.click(); }
+        else if ((e.ctrlKey || e.metaKey) && lk === 'y') { e.preventDefault(); now.redo.click(); }
+        else if (!e.ctrlKey && !e.metaKey && !e.altKey && GLOBAL_HOTKEYS[lk]) { e.preventDefault(); now.tools._set(GLOBAL_HOTKEYS[lk]); }
+        e.stopPropagation();
+      }
     }, true);
     open.onclick = start;
     return { close: shut, busy: () => !!now };

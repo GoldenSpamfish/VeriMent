@@ -88,12 +88,15 @@ def _sanitize_tag(tag: str) -> str:
 
 
 def list_backups(sc_path: Path) -> List[Path]:
+    import re
+
     p = sc_path.resolve()
     bdir = backup_dir_for(p)
     if not bdir.exists():
         return []
-    prefix = f"{p.stem}_"
-    matches = [f for f in bdir.glob(f"{prefix}*.sc") if f.is_file()]
+    # Strict timestamp regex so `frame.sc` NEVER matches or prunes `frame_v2.sc` backups!
+    pat = re.compile(rf"^{re.escape(p.stem)}_\d{{8}}_\d{{6}}_.*\.sc$")
+    matches = [f for f in bdir.iterdir() if f.is_file() and pat.match(f.name)]
     matches.sort(key=lambda f: f.stat().st_mtime, reverse=True)
     return matches
 
@@ -259,6 +262,13 @@ def guard_before_save(
                 f"instead of regenerating from scratch.\n"
                 f"  3. Only pass `force_overwrite=True` if the user explicitly asked to discard their manual edits.\n"
                 f"  (Last agent baseline snapshot: {snap_ref})"
+            )
+        if st.get("status") == "UNTRACKED_EXISTING":
+            raise HumanEditConflictError(
+                f"REFUSING from-scratch overwrite of untracked existing file '{p.name}' "
+                f"(no `.collab.json` agent baseline — may contain human-authored CAD work)!\n"
+                f"  1. Build incrementally with `in_file=\"{p}\"`, OR\n"
+                f"  2. Pass `force_overwrite=True` if you explicitly intend to replace this file."
             )
 
     if backup:
@@ -598,11 +608,12 @@ def inspect_design(
                 # Keep concise pickable summary (name, type, center/point, normal, area)
                 compact = []
                 for fc in faces_list:
+                    cyl_info = fc.get("cylinder") if isinstance(fc.get("cylinder"), dict) else {}
                     compact.append({
                         "name": fc.get("name"),
                         "type": fc.get("type") or fc.get("surface_type"),
-                        "center": fc.get("center") or fc.get("point"),
-                        "normal": fc.get("normal") or fc.get("axis"),
+                        "center": fc.get("centroid") or fc.get("center") or fc.get("point"),
+                        "normal": fc.get("plane_normal") or fc.get("normal") or cyl_info.get("axis") or fc.get("axis"),
                         "area_mm2": fc.get("area_mm2") or fc.get("area"),
                     })
                 faces_by_body[b["name"]] = compact

@@ -30,11 +30,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from env_core.plot_style import apply_veriment_plot_style, get_palette
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
 from solvers.harness_power import run_harness_power
 from solvers.pressure_hull import run_pressure_hull
-from solvers.thermal_enclosure import _simulate_thermal_case
+from solvers.thermal_enclosure import _infer_thermal_medium, _simulate_thermal_case
 from solvers.tolerance_sim import (
     _eval_bolt_pattern_interface,
     _eval_compliant_pad_preload_interface,
@@ -80,48 +81,99 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
         tmp_dir = Path(tmp)
 
         # ------------------------------------------------------------------
-        # Stress 1: Hot-Day + Fouled Thermal Soak
+        # Stress 1: Hot-Day + Fouled Thermal Soak (Medium-Aware + Conduction Bridges!)
         # ------------------------------------------------------------------
         if design.thermal:
             tcfg = copy.deepcopy(design.thermal)
-            t_water_hot = float(tcfg.get("water_ambient_c", 22.0)) + 10.0
-            t_air_hot = float(tcfg.get("bench_air_ambient_c", 25.0)) + 8.0
+            op_is_liquid, med_label, h_wall_nom, h_cap_nom = _infer_thermal_medium(tcfg, domain=design.domain)
+            t_op_hot = (
+                float(tcfg.get("water_ambient_c", 22.0)) + 10.0
+                if op_is_liquid
+                else float(tcfg.get("ambient_c", tcfg.get("bench_air_ambient_c", 25.0))) + 8.0
+            )
+            t_air_hot = float(tcfg.get("bench_air_ambient_c", tcfg.get("ambient_c", 25.0))) + 8.0
             tcfg["h_internal_w_m2k"] = float(tcfg.get("h_internal_w_m2k", 7.5)) * 0.75
             for hl in tcfg.get("heat_loads", []):
                 hl["power_w"] = float(hl.get("power_w", 0.0)) * 1.20
-            delta_ic = float(tcfg.get("hottest_ic_delta_above_air_c", 22.0)) * 1.15
+            # Also scale conduction bridge powers by +20% so bridged MOSFETs/ESCs are stressed honestly!
+            for br in tcfg.get("conduction_bridges") or []:
+                if isinstance(br, dict) and br.get("power_w") is not None:
+                    br["power_w"] = float(br["power_w"]) * 1.20
+            tcfg["hottest_ic_delta_above_air_c"] = float(tcfg.get("hottest_ic_delta_above_air_c", 22.0)) * 1.15
             sled_hdt = float(tcfg.get("sled_hdt_c", 95.0))
+            max_ic_nom = float(tcfg.get("max_hotspot_ic_c", 80.0))
+            max_air_nom = float(tcfg.get("max_internal_air_c", 60.0))
 
-            res_sub = _simulate_thermal_case(tcfg, ambient_c=t_water_hot, h_ext_wall=400.0, h_ext_endcap=450.0, duration_s=3600.0)
-            res_bench = _simulate_thermal_case(tcfg, ambient_c=t_air_hot, h_ext_wall=8.0, h_ext_endcap=10.0, duration_s=900.0)
+            # Fouled nominal external HTCs (20% degradation; NEVER dunks air enclosures in 400 W/m^2K water!)
+            h_wall_fouled = h_wall_nom * 0.80
+            h_cap_fouled = h_cap_nom * 0.80
+            res_sub = _simulate_thermal_case(
+                tcfg,
+                ambient_c=t_op_hot,
+                h_ext_wall=h_wall_fouled,
+                h_ext_endcap=h_cap_fouled,
+                duration_s=3600.0,
+                is_liquid=op_is_liquid,
+            )
+            res_bench = (
+                _simulate_thermal_case(
+                    tcfg,
+                    ambient_c=t_air_hot,
+                    h_ext_wall=float(tcfg.get("h_ext_wall_air_w_m2k", 8.0)) * 0.80,
+                    h_ext_endcap=float(tcfg.get("h_ext_endcap_air_w_m2k", 10.0)) * 0.80,
+                    duration_s=900.0,
+                    is_liquid=False,
+                )
+                if op_is_liquid
+                else res_sub
+            )
             t_sub_air = float(res_sub["final_air_c"])
-            t_sub_ic = t_sub_air + delta_ic
+            t_worst_br = float(res_sub["worst_bridge_c"]) if res_sub.get("worst_bridge_c") is not None else 0.0
+            t_sub_ic = max(float(res_sub["final_hotspot_c"]), t_worst_br)
             t_bench_air = float(res_bench["final_air_c"])
 
-            # Hard survival limits under extreme +10C / +20% heat / fouled convection
-            ic_limit = 92.0
-            sled_limit = sled_hdt - 10.0
-            margin_th = min((ic_limit - t_sub_ic) / 20.0, (sled_limit - t_sub_air) / 20.0)
-            st_th = Status.FAIL if (t_sub_ic > ic_limit or t_sub_air > sled_limit) else (Status.WARN if (t_sub_ic > 82.0 or t_bench_air > sled_limit) else Status.PASS)
+            # Honor project IC limit & per-bridge limits under off-nominal stress (+10C survival allowance max)
+            ic_limit = min(92.0, max_ic_nom + 12.0)
+            sled_limit = min(sled_hdt - 10.0, max_air_nom + 12.0)
+            bridge_fail = any(
+                float(b["final_temp_c"]) > (float(b["max_temp_c"]) + 10.0)
+                for b in res_sub.get("bridges", [])
+            )
+            bridge_margins = [
+                ((float(b["max_temp_c"]) + 10.0) - float(b["final_temp_c"])) / 20.0
+                for b in res_sub.get("bridges", [])
+            ]
+            margin_th = min(
+                [(ic_limit - t_sub_ic) / 20.0, (sled_limit - t_sub_air) / 20.0] + bridge_margins
+            )
+            st_th = (
+                Status.FAIL
+                if (t_sub_ic > ic_limit or t_sub_air > sled_limit or bridge_fail)
+                else (Status.WARN if (t_sub_ic > max_ic_nom or t_bench_air > sled_limit) else Status.PASS)
+            )
             scenarios.append({
-                "name": "Hot Thermal (+10°C / +20% W)",
+                "name": f"Hot Thermal ({med_label}, +20% W)",
                 "margin": round(margin_th, 2),
                 "status": st_th.value,
-                "detail": f"Sub Air={t_sub_air:.1f}°C, IC={t_sub_ic:.1f}°C (lim {ic_limit:.0f}°C) | 15m Hot Bench={t_bench_air:.1f}°C",
+                "detail": (
+                    f"{med_label} Air={t_sub_air:.1f}°C, IC={t_sub_ic:.1f}°C (lim {ic_limit:.0f}°C)"
+                    + (f" | 15m Bench={t_bench_air:.1f}°C" if op_is_liquid else "")
+                ),
             })
-            metrics.append(Metric("Stress Thermal (Hot Sub IC / Air)", f"{t_sub_ic:.1f} / {t_sub_air:.1f}", "°C", f"IC<{ic_limit:.0f}, Air<{sled_limit:.0f}", round(margin_th, 2), st_th))
+            metrics.append(Metric("Stress Thermal (Hot IC / Air)", f"{t_sub_ic:.1f} / {t_sub_air:.1f}", "°C", f"IC<{ic_limit:.0f}, Air<{sled_limit:.0f}", round(margin_th, 2), st_th))
             if st_th != Status.PASS:
                 culprits.append(
                     Culprit(
                         "Stress_Hot_Thermal",
-                        f"Under +10°C ambient & +20% heat load, submerged hotspot IC hits {t_sub_ic:.1f}°C (air={t_sub_air:.1f}°C, 15m bench={t_bench_air:.1f}°C).",
+                        f"Under hot ambient + 20% fouled HTC + 20% heat load ({med_label}), hotspot IC hits {t_sub_ic:.1f}°C (lim {ic_limit:.0f}°C, air={t_sub_air:.1f}°C).",
                         st_th,
-                        suggested_fix="Improve direct ESC/Pi thermal conduction to aluminum endcap/wall or keep bench runs <10 min on hot days.",
+                        suggested_fix="Improve direct power-stage conduction bridge to metallic hull/heatsink or increase cooling area.",
                     )
                 )
 
         # ------------------------------------------------------------------
         # Stress 2: Aged Cold Battery (20% SoC, 1.4x ESR) + 80°C Copper + 115% Current
+        #           (NO fuse-trip clamping and NO UVLO min_load_v relaxation!)
         # ------------------------------------------------------------------
         if design.harness and design.harness.get("branches"):
             d_har = _clone_design(design)
@@ -131,11 +183,7 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
                 if float(br.get("nominal_v", 0.0)) > 20.0:
                     # 20% SoC resting pack voltage (~3.45 V/cell = 0.93 * 3.7 V nominal)
                     br["nominal_v"] = round(float(br["nominal_v"]) * 0.93, 2)
-                fuse_cap = float(br.get("upstream_fuse_a", 999.0))
-                br["peak_a"] = round(min(float(br.get("peak_a", 0.0)) * 1.15, fuse_cap * 0.98), 2)
-                # Slightly allow deep-discharge floor on traction bus (3.0V/cell = 36V on 12S)
-                if float(br.get("min_load_v", 0.0)) > 20.0:
-                    br["min_load_v"] = round(float(br["min_load_v"]) * 0.94, 2)
+                br["peak_a"] = round(float(br.get("peak_a", 0.0)) * 1.15, 2)
             h_cards = run_harness_power(d_har, tmp_dir)
             if h_cards:
                 hc = h_cards[0]
@@ -148,14 +196,14 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
                     "status": st_h.value,
                     "detail": hc.summary[:95],
                 })
-                metrics.append(Metric("Stress Harness (20% SoC / 1.4x ESR)", st_h.value, "", "No brownout", round(m_val, 2), st_h))
+                metrics.append(Metric("Stress Harness (20% SoC / 1.4x ESR)", st_h.value, "", "No brownout/trip", round(m_val, 2), st_h))
                 if st_h != Status.PASS:
                     culprits.append(
                         Culprit(
                             "Stress_Cold_Aged_Brownout",
                             f"Under 20% SoC + 1.4x aged ESR + 80°C copper + 15% surge: {v_fails[0].message if v_fails else hc.summary}",
                             st_h,
-                            suggested_fix="Increase wire gauge, shorten high-current stubs, or set low-SoC ESC current derating in firmware.",
+                            suggested_fix="Increase wire gauge, shorten high-current stubs, upsize fuse coordination margin, or set low-SoC ESC current derating.",
                         )
                     )
 
@@ -165,8 +213,10 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
         if design.fluids and design.fluids.get("pressure_hull"):
             d_ph = _clone_design(design)
             target_d = float(d_ph.requirements.get("target_depth_m", 40.0))
+            req_sf_nom = float(design.requirements.get("min_hull_depth_sf", 2.0))
+            stress_sf_floor = max(1.50, round(0.75 * req_sf_nom, 2))
             d_ph.requirements["target_depth_m"] = target_d * 1.15
-            d_ph.requirements["min_hull_depth_sf"] = 1.50
+            d_ph.requirements["min_hull_depth_sf"] = stress_sf_floor
             ph = d_ph.fluids["pressure_hull"]
             ph["cyl_knockdown"] = float(ph.get("cyl_knockdown", 0.75)) * 0.85
             # Reduce tube wall thickness by 5% (outer tolerance minus inner tolerance)
@@ -178,20 +228,20 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
             ph_cards = run_pressure_hull(d_ph, tmp_dir)
             if ph_cards:
                 pc = ph_cards[0]
-                sf_st = float(pc.raw.get("sf_depth", float(pc.margin or 0.0) + 1.5)) if pc.raw else (float(pc.margin or 0.0) + 1.5)
-                st_ph = Status.FAIL if sf_st < 1.50 else (Status.WARN if sf_st < 2.0 else Status.PASS)
+                sf_st = float(pc.raw.get("sf_depth", float(pc.margin or 0.0) + stress_sf_floor)) if pc.raw else (float(pc.margin or 0.0) + stress_sf_floor)
+                st_ph = Status.FAIL if sf_st < stress_sf_floor else (Status.WARN if sf_st < req_sf_nom else Status.PASS)
                 scenarios.append({
                     "name": "Pressure Hull (115% Depth / Ovality)",
-                    "margin": round(sf_st - 1.5, 2),
+                    "margin": round(sf_st - stress_sf_floor, 2),
                     "status": st_ph.value,
-                    "detail": f"Worst-case collapse SF = {sf_st:.2f}x @ {target_d*1.15:.0f}m (req >= 1.50x)",
+                    "detail": f"Worst-case collapse SF = {sf_st:.2f}x @ {target_d*1.15:.0f}m (req >= {stress_sf_floor:.2f}x)",
                 })
-                metrics.append(Metric("Stress Pressure Hull SF (@115% Depth)", round(sf_st, 2), "x", ">= 1.50x", round(sf_st - 1.5, 2), st_ph))
+                metrics.append(Metric("Stress Pressure Hull SF (@115% Depth)", round(sf_st, 2), "x", f">= {stress_sf_floor:.2f}x", round(sf_st - stress_sf_floor, 2), st_ph))
                 if st_ph != Status.PASS:
                     culprits.append(
                         Culprit(
                             "Stress_Pressure_Hull",
-                            f"At 115% depth ({target_d*1.15:.0f}m) + 15% extra ovality knockdown + 5% thin wall, collapse SF drops to {sf_st:.2f}x!",
+                            f"At 115% depth ({target_d*1.15:.0f}m) + 15% extra ovality knockdown + 5% thin wall, collapse SF drops to {sf_st:.2f}x (< {stress_sf_floor:.2f}x floor)!",
                             st_ph,
                             suggested_fix="Increase wall/dome thickness or upgrade tube alloy / foam crush rating.",
                         )
@@ -236,11 +286,36 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
 
         # ------------------------------------------------------------------
         # Stress 5: Optional Project-Local Compounding Fault Stress Hook
+        #           Explicitly load project.solver_plugins so standalone --check discovers hooks!
         # ------------------------------------------------------------------
         import sys as _sys
 
-        for mod in list(_sys.modules.values()):
-            if mod is not None and getattr(mod, "__name__", "").startswith("veriment_proj_plugin_") and hasattr(mod, "run_project_stress_scenario"):
+        allowed_plugin_files: set[Path] = set()
+        if getattr(design, "solver_plugins", None):
+            for rel in design.solver_plugins:
+                try:
+                    fp = design.resolve_path(rel).resolve()
+                    if fp.exists() and fp.is_file():
+                        allowed_plugin_files.add(fp)
+                except Exception:
+                    continue
+            try:
+                REGISTRY.load_project_plugins(design)
+            except Exception as exc:
+                culprits.append(Culprit("Project_Stress_Plugin", f"Failed to load project solver_plugins: {exc}", Status.WARN))
+
+        if allowed_plugin_files:
+            for mod in list(_sys.modules.values()):
+                if mod is None or not getattr(mod, "__name__", "").startswith("veriment_proj_plugin_") or not hasattr(mod, "run_project_stress_scenario"):
+                    continue
+                mod_file = getattr(mod, "__file__", None)
+                if not mod_file:
+                    continue
+                try:
+                    if Path(mod_file).resolve() not in allowed_plugin_files:
+                        continue
+                except Exception:
+                    continue
                 try:
                     extra = mod.run_project_stress_scenario(design, tmp_dir)
                     if isinstance(extra, dict):
@@ -256,30 +331,42 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
     if not scenarios:
         return []
 
-    # Render Adversarial Stress-Test Survival Dashboard PNG
+    # Render true signed-margin horizontal bar chart styled via env_core.plot_style (SOL-34)
     out_dir.mkdir(parents=True, exist_ok=True)
     plot_path = out_dir / "adversarial_stress_suite.png"
-    fig, ax = plt.subplots(figsize=(11.2, max(3.6, 0.58 * len(scenarios) + 1.3)), dpi=140)
-    fig.patch.set_facecolor("#121212")
-    ax.set_facecolor("#1a1a1a")
-    for sp in ax.spines.values():
-        sp.set_color("#333333")
-    ax.tick_params(colors="#b8b8b8", labelsize=8.4)
+    theme = "dark"
+    pal = get_palette(theme)
+    fig, ax = plt.subplots(figsize=(7.6, max(4.0, 0.62 * len(scenarios) + 1.8)), dpi=150)
+    apply_veriment_plot_style(
+        fig,
+        ax,
+        theme=theme,
+        title="Adversarial Off-Nominal Holdout Stress Margins",
+        xlabel="Normalized Stress Margin  (< 0 = Fail, >= 0 = Survives)",
+        grid_axis="x",
+        despine_top_right=True,
+    )
 
-    col_map = {"PASS": "#4ec968", "WARN": "#e5b53a", "MARGINAL": "#e5b53a", "FAIL": "#f15b5b"}
+    col_map = {"PASS": pal["tertiary"], "WARN": "#f2a93b", "MARGINAL": "#f2a93b", "FAIL": "#ef4444"}
     yy = np.arange(len(scenarios))
-    cols = [col_map.get(s["status"], "#989898") for s in scenarios]
-    ax.barh(yy, [1.0] * len(scenarios), color=cols, alpha=0.88, height=0.60)
+    margins = [float(s.get("margin", 0.0)) for s in scenarios]
+    cols = [col_map.get(s["status"], pal["bar_muted"]) for s in scenarios]
+    ax.barh(yy, margins, color=cols, alpha=0.92, height=0.56, edgecolor="none")
+    ax.axvline(0.0, color=pal["limit"], ls="--", lw=1.3, label="Survival Limit (0.0)")
     ax.set_yticks(yy)
-    ax.set_yticklabels([s["name"] for s in scenarios], fontweight="bold", color="#e6e6e6")
+    ax.set_yticklabels([s["name"] for s in scenarios], fontsize=9.0, color=pal["fg"])
     ax.invert_yaxis()
-    ax.set_xlim(0, 1.02)
-    ax.set_xticks([])
-    for i, s in enumerate(scenarios):
-        ax.text(0.02, i, f"{s['status']}  |  {s['detail'][:88]}", va="center", color="#121212", fontsize=8.0, fontweight="bold")
-    ax.set_title("Adversarial Off-Nominal Holdout Stress Suite (Immutable Perturbations)", color="#f26c1d", fontsize=10.2, fontweight="bold")
+    m_lo = min(min(margins, default=0.0) - 0.35, -0.5)
+    m_hi = max(max(margins, default=0.0) + 0.55, 1.0)
+    span_m = max(m_hi - m_lo, 1.0)
+    ax.set_xlim(m_lo, m_hi + 0.25 * span_m)
+    pad = 0.02 * span_m
+    for i, (s, mv) in enumerate(zip(scenarios, margins)):
+        x_txt = mv + pad if mv >= 0.0 else pad
+        ax.text(x_txt, i, f"{s['status']} ({mv:+.2f})", va="center", ha="left", color=pal["fg"], fontsize=8.6, fontweight="bold")
+    ax.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
     fig.tight_layout()
-    fig.savefig(plot_path, facecolor=fig.get_facecolor())
+    fig.savefig(plot_path, dpi=150, facecolor=pal["fig_bg"])
     plt.close(fig)
 
     n_pass = sum(1 for s in scenarios if s["status"] == "PASS")

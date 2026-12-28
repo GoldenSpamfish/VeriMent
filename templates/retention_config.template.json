@@ -1,0 +1,47 @@
+{
+  "_comment": "Project-agnostic 6-DOF structural retention & declared-joints config matching `cad_adapters.solidcraft.engine.retention_audit` and `solvers.retention_joint_proof`.",
+  "ground_bodies": [
+    "Host_Frame"
+  ],
+  "fastener_prefixes": [
+    "Screw_",
+    "Bolt_",
+    "Pin_"
+  ],
+  "insert_prefixes": [
+    "Insert_"
+  ],
+  "ignore_prefixes": [
+    "Cable_",
+    "Wire_",
+    "Ref_KeepOut_"
+  ],
+  "ignore_bodies": [],
+  "keyed_or_captured_bodies": [],
+  "check_tool_access": true,
+  "check_orphan_holes": true,
+  "check_fastener_seats": true,
+  "min_tool_clearance_mm": 40.0,
+  "captive_drive_pins": [],
+  "declared_joints": [
+    {
+      "a": "Host_Tube",
+      "b": "Clamp_Bracket",
+      "mechanism": "clamshell_tube_clamp",
+      "clamp_fasteners": [
+        "Screw_Clamp_M3_L",
+        "Screw_Clamp_M3_R"
+      ],
+      "bolt_size": "M3",
+      "design_axial_load_n": 60.0,
+      "note": "2-piece split clamp with >= 2.0 mm compression seam gap and M3 brass heat-set inserts."
+    },
+    {
+      "a": "Electronics_Sled",
+      "b": "IMU_Module",
+      "mechanism": "adhesive",
+      "mass_g": 8.0,
+      "note": "3M VHB tape mount (lightweight <= 50 g non-magnetic sensor)."
+    }
+  ]
+}

@@ -21,14 +21,15 @@
   /** Where a group is at time t: [x, y, z, qx, qy, qz, qw]. Straight between keys, and the short way round. */
   function pose(keys, t, i) {
     const a = keys[i]; const b = keys[i + 1];
-    if (!b || t <= a[0]) return a.slice(1);
+    if (!a) return [0, 0, 0, 0, 0, 0, 1];
+    if (!b || t <= a[0] || b[0] <= a[0]) return a.slice(1);
     const u = (t - a[0]) / (b[0] - a[0]); const out = [1, 2, 3].map((k) => a[k] + (b[k] - a[k]) * u);
     let dot = 0; for (let k = 4; k < 8; k++) dot += a[k] * b[k];
     const s = dot < 0 ? -1 : 1; const w = Math.acos(Math.min(1, Math.abs(dot))); const d = Math.sin(w);
     const p = d < 1e-5 ? 1 - u : Math.sin((1 - u) * w) / d; const q = (d < 1e-5 ? u : Math.sin(u * w) / d) * s;
     for (let k = 4; k < 8; k++) out.push(a[k] * p + b[k] * q);
     const n = Math.hypot(out[3], out[4], out[5], out[6]);
-    return out.map((x, k) => (k > 2 ? x / n : x));
+    return n > 1e-9 ? out.map((x, k) => (k > 2 ? x / n : x)) : [...out.slice(0, 3), 0, 0, 0, 1];
   }
 
   /** bridge: vp(), host. on: {step(i), begin()} */
@@ -40,9 +41,9 @@
     const seekR = el('input'); Object.assign(seekR, { type: 'range', min: 0, max: 1, step: 'any', value: 0 }); seekR.setAttribute('aria-label', 'Move through the run');
     seekR.oninput = () => { if (!D) return; stop(); seek(+seekR.value * D.seconds); };
     const time = el('span'); const fast = btn('', 'Speed', () => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; tell(); });
-    bar.append(btn('⏮', 'Step before', () => jump(step - (now > D.steps[step].t + rate ? 0 : 1))), play, btn('⏭', 'Next step', () => jump(step + 1)), seekR, time, fast);
+    bar.append(btn('⏮', 'Step before', () => { if (!D || !D.steps || !D.steps.length) return; const cur = step >= 0 && step < D.steps.length ? D.steps[step] : null; jump(cur ? step - (now > cur.t + rate ? 0 : 1) : 0); }), play, btn('⏭', 'Next step', () => jump(step + 1)), seekR, time, fast);
     bridge.host.append(bar);
-    let D = null; let vp = null; let tracks = []; let shown = []; let now = 0; let rate = 10; let running = false; let last = 0; let step = -1;
+    let D = null; let vp = null; let tracks = []; let shown = []; let now = 0; let rate = 10; let running = false; let last = 0; let step = -1; let rafId = 0;
 
     function tell() { fast.textContent = `${rate}×`; if (D) time.textContent = `${clock(now)} / ${clock(D.seconds)}`; }
     function find() {
@@ -56,25 +57,33 @@
     function seek(t) {
       if (!D || !find()) return;
       now = Math.max(0, Math.min(D.seconds, t));
-      for (const x of tracks) { x.at = at(x.keys, now, x.at); const m = pose(x.keys, now, x.at); for (const r of x.recs) { r.wrapper.position.set(m[0], m[1], m[2]); r.wrapper.quaternion.set(m[3], m[4], m[5], m[6]); } }
-      for (const x of shown) { x.at = at(x.keys, now, x.at); const yes = now < x.keys[0][0] ? true : !!x.keys[x.at][1]; for (const r of x.recs) see(r, yes); }
+      for (const x of tracks) { if (!x.keys.length) continue; x.at = at(x.keys, now, x.at); const m = pose(x.keys, now, x.at); for (const r of x.recs) { r.wrapper.position.set(m[0], m[1], m[2]); r.wrapper.quaternion.set(m[3], m[4], m[5], m[6]); } }
+      for (const x of shown) { if (!x.keys.length) continue; x.at = at(x.keys, now, x.at); const yes = now < x.keys[0][0] ? true : !!x.keys[x.at][1]; for (const r of x.recs) see(r, yes); }
       if (vp._selectedMarker) vp._selectedMarker.visible = false;
       if (vp._activeClipPlanes && vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
-      seekR.value = now / D.seconds; tell();
-      let i = 0; while (i + 1 < D.steps.length && D.steps[i + 1].t <= now + 1e-6) i++;
-      if (i !== step) { step = i; on.step(i); }
+      if (vp.requestRender) vp.requestRender();
+      seekR.value = D.seconds > 0 ? now / D.seconds : 0; tell();
+      if (D.steps && D.steps.length) {
+        let i = 0; while (i + 1 < D.steps.length && D.steps[i + 1].t <= now + 1e-6) i++;
+        if (i !== step) { step = i; on.step(i); }
+      }
     }
-    function jump(i) { if (!D) return; const s = D.steps[Math.max(0, Math.min(D.steps.length - 1, i))]; seek(s.t); }
-    function stop() { running = false; play.textContent = '▶'; play.title = 'Play'; play.setAttribute('aria-label', 'Play'); }
-    function start() { if (running || !D) return; if (now >= D.seconds) seek(0); running = true; last = performance.now(); play.textContent = '⏸'; play.title = 'Pause'; play.setAttribute('aria-label', 'Pause'); requestAnimationFrame(tick); }
-    function tick(t) { if (!running) return; const d = Math.min(0.1, Math.max(0, (t - last) / 1000)); last = t; seek(now + d * rate); if (now >= D.seconds) stop(); else requestAnimationFrame(tick); }
+    function jump(i) { if (!D || !D.steps || !D.steps.length) return; const s = D.steps[Math.max(0, Math.min(D.steps.length - 1, i))]; seek(s.t); }
+    function stop() { running = false; if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } play.textContent = '▶'; play.title = 'Play'; play.setAttribute('aria-label', 'Play'); }
+    function start() { if (running || !D) return; if (now >= D.seconds) seek(0); running = true; last = performance.now(); play.textContent = '⏸'; play.title = 'Pause'; play.setAttribute('aria-label', 'Pause'); if (rafId) cancelAnimationFrame(rafId); rafId = requestAnimationFrame(tick); }
+    function tick(t) { rafId = 0; if (!running) return; const d = Math.min(0.1, Math.max(0, (t - last) / 1000)); last = t; seek(now + d * rate); if (now >= D.seconds) stop(); else rafId = requestAnimationFrame(tick); }
 
     return {
       /** Open a run at its start. Again after the model is drawn anew, it goes on from the same moment. */
       open(d, speed) { const same = d === D; if (!same) { stop(); D = d; now = 0; step = -1; rate = RATES.includes(speed) ? speed : 10; } tracks = []; bar.hidden = false; seek(now); },
       close() {
         if (!D) return; stop(); bar.hidden = true;
-        if (vp && vp === bridge.vp()) { for (const x of tracks) for (const r of x.recs) { r.wrapper.position.set(0, 0, 0); r.wrapper.quaternion.set(0, 0, 0, 1); } for (const x of shown) for (const r of x.recs) see(r, true); }
+        if (vp && vp === bridge.vp()) {
+          for (const x of tracks) for (const r of x.recs) { r.wrapper.position.set(0, 0, 0); r.wrapper.quaternion.set(0, 0, 0, 1); }
+          for (const x of shown) for (const r of x.recs) see(r, true);
+          if (vp._activeClipPlanes && vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
+          if (vp.requestRender) vp.requestRender();
+        }
         D = null; tracks = []; shown = []; step = -1;
       },
       jump, start, stop, seek, parts: () => (D ? D.tracks.flatMap((x) => x.parts) : []), get step() { return step; }, playing: () => running,

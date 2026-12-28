@@ -9,27 +9,37 @@ send an agent to edit the wrong thing, so "not found" is the answer in every oth
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import re
+import struct
 import subprocess
 import tempfile
 import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import zipfile
 
 import numpy as np
 
+from env_core import cad_surface
 from env_core.live_viewer import _atomic_write_json, _safe_read_json
 
 EXPORT_TOLERANCE_MM = 0.05
 MAX_OFF_MM = 0.6  # both the picture and the export are approximations of the true surface
 EXPORT_TIMEOUT_S = 300
-INDEX_VERSION = 4
+INDEX_VERSION = 5
+_MESH_CACHE_MAX = 16
 
 _export_locks: Dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
+_mesh_cache: "OrderedDict[Tuple[str, int, int], Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]" = OrderedDict()
+_mesh_cache_lock = threading.Lock()
+_EXPORT_SNAPSHOT_SUPPORTED: Dict[str, bool] = {}
 
 
 def _document(sc: Path) -> Dict[str, Any]:
@@ -149,10 +159,28 @@ def parameter_values(part: Path) -> Dict[str, str]:
     return out
 
 
+def _part_prefix(part: Path) -> str:
+    """Collision-free cache filename prefix incorporating a short hash of the resolved path."""
+    path_tag = hashlib.sha256(str(part.resolve()).encode("utf-8", errors="ignore")).hexdigest()[:8]
+    return f"{part.stem[:32]}_{path_tag}"
+
+
 def _index_paths(cache: Path, part: Path) -> Tuple[Path, Path]:
     st = part.stat()
-    key = hashlib.sha256(f"{INDEX_VERSION}|{part}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:20]
-    return cache / f"{part.stem[:40]}_{key}.npz", cache / f"{part.stem[:40]}_{key}.json"
+    prefix = _part_prefix(part)
+    key = hashlib.sha256(f"{INDEX_VERSION}|{part.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:20]
+    return cache / f"{prefix}_{key}.npz", cache / f"{prefix}_{key}.json"
+
+
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    for attempt in range(6):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt >= 5:
+                raise
+            time.sleep(0.005 * (attempt + 1))
 
 
 def index_ready(cache: Path, part: Path) -> bool:
@@ -186,15 +214,194 @@ def _dimensions(doc: Dict[str, Any], feature: Dict[str, Any], inputs: Sequence[D
     return out[:16]
 
 
+def _read_glb_primitives(path: Path) -> Dict[str, Tuple[np.ndarray, List[np.ndarray]]]:
+    """Read a SolidCraft GLB keeping each glTF primitive (B-Rep face) separate."""
+    raw = Path(path).read_bytes()
+    if raw[:4] != b"glTF":
+        raise ValueError(f"{path} is not a GLB file")
+    n = struct.unpack("<I", raw[12:16])[0]
+    doc, blob = json.loads(raw[20 : 20 + n]), raw[28 + n :]
+
+    def values(i: int) -> np.ndarray:
+        a = doc["accessors"][i]
+        view, k = doc["bufferViews"][a["bufferView"]], {"VEC3": 3, "SCALAR": 1}[a["type"]]
+        x = np.frombuffer(blob, cad_surface._TYPES[a["componentType"]], a["count"] * k, view.get("byteOffset", 0) + a.get("byteOffset", 0))
+        return x.reshape(-1, 3) if k == 3 else x
+
+    out: Dict[str, Tuple[np.ndarray, List[np.ndarray]]] = {}
+    nodes = doc["nodes"]
+
+    def walk(i: int, m: np.ndarray, top: bool) -> None:
+        q = nodes[i]
+        if not top:
+            m = m @ (np.array(q["matrix"], float).reshape(4, 4).T if "matrix" in q else cad_surface._placed(q))
+        if "mesh" in q:
+            mesh = doc["meshes"][q["mesh"]]
+            pos_parts: List[np.ndarray] = []
+            prim_tris: List[np.ndarray] = []
+            flip = np.linalg.det(m[:3, :3]) < 0
+            at = 0
+            for pr in mesh["primitives"]:
+                p = values(pr["attributes"]["POSITION"]).astype(np.float64)
+                p_w = p @ m[:3, :3].T + m[:3, 3]
+                f = values(pr["indices"]).reshape(-1, 3).astype(np.int64) + at
+                if flip:
+                    f = f[:, ::-1]
+                pos_parts.append(p_w)
+                prim_tris.append(f)
+                at += len(p)
+            if pos_parts:
+                out[mesh.get("name") or q.get("name")] = (np.concatenate(pos_parts), prim_tris)
+        for c in q.get("children", []):
+            walk(c, m, False)
+
+    for i in doc["scenes"][doc.get("scene", 0)]["nodes"]:
+        walk(i, np.eye(4), True)
+    return out
+
+
+def _parse_length_num(val: Any) -> Optional[float]:
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return float(val)
+    if isinstance(val, str):
+        m = re.match(r"^\s*([+-]?\d+(?:\.\d+)?)\s*(mm|cm|m|in)?\s*$", val, flags=re.IGNORECASE)
+        if m:
+            num = float(m.group(1))
+            u = (m.group(2) or "mm").lower()
+            scale = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4}.get(u, 1.0)
+            return num * scale
+    return None
+
+
+def _doc_feature_inputs(feat: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Infer snapshot-compatible `inputs` list from `document.json` feature attributes."""
+    out: List[Dict[str, Any]] = []
+    ext = feat.get("extent") if isinstance(feat.get("extent"), dict) else {}
+    for label, raw in (
+        ("Distance", ext.get("distance") if "distance" in ext else feat.get("distance")),
+        ("Diameter", feat.get("diameter")),
+        ("Radius", feat.get("radius")),
+        ("Depth", feat.get("depth")),
+    ):
+        num = _parse_length_num(raw)
+        if num is not None:
+            out.append({"label": label, "value": {"length": num}})
+    return out
+
+
+def _export_snapshot_via_model_faces(exe: str, part: Path, out: Path) -> None:
+    """Fallback face-index snapshot builder for SolidCraft CLI builds without `export-snapshot`."""
+    glb = out.with_suffix(".glb")
+    try:
+        r = subprocess.run(
+            [exe, "run", str(part), "--out", str(glb), "--chord", str(EXPORT_TOLERANCE_MM), "--quiet"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=EXPORT_TIMEOUT_S, check=False,
+        )
+        if r.returncode != 0 or not glb.is_file():
+            raise RuntimeError((r.stderr or r.stdout or "SolidCraft could not export this part").strip()[:300])
+        body_prims = _read_glb_primitives(glb)
+        body_names = list(body_prims.keys())
+        face_map: Dict[str, List[Dict[str, Any]]] = {}
+        if body_names:
+            cmds = [{"command": "model.faces", "params": {"body": bn}} for bn in body_names]
+            rf = subprocess.run(
+                [exe, "run", "-", "--in", str(part), "--results", "--quiet"],
+                input=json.dumps({"commands": cmds}),
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=EXPORT_TIMEOUT_S, check=False,
+            )
+            if rf.returncode == 0 and rf.stdout.strip():
+                res_list = json.loads(rf.stdout)
+                if isinstance(res_list, list):
+                    for item in res_list:
+                        if isinstance(item, dict) and item.get("body"):
+                            face_map[str(item["body"])] = list(item.get("faces") or [])
+        import trimesh
+
+        bodies_out: List[Dict[str, Any]] = []
+        for bn, (positions, prim_tris) in body_prims.items():
+            mfaces = face_map.get(bn) or []
+            # SolidCraft packs all faces of a body into 1 glTF primitive with separate vertices per B-Rep face;
+            # split by connected vertex components so each B-Rep face matches its exact `model.faces` entry!
+            face_groups: List[np.ndarray] = []
+            for tris in prim_tris:
+                if not len(tris):
+                    continue
+                if len(prim_tris) == 1 and len(mfaces) > 1:
+                    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]], axis=0)
+                    labels = trimesh.graph.connected_component_labels(e, node_count=len(positions))
+                    tri_labels = labels[tris[:, 0]]
+                    for cid in np.unique(tri_labels):
+                        face_groups.append(tris[tri_labels == cid])
+                else:
+                    face_groups.append(tris)
+
+            faces_out: List[Dict[str, Any]] = []
+            paired: List[Tuple[Dict[str, Any], np.ndarray]] = []
+            for tris in face_groups:
+                if not mfaces or not len(tris):
+                    paired.append(({}, tris))
+                    continue
+                tri_pts = positions[tris]
+                best_f = mfaces[0]
+                best_d = math.inf
+                for mf in mfaces:
+                    pt = mf.get("point") or mf.get("centroid")
+                    if not isinstance(pt, (list, tuple)) or len(pt) != 3:
+                        continue
+                    p_arr = np.asarray(pt, dtype=float)
+                    d = float(np.linalg.norm(trimesh.triangles.closest_point(tri_pts, np.broadcast_to(p_arr, (len(tri_pts), 3))) - p_arr, axis=1).min())
+                    if d < best_d:
+                        best_d = d
+                        best_f = mf
+                paired.append((best_f, tris))
+
+            for mf, tris in paired:
+                fname = str(mf.get("name") or "")
+                fids = [int(m) for m in re.findall(r"F(\d+)", fname)]
+                surf: Dict[str, Any] = {}
+                if isinstance(mf.get("cylinder"), dict):
+                    surf = {"type": "cylinder", "radius": mf["cylinder"].get("radius")}
+                elif mf.get("plane_normal") is not None:
+                    surf = {"type": "plane"}
+                faces_out.append({
+                    "name": fname,
+                    "features": fids,
+                    "surface": surf,
+                    "triangles": tris.tolist(),
+                })
+            bodies_out.append({"name": bn, "positions": positions.tolist(), "faces": faces_out})
+
+        doc = _document(part)
+        feats_out = [
+            {"id": f["id"], "name": f.get("name"), "inputs": _doc_feature_inputs(f)}
+            for f in (doc.get("features") or [])
+            if isinstance(f, dict) and isinstance(f.get("id"), int)
+        ]
+        out.write_text(json.dumps({"bodies": bodies_out, "features": feats_out}), encoding="utf-8")
+    finally:
+        glb.unlink(missing_ok=True)
+
+
 def _export_snapshot(part: Path, out: Path) -> None:
     from cad_adapters.solidcraft.engine.sc_client import resolve_solidcraft_exe
 
+    exe = resolve_solidcraft_exe()
+    if _EXPORT_SNAPSHOT_SUPPORTED.get(exe) is False:
+        _export_snapshot_via_model_faces(exe, part, out)
+        return
     r = subprocess.run(
-        [resolve_solidcraft_exe(), "export-snapshot", str(part), "--out", str(out), "--tolerance", str(EXPORT_TOLERANCE_MM)],
+        [exe, "export-snapshot", str(part), "--out", str(out), "--tolerance", str(EXPORT_TOLERANCE_MM)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=EXPORT_TIMEOUT_S, check=False,
     )
-    if r.returncode != 0 or not out.is_file():
-        raise RuntimeError((r.stderr or r.stdout or "SolidCraft could not export this part").strip()[:300])
+    if r.returncode == 0 and out.is_file():
+        _EXPORT_SNAPSHOT_SUPPORTED[exe] = True
+        return
+    err_low = ((r.stderr or "") + " " + (r.stdout or "")).lower()
+    if "usage:" in err_low or "unrecognized" in err_low or "unknown command" in err_low:
+        _EXPORT_SNAPSHOT_SUPPORTED[exe] = False
+        _export_snapshot_via_model_faces(exe, part, out)
+        return
+    raise RuntimeError((r.stderr or r.stdout or "SolidCraft could not export this part").strip()[:300])
 
 
 def build_index(cache: Path, part: Path) -> None:
@@ -233,11 +440,16 @@ def build_index(cache: Path, part: Path) -> None:
             str(f["id"]): {"name": f.get("name"), "type": f.get("type"), "operation": f.get("operation"), "dimensions": _dimensions(doc, f, inputs.get(f["id"], []))}
             for f in doc.get("features") or [] if f.get("id") in used
         }
-        for old in cache.glob(f"{part.stem[:40]}_{'?' * 20}.*"):
+        prefix = _part_prefix(part)
+        for old in cache.glob(f"{prefix}_{'?' * 20}.*"):
             old.unlink(missing_ok=True)
-        tmp = npz.with_suffix(".tmp.npz")
-        np.savez_compressed(tmp, **arrays)
-        tmp.replace(npz)
+        tmp = npz.with_name(f".{npz.stem}.{os.getpid()}.{time.time_ns()}.tmp.npz")
+        try:
+            np.savez_compressed(tmp, **arrays)
+            _replace_with_retry(tmp, npz)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         _atomic_write_json(meta_p, {"bodies": bodies, "features": features, "shapes": {str(k): s for k, s in shapes.items()}})
 
 
@@ -317,6 +529,33 @@ def _distance(tri: np.ndarray, p: np.ndarray) -> float:
     return float(np.linalg.norm(trimesh.triangles.closest_point(tri[None], p[None])[0] - p))
 
 
+def _load_body_tris(npz: Path, body_idx: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Load `(tris, owner, tri_min, tri_max)` with an LRU cache to avoid repeated `.npz` decompression."""
+    mtime_ns = npz.stat().st_mtime_ns
+    ckey = (str(npz), mtime_ns, body_idx)
+    with _mesh_cache_lock:
+        hit = _mesh_cache.get(ckey)
+        if hit is not None:
+            _mesh_cache.move_to_end(ckey)
+            return hit
+    with np.load(npz) as z:
+        tris = z[f"v{body_idx}"][z[f"t{body_idx}"]].astype(float)
+        owner = np.array(z[f"f{body_idx}"], copy=True)
+    if len(tris):
+        tri_min = tris.min(axis=1)
+        tri_max = tris.max(axis=1)
+    else:
+        tri_min = np.zeros((0, 3), dtype=float)
+        tri_max = np.zeros((0, 3), dtype=float)
+    val = (tris, owner, tri_min, tri_max)
+    with _mesh_cache_lock:
+        _mesh_cache[ckey] = val
+        _mesh_cache.move_to_end(ckey)
+        while len(_mesh_cache) > _MESH_CACHE_MAX:
+            _mesh_cache.popitem(last=False)
+    return val
+
+
 def _nearest_face(cache: Path, part: Path, body: str, points: Sequence[np.ndarray]) -> Optional[Dict[str, Any]]:
     import trimesh
 
@@ -325,25 +564,40 @@ def _nearest_face(cache: Path, part: Path, body: str, points: Sequence[np.ndarra
     i = next((k for k, b in enumerate(meta.get("bodies") or []) if b.get("name") == body), None)
     if i is None:
         return None
-    with np.load(npz) as z:
-        tris, owner = z[f"v{i}"][z[f"t{i}"]].astype(float), z[f"f{i}"]
+    tris, owner, tri_min, tri_max = _load_body_tris(npz, i)
     if not len(tris):
         return None
-    dist = None
+    # Expanded AABB pre-filter: only evaluate exact closest_point on triangles within MAX_OFF_MM + 0.15 mm
+    pad = MAX_OFF_MM + 0.15
+    best_dist_val = math.inf
+    best_cand_idx: Optional[np.ndarray] = None
+    best_cand_d: Optional[np.ndarray] = None
+    best_point: Optional[np.ndarray] = None
     for p in points:  # one per place the part sits in the assembly; the click is on the nearest
-        d = np.linalg.norm(trimesh.triangles.closest_point(tris, np.broadcast_to(p, (len(tris), 3))) - p, axis=1)
-        if dist is None or d.min() < dist.min():
-            dist = d
-    k = int(dist.argmin())
-    if dist[k] > MAX_OFF_MM:
+        mask = np.all((p >= (tri_min - pad)) & (p <= (tri_max + pad)), axis=1)
+        cand_idx = np.flatnonzero(mask)
+        if not len(cand_idx):
+            continue
+        sub_tris = tris[cand_idx]
+        d = np.linalg.norm(trimesh.triangles.closest_point(sub_tris, np.broadcast_to(p, (len(sub_tris), 3))) - p, axis=1)
+        dmin = float(d.min())
+        if dmin < best_dist_val:
+            best_dist_val = dmin
+            best_cand_idx = cand_idx
+            best_cand_d = d
+            best_point = p
+    if best_cand_idx is None or best_cand_d is None or best_point is None or best_dist_val > MAX_OFF_MM:
         return None
+    local_min = int(best_cand_d.argmin())
+    k = int(best_cand_idx[local_min])
+    dk = float(best_cand_d[local_min])
     faces = meta["bodies"][i]["faces"]
     face = faces[owner[k]]
     # SolidCraft merges flush faces. The merged face keeps the first feature's name, or lists every feature that trimmed
     # it. Keep the ones whose own shape reaches the click, and look through the rest if none does.
     ids, shapes, sure = list(dict.fromkeys(face["features"])), meta.get("shapes") or {}, True
-    local = min(points, key=lambda p: abs(_distance(tris[k], p) - dist[k]))
-    tol = max(0.12, float(dist[k]) + 0.02)
+    local = best_point
+    tol = max(0.12, dk + 0.02)
     reach = [n for n in ids if str(n) in shapes and _on_extrude(shapes[str(n)], local, tol)]
     other = [n for n in ids if str(n) not in shapes]  # fillets, lofts and so on have no simple shape to test
     if reach:
@@ -356,14 +610,15 @@ def _nearest_face(cache: Path, part: Path, body: str, points: Sequence[np.ndarra
     features = [{"id": n, **meta["features"].get(str(n), {})} for n in ids]
     # A click right beside an edge could mean either face, so say which other features meet there
     mine = set(ids) | set(face["features"])
-    others = {n for f in np.unique(owner[dist <= dist[k] + 0.1]) for n in faces[f]["features"][:1]} - mine
+    near_tris = best_cand_idx[best_cand_d <= dk + 0.1]
+    others = {n for f in np.unique(owner[near_tris]) for n in faces[f]["features"][:1]} - mine
     return {
         "face": face["name"],
         "surface": _size_text(face["surface"]),
         "features": features,
         "sure": sure,
         "also_near": [{"id": n, "name": meta["features"].get(str(n), {}).get("name")} for n in sorted(others)][:4],
-        "off_by_mm": round(float(dist[k]), 3),
+        "off_by_mm": round(dk, 3),
     }
 
 
@@ -391,7 +646,14 @@ def locate(
             except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
                 return {**out, "state": "not_found", "reason": f"Could not read the part's faces: {exc}"[:300]}
         world = np.array([*map(float, xyz_mm), 1.0])
-        local = [(np.linalg.inv(m) @ world)[:3] for m in part["to_assembly"]]
+        local: List[np.ndarray] = []
+        for m in part["to_assembly"]:
+            try:
+                local.append((np.linalg.inv(m) @ world)[:3])
+            except np.linalg.LinAlgError:
+                continue
+        if not local:
+            return {**out, "state": "not_found", "reason": "Part has a singular assembly transform."}
         hit = _nearest_face(cache, part["file"], part["body"], local)
         if hit:
             return {**out, "state": "located", "xyz_in_part_mm": [round(float(c), 2) for c in local[0]] if len(local) == 1 else None, **hit}

@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
-import io
 import json
 import math
 from pathlib import Path
@@ -45,16 +44,11 @@ import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import zipfile
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.collections import PolyCollection
-from matplotlib.patches import FancyBboxPatch, Polygon
 import numpy as np
 from PIL import Image
 import trimesh
 
-from antigravity_cad import sc_client as SC
+from . import sc_client as SC
 
 # Default stationary host body prefixes (project-agnostic; configure per-project via
 # `stationary_bodies` / `ref_bodies` in your manifest or `--config` JSON).
@@ -507,10 +501,13 @@ def extract_assembly_meshes(
         comp_world_mats.setdefault(cid, []).append(world_by_occ[oid])
 
     # Batch-extract all body meshes in ONE single solidcraft-cli call (~1.5s)!
-    # Use coarser chord tolerance (0.25 mm) on giant combined optics bodies (>16384 tris at 0.05 mm)
-    # while keeping exact 0.05 mm tolerance on all mod bodies, gears, knobs, stage, and servos!
+    # Use coarser chord tolerance (0.25 mm) on very high-face-count bodies (>400 faces)
+    # to stay within SolidCraft's 16,384-triangle transfer budget while keeping exact 0.05 mm on normal parts.
     def _mesh_cmd(bn: str) -> SC.Cmd:
-        if "zcarrier" in bn.lower() or "optics" in bn.lower():
+        info = meas_by_name.get(bn, {})
+        ft = info.get("face_types") or {}
+        n_faces = sum(int(v) for v in ft.values()) if isinstance(ft, dict) else int(info.get("faces", 0))
+        if n_faces > 400:
             return SC.cmd("model.mesh", body=bn, tolerance=0.25)
         return SC.cmd("model.mesh", body=bn)
 
@@ -1056,7 +1053,11 @@ class AssemblyPlanner:
         m_proj_min = float(np.min(m_corners @ vec))
         o_proj_max = float(np.max(o_corners @ vec))
         needed = (o_proj_max - m_proj_min) + 12.0
-        return float(np.clip(needed, 28.0, 115.0))
+        # Scale upper bound to full assembly diagonal (never cap at 115 mm on larger assemblies!).
+        all_min, all_max = self._group_bbox(list(self.bodies.keys()))
+        global_diag = float(np.linalg.norm(all_max - all_min))
+        upper_cap = max(250.0, 1.5 * global_diag)
+        return float(np.clip(needed, 28.0, upper_cap))
 
     def _sweep_linear(
         self,
@@ -1442,11 +1443,8 @@ class AssemblyPlanner:
         ok_bench_all = True
 
         for sname, sparts in bench_subs.items():
-            # Anchor the largest bracket/carrier part on the workbench as stationary base!
-            anchor = max(
-                [p for p in sparts if "xl430" not in p.lower() and "pinion" not in p.lower()] or sparts,
-                key=lambda p: self.bodies[p].volume_mm3,
-            )
+            # Anchor the largest-volume structural part on the workbench as stationary base!
+            anchor = max(sparts, key=lambda p: self.bodies[p].volume_mm3)
             sub_units = {p: [p] for p in sparts if p != anchor}
             sub_fasteners = [f for f in fasteners if f.stage == "bench" and f.bench_subassembly == sname]
             ok_sub, sub_steps, sub_trapped = self._plan_scope(
@@ -1556,6 +1554,12 @@ def _render_scene_frame(
     markers: Sequence[Tuple[np.ndarray, str]] = (),
 ) -> Image.Image:
     """Render one crisp studio-lit shaded 3D assembly frame using vectorized painter's algorithm."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import PolyCollection
+    from matplotlib.patches import FancyBboxPatch
+
     right, up, view_dir = _camera_basis(cam_yaw, cam_pitch)
     # Studio 2-point lighting in camera-relative frame (key top-front-right + cool fill left)
     light_key = 0.55 * right + 0.65 * up + 0.52 * view_dir
@@ -1753,11 +1757,11 @@ def _render_scene_frame(
         )
     )
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=dpi, facecolor=fig.get_facecolor())
+    fig.canvas.draw()
+    rgba_buf = np.asarray(fig.canvas.buffer_rgba())
+    img = Image.fromarray(rgba_buf[:, :, :3].copy(), mode="RGB")
     plt.close(fig)
-    buf.seek(0)
-    return Image.open(buf).convert("RGB")
+    return img
 
 
 def _select_step_camera(
@@ -1765,35 +1769,79 @@ def _select_step_camera(
     bodies: Dict[str, MeshBody],
     fastener_map: Dict[str, FastenerSpec],
 ) -> Tuple[np.ndarray, float, float, float]:
-    """Choose the clearest camera framing (target, yaw, pitch, half_span) for each step."""
+    """Auto-frame camera `(target, yaw, pitch, half_span)` dynamically from active + context bounding boxes."""
     if step["phase"] == "BENCH":
-        bnames = step.get("bench_all_parts", [])
-        mins = np.min([bodies[b].bbox_min for b in bnames], axis=0)
-        maxs = np.max([bodies[b].bbox_max for b in bnames], axis=0)
-        target = 0.5 * (mins + maxs)
-        span = float(np.max(maxs - mins))
-        # Focus bench bracket sits on -X side (view from rear-left); XY carrier sits on +X side (view from front-right!)
-        if target[0] < 0:
-            return target, -145.0, 22.0, max(52.0, span * 0.78)
-        return target, -42.0, 20.0, max(58.0, span * 0.78)
+        bnames = [b for b in step.get("bench_all_parts", []) if b in bodies]
+        if bnames:
+            mins = np.min([bodies[b].bbox_min for b in bnames], axis=0)
+            maxs = np.max([bodies[b].bbox_max for b in bnames], axis=0)
+            target = 0.5 * (mins + maxs)
+            span = float(np.max(maxs - mins))
+            return target, -42.0, 22.0, max(45.0, span * 0.80)
 
-    # On-microscope step: determine whether XY (+X) or Focus (-X)
-    pts_min, pts_max = [], []
+    # On-host step: frame dynamically around active bodies/fasteners + nearby assembly context
+    pts_min: List[np.ndarray] = []
+    pts_max: List[np.ndarray] = []
     if step["kind"] == "part":
-        for b in step["bodies"]:
-            pts_min.append(bodies[b].bbox_min)
-            pts_max.append(bodies[b].bbox_max)
+        for b in step.get("bodies", []):
+            if b in bodies:
+                pts_min.append(bodies[b].bbox_min)
+                pts_max.append(bodies[b].bbox_max)
+        # Include sweep start position so trajectory arrow stays inside viewport
+        segs = step.get("escape_segments", [])
+        if segs and pts_min:
+            sweep_vec = np.zeros(3, dtype=np.float64)
+            for v, d in segs:
+                sweep_vec = sweep_vec + np.asarray(v, dtype=np.float64) * min(float(d), 80.0)
+            c0 = 0.5 * (np.min(pts_min, axis=0) + np.max(pts_max, axis=0))
+            pts_min.append(c0 + sweep_vec * 0.5)
+            pts_max.append(c0 + sweep_vec * 0.5)
     else:
-        for fn in step["fastener_names"]:
-            f = fastener_map[fn]
-            pts_min.append(f.origin_xyz - 15.0)
-            pts_max.append(f.origin_xyz + 15.0)
-    c_mid = 0.5 * (np.min(pts_min, axis=0) + np.max(pts_max, axis=0))
-    if c_mid[0] < 10.0 and c_mid[1] > 50.0:
-        # Focus assembly region: tight rear-left close-up clear of upper head!
-        return np.array([-26.0, 92.0, 128.0]), -148.0, 16.0, 78.0
-    # XY Stage assembly region: tight front-right close-up on stage & knobs!
-    return np.array([48.0, 2.0, 110.0]), -44.0, 20.0, 88.0
+        for fn in step.get("fastener_names", []):
+            f = fastener_map.get(fn)
+            if f is not None:
+                pts_min.append(f.origin_xyz - 18.0)
+                pts_max.append(f.origin_xyz + 18.0)
+                pts_min.append(f.origin_xyz + f.axis_dir * 34.0)
+                pts_max.append(f.origin_xyz + f.axis_dir * 34.0)
+
+    if not pts_min and bodies:
+        all_mins = np.min([mb.bbox_min for mb in bodies.values()], axis=0)
+        all_maxs = np.max([mb.bbox_max for mb in bodies.values()], axis=0)
+        target = 0.5 * (all_mins + all_maxs)
+        span = float(np.linalg.norm(all_maxs - all_mins))
+        return target, -44.0, 22.0, max(50.0, span * 0.55)
+
+    act_min = np.min(pts_min, axis=0)
+    act_max = np.max(pts_max, axis=0)
+    act_center = 0.5 * (act_min + act_max)
+    act_diag = float(np.linalg.norm(act_max - act_min))
+
+    # Blend with nearby context bodies within 1.5x active diagonal so user sees where part mounts
+    ctx_min = act_min.copy()
+    ctx_max = act_max.copy()
+    search_r = max(65.0, act_diag * 1.35)
+    for mb in bodies.values():
+        bc = 0.5 * (mb.bbox_min + mb.bbox_max)
+        if float(np.linalg.norm(bc - act_center)) <= search_r:
+            ctx_min = np.minimum(ctx_min, mb.bbox_min)
+            ctx_max = np.maximum(ctx_max, mb.bbox_max)
+
+    # Bias camera target 70% toward active part, 30% toward local context
+    ctx_center = 0.5 * (ctx_min + ctx_max)
+    target = 0.70 * act_center + 0.30 * ctx_center
+    ctx_span = float(np.max(ctx_max - ctx_min))
+    act_span = float(np.max(act_max - act_min))
+    half_span = max(48.0, min(max(act_span * 1.25, ctx_span * 0.62), max(act_span * 2.4, 220.0)))
+
+    # Pick viewing azimuth facing the active side relative to global assembly center
+    all_center = 0.5 * (
+        np.min([mb.bbox_min for mb in bodies.values()], axis=0)
+        + np.max([mb.bbox_max for mb in bodies.values()], axis=0)
+    )
+    rel = act_center - all_center
+    yaw = -135.0 if (rel[0] < -10.0 and rel[1] > 10.0) else -44.0
+    return target, yaw, 20.0, half_span
 
 
 def _interp_forward_offset(escape_segments: Sequence[Tuple[Sequence[float], float]], t: float) -> Tuple[np.ndarray, List[Tuple[np.ndarray, np.ndarray]]]:
@@ -1850,9 +1898,14 @@ def render_visual_instructions(
     if not steps:
         return
 
-    # Keep 100% full watertight meshes (zero dropped fillet triangles / zero pinholes!)
+    # Keep full meshes for movable parts; gently thin ultra-dense stationary context meshes (>16k tris)
     disp_cache: Dict[str, Tuple[np.ndarray, np.ndarray]] = {
-        bn: (mb.vertices, mb.faces) for bn, mb in bodies.items()
+        bn: (
+            _decimate_display_tris(mb.vertices, mb.faces, 16000)
+            if (bn in stationary and len(mb.faces) > 16000)
+            else (mb.vertices, mb.faces)
+        )
+        for bn, mb in bodies.items()
     }
 
     # Track trapped parts per bench sub-assembly so bench fastener frames show trapped servo in place
@@ -1916,15 +1969,13 @@ def render_visual_instructions(
                     if sf.screw_mesh is not None:
                         items.append((np.asarray(sf.screw_mesh.vertices), np.asarray(sf.screw_mesh.faces), SEATED_FASTENER_RGB, 0.95, False))
             else:
-                # Render translucent microscope context (skip distant off-screen bodies like upper head on zoomed shots!)
+                # Render translucent stationary host context (skip distant off-screen bodies)
                 for bn in sorted(stationary):
                     mb = bodies[bn]
-                    # Skip tall head/eyepieces that sit well outside the zoomed XY/Focus viewport
                     if mb.bbox_min[2] > cam_target[2] + cam_span * 1.45:
                         continue
                     v, f = disp_cache[bn]
-                    alpha = 0.28 if ("stage" in bn.lower() or "knob" in bn.lower()) else 0.16
-                    items.append((v, f, mb.color_rgb, alpha, False))
+                    items.append((v, f, mb.color_rgb, 0.20, False))
                 # Render already-installed mod parts & screws
                 for bn in sorted(scope_installed_parts):
                     v, f = disp_cache[bn]
@@ -1944,10 +1995,7 @@ def render_visual_instructions(
                 )
                 for b in active_bodies:
                     v, f = disp_cache[b]
-                    col = ACTIVE_PART_RGB if len(active_bodies) == 1 else (
-                        ACTIVE_PART_RGB if "xl430" not in b.lower() else (0.28, 0.30, 0.36)
-                    )
-                    items.append((v + offset, f, col, 0.98, True))
+                    items.append((v + offset, f, ACTIVE_PART_RGB, 0.98, True))
                 if t < 0.95:
                     for a0, a1 in arrow_pairs:
                         arrows.append((c_active + a0, c_active + a1, "#EF4444"))

@@ -21,9 +21,13 @@
     width: 100%; height: 100%; overflow: hidden;
     background: #1E1E1E; color: #E4E4E7;
     font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
-    font-size: 12px; line-height: 1.4;
+    font-size: 13px; line-height: 1.4;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
+  }
+  button:focus-visible, input:focus-visible, select:focus-visible, tr[tabindex]:focus-visible {
+    outline: 2px solid #3B82F6;
+    outline-offset: -2px;
   }
 
   .app {
@@ -57,14 +61,14 @@
   }
   .topbar-left { display: flex; align-items: center; height: 100%; }
   .app-title {
-    font-size: 12.5px; font-weight: 600; color: #F4F4F5;
+    font-size: 13px; font-weight: 600; color: #F4F4F5;
     padding-right: 16px; border-right: 1px solid #333333;
     height: 18px; display: flex; align-items: center;
   }
   .nav-tabs { display: flex; align-items: stretch; height: 100%; margin-left: 8px; }
   .nav-tab {
     background: transparent; border: none; border-bottom: 2px solid transparent;
-    color: var(--vm-muted); font-family: inherit; font-size: 12px; font-weight: 500;
+    color: var(--vm-muted); font-family: inherit; font-size: 13px; font-weight: 500;
     padding: 0 13px; cursor: pointer; display: flex; align-items: center;
   }
   .nav-tab:hover { color: var(--vm-ink); }
@@ -74,7 +78,7 @@
   .tool-group { display: flex; align-items: center; border: 1px solid #343434; background: var(--vm-sub); }
   .tool-btn {
     background: transparent; border: none; border-right: 1px solid #303030;
-    color: var(--vm-muted); font-family: inherit; font-size: 11.5px; font-weight: 500;
+    color: var(--vm-muted); font-family: inherit; font-size: 13px; font-weight: 500;
     padding: 0 10px; height: 24px; cursor: pointer; display: inline-flex; align-items: center;
   }
   .tool-btn:last-child { border-right: none; }
@@ -91,27 +95,27 @@
     height: 28px; min-height: 28px; padding: 0 12px;
     border-bottom: 1px solid var(--vm-line-soft);
     display: flex; align-items: center; justify-content: space-between;
-    font-size: 11px; font-weight: 600; color: var(--vm-muted);
-    text-transform: uppercase; letter-spacing: 0.05em;
+    font-size: 12px; font-weight: 600; color: var(--vm-muted);
+    text-transform: uppercase; letter-spacing: 0.04em;
   }
-  .pane-meta { font-size: 10.5px; font-weight: 400; color: var(--vm-dim); text-transform: none; letter-spacing: 0; }
+  .pane-meta { font-size: 11.5px; font-weight: 400; color: var(--vm-dim); text-transform: none; letter-spacing: 0; }
   .tree-scroll { flex: 1; overflow-y: auto; padding: 6px 0; }
   .tree-group { margin-bottom: 4px; }
   .tree-group-hdr {
     display: flex; align-items: center; gap: 6px;
-    height: 25px; padding: 0 10px;
-    color: #A1A1AA; font-size: 11.5px; font-weight: 600;
+    height: 26px; padding: 0 10px;
+    color: #A1A1AA; font-size: 13px; font-weight: 600;
   }
   .tree-item {
     display: flex; align-items: center; gap: 8px;
-    height: 25px; padding: 0 10px 0 22px; width: 100%;
+    height: 28px; padding: 0 10px 0 20px; width: 100%;
     background: transparent; border: none; border-left: 2px solid transparent;
-    color: #D4D4D8; font-family: inherit; font-size: 11.5px; text-align: left;
+    color: #D4D4D8; font-family: inherit; font-size: 13px; text-align: left;
     cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .tree-item:hover { background: #252526; }
   .tree-item.selected { background: var(--vm-sel); border-left-color: var(--vm-accent); color: #FFFFFF; }
-  .tree-code { font-weight: 600; color: #A1A1AA; min-width: 34px; font-size: 11px; }
+  .tree-code { font-weight: 600; color: #A1A1AA; min-width: 36px; font-size: 12.5px; }
   .tree-item.selected .tree-code { color: #93C5FD; }
 
   .key-block {
@@ -119,16 +123,16 @@
     padding: 10px 12px 12px; background: var(--vm-sub);
   }
   .key-title {
-    font-size: 10.5px; font-weight: 600; color: #858585;
-    text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px;
+    font-size: 12px; font-weight: 600; color: #858585;
+    text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px;
   }
   .key-row {
     display: flex; align-items: center; justify-content: space-between;
-    font-size: 11px; color: #B4B4BC; height: 20px;
+    font-size: 13px; color: #B4B4BC; height: 22px;
   }
   .key-left { display: flex; align-items: center; gap: 8px; }
   .key-line { width: 18px; height: 0; border-top: 2px solid #B91C1C; display: inline-block; }
-  .key-dim { color: var(--vm-dim); font-size: 10.5px; }
+  .key-dim { color: var(--vm-dim); font-size: 12px; }
 
   /* Center Pure-White Drafting Viewport */
   .center-pane {
@@ -138,7 +142,7 @@
     background-image: radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px);
     background-size: 20px 20px;
   }
-  .svg-stage { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; }
+  .svg-stage { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; touch-action: none; }
   .svg-stage:active { cursor: grabbing; }
 
   .wire-g { cursor: pointer; }
@@ -152,17 +156,18 @@
     background: #FFFFFF; color: #14171A; overflow: auto; padding: 20px 24px;
   }
   .schedule-pane.visible { display: block; }
-  .sched-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .sched-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; margin-bottom: 14px; }
   .sched-input {
     border: 1px solid #CBD5E1; background: #FFFFFF; color: #14171A;
-    padding: 6px 10px; font-family: inherit; font-size: 12.5px; min-width: 280px;
+    padding: 6px 10px; font-family: inherit; font-size: 13px; min-width: 0; flex: 1 1 200px; max-width: 100%;
   }
   .sched-input:focus { outline: none; border-color: #2563EB; }
-  table.sched-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .sched-tbl-wrap { overflow-x: auto; max-width: 100%; }
+  table.sched-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   table.sched-tbl th {
-    text-align: left; font-size: 11px; font-weight: 600; color: #64748B;
+    text-align: left; font-size: 12px; font-weight: 600; color: #64748B;
     text-transform: uppercase; letter-spacing: 0.04em;
-    padding: 8px 10px 8px 0; border-bottom: 1px solid #CBD5E1;
+    padding: 8px 10px 8px 0; border-bottom: 1px solid #CBD5E1; white-space: nowrap;
   }
   table.sched-tbl td { padding: 8px 10px 8px 0; border-bottom: 1px solid #EAECEF; color: #334155; vertical-align: top; }
   table.sched-tbl tr:hover td { background: #F8FAFC; cursor: pointer; }
@@ -175,16 +180,16 @@
     display: flex; flex-direction: column; overflow: hidden;
   }
   .prop-scroll { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
-  .prop-title { font-size: 13px; font-weight: 600; color: #F4F4F5; }
-  .prop-sub { font-size: 11px; color: var(--vm-muted); margin-top: 2px; }
+  .prop-title { font-size: 14px; font-weight: 600; color: #F4F4F5; }
+  .prop-sub { font-size: 13px; color: var(--vm-muted); margin-top: 2px; }
   .prop-sec { border-top: 1px solid var(--vm-line-soft); padding-top: 11px; }
   .prop-sec-hd {
-    font-size: 10.5px; font-weight: 600; color: #858585;
-    text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px;
+    font-size: 12px; font-weight: 600; color: #858585;
+    text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px;
   }
   .kv-row {
     display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-    padding: 3px 0; font-size: 11.5px;
+    padding: 3px 0; font-size: 13px;
   }
   .kv-k { color: var(--vm-muted); }
   .kv-v { color: #F4F4F5; font-weight: 500; text-align: right; }
@@ -195,12 +200,12 @@
     background: #161616; border: 1px solid var(--vm-line-soft);
     padding: 9px 10px; margin-bottom: 8px;
   }
-  .conn-meta { font-size: 11px; color: var(--vm-muted); line-height: 1.45; }
-  .conn-meta strong { display: block; color: #E4E4E7; font-size: 11.5px; margin-bottom: 2px; }
+  .conn-meta { font-size: 13px; color: var(--vm-muted); line-height: 1.4; }
+  .conn-meta strong { display: block; color: #E4E4E7; font-size: 13px; margin-bottom: 2px; }
 
   .pin-row {
-    display: grid; grid-template-columns: 16px 14px 1fr auto;
-    align-items: center; gap: 6px; padding: 2.5px 0; font-size: 11px;
+    display: grid; grid-template-columns: 18px 14px 1fr auto;
+    align-items: center; gap: 6px; padding: 3px 0; font-size: 13px;
   }
   .pin-num { color: var(--vm-dim); }
   .pin-sw { width: 9px; height: 9px; border: 1px solid rgba(255,255,255,0.22); display: inline-block; }
@@ -209,10 +214,29 @@
 
   .cad-ref-box { background: #161616; border: 1px solid var(--vm-line-soft); overflow: hidden; }
   .cad-ref-box img { display: block; width: 100%; height: auto; }
-  .cad-ref-cap { font-size: 10.5px; color: var(--vm-muted); margin-top: 5px; }
+  .cad-ref-cap { font-size: 12px; color: var(--vm-muted); margin-top: 5px; }
 
-  .check-row { display: flex; gap: 8px; font-size: 11px; color: #D4D4D8; padding: 2.5px 0; }
-  .check-idx { color: var(--vm-dim); font-weight: 600; min-width: 16px; }
+  .check-row { display: flex; gap: 8px; font-size: 13px; color: #D4D4D8; padding: 3px 0; }
+  .check-idx { color: var(--vm-dim); font-weight: 600; min-width: 18px; }
+
+  /* Mobile Harness Bar (hidden on desktop) */
+  .mob-harness-bar {
+    display: none;
+    background: var(--vm-pane);
+    border-bottom: 1px solid var(--vm-line);
+    padding: 8px 10px;
+    gap: 8px;
+    flex-direction: column;
+  }
+  .mob-harness-row { display: flex; align-items: center; gap: 8px; }
+  .mob-harness-sel {
+    flex: 1; min-width: 0; height: 34px; padding: 0 8px;
+    background: var(--vm-sub); color: var(--vm-ink); border: 1px solid var(--vm-line);
+    font: inherit; font-size: 13px;
+  }
+  .mob-key-det { font-size: 13px; color: var(--vm-muted); }
+  .mob-key-det summary { cursor: pointer; font-weight: 600; color: var(--vm-ink); }
+  .mob-key-det .key-block { border-top: 0; padding: 6px 0 2px; background: transparent; }
 
   /* Bottom Status Strip (28px) */
   .statusbar {
@@ -221,7 +245,7 @@
     border-top: 1px solid var(--vm-line);
     padding: 0 12px;
     display: flex; align-items: center; justify-content: space-between;
-    font-size: 11px; color: var(--vm-muted);
+    font-size: 12px; color: var(--vm-muted);
   }
   .status-grp { display: flex; align-items: center; gap: 16px; }
   .status-grp strong { color: #E4E4E7; font-weight: 500; }
@@ -230,17 +254,27 @@
   @media (max-width: 960px) {
     html, body { overflow: auto; height: auto; }
     .app {
-      display: flex; flex-direction: column; height: auto; min-height: 100vh;
+      display: flex; flex-direction: column; height: auto; min-height: 100vh; width: 100%; overflow: visible;
     }
+    .topbar {
+      height: auto; min-height: 36px; flex-wrap: wrap; padding: 6px 10px; gap: 6px 10px;
+    }
+    .topbar-left { flex-wrap: wrap; gap: 4px 8px; height: auto; }
+    .app-title { border-right: 0; padding-right: 6px; height: auto; }
+    .nav-tabs { margin-left: 0; height: auto; }
+    .nav-tab { padding: 4px 10px; }
+    .topbar-right { width: 100%; justify-content: flex-start; }
+    .tool-group { flex-wrap: wrap; }
     .left-pane { display: none; }
-    .center-pane { height: 56vh; min-height: 360px; }
+    .mob-harness-bar { display: flex; }
+    .center-pane { height: 56vh; min-height: 340px; }
     .right-pane { border-left: none; border-top: 1px solid var(--vm-line); }
-    .schedule-pane { min-height: 70vh; }
+    .schedule-pane { min-height: 70vh; padding: 14px 12px; }
     .statusbar { display: none; }
   }
 
   @media print {
-    .topbar, .left-pane, .right-pane, .statusbar { display: none !important; }
+    .topbar, .left-pane, .mob-harness-bar, .right-pane, .statusbar { display: none !important; }
     .app { display: block; width: auto; height: auto; }
     .center-pane { background: #FFFFFF !important; width: 100%; height: 100%; }
   }
@@ -282,6 +316,21 @@
     </div>
   </aside>
 
+  <div class="mob-harness-bar" id="mob-harness-bar">
+    <div class="mob-harness-row">
+      <select id="mob-harness-sel" class="mob-harness-sel" aria-label="Select harness"></select>
+    </div>
+    <details class="mob-key-det">
+      <summary>Wire Key</summary>
+      <div class="key-block">
+        <div class="key-row"><span class="key-left"><span class="key-line" style="border-color:#B91C1C"></span>Power / Heater</span><span class="key-dim">24 V</span></div>
+        <div class="key-row"><span class="key-left"><span class="key-line" style="border-color:#2563EB"></span>Signal / CAN</span><span class="key-dim">Data</span></div>
+        <div class="key-row"><span class="key-left"><span class="key-line" style="border-color:#334155"></span>Ground / Return</span><span class="key-dim">0 V</span></div>
+        <div class="key-row"><span class="key-left"><span class="key-line" style="border-color:#64748B;border-top-style:dashed"></span>Sense / Switch</span><span class="key-dim">NTC / NC</span></div>
+      </div>
+    </details>
+  </div>
+
   <main class="center-pane" id="center-pane">
     <svg id="diagram-svg" class="svg-stage" viewBox="0 0 930 836" xmlns="http://www.w3.org/2000/svg"></svg>
   </main>
@@ -289,16 +338,18 @@
   <section class="schedule-pane" id="schedule-pane">
     <div class="sched-bar">
       <input id="sched-q" class="sched-input" type="text" placeholder="Filter by ID, signal, connector, or AWG..." oninput="renderSchedule()" />
-      <span id="sched-count" style="font-size:12px;color:#64748B;"></span>
+      <span id="sched-count" style="font-size:13px;color:#64748B;"></span>
     </div>
-    <table class="sched-tbl">
-      <thead>
-        <tr>
-          <th>ID</th><th>Route</th><th>Spec &amp; Jacket</th><th>Cut</th><th>End A</th><th>End B</th><th>Check</th>
-        </tr>
-      </thead>
-      <tbody id="sched-body"></tbody>
-    </table>
+    <div class="sched-tbl-wrap">
+      <table class="sched-tbl">
+        <thead>
+          <tr>
+            <th>ID</th><th>Route</th><th>Spec &amp; Jacket</th><th>Cut</th><th>End A</th><th>End B</th><th>Check</th>
+          </tr>
+        </thead>
+        <tbody id="sched-body"></tbody>
+      </table>
+    </div>
   </section>
 
   <aside class="right-pane" id="right-pane">
@@ -311,14 +362,14 @@
 
   <footer class="statusbar">
     <div class="status-grp">
-      <span><strong>4</strong> harnesses</span>
-      <span>24 V / 5 V</span>
-      <span>Peak drop <strong>0.18 V</strong></span>
-      <span>0 continuity errors</span>
+      <span id="status-count"><strong>0</strong> harnesses</span>
+      <span id="status-rails">24 V / 5 V</span>
+      <span id="status-drop">Peak drop <strong>—</strong></span>
+      <span id="status-err">0 continuity errors</span>
     </div>
     <div class="status-grp">
       <span>IPC/WHMA-A-620</span>
-      <span id="status-sheet">Sheet 1/1</span>
+      <span id="status-sheet">Sheet 1/2</span>
       <span id="status-zoom">100%</span>
     </div>
   </footer>
@@ -449,6 +500,42 @@ let currentSheet = "s0";
 let vb = { x: 0, y: 0, w: 930, h: 836 };
 const baseVb = { x: 0, y: 0, w: 930, h: 836 };
 
+const SEL_BOXES = {
+  W01: { x: 64, y: 70, w: 176, h: 288 },
+  W02: { x: 556, y: 88, w: 294, h: 162 },
+  W03: { x: 272, y: 70, w: 168, h: 288 },
+  W04: { x: 586, y: 454, w: 236, h: 126 },
+};
+
+function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeCssColor(c, fallback) {
+  const s = String(c || "").trim();
+  return /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([^)]+\))$/.test(s) ? s : fallback;
+}
+
+function renderSelectionFrame(id) {
+  const h = HARNESSES[id];
+  const box = (h && h.selBox) || SEL_BOXES[id];
+  if (!box) return "";
+  const { x, y, w, h: bh } = box;
+  return `
+    <g class="cad-sel" pointer-events="none">
+      <rect x="${x}" y="${y}" width="${w}" height="${bh}" fill="none" stroke="#3B82F6" stroke-width="1.2"/>
+      <rect x="${x - 3}" y="${y - 3}" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
+      <rect x="${x + w - 3}" y="${y - 3}" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
+      <rect x="${x - 3}" y="${y + bh - 3}" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
+      <rect x="${x + w - 3}" y="${y + bh - 3}" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
+    </g>`;
+}
+
 // ============================================================================
 // 2. CLEAN ORTHOGONAL SCHEMATIC RENDERER (Starter Sample — Swap with CAD Cutouts!)
 // ============================================================================
@@ -470,14 +557,8 @@ function renderSchematic() {
       <text x="530" y="416" fill="#64748B" font-size="10" font-weight="600" letter-spacing="0.06em">LIMIT SWITCH · FAIL-SAFE NC</text>
     </g>
 
-    <!-- Active CAD Selection Frame around U2 when W02 is selected -->
-    <g class="cad-sel" pointer-events="none" style="display:${selectedId === 'W02' ? 'inline' : 'none'}">
-      <rect x="556" y="88" width="294" height="162" fill="none" stroke="#3B82F6" stroke-width="1.2"/>
-      <rect x="553" y="85" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
-      <rect x="847" y="85" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
-      <rect x="553" y="247" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
-      <rect x="847" y="247" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.2"/>
-    </g>
+    <!-- Active CAD Selection Frame for the selected harness -->
+    ${renderSelectionFrame(selectedId)}
 
     <!-- Hardware Devices (Mode A crisp blocks; in Mode B swap with <image class="cad-obj" href="data:image/webp;base64,..."/>) -->
     <g class="hw-symbol" pointer-events="none">
@@ -532,7 +613,7 @@ function renderSchematic() {
     </g>
 
     <!-- W01: PS1 -> U1 24V Supply -->
-    <g class="wire-g${isSel('W01')}" data-id="W01" onclick="selectHarness('W01')">
+    <g class="wire-g${isSel('W01')}" data-harness-id="W01">
       <path class="hit" d="M 142 216 L 142 324"/>
       <path d="M 122 196 L 122 216 L 142 216" fill="none" stroke="#B91C1C" stroke-width="2.0"/>
       <path d="M 162 196 L 162 216 L 142 216" fill="none" stroke="#334155" stroke-width="2.0"/>
@@ -548,7 +629,7 @@ function renderSchematic() {
     </g>
 
     <!-- W03: U1 M1 -> M1 Stepper -->
-    <g class="wire-g${isSel('W03')}" data-id="W03" onclick="selectHarness('W03')">
+    <g class="wire-g${isSel('W03')}" data-harness-id="W03">
       <path class="hit" d="M 355 216 L 355 324"/>
       <path d="M 345 196 L 345 216 L 355 216" fill="none" stroke="#2563EB" stroke-width="1.8"/>
       <path d="M 365 196 L 365 216 L 355 216" fill="none" stroke="#334155" stroke-width="1.8"/>
@@ -564,7 +645,7 @@ function renderSchematic() {
     </g>
 
     <!-- W02: U1 J3 -> U2 J1 Toolhead Umbilical -->
-    <g class="wire-g${isSel('W02')}" data-id="W02" onclick="selectHarness('W02')">
+    <g class="wire-g${isSel('W02')}" data-harness-id="W02">
       <path class="hit" d="M 444 418 L 486 418 L 486 187 L 552 187"/>
       <path d="M 416 408 L 444 408 L 444 418" fill="none" stroke="#B91C1C" stroke-width="2.0"/>
       <path d="M 416 428 L 444 428 L 444 418" fill="none" stroke="#2563EB" stroke-width="1.8"/>
@@ -580,7 +661,7 @@ function renderSchematic() {
     </g>
 
     <!-- W04: U1 STOP1 -> S1 Limit Switch -->
-    <g class="wire-g${isSel('W04')}" data-id="W04" onclick="selectHarness('W04')">
+    <g class="wire-g${isSel('W04')}" data-harness-id="W04">
       <path class="hit" d="M 444 526 L 584 526"/>
       <path d="M 416 520 L 444 520 L 444 526" fill="none" stroke="#334155" stroke-width="1.8"/>
       <path d="M 416 532 L 444 532 L 444 526" fill="none" stroke="#64748B" stroke-width="1.6" stroke-dasharray="4 3"/>
@@ -612,35 +693,71 @@ function renderSchematic() {
 // ============================================================================
 // 3. LEFT TREE, RIGHT PROPERTIES INSPECTOR (PINOUT SVG) & WIRE SCHEDULE
 // ============================================================================
+function updateStatusbar() {
+  const list = Object.values(HARNESSES);
+  const countEl = document.getElementById("status-count");
+  if (countEl) countEl.innerHTML = `<strong>${list.length}</strong> harness${list.length === 1 ? "" : "es"}`;
+  let maxDrop = null;
+  list.forEach((h) => {
+    const m = String(h.drop || "").match(/([\d.]+)\s*V/i);
+    if (m) {
+      const v = parseFloat(m[1]);
+      if (!Number.isNaN(v) && (maxDrop === null || v > maxDrop)) maxDrop = v;
+    }
+  });
+  const dropEl = document.getElementById("status-drop");
+  if (dropEl) dropEl.innerHTML = maxDrop !== null ? `Peak drop <strong>${maxDrop.toFixed(2)} V</strong>` : `Peak drop <strong>—</strong>`;
+}
+
 function renderTree() {
   const el = document.getElementById("harness-tree");
   const ids = Object.keys(HARNESSES);
-  document.getElementById("tree-count").textContent = ids.length + " harnesses";
-  let html = `<div class="tree-group"><div class="tree-group-hdr">Harnesses</div>`;
+  document.getElementById("tree-count").textContent = `${ids.length} harness${ids.length === 1 ? "" : "es"}`;
+  const groups = new Map();
   ids.forEach((id) => {
     const h = HARNESSES[id];
-    html += `<button class="tree-item${id === selectedId ? ' selected' : ''}" onclick="selectHarness('${id}')"><span class="tree-code">${h.id}</span><span>${h.name}</span></button>`;
+    const gName = h.group || "Harnesses";
+    if (!groups.has(gName)) groups.set(gName, []);
+    groups.get(gName).push(h);
   });
-  html += `</div>`;
+  let html = "";
+  groups.forEach((items, gName) => {
+    html += `<div class="tree-group"><div class="tree-group-hdr">${esc(gName)}</div>`;
+    items.forEach((h) => {
+      html += `<button type="button" class="tree-item${h.id === selectedId ? ' selected' : ''}" data-harness-id="${esc(h.id)}"><span class="tree-code">${esc(h.id)}</span><span>${esc(h.name)}</span></button>`;
+    });
+    html += `</div>`;
+  });
   el.innerHTML = html;
+
+  const mobSel = document.getElementById("mob-harness-sel");
+  if (mobSel) {
+    mobSel.innerHTML = ids.map((id) => {
+      const h = HARNESSES[id];
+      return `<option value="${esc(h.id)}"${h.id === selectedId ? " selected" : ""}>${esc(h.id)} · ${esc(h.name)}</option>`;
+    }).join("");
+  }
+  updateStatusbar();
 }
 
 function renderConnectorSvg(conn) {
   if (!conn || !conn.pins) return "";
   const cell = 18, gap = 4, pad = 6;
-  const w = pad * 2 + conn.cols * cell + (conn.cols - 1) * gap;
-  const h = pad * 2 + conn.rows * cell + (conn.rows - 1) * gap + 6;
+  const cols = Math.max(1, Number(conn.cols) || 1);
+  const rows = Math.max(1, Number(conn.rows) || 1);
+  const w = pad * 2 + cols * cell + (cols - 1) * gap;
+  const h = pad * 2 + rows * cell + (rows - 1) * gap + 6;
   let cells = `<rect x="${(w - 18) / 2}" y="1" width="18" height="4" fill="#52525B"/>`;
   cells += `<rect x="1" y="5" width="${w - 2}" height="${h - 6}" fill="#232326" stroke="#52525B" stroke-width="1"/>`;
   conn.pins.forEach((p, idx) => {
-    const r = Math.floor(idx / conn.cols), c = idx % conn.cols;
+    const r = Math.floor(idx / cols), c = idx % cols;
     const x = pad + c * (cell + gap), y = 5 + pad + r * (cell + gap);
     const empty = p.color === "none";
-    const fill = empty ? "#161616" : p.color;
+    const fill = empty ? "#161616" : safeCssColor(p.color, "#334155");
     const stroke = empty ? "#71717A" : "rgba(255,255,255,0.28)";
     const txtColor = (p.color === "#E2E8F0" || p.color === "#FACC15") ? "#0F172A" : "#FFFFFF";
     cells += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" fill="${fill}" stroke="${stroke}" ${empty ? 'stroke-dasharray="2 2"' : ''} stroke-width="1"/>`;
-    cells += `<text x="${x + cell/2}" y="${y + 12.5}" text-anchor="middle" fill="${empty ? '#9CA3AF' : txtColor}" font-size="9.5" font-weight="600">${empty ? '×' : p.n}</text>`;
+    cells += `<text x="${x + cell/2}" y="${y + 12.5}" text-anchor="middle" fill="${empty ? '#9CA3AF' : txtColor}" font-size="9.5" font-weight="600">${empty ? '×' : esc(p.n)}</text>`;
   });
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;">${cells}</svg>`;
 }
@@ -650,40 +767,40 @@ function renderProperties() {
   if (!h) return;
   document.getElementById("prop-scope").textContent = h.id;
   const pinsHtml = (h.connector && h.connector.pins || []).map((p) => {
-    const swStyle = p.color === "none" ? "background:transparent;border-style:dashed;" : `background:${p.color};`;
-    return `<div class="pin-row"><span class="pin-num">${p.n}</span><span class="pin-sw" style="${swStyle}"></span><span class="pin-fn">${p.fn}</span><span class="pin-awg">${p.awg}</span></div>`;
+    const swStyle = p.color === "none" ? "background:transparent;border-style:dashed;" : `background:${safeCssColor(p.color, "#334155")};`;
+    return `<div class="pin-row"><span class="pin-num">${esc(p.n)}</span><span class="pin-sw" style="${swStyle}"></span><span class="pin-fn">${esc(p.fn)}</span><span class="pin-awg">${esc(p.awg)}</span></div>`;
   }).join("");
 
   const cadHtml = h.cadRefUri ? `
     <div class="prop-sec">
       <div class="prop-sec-hd">Physical Routing</div>
-      <div class="cad-ref-box"><img src="${h.cadRefUri}" alt="CAD routing reference"/></div>
-      <div class="cad-ref-cap">${h.cadRefCap || ""}</div>
+      <div class="cad-ref-box"><img src="${esc(h.cadRefUri)}" alt="CAD routing reference"/></div>
+      <div class="cad-ref-cap">${esc(h.cadRefCap || "")}</div>
     </div>` : "";
 
   const checksHtml = PRE_POWER_CHECKS.map((c, i) =>
-    `<div class="check-row"><span class="check-idx">0${i + 1}</span><span>${c}</span></div>`
+    `<div class="check-row"><span class="check-idx">0${i + 1}</span><span>${esc(c)}</span></div>`
   ).join("");
 
   document.getElementById("prop-body").innerHTML = `
     <div>
-      <div class="prop-title">${h.id} · ${h.name}</div>
-      <div class="prop-sub">${h.route}</div>
+      <div class="prop-title">${esc(h.id)} · ${esc(h.name)}</div>
+      <div class="prop-sub">${esc(h.route)}</div>
     </div>
     <div class="prop-sec">
-      <div class="prop-sec-hd">${h.connector ? h.connector.title : 'Pinout'}</div>
+      <div class="prop-sec-hd">${esc(h.connector ? h.connector.title : 'Pinout')}</div>
       <div class="conn-box">
         ${renderConnectorSvg(h.connector)}
-        <div class="conn-meta"><strong>${h.connector ? h.connector.title : ''}</strong>${h.connector ? h.connector.part : ''}</div>
+        <div class="conn-meta"><strong>${esc(h.connector ? h.connector.title : '')}</strong>${esc(h.connector ? h.connector.part : '')}</div>
       </div>
       ${pinsHtml}
     </div>
     <div class="prop-sec">
       <div class="prop-sec-hd">Specifications</div>
-      <div class="kv-row"><span class="kv-k">Cut length</span><span class="kv-v">${h.cut}</span></div>
-      <div class="kv-row"><span class="kv-k">Jacket</span><span class="kv-v">${h.jacket}</span></div>
-      <div class="kv-row"><span class="kv-k">Contacts</span><span class="kv-v">${h.contacts}</span></div>
-      <div class="kv-row"><span class="kv-k">Voltage drop</span><span class="kv-v hi">${h.drop}</span></div>
+      <div class="kv-row"><span class="kv-k">Cut length</span><span class="kv-v">${esc(h.cut)}</span></div>
+      <div class="kv-row"><span class="kv-k">Jacket</span><span class="kv-v">${esc(h.jacket)}</span></div>
+      <div class="kv-row"><span class="kv-k">Contacts</span><span class="kv-v">${esc(h.contacts)}</span></div>
+      <div class="kv-row"><span class="kv-k">Voltage drop</span><span class="kv-v hi">${esc(h.drop)}</span></div>
     </div>
     ${cadHtml}
     <div class="prop-sec">
@@ -700,9 +817,9 @@ function renderSchedule() {
   );
   document.getElementById("sched-count").textContent = `${rows.length} harness${rows.length === 1 ? "" : "es"}`;
   document.getElementById("sched-body").innerHTML = rows.map((h) => `
-    <tr onclick="selectHarness('${h.id}'); setSheet('s0');">
-      <td>${h.id}</td><td>${h.route}</td><td>${h.spec} · ${h.jacket}</td>
-      <td>${h.cut}</td><td>${h.endA}</td><td>${h.endB}</td><td>${h.check}</td>
+    <tr tabindex="0" role="button" data-sched-id="${esc(h.id)}">
+      <td>${esc(h.id)}</td><td>${esc(h.route)}</td><td>${esc(h.spec)} · ${esc(h.jacket)}</td>
+      <td>${esc(h.cut)}</td><td>${esc(h.endA)}</td><td>${esc(h.endB)}</td><td>${esc(h.check)}</td>
     </tr>
   `).join("");
 }
@@ -722,46 +839,108 @@ function setSheet(s) {
   document.getElementById("tab-sched").classList.toggle("active", isSched);
   document.getElementById("center-pane").style.display = isSched ? "none" : "";
   document.getElementById("right-pane").style.display = isSched ? "none" : "";
+  const mobBar = document.getElementById("mob-harness-bar");
+  if (mobBar) mobBar.style.display = isSched ? "none" : "";
   document.getElementById("zoom-tools").style.display = isSched ? "none" : "flex";
   document.getElementById("schedule-pane").classList.toggle("visible", isSched);
+  const stSheet = document.getElementById("status-sheet");
+  if (stSheet) stSheet.textContent = isSched ? "Sheet 2/2 · Schedule" : "Sheet 1/2 · Schematic";
   if (isSched) renderSchedule();
 }
 
-// Pan & Zoom
+// Pan & Zoom (cursor-centered wheel + touch pan/pinch)
 function applyViewBox() {
   document.getElementById("diagram-svg").setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
   document.getElementById("status-zoom").textContent = Math.round((baseVb.w / vb.w) * 100) + "%";
 }
-function zoomBy(factor) {
-  const cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2;
-  vb.w = Math.max(240, Math.min(2200, vb.w / factor));
-  vb.h = vb.w * (baseVb.h / baseVb.w);
-  vb.x = cx - vb.w / 2; vb.y = cy - vb.h / 2;
+function zoomBy(factor, anchorSvgX, anchorSvgY) {
+  const ax = anchorSvgX !== undefined ? anchorSvgX : (vb.x + vb.w / 2);
+  const ay = anchorSvgY !== undefined ? anchorSvgY : (vb.y + vb.h / 2);
+  const newW = Math.max(240, Math.min(2200, vb.w / factor));
+  const scale = newW / vb.w;
+  const newH = newW * (baseVb.h / baseVb.w);
+  vb.x = ax - (ax - vb.x) * scale;
+  vb.y = ay - (ay - vb.y) * scale;
+  vb.w = newW;
+  vb.h = newH;
   applyViewBox();
 }
 function resetZoom() { vb = { ...baseVb }; applyViewBox(); }
 function exportSvg() {
   const blob = new Blob([document.getElementById("diagram-svg").outerHTML], { type: "image/svg+xml" });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = "wire_harness.svg"; a.click();
+  a.href = url; a.download = "wire_harness.svg"; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Delegated selection & keyboard accessibility
+document.addEventListener("click", (e) => {
+  const hEl = e.target.closest("[data-harness-id]");
+  if (hEl) { selectHarness(hEl.dataset.harnessId); return; }
+  const sRow = e.target.closest("tr[data-sched-id]");
+  if (sRow) { selectHarness(sRow.dataset.schedId); setSheet("s0"); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const sRow = e.target && e.target.closest ? e.target.closest("tr[data-sched-id]") : null;
+  if (sRow) { e.preventDefault(); selectHarness(sRow.dataset.schedId); setSheet("s0"); }
+});
+document.getElementById("mob-harness-sel").addEventListener("change", (e) => {
+  selectHarness(e.target.value);
+});
+
 const svgEl = document.getElementById("diagram-svg");
+const activePtrs = new Map();
 let pan = null;
+let pinchStartDist = 0;
+let pinchStartW = 0;
 svgEl.addEventListener("pointerdown", (e) => {
   if (e.target.closest(".wire-g")) return;
-  pan = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y };
-  svgEl.setPointerCapture(e.pointerId);
+  activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  try { svgEl.setPointerCapture(e.pointerId); } catch (_) {}
+  if (activePtrs.size === 1) {
+    pan = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y };
+  } else if (activePtrs.size === 2) {
+    pan = null;
+    const pts = [...activePtrs.values()];
+    pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+    pinchStartW = vb.w;
+  }
 });
 svgEl.addEventListener("pointermove", (e) => {
+  if (!activePtrs.has(e.pointerId)) return;
+  activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (activePtrs.size === 2 && pinchStartDist > 0) {
+    const pts = [...activePtrs.values()];
+    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+    const r = svgEl.getBoundingClientRect();
+    const mx = ((pts[0].x + pts[1].x) / 2 - r.left) / Math.max(1, r.width);
+    const my = ((pts[0].y + pts[1].y) / 2 - r.top) / Math.max(1, r.height);
+    const targetW = Math.max(240, Math.min(2200, pinchStartW * (pinchStartDist / dist)));
+    zoomBy(vb.w / targetW, vb.x + mx * vb.w, vb.y + my * vb.h);
+    return;
+  }
   if (!pan) return;
   const r = svgEl.getBoundingClientRect();
-  vb.x = pan.vx - (e.clientX - pan.x) * (vb.w / r.width);
-  vb.y = pan.vy - (e.clientY - pan.y) * (vb.h / r.height);
+  vb.x = pan.vx - (e.clientX - pan.x) * (vb.w / Math.max(1, r.width));
+  vb.y = pan.vy - (e.clientY - pan.y) * (vb.h / Math.max(1, r.height));
   applyViewBox();
 });
-svgEl.addEventListener("pointerup", () => { pan = null; });
-svgEl.addEventListener("wheel", (e) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.14 : 0.88); }, { passive: false });
+function endPtr(e) {
+  activePtrs.delete(e.pointerId);
+  if (activePtrs.size < 2) pinchStartDist = 0;
+  if (activePtrs.size === 0) pan = null;
+}
+svgEl.addEventListener("pointerup", endPtr);
+svgEl.addEventListener("pointercancel", endPtr);
+svgEl.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const r = svgEl.getBoundingClientRect();
+  const fx = (e.clientX - r.left) / Math.max(1, r.width);
+  const fy = (e.clientY - r.top) / Math.max(1, r.height);
+  zoomBy(e.deltaY < 0 ? 1.14 : 0.88, vb.x + fx * vb.w, vb.y + fy * vb.h);
+}, { passive: false });
 
 function applyHash() {
   const h = (location.hash || "").toLowerCase();

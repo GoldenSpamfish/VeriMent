@@ -14,10 +14,12 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
 import yaml
@@ -28,15 +30,50 @@ PERSONAL_STACKS_TEMPLATE_DIR = TEMPLATES_DIR / "personal_stacks"
 BRANDS_ASSETS_DIR = ENV_ROOT / "docs" / "assets" / "brands"
 GITHUB_REPO_URL = "https://github.com/GoldenSpamfish/VeriMent"
 
+_BRAND_ASSET_FILES: Optional[set[str]] = None
+
+
+def _get_brand_asset_files() -> set[str]:
+    global _BRAND_ASSET_FILES
+    if _BRAND_ASSET_FILES is None:
+        try:
+            _BRAND_ASSET_FILES = set(os.listdir(BRANDS_ASSETS_DIR))
+        except OSError:
+            _BRAND_ASSET_FILES = set()
+    return _BRAND_ASSET_FILES
+
 
 def _brand_icon_url(slug: str) -> str:
     """Resolve a locally bundled brand logo SVG/PNG to its served URL."""
     if not slug:
         return ""
+    files = _get_brand_asset_files()
     for ext in (".svg", ".png"):
-        if (BRANDS_ASSETS_DIR / f"{slug}{ext}").is_file():
-            return f"/docs_assets/brands/{slug}{ext}"
+        fname = f"{slug}{ext}"
+        if fname in files:
+            return f"/docs_assets/brands/{fname}"
     return ""
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _veriment_version() -> str:
+    try:
+        return _pkg_version("veriment")
+    except PackageNotFoundError:
+        return "0.13.0"
 
 # ---------------------------------------------------------------------------
 # Reference Catalogs (Clean, Concise, Truthful Status)
@@ -519,13 +556,19 @@ def default_workspace_dir() -> Path:
 
 def load_home_config() -> Dict[str, Any]:
     cfg_path = get_config_path()
+    default_cfg = {
+        "schema_version": 1,
+        "workspace_dir": str(default_workspace_dir()),
+        "inventory_dir": None,
+    }
     if not cfg_path.exists():
-        return {
-            "schema_version": 1,
-            "workspace_dir": str(default_workspace_dir()),
-            "inventory_dir": None,
-        }
-    data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        return default_cfg
+    try:
+        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        if not isinstance(data, dict):
+            return default_cfg
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+        return default_cfg
     ws = str(data.get("workspace_dir") or default_workspace_dir())
     return {
         "schema_version": int(data.get("schema_version", 1)),
@@ -549,7 +592,7 @@ def save_home_config(workspace_dir: str | Path, inventory_dir: str | Path | None
         "inventory_dir": inv_path,
     }
     cfg_path = get_config_path()
-    cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    _atomic_write_text(cfg_path, yaml.safe_dump(payload, sort_keys=False))
     return cfg_path
 
 
@@ -711,8 +754,30 @@ def init_personal_workspace(
                     cwd=str(ws),
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=15,
                 )
+                if proc.returncode != 0:
+                    proc = subprocess.run(
+                        [git_exe, "init"],
+                        cwd=str(ws),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=15,
+                    )
+                    if proc.returncode == 0:
+                        subprocess.run(
+                            [git_exe, "symbolic-ref", "HEAD", "refs/heads/main"],
+                            cwd=str(ws),
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            timeout=10,
+                        )
                 if proc.returncode == 0 and (ws / ".git").exists():
                     git_initialized = True
                     has_git = True
@@ -737,7 +802,12 @@ def load_profile() -> Dict[str, Any]:
     base = default_profile()
     if not prof_path.exists():
         return base
-    raw = yaml.safe_load(prof_path.read_text(encoding="utf-8")) or {}
+    try:
+        raw = yaml.safe_load(prof_path.read_text(encoding="utf-8")) or {}
+        if not isinstance(raw, dict):
+            return base
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+        return base
     return _deep_merge(base, raw)
 
 
@@ -750,7 +820,7 @@ def save_profile(profile: Dict[str, Any], *, ensure_workspace: bool = True) -> P
     merged = _deep_merge(default_profile(), profile)
     merged["updated_at"] = _utc_now()
     prof_path = ws / "profile.yaml"
-    prof_path.write_text(yaml.safe_dump(merged, sort_keys=False), encoding="utf-8")
+    _atomic_write_text(prof_path, yaml.safe_dump(merged, sort_keys=False))
     return prof_path
 
 
@@ -2205,7 +2275,7 @@ def build_setup_state(*, backends_cache: Optional[Dict[str, Any]] = None) -> Dic
     ]
 
     return {
-        "version": "0.10",
+        "version": _veriment_version(),
         "veriment_repo": str(ENV_ROOT),
         "home_dir": str(get_veriment_home()),
         "workspace_dir": str(ws),

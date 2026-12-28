@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import shutil
 import subprocess
-from typing import Any, Dict, List, Optional
+import threading
+from typing import Any, Dict, List, Optional, Set, Tuple
 import yaml
 
 from inventory_core.schema import (
@@ -18,6 +20,20 @@ from inventory_core.schema import (
     LocationNode,
     utc_now_iso,
 )
+
+
+def _atomic_write_yaml(path: Path, payload: Any) -> None:
+    text = yaml.safe_dump(payload, sort_keys=False)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def init_inventory_repo(
@@ -109,7 +125,35 @@ def init_inventory_repo(
         git_exe = shutil.which("git")
         if git_exe:
             try:
-                proc = subprocess.run([git_exe, "init", "-b", "main"], cwd=str(root), capture_output=True, text=True, timeout=15)
+                proc = subprocess.run(
+                    [git_exe, "init", "-b", "main"],
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=15,
+                )
+                if proc.returncode != 0:
+                    proc = subprocess.run(
+                        [git_exe, "init"],
+                        cwd=str(root),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=15,
+                    )
+                    if proc.returncode == 0:
+                        subprocess.run(
+                            [git_exe, "symbolic-ref", "HEAD", "refs/heads/main"],
+                            cwd=str(root),
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            timeout=10,
+                        )
                 if proc.returncode == 0 and (root / ".git").exists():
                     git_initialized = True
                     has_git = True
@@ -163,21 +207,13 @@ class InventoryStore:
         }
 
     def save(self) -> None:
-        (self.root / "inventory_manifest.yaml").write_text(
-            yaml.safe_dump(self.manifest, sort_keys=False), encoding="utf-8"
-        )
+        _atomic_write_yaml(self.root / "inventory_manifest.yaml", self.manifest)
         locs = [self.locations[k].to_dict() for k in sorted(self.locations)]
-        (self.root / "locations.yaml").write_text(
-            yaml.safe_dump({"locations": locs}, sort_keys=False), encoding="utf-8"
-        )
+        _atomic_write_yaml(self.root / "locations.yaml", {"locations": locs})
         its = [self.items[k].to_dict() for k in sorted(self.items)]
-        (self.root / "items.yaml").write_text(
-            yaml.safe_dump({"items": its}, sort_keys=False), encoding="utf-8"
-        )
+        _atomic_write_yaml(self.root / "items.yaml", {"items": its})
         fus = [self.followups[k].to_dict() for k in sorted(self.followups)]
-        (self.root / "followups.yaml").write_text(
-            yaml.safe_dump({"followups": fus}, sort_keys=False), encoding="utf-8"
-        )
+        _atomic_write_yaml(self.root / "followups.yaml", {"followups": fus})
 
     def resolve_photo(self, rel_path: Optional[str]) -> Optional[Path]:
         if not rel_path:
@@ -235,6 +271,12 @@ class InventoryStore:
         include_inactive: bool = False,
     ) -> List[InventoryItem]:
         q = query.strip().lower()
+        # Precompute location chains and formatted paths once per query
+        loc_cache: Dict[Optional[str], Tuple[Set[str], str]] = {None: (set(), "unassigned")}
+        for lid in self.locations:
+            chain = self.get_location_chain(lid)
+            loc_cache[lid] = ({n.id for n in chain}, " > ".join(n.name for n in chain).lower() if chain else "unassigned")
+
         results: List[InventoryItem] = []
         for item in self.items.values():
             if not include_inactive and item.lifecycle in (ItemLifecycle.DISPOSED.value, ItemLifecycle.DONATE_SCRAP.value):
@@ -243,12 +285,10 @@ class InventoryStore:
                 continue
             if category and item.category != category:
                 continue
-            if location_id:
-                chain_ids = {n.id for n in self.get_location_chain(item.location_id)}
-                if location_id not in chain_ids:
-                    continue
+            chain_ids, loc_str = loc_cache.get(item.location_id, (set(), "unassigned"))
+            if location_id and location_id not in chain_ids:
+                continue
             if q:
-                loc_str = self.format_location_path(item.location_id).lower()
                 hay = " ".join([
                     item.id,
                     item.part_number,
@@ -316,8 +356,24 @@ class InventoryStore:
         git_exe = shutil.which("git")
         if not git_exe:
             return {"committed": False, "reason": "git executable not found."}
-        subprocess.run([git_exe, "add", "-A"], cwd=str(self.root), capture_output=True, text=True, timeout=15)
-        st = subprocess.run([git_exe, "status", "--porcelain"], cwd=str(self.root), capture_output=True, text=True, timeout=15)
+        subprocess.run(
+            [git_exe, "add", "-A"],
+            cwd=str(self.root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+        st = subprocess.run(
+            [git_exe, "status", "--porcelain"],
+            cwd=str(self.root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
         if not st.stdout.strip():
             return {"committed": False, "reason": "Working tree clean."}
         proc = subprocess.run(
@@ -325,6 +381,8 @@ class InventoryStore:
             cwd=str(self.root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=20,
         )
         return {

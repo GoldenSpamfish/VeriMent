@@ -47,18 +47,38 @@ def crop_drawing_sheet_to_model(
     raw_png: str | Path,
     out_png: str | Path,
     *,
-    border_margin_x: float = 0.045,
-    border_margin_y: float = 0.055,
+    border_margin_x: Optional[float] = None,
+    border_margin_y: Optional[float] = None,
     white_thresh: int = 248,
     pad: int = 28,
 ) -> Tuple[int, int]:
-    """Strip the outer ISO drawing border from a `drawing.export` PNG and crop tight to the model."""
+    """Strip any outer ISO drawing border line dynamically and crop tight to the model."""
     im = Image.open(raw_png).convert("RGB")
     arr = np.array(im)
     h, w, _ = arr.shape
-    mx = int(round(w * border_margin_x))
-    my = int(round(h * border_margin_y))
-    sub = arr[my : max(my + 1, h - my), mx : max(mx + 1, w - mx)]
+    dark = np.any(arr < int(white_thresh), axis=2)
+
+    if border_margin_x is not None and border_margin_y is not None:
+        mx_l = mx_r = int(round(w * border_margin_x))
+        my_t = my_b = int(round(h * border_margin_y))
+    else:
+        # Dynamically detect continuous ISO border frame lines inside outer 8% strip so large
+        # models filling the sheet are NEVER clipped by an arbitrary fixed percentage!
+        row_frac = dark.mean(axis=1)
+        col_frac = dark.mean(axis=0)
+        band_y = max(4, int(round(h * 0.08)))
+        band_x = max(4, int(round(w * 0.08)))
+        top_lines = np.where(row_frac[:band_y] > 0.60)[0]
+        bot_lines = np.where(row_frac[h - band_y :] > 0.60)[0]
+        left_lines = np.where(col_frac[:band_x] > 0.60)[0]
+        right_lines = np.where(col_frac[w - band_x :] > 0.60)[0]
+
+        my_t = (int(top_lines[-1]) + 4) if len(top_lines) else 0
+        my_b = (band_y - int(bot_lines[0]) + 4) if len(bot_lines) else 0
+        mx_l = (int(left_lines[-1]) + 4) if len(left_lines) else 0
+        mx_r = (band_x - int(right_lines[0]) + 4) if len(right_lines) else 0
+
+    sub = arr[my_t : max(my_t + 1, h - my_b), mx_l : max(mx_l + 1, w - mx_r)]
     mask = np.any(sub < int(white_thresh), axis=2)
     ys, xs = np.where(mask)
     if len(ys) == 0:
@@ -178,7 +198,7 @@ def render_brep_step(
     Never writes or mutates `sc_path` (runs strictly in memory via `solidcraft-cli run --in`).
     Returns a dict with cropped `png`, optional `svg`, `width`, and `height`.
     """
-    exe = sc_exe or sc_client.SC_EXE
+    exe = sc_exe or sc_client.resolve_solidcraft_exe()
     src = Path(sc_path).resolve()
     if not src.exists():
         raise FileNotFoundError(f"CAD design not found: {src}")
@@ -207,6 +227,8 @@ def render_brep_step(
             [exe, "run", str(script_path), "--in", str(src)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
         if proc.returncode != 0 or not raw_png.exists():
@@ -252,11 +274,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if "," in args.view:
         parts = [float(x.strip()) for x in args.view.split(",")]
         if len(parts) == 3:
-            view_spec = {"direction": parts, "up": [0.0, 0.0, 1.0]}
+            norm = float(np.linalg.norm(parts))
+            dz_abs = abs(parts[2]) / norm if norm > 1e-9 else 0.0
+            up_vec = [0.0, 1.0, 0.0] if dz_abs > 0.95 else [0.0, 0.0, 1.0]
+            view_spec = {"direction": parts, "up": up_vec}
 
     explodes = [_parse_explode_arg(s) for s in args.explode]
     colors: List[Tuple[List[str], str]] = []
     for cspec in args.color:
+        if ":" not in cspec:
+            ap.error(f"Invalid --color spec {cspec!r}; expected 'BODY[,BODY]:#rrggbb'")
         bpart, col = cspec.split(":", 1)
         colors.append(([b.strip() for b in bpart.split(",") if b.strip()], col.strip()))
 

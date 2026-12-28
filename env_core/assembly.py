@@ -35,17 +35,20 @@ being in the way.
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
 import threading
 import time
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+import uuid
 
 import numpy as np
 import yaml
@@ -105,18 +108,25 @@ class Model:
         self.shades: Dict[str, Dict[str, reach.Shade]] = {}
         self.data: Dict[str, Any] = {}
         self.took = 0.0
+        self._lock = threading.RLock()
 
     def cloud(self, names: Iterable[str], step: float) -> List[np.ndarray]:
-        for n in names:
-            if (n, step) not in self.clouds:
-                self.clouds[(n, step)] = reach.cloud(self.tri[n], step)
-        return [self.clouds[(n, step)] for n in names]
+        with self._lock:
+            for n in names:
+                if (n, step) not in self.clouds:
+                    self.clouds[(n, step)] = reach.cloud(self.tri[n], step)
+            return [self.clouds[(n, step)] for n in names]
 
     def shade(self, d: str, f: np.ndarray, n: str) -> reach.Shade:
-        m = self.shades.setdefault(d, {})
-        if n not in m:
-            m[n] = reach.Shade(self.tri[n], f)
-        return m[n]
+        with self._lock:
+            m = self.shades.setdefault(d, {})
+            existing = m.get(n)
+        if existing is not None:
+            return existing
+        built = reach.Shade(self.tri[n], f)
+        with self._lock:
+            m = self.shades.setdefault(d, {})
+            return m.setdefault(n, built)
 
     # Measuring. Everything is stored by body name, so a changed body only replaces its own answers.
 
@@ -196,6 +206,8 @@ class Model:
         jobs = [(ax, a, b) for ax in "xyz" for a in self.names for b in (self.names if a in new else new) if a != b]
         if jobs:
             f = {ax: reach.frame(reach.AXES["+" + ax]) for ax in "xyz"}
+            for ax in "xyz":
+                self.shades.setdefault(ax, {})
             todo = [(ax, n) for ax in "xyz" for n in (self.names if len(new) > 40 else sorted({x for j in jobs for x in j[1:] if self.over("xyz".index(ax), *j[1:])}))]
             with ThreadPoolExecutor() as pool:
                 list(pool.map(lambda j: self.shade(j[0], f[j[0]], j[1]), todo))
@@ -342,10 +354,15 @@ class Check:
     def once(self, what: str, bodies: Iterable[str], rest: Any, work: Any) -> Any:
         """Work something out once and keep the answer on disk, until one of these bodies changes."""
         key = hashlib.sha256(json.dumps([what, sorted(self.m.fp[b] for b in bodies), rest]).encode()).hexdigest()[:20]
-        kept = self.m.data.setdefault("kept", {})
-        if key not in kept:
-            kept[key] = work()
-        return kept[key]
+        with self.m._lock:
+            kept = self.m.data.setdefault("kept", {})
+            if key in kept:
+                return kept[key]
+        val = work()
+        with self.m._lock:
+            kept = self.m.data.setdefault("kept", {})
+            kept[key] = val
+            return val
 
     # one screw
 
@@ -925,24 +942,59 @@ def _patch(text: str, plan: Mapping[str, Any]) -> str:
         return ""
 
 
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    last_exc: Optional[OSError] = None
+    for attempt in range(6):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            last_exc = exc
+            time.sleep(0.005 * (attempt + 1))
+    if last_exc is not None:
+        raise last_exc
+
+
 def save(root: Path, plan: Mapping[str, Any]) -> None:
     p = Path(root) / FILE
-    t = p.with_suffix(".tmp")
+    t = p.parent / f".{p.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
     text = _patch(p.read_text(encoding="utf-8"), plan) if p.is_file() else ""
-    t.write_text(text or "# The build plan. The format is at the top of env_core/assembly.py in Veriment.\n" + _dump(plan), encoding="utf-8")
-    t.replace(p)
+    try:
+        t.write_text(text or "# The build plan. The format is at the top of env_core/assembly.py in Veriment.\n" + _dump(plan), encoding="utf-8")
+        _replace_with_retry(t, p)
+    except Exception:
+        t.unlink(missing_ok=True)
+        raise
 
 
 _LOCK = threading.Lock()
-_MODELS: Dict[str, Tuple[Any, Model]] = {}
+_EDIT_LOCKS_META = threading.Lock()
+_EDIT_LOCKS: Dict[str, threading.Lock] = {}
+_MODELS: "OrderedDict[Tuple[str, str], Tuple[Any, Model]]" = OrderedDict()
+_MAX_MODELS = 4
+_MAX_JOBS = 32
+
+
+def _edit_lock_for(root: Path) -> threading.Lock:
+    key = os.path.normcase(str(Path(root).resolve()))
+    with _EDIT_LOCKS_META:
+        lk = _EDIT_LOCKS.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _EDIT_LOCKS[key] = lk
+        return lk
 
 
 def open_model(scene: Any, stamp: Any, tree: Sequence[Mapping[str, Any]], plan: Mapping[str, Any], book: Mapping[str, Any], live_dir: Path, loose: Sequence[str] = ()) -> Model:
-    """The measured model. Kept in memory and on disk, so only what changed is measured again."""
+    """The measured model. Kept in memory (bounded LRU) and on disk, so only what changed is measured again."""
+    model_tag = str(stamp[0]) if isinstance(stamp, (list, tuple)) and stamp else ""
+    tree_sig = json.dumps([[str(p.get("name") or ""), sorted(str(b) for b in (p.get("bodies") or []))] for p in tree], sort_keys=True)
+    loose_sig = tuple(sorted(str(x) for x in loose))
     with _LOCK:
-        key = str(live_dir)
-        sig = (stamp, json.dumps(plan.get("kinds") or {}, sort_keys=True), json.dumps({i: [t["shape"], t["turns"]] for i, t in book["tools"].items()}, sort_keys=True))
+        key = (str(live_dir), model_tag)
+        sig = (stamp, json.dumps(plan.get("kinds") or {}, sort_keys=True), json.dumps({i: [t["shape"], t["turns"]] for i, t in book["tools"].items()}, sort_keys=True), loose_sig, tree_sig)
         if key in _MODELS and _MODELS[key][0] == sig:
+            _MODELS.move_to_end(key)
             _MODELS[key][1].took = 0.0
             return _MODELS[key][1]
         m = Model(scene() if callable(scene) else scene, tree, plan.get("kinds"), loose)
@@ -961,19 +1013,26 @@ def open_model(scene: Any, stamp: Any, tree: Sequence[Mapping[str, Any]], plan: 
         m.measure(book, old if isinstance(old, dict) else None)
         keep(m, live_dir)
         _MODELS[key] = (sig, m)
+        _MODELS.move_to_end(key)
+        while len(_MODELS) > _MAX_MODELS:
+            _MODELS.popitem(last=False)
         return m
 
 
 def keep(m: Model, live_dir: Path) -> None:
-    """Save the measurements, so the next start doesn't repeat them."""
+    """Save the measurements atomically, so the next start doesn't repeat them."""
+    tmp: Optional[Path] = None
     try:
         Path(live_dir).mkdir(parents=True, exist_ok=True)
         cache = Path(live_dir) / "assembly_room.json"
-        tmp = cache.with_suffix(".tmp")
-        tmp.write_text(json.dumps(m.data, separators=(",", ":")), encoding="utf-8")
-        tmp.replace(cache)
+        with m._lock:
+            payload = json.dumps(m.data, separators=(",", ":"))
+        tmp = cache.parent / f".{cache.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+        tmp.write_text(payload, encoding="utf-8")
+        _replace_with_retry(tmp, cache)
     except OSError:
-        pass
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def gear(book: Mapping[str, Any]) -> Dict[str, Any]:
@@ -1043,7 +1102,7 @@ class Project:
 
 
 # Kept so the page can ask again without waiting. One worker per project: asking twice does not measure twice.
-_JOBS: Dict[str, Dict[str, Any]] = {}
+_JOBS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 
 
 def ask(root: Path, live_dir: Path, model_id: str, style: str, stamp: Any) -> Dict[str, Any]:
@@ -1052,6 +1111,7 @@ def ask(root: Path, live_dir: Path, model_id: str, style: str, stamp: Any) -> Di
     with _LOCK:
         j = _JOBS.get(key)
         if j and j["stamp"] == stamp and (j["done"] or j["thread"].is_alive()):
+            _JOBS.move_to_end(key)
             return j["out"] if j["done"] else {"working": True, "since": j["t"], "last": j.get("last")}
         job: Dict[str, Any] = {"stamp": stamp, "done": False, "out": None, "t": time.time(), "last": None}
 
@@ -1060,26 +1120,64 @@ def ask(root: Path, live_dir: Path, model_id: str, style: str, stamp: Any) -> Di
                 with waits.on(live_dir, "plan", kind="plan" if (Path(live_dir) / "assembly_room.json").is_file() else "plan_first", size=len(cad_model.measures(live_dir, model_id)) or 100, what=f"{root}|{model_id}"):
                     p = Project(root, live_dir, model_id)
                     first = p.result(style)
-                job["out"], job["done"] = {**first, "thinking": True}, True  # show the check now. Suggestions follow
-                job["out"] = {**first, "ideas": p.check.ideas(first["plan"], style or None)}
+                with _LOCK:
+                    job["out"] = {**first, "thinking": True}
+                    job["done"] = True  # show the check now. Suggestions follow
+                try:
+                    ideas_list = p.check.ideas(first["plan"], style or None)
+                except Exception:  # noqa: BLE001 - never clobber an already-valid check result
+                    ideas_list = []
+                with _LOCK:
+                    job["out"] = {**first, "ideas": ideas_list}
             except LookupError as e:
-                job["out"] = {"error": str(e)}
+                with _LOCK:
+                    job["out"] = {"error": str(e)}
+                    job["done"] = True
             except Exception as e:  # noqa: BLE001 - the page shows the reason
-                job["out"] = {"error": f"The build plan couldn't be checked: {str(e)[:200]}"}
-            job["done"] = True
+                with _LOCK:
+                    job["out"] = {"error": f"The build plan couldn't be checked: {str(e)[:200]}"}
+                    job["done"] = True
 
         job["thread"] = threading.Thread(target=work, daemon=True)
         _JOBS[key] = job
+        _JOBS.move_to_end(key)
+        while len(_JOBS) > _MAX_JOBS:
+            old_k = next((k for k, v in _JOBS.items() if k != key and v.get("done")), None)
+            if old_k is None:
+                break
+            _JOBS.pop(old_k, None)
         job["thread"].start()
     job["thread"].join(0.4)  # when only the order changed the answer is there already
-    return job["out"] if job["done"] else {"working": True, "since": job["t"]}
+    with _LOCK:
+        return job["out"] if job["done"] else {"working": True, "since": job["t"]}
 
 
 def stamp(root: Path, live_dir: Path) -> List[Any]:
     from env_core import user_profile
 
-    files = [Path(root) / FILE, Path(root) / "tools.yaml", Path(root) / "parts.yaml", user_profile.get_veriment_home() / "tools.yaml", *sorted((Path(root) / "views").glob("*.y*ml")), *sorted(Path(live_dir).glob("model*")), *sorted(Path(live_dir).glob("*scene*"))]
-    return [[f.name, f.stat().st_mtime_ns, f.stat().st_size] for f in files if f.is_file()]
+    root_p = Path(root)
+    live_p = Path(live_dir)
+    models_dir = live_p / "models"
+    files = [
+        root_p / FILE,
+        root_p / "system.yaml",
+        root_p / "tools.yaml",
+        root_p / "parts.yaml",
+        user_profile.get_veriment_home() / "tools.yaml",
+        *sorted((root_p / "views").glob("*.y*ml")),
+        *(sorted(models_dir.glob("*.json")) if models_dir.is_dir() else ()),
+        *sorted(live_p.glob("model*")),
+        *sorted(live_p.glob("*scene*")),
+    ]
+    out = []
+    for f in files:
+        if f.is_file():
+            try:
+                st = f.stat()
+                out.append([str(f), st.st_mtime_ns, st.st_size])
+            except OSError:
+                continue
+    return out
 
 
 def edit(root: Path, live_dir: Path, body: Mapping[str, Any]) -> Dict[str, Any]:
@@ -1090,35 +1188,43 @@ def edit(root: Path, live_dir: Path, body: Mapping[str, Any]) -> Dict[str, Any]:
 
         tools.keep_kit(user_profile.get_veriment_home(), body)
         return {"ok": True}
-    plan, bad = read(root)
-    if bad and what != "draft":
-        raise ValueError(bad[0])
-    if what == "draft":
-        if plan.get("steps"):
-            raise ValueError("There is a build plan already")
-        p = Project(root, live_dir, str(body.get("model") or ""))
-        save(root, {**p.check.draft(p.stage), "model": Path(p.info["path"]).resolve().relative_to(p.root).as_posix()})
-        return {"ok": True}
-    by = {s["id"]: s for s in plan.get("steps") or []}
-    if what == "order":
-        order = _names(body.get("order"))
-        if sorted(order) != sorted(by):
-            raise ValueError("The plan changed in the meantime. Try again")
-        plan["steps"] = [by[i] for i in order]
-    elif what == "step":
-        s = by.get(str(body.get("id")))
-        if s is None:
-            raise ValueError("That step is not in the plan any more")
-        for k, limit in (("tool", 60), ("note", 1200), ("title", 140)):
-            if k in body:
-                s[k] = _text(body[k], limit)
-        if "from" in body:
-            s["from"], s["path"] = _vec(body["from"]) if body["from"] else None, []
-    elif what == "style" and body.get("style") in tools.STYLES:
-        plan["style"] = body["style"]
-    else:
-        raise ValueError("That change isn't known")
-    save(root, plan)
+    with _edit_lock_for(root):
+        plan, bad = read(root)
+        if bad and what != "draft":
+            raise ValueError(bad[0])
+        if what == "draft":
+            if plan.get("steps"):
+                raise ValueError("There is a build plan already")
+            p = Project(root, live_dir, str(body.get("model") or ""))
+            save(root, {**p.check.draft(p.stage), "model": Path(p.info["path"]).resolve().relative_to(p.root).as_posix()})
+            return {"ok": True}
+        by = {s["id"]: s for s in plan.get("steps") or []}
+        if what == "order":
+            order = _names(body.get("order"))
+            if sorted(order) != sorted(by):
+                raise ValueError("The plan changed in the meantime. Try again")
+            plan["steps"] = [by[i] for i in order]
+        elif what == "step":
+            s = by.get(str(body.get("id")))
+            if s is None:
+                raise ValueError("That step is not in the plan any more")
+            for k, limit in (("tool", 60), ("note", 1200), ("title", 140)):
+                if k in body:
+                    s[k] = _text(body[k], limit)
+            if "from" in body:
+                raw_from = body["from"]
+                if raw_from in (None, "", []):
+                    s["from"], s["path"] = None, []
+                else:
+                    vec = _vec(raw_from)
+                    if vec is None:
+                        raise ValueError("Invalid direction vector for 'from'")
+                    s["from"], s["path"] = vec, []
+        elif what == "style" and body.get("style") in tools.STYLES:
+            plan["style"] = body["style"]
+        else:
+            raise ValueError("That change isn't known")
+        save(root, plan)
     return {"ok": True}
 
 

@@ -81,9 +81,19 @@ def _rewrite_asset_urls(obj: Any) -> Any:
     return obj
 
 
-def _assert_clean_bundle(out_dir: Path, state_text: str, html_text: str, home_dir: Path) -> None:
+def _assert_clean_bundle(
+    out_dir: Path,
+    state_text: str,
+    tour_html_text: str,
+    home_dir: Path,
+    index_html_text: str | None = None,
+) -> None:
     """Verify relative URLs, asset completeness, and zero workstation path leakage."""
-    for label, text in (("state.json", state_text), ("index.html", html_text)):
+    targets = [("state.json", state_text), ("tour.html", tour_html_text)]
+    if index_html_text is not None:
+        targets.append(("index.html", index_html_text))
+
+    for label, text in targets:
         if '"/docs_assets/' in text or "'/docs_assets/" in text:
             raise ValueError(f"Root-absolute /docs_assets/ URL remained in static {label}")
         if 'href="/theme.css"' in text or "href='/theme.css'" in text:
@@ -101,7 +111,7 @@ def _assert_clean_bundle(out_dir: Path, state_text: str, html_text: str, home_di
     if home_name and home_name not in ("runner", "root"):
         leak_needles.extend([f"/{home_name}/", f"\\{home_name}\\"])
 
-    for label, text in (("state.json", state_text), ("index.html", html_text)):
+    for label, text in targets:
         for needle in leak_needles:
             if needle and needle in text:
                 raise ValueError(f"Workstation path leak ({needle!r}) found in static {label}")
@@ -143,9 +153,18 @@ def build_static_site(out_dir: Path) -> Dict[str, Any]:
         state["backends"] = {}
         state["agent_brief_preview"] = render_agent_brief(state["profile"], include_inventory=False)
 
+    docs_assets_root = docs_assets_dir.resolve()
+    logo_src = docs_assets_dir / "veriment_logo.svg"
+    site_logo_dst = SITE_DIR / "img" / "veriment_logo.svg"
+    if logo_src.is_file():
+        site_logo_dst.parent.mkdir(parents=True, exist_ok=True)
+        if not site_logo_dst.is_file() or site_logo_dst.read_bytes() != logo_src.read_bytes():
+            shutil.copy2(logo_src, site_logo_dst)
+
     raw_html = ui_html_path.read_text(encoding="utf-8")
     raw_state_json = json.dumps(state, ensure_ascii=False)
-    referenced_assets = sorted(_collect_asset_relpaths(raw_state_json, raw_html, (SITE_DIR / "index.html").read_text(encoding="utf-8").replace('"docs_assets/', '"/docs_assets/')))
+    home = (SITE_DIR / "index.html").read_text(encoding="utf-8")
+    referenced_assets = sorted(_collect_asset_relpaths(raw_state_json, raw_html, home.replace('"docs_assets/', '"/docs_assets/')))
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -156,7 +175,7 @@ def build_static_site(out_dir: Path) -> Dict[str, Any]:
     total_bytes = 0
     for rel in referenced_assets:
         src = (docs_assets_dir / rel).resolve()
-        if not str(src).startswith(str(docs_assets_dir.resolve())) or not src.is_file():
+        if not src.is_relative_to(docs_assets_root) or not src.is_file():
             raise FileNotFoundError(f"Referenced static asset missing: docs/assets/{rel}")
         dst = out_assets_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -189,21 +208,30 @@ def build_static_site(out_dir: Path) -> Dict[str, Any]:
     tour_file.write_text(static_html, encoding="utf-8")
     total_bytes += tour_file.stat().st_size
 
-    home = (SITE_DIR / "index.html").read_text(encoding="utf-8")
     for rel in re.findall(r'(?:src|href)="docs_assets/([^"]+)"', home):
-        if not (out_assets_dir / rel).is_file():
-            (out_assets_dir / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(docs_assets_dir / rel, out_assets_dir / rel)
-    (out_dir / "index.html").write_text(home, encoding="utf-8")
+        src = (docs_assets_dir / rel).resolve()
+        if not src.is_relative_to(docs_assets_root) or not src.is_file():
+            raise FileNotFoundError(f"Referenced static asset missing in index.html: docs/assets/{rel}")
+        dst = out_assets_dir / rel
+        if not dst.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            total_bytes += dst.stat().st_size
+    index_file = out_dir / "index.html"
+    index_file.write_text(home, encoding="utf-8")
+    total_bytes += index_file.stat().st_size
     shutil.copytree(SITE_DIR / "demo", out_dir / "demo")
     shutil.copytree(SITE_DIR / "img", out_dir / "img")
+    if logo_src.is_file() and not (out_dir / "img" / "veriment_logo.svg").is_file():
+        shutil.copy2(logo_src, out_dir / "img" / "veriment_logo.svg")
     shutil.copytree(SITE_DIR / "fonts", out_dir / "fonts")
-    total_bytes += sum(f.stat().st_size for f in (out_dir / "demo").rglob("*") if f.is_file())
+    for sub in ("demo", "img", "fonts"):
+        total_bytes += sum(f.stat().st_size for f in (out_dir / sub).rglob("*") if f.is_file())
 
     nojekyll_file = out_dir / ".nojekyll"
     nojekyll_file.write_text("", encoding="utf-8")
 
-    _assert_clean_bundle(out_dir, state_json_text, static_html, Path.home())
+    _assert_clean_bundle(out_dir, state_json_text, static_html, Path.home(), index_html_text=home)
     _assert_demo(out_dir)
 
     return {

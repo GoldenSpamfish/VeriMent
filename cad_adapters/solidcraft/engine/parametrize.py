@@ -75,16 +75,27 @@ class Traced(_Float):
             return NotImplemented
         return _Float(self) / _Float(b) if isinstance(b, Traced) else Traced(_Float(self) / b, f"{self.group} / {b:g}")
 
+    def __rtruediv__(self, b):
+        if not _number(b):
+            return NotImplemented
+        if isinstance(b, Traced):
+            return _Float(b) / _Float(self)
+        return Traced(_Float(b) / _Float(self), f"{b:g} / {self.group}")
+
     def __round__(self, n=None):
         return self if n is not None and n >= 4 else round(_Float(self), n)
 
     def __format__(self, spec):
+        formatted = _Float.__format__(self, spec)
+        if not _TRACING:
+            return formatted
         _SEEN.append(self.expr)
-        return f"{_Float.__format__(self, spec)}\u27e8{len(_SEEN) - 1}\u27e9"
+        return f"{formatted}@T{len(_SEEN) - 1}@"
 
 
 _SEEN: List[str] = []
-_VALUE = re.compile(r"(-?\d+(?:\.\d+)?)(?:\u27e8(\d+)\u27e9)?(?: mm)?")
+_TRACING: bool = False
+_VALUE = re.compile(r"(-?\d+(?:\.\d+)?)(?:@T(\d+)@)?(?: mm)?")
 
 
 def _number(x: Any) -> bool:
@@ -116,7 +127,13 @@ class _KeepFloat(_Float, metaclass=_KeepMeta):
     """Stands in for `float` inside build scripts, so `float(x)` doesn't drop the trace."""
 
     def __new__(cls, x=0.0):
-        return x if type(x) is Traced else _Float(x)
+        if type(x) is Traced:
+            return x
+        if isinstance(x, str):
+            m = _VALUE.fullmatch(x.strip())
+            if m and m[2] is not None:
+                return Traced(_Float(m[1]), _SEEN[int(m[2])])
+        return _Float(x)
 
 
 def _read(v: Any) -> List[Tuple[float, Optional[str]]]:
@@ -147,6 +164,9 @@ def trace_build(script: Path, function: str, constants: str) -> Tuple[Dict[str, 
         undo.append((obj, key, getattr(obj, key, None), hasattr(obj, key)))
         setattr(obj, key, new)
 
+    global _TRACING
+    _SEEN.clear()
+    _TRACING = True
     try:
         mods = [m for m in list(sys.modules.values()) if getattr(m, "__file__", None)
                 and (Path(m.__file__).resolve().parent == script.parent or Path(m.__file__).name == "sc_client.py")]
@@ -157,17 +177,35 @@ def trace_build(script: Path, function: str, constants: str) -> Tuple[Dict[str, 
         shim = sys.modules.get("antigravity_cad.sc_client")
         if shim is not None and hasattr(shim, "run_script"):
             swap(shim, "run_script", lambda cmds, **_: captured.append(list(cmds)) or {})
+        traced_consts: Dict[str, Traced] = {}
         for k, v in list(vars(consts).items()):
             if NAME.fullmatch(k) and type(v) in (_Float, int) and not k.endswith("_DEG"):
                 values[k] = _Float(v)
-                swap(consts, k, Traced(v, k))
+                tr = Traced(v, k)
+                traced_consts[k] = tr
+                swap(consts, k, tr)
+        # Also patch constants imported by value (`from my_constants import WIDTH`) in build/sibling modules!
+        for m in mods:
+            if m is consts:
+                continue
+            for k, tr in traced_consts.items():
+                if hasattr(m, k):
+                    cur_v = getattr(m, k)
+                    if type(cur_v) in (_Float, int) and _Float(cur_v) == values[k]:
+                        swap(m, k, tr)
         getattr(build, function)()
+        if not captured:
+            raise RuntimeError(f"`{function}` never called run_script, so there is nothing to trace")
+        merged_dims: Dict[str, list] = {}
+        for cmds in captured:
+            for feat_name, dim_list in _dimensions(cmds).items():
+                merged_dims.setdefault(feat_name, []).extend(dim_list)
+        return merged_dims, values
     finally:
+        _TRACING = False
+        _SEEN.clear()
         for obj, key, old, had in reversed(undo):
             setattr(obj, key, old) if had else delattr(obj, key)
-    if not captured:
-        raise RuntimeError(f"`{function}` never called run_script, so there is nothing to trace")
-    return _dimensions(captured[0]), values
 
 
 def _dimensions(cmds: Sequence[dict]) -> Dict[str, list]:
@@ -203,8 +241,15 @@ def _dimensions(cmds: Sequence[dict]) -> Dict[str, list]:
 
 
 # ------------------------------------------------------------------ SolidCraft
-def _run(args: Sequence[str]) -> subprocess.CompletedProcess:
-    return subprocess.run([resolve_solidcraft_exe(), *map(str, args)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+def _run(args: Sequence[str], *, timeout: int = 180) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [resolve_solidcraft_exe(), *map(str, args)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
 
 
 def _script(part: Path, commands: list, *extra: str) -> list:
@@ -265,7 +310,8 @@ def link(part: Path, script: Path, function: str, constants: str, out: Path) -> 
     if part == out:
         raise ValueError("Write to a new file: the original is what the result is checked against")
     traced, values = trace_build(script, function, constants)
-    doc = json.loads(zipfile.ZipFile(part).read("document.json"))
+    with zipfile.ZipFile(part) as zf:
+        doc = json.loads(zf.read("document.json"))
     listed = _script(part, [{"command": "parameters.list", "params": {}}])[-1]["parameters"]
     if any(NAME.fullmatch(p["name"]) for p in listed):
         raise ValueError("This part already has named parameters")
@@ -276,6 +322,7 @@ def link(part: Path, script: Path, function: str, constants: str, out: Path) -> 
     used = sorted({n for e in links.values() for n in NAME.findall(e)})
     cmds = [{"command": "parameters.add", "params": {"name": n, "expression": f"{values[n]:.10g} mm", "unit": "mm"}} for n in used]
     cmds.append({"command": "parameters.change", "params": {"changes": links}})
+    out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.stem + ".unchecked.sc")
     _script(part, cmds, "--save", str(tmp))
     before, after = measure(part), measure(tmp)

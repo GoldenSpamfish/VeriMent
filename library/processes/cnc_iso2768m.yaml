@@ -11,5 +11,6 @@ errors:
   hole_dia_std_mm: 0.025          # Standard milled/drilled bore (+/-0.075 mm)
   hole_pos_std_mm: 0.025
   flatness_std_mm_per_100mm: 0.020
+  warp_bow_std_mm_per_100mm: 0.020
   setup_flip_xy_std_mm: 0.050     # Additional datum shift between Op1 and Op2 vise flip
   setup_flip_rot_std_deg: 0.08

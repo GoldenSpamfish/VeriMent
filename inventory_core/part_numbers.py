@@ -39,7 +39,10 @@ def _clean_token(raw: str, max_len: int = 16) -> str:
 
 def generate_part_number(store: "InventoryStore", item: "InventoryItem") -> str:
     """Generate a deterministic unique part number according to `inventory_manifest.yaml`."""
-    pn_cfg = store.manifest.get("part_numbering") or {}
+    pn_cfg = store.manifest.setdefault("part_numbering", {})
+    if not isinstance(pn_cfg, dict):
+        pn_cfg = {}
+        store.manifest["part_numbering"] = pn_cfg
     scheme = str(pn_cfg.get("scheme") or "none").lower()
     if scheme == "none":
         return ""
@@ -59,6 +62,7 @@ def generate_part_number(store: "InventoryStore", item: "InventoryItem") -> str:
 
     if scheme == "custom_template":
         tmpl = str(pn_cfg.get("template") or "{PREFIX}-{CAT3}-{SEQ:05d}")
+        prev_cand = None
         while True:
             cand = tmpl.format(
                 PREFIX=prefix,
@@ -71,6 +75,13 @@ def generate_part_number(store: "InventoryStore", item: "InventoryItem") -> str:
             if cand not in existing:
                 pn_cfg["next_sequence"] = seq
                 return cand
+            if cand == prev_cand:
+                # Template does not include {SEQ}; disambiguate with deterministic numeric suffix
+                idx = 2
+                while f"{cand}-{idx:02d}" in existing:
+                    idx += 1
+                return f"{cand}-{idx:02d}"
+            prev_cand = cand
 
     # Default: smart_structured
     if item.mpn:

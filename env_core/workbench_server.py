@@ -15,11 +15,17 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
+import copy
 from datetime import datetime, timezone
+import gzip
+import hashlib
 import hmac
 import html
 import http.cookies
 import http.server
+import importlib
+import importlib.metadata
 import json
 import mimetypes
 import os
@@ -76,7 +82,14 @@ from env_core.user_profile import (
 )
 
 
-WORKBENCH_VERSION = "0.12.0"
+def _resolve_workbench_version() -> str:
+    try:
+        return importlib.metadata.version("veriment")
+    except Exception:
+        return "0.13.0"
+
+
+WORKBENCH_VERSION = _resolve_workbench_version()
 DEFAULT_WORKBENCH_PORT = 8765
 TOKEN_COOKIE_NAME = "veriment_token"
 LEGACY_TOKEN_COOKIE_NAME = "veriment_wb_token"
@@ -142,6 +155,32 @@ _PROMOTION_LOCK = threading.Lock()
 BOARD_LOCK = threading.Lock()
 MAKE_LOCK = threading.Lock()
 _INVENTORY_LOCK = threading.Lock()
+_PROJ_LOCKS_META = threading.Lock()
+_BOARD_LOCKS: Dict[str, threading.Lock] = {}
+_MAKE_LOCKS: Dict[str, threading.Lock] = {}
+_DISCOVERY_CACHE_LOCK = threading.Lock()
+_DISCOVERY_CACHE: Dict[str, Tuple[Any, Dict[str, Any]]] = {}
+_HTML_PIC_CACHE_LOCK = threading.Lock()
+_HTML_PIC_CACHE: Dict[Tuple[str, int, int, str], Tuple[Optional[bytes], str]] = {}
+_MAKE_JOBS_LOCK = threading.Lock()
+_MAKE_JOBS: Dict[str, Dict[str, Any]] = {}
+
+
+def _get_project_lock(table: Dict[str, threading.Lock], root: Path) -> threading.Lock:
+    key = os.path.normcase(str(Path(root).resolve()))
+    with _PROJ_LOCKS_META:
+        lk = table.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            table[key] = lk
+        return lk
+
+
+def _format_host_port(host: str, port: int) -> str:
+    h = str(host or "127.0.0.1").strip()
+    if ":" in h and not (h.startswith("[") and h.endswith("]")):
+        h = f"[{h}]"
+    return f"{h}:{int(port)}"
 
 
 def _utc_now_iso() -> str:
@@ -413,7 +452,7 @@ def _remove_workbench_lock_if_owned(pid: int, port: int) -> None:
 def probe_workbench_health(host: str, port: int, *, timeout: float = 0.6) -> Optional[Dict[str, Any]]:
     """Query `GET /api/health` on a candidate workbench server (bypasses system proxies)."""
     probe_host = "127.0.0.1" if host in ("0.0.0.0", "", "::") else host
-    url = f"http://{probe_host}:{int(port)}/api/health"
+    url = f"http://{_format_host_port(probe_host, int(port))}/api/health"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(url, timeout=timeout) as resp:
@@ -480,16 +519,18 @@ def parse_promotion_queue_md(pq_path: Path) -> Dict[str, Any]:
 
     open_items: List[Dict[str, Any]] = []
     counts: Dict[str, int] = {}
-    in_open = False
-    for line in text.splitlines():
+    lines = text.splitlines()
+    has_open_heading = any(re.match(r"^##\s+Open Items\b", ln.strip(), re.IGNORECASE) for ln in lines)
+    in_open = not has_open_heading
+    for line in lines:
         s = line.strip()
         if re.match(r"^##\s+Open Items\b", s, re.IGNORECASE):
             in_open = True
             continue
-        if in_open and re.match(r"^##\s+", s):
+        if has_open_heading and in_open and re.match(r"^##\s+", s):
             in_open = False
             continue
-        if s.startswith("- [ ] "):
+        if in_open and s.startswith("- [ ] "):
             body = s[6:].strip()
             tag = "OPEN"
             m_tag = re.search(r"\[(DRAFT / UNTESTED|READY / TESTED|BLOCKED / AWAITING HARDWARE|NEEDS REVIEW)\]", body)
@@ -851,9 +892,92 @@ def _discover_assembly_sequence(project_root: Path, live_dir: Path) -> Optional[
     return None
 
 
+def _html_with_pictures_cached(page: Path, root: Path) -> Tuple[Optional[bytes], str]:
+    """Stat-cached `_html_with_pictures` returning `(bytes_or_None, etag)`."""
+    try:
+        st = page.stat()
+        key = (str(page.resolve()), int(st.st_mtime_ns), int(st.st_size), str(root.resolve()))
+    except OSError:
+        return None, ""
+    with _HTML_PIC_CACHE_LOCK:
+        hit = _HTML_PIC_CACHE.get(key)
+        if hit is not None:
+            return hit
+    data = _html_with_pictures(page, root)
+    if data is not None:
+        etag = f'"{hashlib.sha256(data).hexdigest()[:16]}"'
+    else:
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+    with _HTML_PIC_CACHE_LOCK:
+        if len(_HTML_PIC_CACHE) >= 64:
+            _HTML_PIC_CACHE.clear()
+        _HTML_PIC_CACHE[key] = (data, etag)
+    return data, etag
+
+
+def _discovery_stat_sig(root: Path) -> Tuple[Any, ...]:
+    """Fast stat signature of key files & directories inspected by `discover_project_artifacts`."""
+    probes = [
+        root,
+        root / "PROJECT_STATE.md",
+        root / "system.yaml",
+        root / "requirements.lock.json",
+        root / "PROMOTION_QUEUE.md",
+        root / "reports" / "adversarial_critic_ledger.json",
+        root / "reports" / "env_dossier",
+        root / "reports" / "env_dossier" / "grade_cards.json",
+        root / "reports" / "env_dossier" / "coverage_report.json",
+        root / "docs",
+        root / "reports",
+        root / "eda",
+        root / "electronics",
+        root / "calibration" / "records",
+    ]
+    sig: List[Any] = []
+    for p in probes:
+        try:
+            st = p.stat()
+            sig.append((int(st.st_mtime_ns), int(st.st_size)))
+        except OSError:
+            sig.append((-1, -1))
+    # Also stat files inside scanned directories so in-place edits invalidate immediately
+    sub_sig: List[Tuple[str, int, int]] = []
+    for scan_dir, depth in (
+        (root / "docs", 2),
+        (root / "reports", 2),
+        (root / "eda", 3),
+        (root / "electronics", 3),
+        (root / "calibration" / "records", 1),
+    ):
+        for fp in _walk_limited(scan_dir, max_depth=depth):
+            try:
+                st = fp.stat()
+                sub_sig.append((str(fp), int(st.st_mtime_ns), int(st.st_size)))
+            except OSError:
+                continue
+    sub_sig.sort()
+    return (tuple(sig), tuple(sub_sig))
+
+
 def discover_project_artifacts(project_root: Path) -> Dict[str, Any]:
-    """Fast, strictly read-only auto-discovery of real project files on disk."""
+    """Fast, strictly read-only auto-discovery of real project files on disk (stat-cached)."""
     root = project_root.resolve()
+    cache_key = os.path.normcase(str(root))
+    stat_sig = _discovery_stat_sig(root)
+    with _DISCOVERY_CACHE_LOCK:
+        hit = _DISCOVERY_CACHE.get(cache_key)
+        if hit is not None and hit[0] == stat_sig:
+            return copy.deepcopy(hit[1])
+    res = _discover_project_artifacts_uncached(root)
+    with _DISCOVERY_CACHE_LOCK:
+        if len(_DISCOVERY_CACHE) >= 32:
+            _DISCOVERY_CACHE.clear()
+        _DISCOVERY_CACHE[cache_key] = (stat_sig, copy.deepcopy(res))
+    return res
+
+
+def _discover_project_artifacts_uncached(root: Path) -> Dict[str, Any]:
+    """Uncached implementation of `discover_project_artifacts`."""
     used_cids: set = set()
 
     # 1. PROJECT_STATE.md
@@ -1055,6 +1179,157 @@ def discover_project_artifacts(project_root: Path) -> Dict[str, Any]:
     }
 
 
+def _build_library_payload(kind: str = "all", query: str = "") -> Dict[str, Any]:
+    """Lazily query connectors, wires, electronics components, PCB standards, materials, processes, and tools."""
+    q = str(query or "").strip().lower()
+    want = str(kind or "all").strip().lower()
+    if want not in ("all", "connectors", "wires", "components", "pcb_standards", "materials", "processes", "tools"):
+        want = "all"
+
+    def _matches(obj: Any) -> bool:
+        if not q:
+            return True
+        return q in json.dumps(obj, default=str).lower()
+
+    out: Dict[str, Any] = {"kind": want, "query": q}
+    elib: Any = None
+    try:
+        elib = importlib.import_module("env_core.electronics_lib")
+    except Exception:
+        elib = None
+
+    if want in ("all", "connectors"):
+        conn_items: List[Dict[str, Any]] = []
+        seen_cids: Set[str] = set()
+        if elib is not None:
+            try:
+                if hasattr(elib, "search_connectors") and callable(elib.search_connectors):
+                    for item in elib.search_connectors(q) or []:
+                        if isinstance(item, dict):
+                            cid = str(item.get("id") or "")
+                            if cid:
+                                seen_cids.add(cid)
+                            conn_items.append(item)
+                elif hasattr(elib, "load_connectors") and callable(elib.load_connectors):
+                    for cid, spec in (elib.load_connectors() or {}).items():
+                        row = {"id": cid, **(spec if isinstance(spec, dict) else {"value": spec})}
+                        if _matches(row):
+                            seen_cids.add(cid)
+                            conn_items.append(row)
+            except Exception:
+                pass
+        try:
+            from env_core import connectors as _conn
+
+            for fid, spec in _conn.FAMILIES.items():
+                if fid in seen_cids:
+                    continue
+                row = {k: v for k, v in spec.items() if not callable(v)}
+                row["id"] = fid
+                if callable(spec.get("size")):
+                    try:
+                        s2 = spec["size"](2)
+                        row["sample_2pin_size_mm"] = [round(float(s2[0]), 2), round(float(s2[1]), 2)]
+                    except Exception:
+                        pass
+                if _matches(row):
+                    conn_items.append(row)
+        except Exception:
+            pass
+        out["connectors"] = conn_items
+
+    if want in ("all", "wires"):
+        try:
+            from env_core import connectors as _conn
+
+            out["wires"] = [
+                {"id": wid, "od_mm_by_awg": dict(tbl)}
+                for wid, tbl in _conn.WIRES.items()
+                if _matches({"id": wid, "od": tbl})
+            ]
+        except Exception:
+            out["wires"] = []
+
+    if want in ("all", "components"):
+        comps: List[Any] = []
+        if elib is not None:
+            try:
+                if hasattr(elib, "search_components") and callable(elib.search_components):
+                    comps = list(elib.search_components(q) or [])
+                elif hasattr(elib, "load_components") and callable(elib.load_components):
+                    comps = [
+                        {"id": k, **(v if isinstance(v, dict) else {"value": v})}
+                        for k, v in (elib.load_components() or {}).items()
+                        if _matches({k: v})
+                    ]
+            except Exception:
+                pass
+        out["components"] = comps
+
+    if want in ("all", "pcb_standards"):
+        pcb_stds: Any = {}
+        if elib is not None:
+            try:
+                if hasattr(elib, "load_pcb_standards") and callable(elib.load_pcb_standards):
+                    raw_p = elib.load_pcb_standards() or {}
+                    pcb_stds = {k: v for k, v in raw_p.items() if _matches({k: v})} if (q and isinstance(raw_p, dict)) else raw_p
+            except Exception:
+                pass
+        out["pcb_standards"] = pcb_stds
+
+    if want in ("all", "materials"):
+        mats: List[Dict[str, Any]] = []
+        if elib is not None and hasattr(elib, "load_materials") and callable(elib.load_materials):
+            try:
+                for mk, mv in (elib.load_materials() or {}).items():
+                    row = {"id": mk, **(mv if isinstance(mv, dict) else {"value": str(mv)})}
+                    if _matches(row):
+                        mats.append(row)
+            except Exception:
+                pass
+        if not mats:
+            for mod_name in ("solvers.materials", "env_core.materials", "env_core.material_db"):
+                try:
+                    mmod = importlib.import_module(mod_name)
+                    db = getattr(mmod, "MATERIALS", None) or getattr(mmod, "MATERIAL_DB", None)
+                    if isinstance(db, dict):
+                        for mk, mv in db.items():
+                            row = {"id": mk, **(mv if isinstance(mv, dict) else {"value": str(mv)})}
+                            if _matches(row):
+                                mats.append(row)
+                        break
+                except Exception:
+                    continue
+        out["materials"] = mats
+
+    if want in ("all", "processes"):
+        procs: List[Dict[str, Any]] = []
+        if elib is not None and hasattr(elib, "load_processes") and callable(elib.load_processes):
+            try:
+                for pk, pv in (elib.load_processes() or {}).items():
+                    row = {"id": pk, **(pv if isinstance(pv, dict) else {"value": str(pv)})}
+                    if _matches(row):
+                        procs.append(row)
+            except Exception:
+                pass
+        out["processes"] = procs
+
+    if want in ("all", "tools"):
+        try:
+            from env_core import tools as _tools
+
+            t_list = [
+                {"id": tid, **{k: v for k, v in spec.items() if k != "shape"}}
+                for tid, spec in (_tools.DEFAULT_TOOLS if hasattr(_tools, "DEFAULT_TOOLS") else getattr(_tools, "TOOLS", {})).items()
+                if _matches({"id": tid, **spec})
+            ]
+            out["tools"] = t_list
+        except Exception:
+            out["tools"] = []
+
+    return out
+
+
 # ==============================================================================
 # 3. Stateless HTTP Handler Factory
 # ==============================================================================
@@ -1079,6 +1354,88 @@ def create_workbench_handler(
     backend_cache: Dict[str, Any] = {}
     backend_meta: Dict[str, Any] = {"ready": False, "probing": False}
     backend_lock = threading.Lock()
+    compute_cache: Dict[str, Any] = {}
+    compute_meta: Dict[str, Any] = {"ready": False, "probing": False, "ts": 0.0}
+    compute_lock = threading.Lock()
+
+    def _probe_compute_parallel() -> Dict[str, Any]:
+        out: Dict[str, Any] = {"use": machines.HERE, "machines": [], "error": ""}
+        me = compute.here()
+        try:
+            cfg = machines.load()
+            out["use"] = cfg["use"]
+            ms = list(cfg["machines"].values())
+            if ms:
+                def _one(m: Dict[str, str]) -> Dict[str, Any]:
+                    ok, why = machines.ready(m)
+                    row: Dict[str, Any] = {"name": m["name"], "ready": ok, "why": "" if ok else why}
+                    if ok:
+                        try:
+                            d = machines.describe(m, max_age_s=300)
+                            row.update(
+                                cores=d["cores"],
+                                memory_gb=d["memory_gb"],
+                                gpu=d["gpu"],
+                                fits={k: compute.largest(k, d["memory_gb"]) for k in compute.MEMORY},
+                            )
+                        except machines.MachineError as exc:
+                            row["ready"] = False
+                            row["why"] = str(exc)
+                    return row
+
+                with ThreadPoolExecutor(max_workers=min(8, len(ms))) as ex:
+                    out["machines"] = list(ex.map(_one, ms))
+        except machines.MachineError as exc:
+            out["error"] = str(exc)
+        out["here"] = {
+            **me,
+            "fits": {k: compute.largest(k, me["memory_gb"]) for k in compute.MEMORY},
+            "cloud": bool(os.environ.get("CLAUDE_CODE_REMOTE")),
+        }
+        with compute_lock:
+            compute_cache.clear()
+            compute_cache.update(out)
+            compute_meta["ready"] = True
+            compute_meta["probing"] = False
+            compute_meta["ts"] = time.time()
+        return copy.deepcopy(out)
+
+    def _get_compute_state(*, refresh: bool = False, use_override: Optional[str] = None) -> Dict[str, Any]:
+        # Fast path: if no remote machines configured, return immediately synchronously
+        try:
+            cfg = machines.load()
+            has_remote = bool(cfg.get("machines"))
+            cur_use = cfg.get("use", machines.HERE)
+        except machines.MachineError:
+            return _probe_compute_parallel()
+        if not has_remote:
+            return _probe_compute_parallel()
+        now = time.time()
+        should_spawn = False
+        with compute_lock:
+            stale = (not compute_meta["ready"]) or refresh or (now - compute_meta["ts"] > 45.0)
+            if stale and not compute_meta["probing"]:
+                compute_meta["probing"] = True
+                should_spawn = True
+            snap = copy.deepcopy(compute_cache) if compute_meta["ready"] else None
+        if should_spawn:
+            threading.Thread(target=_probe_compute_parallel, name="veriment-wb-compute", daemon=True).start()
+        if snap is not None:
+            snap["use"] = use_override if use_override is not None else cur_use
+            return snap
+        # First request before background probe finishes: return immediate non-blocking snapshot with probing=True
+        me = compute.here()
+        return {
+            "use": use_override if use_override is not None else cur_use,
+            "machines": [{"name": m["name"], "ready": False, "why": "Checking…", "probing": True} for m in cfg["machines"].values()],
+            "error": "",
+            "probing": True,
+            "here": {
+                **me,
+                "fits": {k: compute.largest(k, me["memory_gb"]) for k in compute.MEMORY},
+                "cloud": bool(os.environ.get("CLAUDE_CODE_REMOTE")),
+            },
+        }
 
     def _run_backend_probe() -> Dict[str, Any]:
         from env_core.backends import probe_backends
@@ -1165,6 +1522,15 @@ def create_workbench_handler(
 
     class _WorkbenchHandler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        _response_started: bool = False
+
+        def send_response(self, code: int, message: Optional[str] = None) -> None:
+            self._response_started = True
+            super().send_response(code, message)
+
+        def _client_accepts_gzip(self) -> bool:
+            ae = (self.headers.get("Accept-Encoding") or "").lower()
+            return "gzip" in ae
 
         def _send_bytes(
             self,
@@ -1174,23 +1540,74 @@ def create_workbench_handler(
             *,
             extra_headers: Optional[Dict[str, str]] = None,
             cache_control: str = "no-store",
+            allow_gzip: bool = False,
         ) -> None:
             try:
+                out_data = data
+                hdrs = dict(extra_headers or {})
+                if allow_gzip and len(data) >= 2048 and self._client_accepts_gzip() and not any(k.lower() == "content-encoding" for k in hdrs):
+                    out_data = gzip.compress(data, compresslevel=5)
+                    hdrs["Content-Encoding"] = "gzip"
+                    hdrs.setdefault("Vary", "Accept-Encoding")
                 self.send_response(code)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Cache-Control", cache_control)
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
-                self.send_header("Content-Length", str(len(data)))
-                for k, v in (extra_headers or {}).items():
+                self.send_header("Content-Length", str(len(out_data)))
+                for k, v in hdrs.items():
                     if k.lower() in ("x-content-type-options", "referrer-policy"):
                         continue
                     self.send_header(k, v)
                 self.end_headers()
-                if data:
-                    self.wfile.write(data)
+                if out_data:
+                    self.wfile.write(out_data)
             except (BrokenPipeError, ConnectionResetError, OSError):
-                pass
+                self.close_connection = True
+
+        def _send_bytes_with_etag(
+            self,
+            data: bytes,
+            content_type: str,
+            *,
+            etag: Optional[str] = None,
+            extra_headers: Optional[Dict[str, str]] = None,
+            cache_control: str = "no-cache",
+            allow_gzip: bool = True,
+        ) -> None:
+            tag = etag or f'W/"{hashlib.sha256(data).hexdigest()[:16]}"'
+            norm_tag = tag.removeprefix("W/").strip()
+            inm = (self.headers.get("If-None-Match") or "").strip()
+            if inm:
+                candidates = [c.strip().removeprefix("W/").strip() for c in inm.split(",")]
+                if norm_tag in candidates or "*" in candidates:
+                    try:
+                        self.send_response(304)
+                        self.send_header("ETag", tag)
+                        self.send_header("Cache-Control", cache_control)
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Referrer-Policy", "no-referrer")
+                        self.send_header("Content-Length", "0")
+                        for k, v in (extra_headers or {}).items():
+                            if k.lower() in ("x-content-type-options", "referrer-policy"):
+                                continue
+                            self.send_header(k, v)
+                        self.end_headers()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        self.close_connection = True
+                    return
+            hdrs = dict(extra_headers or {})
+            hdrs["ETag"] = tag
+            self._send_bytes(200, data, content_type, extra_headers=hdrs, cache_control=cache_control, allow_gzip=allow_gzip)
+
+        def _send_json_with_etag(
+            self,
+            payload: Dict[str, Any],
+            *,
+            extra_headers: Optional[Dict[str, str]] = None,
+        ) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self._send_bytes_with_etag(body, "application/json; charset=utf-8", extra_headers=extra_headers, allow_gzip=True)
 
         def _send_redirect(
             self,
@@ -1277,51 +1694,56 @@ def create_workbench_handler(
                 self._send_json(404, {"error": "File not found"})
                 return
             try:
-                st = file_path.stat()
+                fh = file_path.open("rb")
             except OSError:
                 self._send_json(404, {"error": "File unavailable"})
                 return
-            etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
-            inm = (self.headers.get("If-None-Match") or "").strip()
-            if inm:
-                candidates = [c.strip().removeprefix("W/").strip() for c in inm.split(",")]
-                if etag in candidates or "*" in candidates:
-                    try:
-                        self.send_response(304)
-                        self.send_header("ETag", etag)
-                        self.send_header("Cache-Control", cache_control)
-                        self.send_header("X-Content-Type-Options", "nosniff")
-                        self.send_header("Referrer-Policy", "no-referrer")
-                        self.send_header("Content-Length", "0")
-                        for k, v in (extra_headers or {}).items():
-                            if k.lower() in ("x-content-type-options", "referrer-policy"):
-                                continue
-                            self.send_header(k, v)
-                        self.end_headers()
-                    except (BrokenPipeError, ConnectionResetError, OSError):
-                        pass
-                    return
             try:
-                self.send_response(200)
-                self.send_header("Content-Type", content_type)
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", cache_control)
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Referrer-Policy", "no-referrer")
-                self.send_header("Content-Length", str(st.st_size))
-                for k, v in (extra_headers or {}).items():
-                    if k.lower() in ("x-content-type-options", "referrer-policy"):
-                        continue
-                    self.send_header(k, v)
-                self.end_headers()
-                with file_path.open("rb") as fh:
-                    while True:
-                        chunk = fh.read(65536)
+                with fh:
+                    st = os.fstat(fh.fileno())
+                    etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                    inm = (self.headers.get("If-None-Match") or "").strip()
+                    if inm:
+                        candidates = [c.strip().removeprefix("W/").strip() for c in inm.split(",")]
+                        if etag in candidates or "*" in candidates:
+                            try:
+                                self.send_response(304)
+                                self.send_header("ETag", etag)
+                                self.send_header("Cache-Control", cache_control)
+                                self.send_header("X-Content-Type-Options", "nosniff")
+                                self.send_header("Referrer-Policy", "no-referrer")
+                                self.send_header("Content-Length", "0")
+                                for k, v in (extra_headers or {}).items():
+                                    if k.lower() in ("x-content-type-options", "referrer-policy"):
+                                        continue
+                                    self.send_header(k, v)
+                                self.end_headers()
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                self.close_connection = True
+                            return
+                    remaining = int(st.st_size)
+                    self.send_response(200)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", cache_control)
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Referrer-Policy", "no-referrer")
+                    self.send_header("Content-Length", str(remaining))
+                    for k, v in (extra_headers or {}).items():
+                        if k.lower() in ("x-content-type-options", "referrer-policy"):
+                            continue
+                        self.send_header(k, v)
+                    self.end_headers()
+                    while remaining > 0:
+                        chunk = fh.read(min(65536, remaining))
                         if not chunk:
+                            # File truncated while streaming: close keep-alive socket cleanly
+                            self.close_connection = True
                             break
                         self.wfile.write(chunk)
+                        remaining -= len(chunk)
             except (BrokenPipeError, ConnectionResetError, OSError):
-                pass
+                self.close_connection = True
 
         def _check_auth(self, parsed_qs: Dict[str, List[str]]) -> Tuple[bool, Optional[Dict[str, str]], bool]:
             """Verify bearer token when required; returns `(ok, set_cookie_headers, via_query)`."""
@@ -1409,6 +1831,16 @@ def create_workbench_handler(
             return None, 404, f"Unknown canvas2d/document ID '{cid}'"
 
         def do_GET(self) -> None:
+            self._response_started = False
+            try:
+                self._dispatch_GET()
+            except Exception as exc:  # noqa: BLE001 - top-level boundary prevents raw socket drops
+                if not self._response_started:
+                    self._send_json(500, {"error": str(exc)[:300] or type(exc).__name__})
+                else:
+                    self.close_connection = True
+
+        def _dispatch_GET(self) -> None:
             # 0. Defeat DNS rebinding on EVERY request
             if not self._validate_host_header():
                 self._send_json(403, {"error": "Forbidden: invalid Host header"})
@@ -1474,16 +1906,14 @@ def create_workbench_handler(
                     self._send_redirect(clean_loc, extra_headers=cookie_hdrs)
                     return
                 if WORKBENCH_HTML_PATH.is_file():
-                    self._send_bytes(
-                        200,
-                        WORKBENCH_HTML_PATH.read_bytes(),
+                    self._stream_file_with_etag(
+                        WORKBENCH_HTML_PATH,
                         "text/html; charset=utf-8",
                         extra_headers=cookie_hdrs,
                     )
                 else:
                     fallback_html = build_review_app_html().encode("utf-8")
-                    self._send_bytes(
-                        200,
+                    self._send_bytes_with_etag(
                         fallback_html,
                         "text/html; charset=utf-8",
                         extra_headers=cookie_hdrs,
@@ -1544,6 +1974,13 @@ def create_workbench_handler(
                     {"projects": enriched, "veriment_home": str(resolve_veriment_home())},
                     extra_headers=cookie_hdrs,
                 )
+                return
+
+            # 3b. Engineering library (connectors, wires, electronics components, PCB standards, materials, tools)
+            if path == "/api/library":
+                kind = (qs.get("kind") or ["all"])[0]
+                q = (qs.get("q") or [""])[0]
+                self._send_json_with_etag(_build_library_payload(kind=kind, query=q), extra_headers=cookie_hdrs)
                 return
 
             # 4. Profile
@@ -1663,6 +2100,37 @@ def create_workbench_handler(
                     self._send_json(200, hb, extra_headers=cookie_hdrs)
                     return
 
+                if sub == "events" and len(parts) == 2:
+                    # Lightweight SSE push stream for sub-second heartbeat/domain updates (WB-38)
+                    max_s = min(60.0, max(1.0, float((qs.get("timeout") or ["25"])[0] or 25)))
+                    try:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("Cache-Control", "no-cache")
+                        self.send_header("Connection", "close")
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Referrer-Policy", "no-referrer")
+                        for k, v in (cookie_hdrs or {}).items():
+                            if k.lower() not in ("x-content-type-options", "referrer-policy"):
+                                self.send_header(k, v)
+                        self.end_headers()
+                        self.close_connection = True
+                        last_dseq = None
+                        deadline = time.monotonic() + max_s
+                        while time.monotonic() < deadline:
+                            hb = read_project_heartbeat(live_dir)
+                            hb["project_id"] = pid
+                            dseq = hb.get("domain_seq", hb.get("seq"))
+                            if dseq != last_dseq:
+                                last_dseq = dseq
+                                msg = f"event: heartbeat\ndata: {json.dumps(hb, ensure_ascii=False)}\n\n".encode("utf-8")
+                                self.wfile.write(msg)
+                                self.wfile.flush()
+                            time.sleep(0.5)
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        self.close_connection = True
+                    return
+
                 if sub == "overview" and len(parts) == 2:
                     snap = read_project_live_snapshot(live_dir)
                     disc_raw = discover_project_artifacts(root)
@@ -1709,8 +2177,7 @@ def create_workbench_handler(
                     if outdated and verdict == "GO":
                         verdict = "CONDITIONAL_GO"  # passed, but on CAD that has changed since
 
-                    self._send_json(
-                        200,
+                    self._send_json_with_etag(
                         {
                             "project": entry,
                             "live": snap,
@@ -1764,12 +2231,31 @@ def create_workbench_handler(
                     return
 
                 if sub == "blockout_image" and len(parts) == 3:
-                    b = next((b for b in blockouts.load(root)["options"] if b["id"] == parts[2]), None)
+                    bid = parts[2]
+                    if not blockouts.ID.fullmatch(bid or ""):
+                        self._send_json(400, {"error": "Invalid blockout id"})
+                        return
+                    b = next((b for b in blockouts.load(root)["options"] if b["id"] == bid), None)
                     if b is None or not b["picture"]:
                         self._send_json(404, {"error": "No picture"})
-                    else:
-                        p = root / b["picture"]
-                        self._send_bytes(200, p.read_bytes(), {".webp": "image/webp", ".png": "image/png"}.get(p.suffix.lower(), "image/jpeg"), extra_headers=cookie_hdrs)
+                        return
+                    try:
+                        p = (root / b["picture"]).resolve()
+                    except OSError:
+                        self._send_json(400, {"error": "Invalid picture path"})
+                        return
+                    if not _is_within(p, root):
+                        self._send_json(403, {"error": "Forbidden picture path"})
+                        return
+                    if p.suffix.lower() not in (".webp", ".png", ".jpg", ".jpeg"):
+                        self._send_json(403, {"error": "Forbidden picture type"})
+                        return
+                    if not p.is_file():
+                        self._send_json(404, {"error": "No picture"})
+                        return
+                    ctype = {".webp": "image/webp", ".png": "image/png"}.get(p.suffix.lower(), "image/jpeg")
+                    img_hdrs = {**(cookie_hdrs or {}), "Content-Security-Policy": "default-src 'none'"}
+                    self._stream_file_with_etag(p, ctype, extra_headers=img_hdrs)
                     return
 
                 if sub == "model" and len(parts) in (3, 4):
@@ -1820,26 +2306,30 @@ def create_workbench_handler(
                             v["play_url"] = f"/view_play/{v['id']}"
                         for im in (v.get("images") or {}).values():
                             im["url"] = f"/api/project/{pid}/view_image/{im['file']}" if im["file"] else ""
-                    self._send_json(200, {"views": found}, extra_headers=cookie_hdrs)
+                    self._send_json_with_etag({"views": found}, extra_headers=cookie_hdrs)
                     return
 
                 if sub in ("board", "board_step") and len(parts) == 3:
                     from cad_adapters.kicad import board_model
 
-                    v = next((q for q in views.load(root) if q["id"] == parts[2] and q.get("kind") == "board" and q.get("board")), None)
-                    if v is None:
+                    v = views.read_one(root, parts[2])
+                    if v is None or v.get("kind") != "board" or not v.get("board"):
                         self._send_json(404, {"error": "No such board"})
                         return
                     try:
-                        with BOARD_LOCK:  # the first look takes a while, and two at once would do it twice
+                        with _get_project_lock(_BOARD_LOCKS, root):  # per-project lock
                             if sub == "board":
                                 pcb = board_model.find(root, v)
                                 with waits.on(live_dir, "board", kind="board", size=pcb.stat().st_size, what=str(pcb)) if not board_model.ready(root, v) else contextlib.nullcontext():
                                     raw = board_model.load(root, v, step_url=f"/api/project/{pid}/board_step/{v['id']}")
-                                self._send_bytes(200, raw, "application/json; charset=utf-8", extra_headers=cookie_hdrs)
+                                self._send_bytes_with_etag(raw, "application/json; charset=utf-8", extra_headers=cookie_hdrs)
                             else:
                                 f = board_model.step_file(root, v)
-                                self._send_bytes(200, f.read_bytes(), "application/step", extra_headers={**(cookie_hdrs or {}), "Content-Disposition": f'attachment; filename="{re.sub(r"[^A-Za-z0-9._-]", "_", Path(v["board"]).stem)}.step"'})
+                                self._stream_file_with_etag(
+                                    f,
+                                    "application/step",
+                                    extra_headers={**(cookie_hdrs or {}), "Content-Disposition": f'attachment; filename="{re.sub(r"[^A-Za-z0-9._-]", "_", Path(v["board"]).stem)}.step"'},
+                                )
                     except Exception as exc:  # noqa: BLE001 - the page shows the reason
                         self._send_json(500, {"error": str(exc)[:300]})
                     return
@@ -1853,19 +2343,37 @@ def create_workbench_handler(
                     return
 
                 if sub == "view_play" and len(parts) == 3:
-                    v = next((q for q in views.load(root) if q["id"] == parts[2] and q.get("play")), None)
-                    if v is None:
+                    v = views.read_one(root, parts[2])
+                    target = views._inside(root / views.DIR, v["play"]) if v and v.get("play") else None
+                    if target is None:
                         self._send_json(404, {"error": "No such run"})
                     else:
-                        self._stream_file_with_etag(root / views.DIR / v["play"], "application/json; charset=utf-8", extra_headers=cookie_hdrs)
+                        self._stream_file_with_etag(target, "application/json; charset=utf-8", extra_headers=cookie_hdrs)
                     return
 
                 if sub == "view_page" and len(parts) == 3:
-                    page = views.page_html(root, parts[2])
-                    if page is None:
+                    got_page = views.page_html_with_etag(root, parts[2])
+                    if got_page is None:
                         self._send_json(404, {"error": "No such page"})
                         return
-                    self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8", extra_headers={**(cookie_hdrs or {}), "Content-Security-Policy": views.PAGE_CSP})
+                    page_str, page_etag = got_page
+                    self._send_bytes_with_etag(
+                        page_str.encode("utf-8"),
+                        "text/html; charset=utf-8",
+                        etag=page_etag,
+                        extra_headers={**(cookie_hdrs or {}), "Content-Security-Policy": views.PAGE_CSP},
+                    )
+                    return
+
+                if sub == "make_job" and len(parts) == 3:
+                    with _MAKE_JOBS_LOCK:
+                        mj = _MAKE_JOBS.get(parts[2])
+                        snap_mj = copy.deepcopy(mj) if mj and mj.get("root") == str(root) else None
+                    if snap_mj is None:
+                        self._send_json(404, {"error": "No such make job"})
+                    else:
+                        snap_mj.pop("root", None)
+                        self._send_json(200, snap_mj, extra_headers=cookie_hdrs)
                     return
 
                 if sub in ("make", "make_zip", "make_file"):
@@ -1873,13 +2381,26 @@ def create_workbench_handler(
                         self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
                         return
                     folder = (root / "make").resolve()
-                    f = make.pack(folder) if sub == "make_zip" and folder.is_dir() else (folder / "/".join(parts[2:])).resolve()
+                    if sub == "make_zip":
+                        if not folder.is_dir():
+                            self._send_json(404, {"error": "No such file. Write the files first"})
+                            return
+                        with _get_project_lock(_MAKE_LOCKS, root):
+                            f = make.pack(folder)
+                    else:
+                        f = (folder / "/".join(parts[2:])).resolve()
                     if not f.is_file() or not (f.is_relative_to(folder) or f == folder.with_suffix(".zip")):
                         self._send_json(404, {"error": "No such file. Write the files first"})
                         return
-                    kind = {".svg": "image/svg+xml", ".pdf": "application/pdf", ".zip": "application/zip"}.get(f.suffix, "application/octet-stream")
+                    ext_low = f.suffix.lower()
+                    kind = {".svg": "image/svg+xml", ".pdf": "application/pdf", ".zip": "application/zip"}.get(ext_low, "application/octet-stream")
                     # A drawing can hold a design's own text, so it opens with no way to run anything
-                    self._send_bytes(200, f.read_bytes(), kind, extra_headers={**(cookie_hdrs or {}), "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'", **({} if f.suffix in (".svg", ".pdf") else {"Content-Disposition": f'attachment; filename="{f.name}"'})})
+                    mk_hdrs = {
+                        **(cookie_hdrs or {}),
+                        "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+                        **({} if ext_low in (".svg", ".pdf") else {"Content-Disposition": f'attachment; filename="{f.name}"'}),
+                    }
+                    self._stream_file_with_etag(f, kind, extra_headers=mk_hdrs)
                     return
 
                 if sub == "assembly" and len(parts) == 2:
@@ -1898,8 +2419,9 @@ def create_workbench_handler(
                     return
 
                 if sub == "compute" and len(parts) == 2:
-                    # Where heavy simulations run, and what fits there. Asking another computer can take a few seconds
-                    self._send_json(200, compute.state(), extra_headers=cookie_hdrs)
+                    # Non-blocking parallel compute status with background refresh (WB-19)
+                    refresh_c = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+                    self._send_json(200, _get_compute_state(refresh=refresh_c), extra_headers=cookie_hdrs)
                     return
 
                 if sub == "waits" and len(parts) == 2:
@@ -1949,11 +2471,16 @@ def create_workbench_handler(
 
                 if sub == "edit" and len(parts) == 3:
                     j = part_edit.job(root, parts[2])
+                    if j is None:
+                        with _MAKE_JOBS_LOCK:
+                            mj = _MAKE_JOBS.get(parts[2])
+                            if mj and mj.get("root") == str(root):
+                                j = {k: v for k, v in mj.items() if k != "root"}
                     self._send_json(200 if j else 404, j or {"error": "No such job"}, extra_headers=cookie_hdrs)
                     return
 
                 if sub == "comments" and len(parts) == 2:
-                    self._send_json(200, {"comments": comments.load_all(live_dir)}, extra_headers=cookie_hdrs)
+                    self._send_json_with_etag({"comments": comments.load_all(live_dir)}, extra_headers=cookie_hdrs)
                     return
 
                 if sub == "comments" and len(parts) == 4 and parts[2].isdigit() and parts[3] == "picture":
@@ -2037,16 +2564,17 @@ def create_workbench_handler(
                         ctype = mimetypes.guess_type(str(tp))[0] or "application/octet-stream"
                     raw_hdrs = dict(cookie_hdrs or {})
                     raw_hdrs["Content-Security-Policy"] = "sandbox allow-scripts allow-downloads"
-                    page = _html_with_pictures(tp, Path(entry["root"])) if ext in (".html", ".htm") else None
-                    if page is not None:
-                        self._send_bytes(200, page, ctype, extra_headers=raw_hdrs)
-                        return
+                    if ext in (".html", ".htm"):
+                        page, page_etag = _html_with_pictures_cached(tp, Path(entry["root"]))
+                        if page is not None:
+                            self._send_bytes_with_etag(page, ctype, etag=page_etag, extra_headers=raw_hdrs)
+                            return
                     self._stream_file_with_etag(tp, ctype, extra_headers=raw_hdrs)
                     return
 
                 if sub == "specs" and len(parts) == 2:
                     try:
-                        self._send_json(200, _build_specs_payload(entry), extra_headers=cookie_hdrs)
+                        self._send_json_with_etag(_build_specs_payload(entry), extra_headers=cookie_hdrs)
                     except Exception as exc:
                         self._send_json(500, {"error": str(exc)})
                     return
@@ -2100,6 +2628,16 @@ def create_workbench_handler(
             self._send_json(404, {"error": f"Unknown route '{path}'"})
 
         def do_POST(self) -> None:
+            self._response_started = False
+            try:
+                self._dispatch_POST()
+            except Exception as exc:  # noqa: BLE001 - top-level boundary prevents raw socket drops
+                if not self._response_started:
+                    self._send_json(500, {"error": str(exc)[:300] or type(exc).__name__})
+                else:
+                    self.close_connection = True
+
+        def _dispatch_POST(self) -> None:
             # 0. Defeat DNS rebinding on EVERY request
             if not self._validate_host_header():
                 self._send_json(403, {"error": "Forbidden: invalid Host header"})
@@ -2190,7 +2728,29 @@ def create_workbench_handler(
                             return
                         init_personal_workspace(ws_dir, init_git=True, link_as_active=True)
                     existing_prof = load_profile()
-                    patch_prof = {k: v for k, v in prof.items() if k != "workspace_dir"}
+                    existing_inv_path = str(((existing_prof.get("inventory") or {}).get("path")) or "").strip()
+                    req_inv_blk = prof.get("inventory") if isinstance(prof.get("inventory"), dict) else None
+                    req_inv_dir = body.get("inventory_dir")
+                    req_inv_path_raw = (
+                        req_inv_dir
+                        if req_inv_dir is not None
+                        else (req_inv_blk.get("path") if req_inv_blk is not None and "path" in req_inv_blk else None)
+                    )
+                    if req_inv_path_raw is not None:
+                        req_inv_path = str(req_inv_path_raw or "").strip()
+                        if is_remote and req_inv_path != existing_inv_path:
+                            self._send_json(403, {"error": "Setting inventory.path is local-only"})
+                            return
+                        if req_inv_path and req_inv_path != existing_inv_path:
+                            cand_inv = Path(req_inv_path).expanduser().resolve()
+                            if not cand_inv.is_dir():
+                                self._send_json(400, {"error": f"inventory.path is not an existing directory: {req_inv_path}"})
+                                return
+                    patch_prof = {k: v for k, v in prof.items() if k not in ("workspace_dir", "inventory_dir")}
+                    if is_remote and isinstance(patch_prof.get("inventory"), dict):
+                        inv_copy = dict(patch_prof["inventory"])
+                        inv_copy.pop("path", None)
+                        patch_prof["inventory"] = inv_copy
                     if "experience_level" in patch_prof:
                         id_blk = dict(patch_prof.get("identity") or {}) if isinstance(patch_prof.get("identity"), dict) else {}
                         id_blk["experience_level"] = patch_prof["experience_level"]
@@ -2225,11 +2785,13 @@ def create_workbench_handler(
                     merged_prof["onboarding_completed"] = True
                     inv_dir = (merged_prof.get("inventory") or {}).get("path") or None
                     b_snap, b_ready = _get_backends(refresh=False, blocking=False)
-                    if inv_dir:
-                        save_home_config(
-                            ws_dir or build_setup_state(backends_cache=b_snap)["workspace_dir"],
-                            inventory_dir=inv_dir,
-                        )
+                    if inv_dir and not is_remote:
+                        cand_inv = Path(str(inv_dir)).expanduser().resolve()
+                        if cand_inv.is_dir():
+                            save_home_config(
+                                ws_dir or build_setup_state(backends_cache=b_snap)["workspace_dir"],
+                                inventory_dir=str(cand_inv),
+                            )
                     saved_path = save_profile(merged_prof, ensure_workspace=True)
                     st_out = build_setup_state(backends_cache=b_snap)
                     st_out["backends_ready"] = b_ready
@@ -2428,7 +2990,7 @@ def create_workbench_handler(
                         if name != machines.HERE:
                             machines.get(name)
                         machines.save({**cfg, "use": name})
-                        self._send_json(200, compute.state(), extra_headers=cookie_hdrs)
+                        self._send_json(200, _get_compute_state(use_override=name), extra_headers=cookie_hdrs)
                     except machines.MachineError as exc:
                         self._send_json(400, {"error": str(exc)})
                     return
@@ -2448,7 +3010,11 @@ def create_workbench_handler(
 
                 # POST /api/project/<id>/sync: check out, check in, release, take over or update. Poll /edit/<job> for the result
                 if parts[1] == "sync" and len(parts) == 2:
-                    jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=body.get("paths"), note=body.get("note"))
+                    raw_paths = body.get("paths")
+                    if raw_paths is not None and (not isinstance(raw_paths, list) or not all(isinstance(x, str) for x in raw_paths)):
+                        self._send_json(400, {"error": "`paths` must be a list of file paths"})
+                        return
+                    jid = part_edit.start("sync", root, live_dir, what=str(body.get("what") or ""), paths=raw_paths, note=body.get("note"))
                     self._send_json(202, {"job": jid}, extra_headers=cookie_hdrs)
                     return
 
@@ -2464,15 +3030,23 @@ def create_workbench_handler(
                             if op == "answer" and q and q["answer"]:
                                 say = f"Answer to your question {q['id']}, \"{q['ask']}\": {q['answer']}. Turn it into a requirement if it sets one."
                             elif op == "decide":
-                                c = next(c for c in d["changes"] if c["id"] == str(body.get("id")))
-                                say = (f"Yes, change {c['name']} from {c['was']} to {c['becomes']}." if c["state"] == "changed" else f"No, keep {c['name']} at {c['was']}. Find another way to meet it.") + (f" {c['said']}" if c["said"] else "")
+                                c = next((c for c in d["changes"] if c["id"] == str(body.get("id"))), None)
+                                if c is not None:
+                                    say = (f"Yes, change {c['name']} from {c['was']} to {c['becomes']}." if c["state"] == "changed" else f"No, keep {c['name']} at {c['was']}. Find another way to meet it.") + (f" {c['said']}" if c["said"] else "")
                             elif op == "lock":
                                 say = "I locked the requirements. The design is checked against them from here on."
                         else:
-                            found = blockouts.decide(root, str(body.get("id") or ""), op, str(body.get("because") or ""))
-                            b = next(b for b in found["options"] if b["id"] == body["id"])
-                            d = {}
-                            if op != "open":
+                            bid = str(body.get("id") or "").strip()
+                            if not bid:
+                                raise ValueError("Missing blockout `id`")
+                            found = blockouts.decide(root, bid, op, str(body.get("because") or ""))
+                            ids = {m["blockout"]: m["id"] for m in blockouts.models(root)}
+                            for opt in found["options"]:
+                                opt["model_id"] = ids.get(opt["id"], "")
+                                opt["picture_url"] = f"/api/project/{pid}/blockout_image/{opt['id']}" if opt["picture"] else ""
+                            b = next((x for x in found["options"] if x["id"] == bid), None)
+                            d = found
+                            if op != "open" and b is not None:
                                 say = f"I {op} the blockout \"{b['title']}\" ({b['id']}).{' ' + b['because'] if b['because'] else ''}"
                         if say:
                             comments.create(live_dir, text=say)
@@ -2482,32 +3056,129 @@ def create_workbench_handler(
                     self._send_json(200, d, extra_headers=cookie_hdrs)
                     return
 
-                # POST /api/project/<id>/assembly: change the build plan
+                # POST /api/project/<id>/make: preferences, prices, single-part export, or full shop-files build
                 if parts[1] == "make" and len(parts) == 2:
-                    if not MAKE_LOCK.acquire(blocking=False):
-                        self._send_json(409, {"error": "The files are being written already"})
-                        return
-                    try:
-                        if "prefer" in body:  # the shops you like, kept in your own workshop profile
-                            buying.prefer([str(s) for s in body.get("prefer") or []][:20])
-                            self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                    # Fast operations do NOT wait on or block heavy per-project make builds (WB-21)
+                    if "prefer" in body:
+                        raw_pref = body.get("prefer")
+                        if raw_pref is not None and not isinstance(raw_pref, list):
+                            self._send_json(400, {"error": "`prefer` must be a list of shop ids"})
                             return
-                        if isinstance(body.get("price"), dict):  # what one piece costs, from the person
-                            q = body["price"]
+                        try:
+                            buying.prefer([str(s) for s in (raw_pref or [])][:20])
+                            self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                        except Exception as exc:  # noqa: BLE001
+                            self._send_json(400, {"error": str(exc)[:300]})
+                        return
+                    if "price" in body:
+                        q = body.get("price")
+                        if not isinstance(q, dict):
+                            self._send_json(400, {"error": "`price` must be an object"})
+                            return
+                        try:
                             buying.set_price(root, str(q.get("key") or ""), q.get("each"), str(q.get("from") or ""))
                             self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                        except Exception as exc:  # noqa: BLE001
+                            self._send_json(400, {"error": str(exc)[:300]})
+                        return
+
+                    proj_make_lock = _get_project_lock(_MAKE_LOCKS, root)
+                    if body.get("one") is not None:
+                        q = body.get("one")
+                        if not isinstance(q, dict) or not all(isinstance(q.get(k), str) and q.get(k) for k in ("file", "body", "format")):
+                            self._send_json(400, {"error": "`one` must include file, body, and format"})
                             return
-                        if body.get("one"):  # a single part in a single format
-                            q = body["one"]
-                            self._send_json(200, {"file": make.one(root, str(q.get("file")), str(q.get("body")), str(q.get("format")))}, extra_headers=cookie_hdrs)
+                        if not proj_make_lock.acquire(blocking=False):
+                            self._send_json(409, {"error": "The files are being written already"})
                             return
-                        with waits.on(live_dir, "make", kind="make", size=1, what=str(root)):
-                            make.build(root, sets=max(1, min(999, int(body.get("sets") or 1))), formats=[str(f) for f in body.get("formats") or ["step"]])
-                        self._send_json(200, make.ask(root), extra_headers=cookie_hdrs)
+                        try:
+                            self._send_json(200, {"file": make.one(root, q["file"], q["body"], q["format"])}, extra_headers=cookie_hdrs)
+                        except Exception as exc:  # noqa: BLE001
+                            self._send_json(400, {"error": str(exc)[:300]})
+                        finally:
+                            proj_make_lock.release()
+                        return
+
+                    raw_fmts = body.get("formats")
+                    if raw_fmts is None:
+                        fmts_list = ["step"]
+                    elif isinstance(raw_fmts, list) and all(isinstance(f, str) for f in raw_fmts):
+                        fmts_list = [f.strip().lower() for f in raw_fmts if f.strip()] or ["step"]
+                    else:
+                        self._send_json(400, {"error": "`formats` must be a list of format names"})
+                        return
+                    try:
+                        raw_sets = body.get("sets")
+                        if isinstance(raw_sets, bool):
+                            raise ValueError("`sets` must be an integer")
+                        sets_val = max(1, min(999, int(raw_sets if raw_sets is not None else 1)))
+                    except (TypeError, ValueError):
+                        self._send_json(400, {"error": "`sets` must be an integer"})
+                        return
+
+                    if not proj_make_lock.acquire(blocking=False):
+                        self._send_json(409, {"error": "The files are being written already"})
+                        return
+
+                    def _run_make_with_progress(job_rec: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                        with waits.on(live_dir, "make", kind="make", size=1, what=str(root)) as w:
+                            def _tell(msg: str) -> None:
+                                m = re.match(r"^(\d+)\s+of\s+(\d+):\s*(.*)$", str(msg or ""))
+                                if m:
+                                    cur, tot, item = int(m.group(1)), int(m.group(2)), m.group(3)
+                                    w.at(cur, tot, msg)
+                                    if job_rec is not None:
+                                        with _MAKE_JOBS_LOCK:
+                                            job_rec.update(stage="parts", current=cur, total=tot, item=item, message=msg)
+                                else:
+                                    w.at(0, 0, str(msg or ""))
+                                    if job_rec is not None:
+                                        with _MAKE_JOBS_LOCK:
+                                            job_rec.update(stage=str(msg or ""), message=str(msg or ""))
+
+                            make.build(root, sets=sets_val, formats=fmts_list, tell=_tell)
+                        return make.ask(root)
+
+                    if body.get("async"):
+                        jid = f"make_{secrets.token_hex(6)}"
+                        rec: Dict[str, Any] = {
+                            "job": jid,
+                            "root": str(root),
+                            "state": "working",
+                            "stage": "starting",
+                            "current": 0,
+                            "total": 0,
+                            "item": "",
+                            "message": "Starting shop file export…",
+                        }
+                        with _MAKE_JOBS_LOCK:
+                            if len(_MAKE_JOBS) > 64:
+                                for old_id in [k for k, v in _MAKE_JOBS.items() if v.get("state") != "working"][:32]:
+                                    _MAKE_JOBS.pop(old_id, None)
+                            _MAKE_JOBS[jid] = rec
+
+                        def _bg_make() -> None:
+                            try:
+                                res_make = _run_make_with_progress(rec)
+                                with _MAKE_JOBS_LOCK:
+                                    rec.update(state="done", result=res_make, message="Done")
+                            except Exception as exc:  # noqa: BLE001
+                                with _MAKE_JOBS_LOCK:
+                                    rec.update(state="error", error=str(exc)[:300])
+                            finally:
+                                proj_make_lock.release()
+
+                        threading.Thread(target=_bg_make, name=f"veriment-make-{jid}", daemon=True).start()
+                        self._send_json(202, {"job": jid, "state": "working"}, extra_headers=cookie_hdrs)
+                        return
+
+                    try:
+                        res_make = _run_make_with_progress()
+                        self._send_json(200, res_make, extra_headers=cookie_hdrs)
                     except Exception as exc:  # noqa: BLE001 - the page shows the reason
                         self._send_json(400, {"error": str(exc)[:300]})
                     finally:
-                        MAKE_LOCK.release()
+                        proj_make_lock.release()
                     return
 
                 if parts[1] == "assembly" and len(parts) == 2:
@@ -2539,11 +3210,13 @@ def create_workbench_handler(
 
                 # POST /api/project/<id>/comments and /comments/<number>/reply
                 if parts[1] == "comments" and (len(parts) == 2 or (len(parts) == 4 and parts[2].isdigit() and parts[3] == "reply")):
+                    context_state = "none"
                     try:
                         if len(parts) == 4:
                             c = comments.add_event(
                                 live_dir, int(parts[2]), author="user", text=body.get("text") or "", status=str(body.get("status") or "")
                             )
+                            context_state = str((c.get("context") or {}).get("state") or "none")
                         else:
                             c = comments.create(
                                 live_dir,
@@ -2558,13 +3231,14 @@ def create_workbench_handler(
                                 found = cad_context.locate_soon(
                                     root, live_dir, a["body"], a.get("xyz_mm"), lambda r: comments.set_context(live_dir, n, r)
                                 )
-                                if found["state"] != "pending":
+                                context_state = str(found.get("state") or "pending")
+                                if context_state != "pending":
                                     comments.set_context(live_dir, n, found)
                                 c = comments.load(live_dir, n) or c
                     except ValueError as exc:
                         self._send_json(400, {"error": str(exc)})
                         return
-                    self._send_json(200, {"ok": True, "comment": c}, extra_headers=cookie_hdrs)
+                    self._send_json(200, {"ok": True, "comment": c, "context_state": context_state}, extra_headers=cookie_hdrs)
                     return
 
                 # POST /api/project/<id>/model/<model_id>/build
@@ -2666,12 +3340,12 @@ class WorkbenchServerHandle:
 
     @property
     def base_url(self) -> str:
-        return f"http://{self.host}:{self.port}/"
+        return f"http://{_format_host_port(self.host, self.port)}/"
 
     @property
     def url(self) -> str:
         if self.token:
-            return f"http://{self.host}:{self.port}/?token={self.token}"
+            return f"http://{_format_host_port(self.host, self.port)}/?token={self.token}"
         return self.base_url
 
     def to_info(self, *, reused: bool = False) -> Dict[str, Any]:
@@ -2745,7 +3419,7 @@ def start_workbench_server(
         else:
             display_host = bind_host
     else:
-        eff_token = norm_token or None
+        eff_token = norm_token or env_token or None
         display_host = bind_host
 
     started_at = _utc_now_iso()
@@ -2781,7 +3455,7 @@ def start_workbench_server(
                 "bind_host": bind_host,
                 "version": WORKBENCH_VERSION,
                 "token_required": bool(eff_token),
-                "url": f"http://{display_host}:{bound_port}/",
+                "url": f"http://{_format_host_port(display_host, bound_port)}/",
                 "started_at": started_at,
             }
         )
@@ -2818,6 +3492,7 @@ def ensure_workbench_running(
     """Reuse an already-healthy workbench daemon via `workbench.lock` + `/api/health`, or start one cleanly."""
     norm_host = str(host or "").strip()
     norm_token = str(token or "").strip()
+    env_token = os.environ.get("VERIMENT_WORKBENCH_TOKEN", "").strip()
     need_remote = bool(remote or (norm_host and not _is_loopback_host(norm_host)))
 
     lock = read_workbench_lock()
@@ -2827,10 +3502,16 @@ def ensure_workbench_running(
         health = probe_workbench_health(l_bind, l_port, timeout=0.5)
         if health is not None:
             eff_bind = str(health.get("bind_host") or l_bind)
-            is_healthy_remote = (not _is_loopback_host(eff_bind)) and bool(health.get("token_required"))
-            can_reuse = is_healthy_remote if need_remote else True
+            is_healthy_tokenized = bool(health.get("token_required"))
+            is_healthy_remote = (not _is_loopback_host(eff_bind)) and is_healthy_tokenized
+            if need_remote:
+                can_reuse = is_healthy_remote
+            elif norm_token or env_token:
+                can_reuse = is_healthy_tokenized
+            else:
+                can_reuse = not is_healthy_tokenized
             if can_reuse:
-                url = str(lock.get("url") or f"http://{health.get('host', '127.0.0.1')}:{l_port}/")
+                url = str(lock.get("url") or f"http://{_format_host_port(str(health.get('host', '127.0.0.1')), l_port)}/")
                 if open_browser:
                     webbrowser.open(url)
                 return {
@@ -2864,11 +3545,10 @@ def ensure_workbench_running(
         return info
 
     # Detached daemon subprocess
-    env_token = os.environ.get("VERIMENT_WORKBENCH_TOKEN", "").strip()
     eff_token = (
         (norm_token or env_token or secrets.token_urlsafe(32))
         if need_remote
-        else (norm_token or None)
+        else (norm_token or env_token or None)
     )
     cmd = [sys.executable, "-m", "env_core.workbench_server", "--port", str(int(port))]
     if remote:
@@ -2910,7 +3590,7 @@ def ensure_workbench_running(
                 timeout=0.4,
             )
             if health is not None:
-                base_url = str(lk.get("url") or f"http://{health['host']}:{health['port']}/")
+                base_url = str(lk.get("url") or f"http://{_format_host_port(str(health['host']), int(health['port']))}/")
                 full_url = f"{base_url}?token={eff_token}" if eff_token else base_url
                 if open_browser:
                     webbrowser.open(full_url)
@@ -2944,13 +3624,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--open", action="store_true", help="Open browser on launch")
     parser.add_argument("--verbose", action="store_true", help="Log HTTP requests")
     args = parser.parse_args(argv)
-    first = ""
+    first_pid = ""
     if args.project:
         if not Path(args.project).is_dir():
             parser.error(f"{args.project} is not a folder")
         from env_core.live_viewer import register_project
 
-        first = f"?project={register_project(args.project)['id']}"
+        first_pid = str(register_project(args.project)["id"])
 
     handle = start_workbench_server(
         port=args.port,
@@ -2962,14 +3642,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         write_lock=True,
         verbose=args.verbose,
     )
+    open_url = handle.url
+    if first_pid:
+        sep = "&" if "?" in open_url else "?"
+        open_url = f"{open_url}{sep}project={first_pid}"
     print(f"\n=== Veriment Multi-Project Workbench v{WORKBENCH_VERSION} ===")
-    print(f"  Bind : {handle.bind_host}:{handle.port}")
-    print(f"  URL  : {handle.url}{'' if handle.token_required else first}")
+    print(f"  Bind : {_format_host_port(handle.bind_host, handle.port)}")
+    print(f"  URL  : {open_url}")
     if handle.token_required:
         print("  Auth : Bearer token required (cookie set automatically on first visit with ?token=...)")
     print("  Press Ctrl+C to stop.\n")
     if args.open:
-        webbrowser.open(handle.url)
+        webbrowser.open(open_url)
     try:
         handle.httpd.serve_forever()
     except KeyboardInterrupt:

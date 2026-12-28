@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from antigravity_cad import sc_client as SC
+from . import sc_client as SC
 
 _AXIS_IDX = {"x": 0, "y": 1, "z": 2}
 
@@ -92,6 +92,28 @@ def run_adapt_check(
     parsed_gaps = [_parse_gap_rule(r) for r in (gap_rules or [])]
     fixed_bodies = list(assert_fixed or [])
 
+    if not param_sweeps:
+        return {
+            "sc_path": str(sc_path),
+            "pass": False,
+            "elapsed_s": round(time.time() - t0, 2),
+            "cases": [],
+            "errors": ["EMPTY_PARAM_SWEEPS: no parameters specified to sweep"],
+        }
+
+    # Read baseline parameters from document.json so misspelled or nonexistent parameters
+    # are rejected fail-closed even if CLI returns exit code 0.
+    doc_params: Dict[str, Any] = {}
+    with zipfile.ZipFile(sc_path) as zin:
+        base_doc = json.loads(zin.read("document.json"))
+        raw_params = base_doc.get("parameters", [])
+        if isinstance(raw_params, list):
+            for pr in raw_params:
+                if isinstance(pr, dict) and "name" in pr:
+                    doc_params[str(pr["name"])] = pr
+        elif isinstance(raw_params, dict):
+            doc_params = dict(raw_params)
+
     base_ev = SC.eval_design(sc_path, timeout=timeout)
     base_bboxes = {b["name"]: b["bbox"] for b in base_ev.get("bodies", [])}
 
@@ -102,6 +124,19 @@ def run_adapt_check(
         tmp_root = Path(tmpdir)
         case_idx = 0
         for pname, values in param_sweeps:
+            if not values:
+                all_pass = False
+                cases.append({
+                    "param": pname,
+                    "expression": "",
+                    "pass": False,
+                    "elapsed_s": 0.0,
+                    "errors": [f"EMPTY_SWEEP_VALUES: parameter {pname!r} has 0 sweep values"],
+                    "failures": [f"EMPTY_SWEEP_VALUES:{pname}"],
+                    "gaps": [],
+                    "fixed": [],
+                })
+                continue
             for expr in values:
                 case_idx += 1
                 case_sc = tmp_root / f"case_{case_idx}.sc"
@@ -112,23 +147,47 @@ def run_adapt_check(
                 gap_results: List[Dict[str, Any]] = []
                 fixed_results: List[Dict[str, Any]] = []
 
-                try:
-                    SC.run_script(
-                        [SC.cmd("parameters.change", name=pname, expression=expr)],
-                        in_file=case_sc,
-                        save_file=case_sc,
-                        allow_errors=True,
-                        force_overwrite=True,
-                        backup=False,
-                        track_baseline=False,
-                        timeout=timeout,
-                    )
-                    ev = SC.eval_design(case_sc, timeout=timeout)
-                    errors = [str(e) for e in ev.get("errors", [])]
-                    bm = {b["name"]: b["bbox"] for b in ev.get("bodies", [])}
-                except Exception as exc:
-                    errors = [str(exc)]
+                if doc_params and pname not in doc_params:
+                    errors = [f"UNKNOWN_PARAMETER: {pname!r} not found in {sc_path.name} parameters"]
+                    failures.append(f"UNKNOWN_PARAMETER:{pname}")
                     bm = {}
+                else:
+                    try:
+                        run_res = SC.run_script(
+                            [SC.cmd("parameters.change", name=pname, expression=expr)],
+                            in_file=case_sc,
+                            save_file=case_sc,
+                            results=True,
+                            allow_errors=False,
+                            force_overwrite=True,
+                            backup=False,
+                            track_baseline=False,
+                            timeout=timeout,
+                        )
+                        # Verify parameter change took effect in saved document.json
+                        with zipfile.ZipFile(case_sc) as zcheck:
+                            after_doc = json.loads(zcheck.read("document.json"))
+                            after_raw = after_doc.get("parameters", [])
+                            if isinstance(after_raw, list):
+                                after_map = {str(p["name"]): p for p in after_raw if isinstance(p, dict) and "name" in p}
+                            elif isinstance(after_raw, dict):
+                                after_map = after_raw
+                            else:
+                                after_map = {}
+                            if pname not in after_map:
+                                errors.append(f"PARAMETER_NOT_APPLIED: {pname!r} missing after parameters.change")
+                            else:
+                                applied_expr = str(after_map[pname].get("expression", "")).strip()
+                                if applied_expr and applied_expr.replace(" ", "") != str(expr).strip().replace(" ", ""):
+                                    # Check if run_res reported an error
+                                    if isinstance(run_res, dict) and run_res.get("errors"):
+                                        errors.extend(str(e) for e in run_res.get("errors", []))
+                        ev = SC.eval_design(case_sc, timeout=timeout)
+                        errors.extend(str(e) for e in ev.get("errors", []))
+                        bm = {b["name"]: b["bbox"] for b in ev.get("bodies", [])}
+                    except Exception as exc:
+                        errors = [str(exc)]
+                        bm = {}
 
                 if errors:
                     failures.append(f"EVAL_ERRORS={len(errors)}")
@@ -220,7 +279,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if "=" not in raw:
             raise SystemExit(f"Invalid --param {raw!r}; expected 'name=val1,val2'")
         pname, vals = raw.split("=", 1)
-        sweeps.append((pname.strip(), [v.strip() for v in vals.split(",") if v.strip()]))
+        val_list = [v.strip() for v in vals.split(",") if v.strip()]
+        if not val_list:
+            raise SystemExit(f"Invalid --param {raw!r}; sweep value list cannot be empty")
+        sweeps.append((pname.strip(), val_list))
 
     rep = run_adapt_check(
         args.sc_path,

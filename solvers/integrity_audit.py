@@ -26,6 +26,7 @@ import json
 import math
 from pathlib import Path
 import re
+import textwrap
 from typing import Any, Dict, List, Optional, Tuple
 
 import matplotlib
@@ -34,6 +35,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from env_core.backends import probe_backends
+from env_core.plot_style import apply_veriment_plot_style
 from env_core.registry import REGISTRY
 from env_core.requirements_lock import evaluate_requirements_integrity
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
@@ -125,8 +127,68 @@ def _find_matching_paren(text: str, start_idx: int) -> int:
     return -1
 
 
-def parse_kicad_placed_symbols(sch_path: Path) -> List[Dict[str, str]]:
-    """Extract placed component `(Reference, Value, Footprint)` strictly outside `(lib_symbols ...)`."""
+def _extract_subsheet_paths(sch_path: Path, txt: str) -> List[Path]:
+    """Extract hierarchical `(sheet ... (property "Sheetfile" "...") ...)` paths relative to `sch_path`."""
+    out: List[Path] = []
+    n = len(txt)
+    i = 0
+    in_str = False
+    esc = False
+    while i < n:
+        ch = txt[i]
+        if esc:
+            esc = False
+            i += 1
+            continue
+        if in_str:
+            if ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == "(" and txt.startswith("(sheet", i) and (i + 6 < n and txt[i + 6] in (" ", "\t", "\r", "\n")):
+            end_sh = _find_matching_paren(txt, i)
+            if end_sh >= 0:
+                blk = txt[i : end_sh + 1]
+                m_sf = re.search(r'\(property\s+"Sheetfile"\s+"((?:[^"\\]|\\.)*)"', blk)
+                if not m_sf:
+                    m_sf = re.search(r'\(property\s+"Sheet file"\s+"((?:[^"\\]|\\.)*)"', blk)
+                if m_sf:
+                    rel_sf = m_sf.group(1).replace("\\", "/")
+                    cand = (sch_path.parent / rel_sf).resolve()
+                    if cand.exists() and cand.is_file():
+                        out.append(cand)
+                i = end_sh + 1
+                continue
+        i += 1
+    return out
+
+
+def collect_kicad_schematic_files(sch_path: Path) -> List[Path]:
+    """Return `[sch_path, ...]` including all recursively referenced hierarchical sub-sheets."""
+    visited: set[Path] = set()
+    ordered: List[Path] = []
+    queue: List[Path] = [sch_path.resolve()]
+    while queue:
+        cur = queue.pop(0)
+        if cur in visited or not cur.exists():
+            continue
+        visited.add(cur)
+        ordered.append(cur)
+        txt = cur.read_text(encoding="utf-8", errors="ignore")
+        for sub in _extract_subsheet_paths(cur, txt):
+            if sub not in visited:
+                queue.append(sub)
+    return ordered
+
+
+def _parse_single_kicad_sheet(sch_path: Path) -> List[Dict[str, str]]:
+    """Extract placed non-DNP components from one `.kicad_sch` outside `(lib_symbols ...)`."""
     txt = sch_path.read_text(encoding="utf-8", errors="ignore")
     placed: List[Dict[str, str]] = []
     n = len(txt)
@@ -160,23 +222,61 @@ def parse_kicad_placed_symbols(sch_path: Path) -> List[Dict[str, str]]:
                 end_sym = _find_matching_paren(txt, i)
                 if end_sym >= 0:
                     blk = txt[i : end_sym + 1]
-                    m_lib = re.match(r'\(symbol\s+\(lib_id\s+"((?:[^"\\]|\\.)*)"\)', blk)
+                    # Search `(lib_id ...)` anywhere inside the symbol block (not only index 0)
+                    m_lib = re.search(r'\(lib_id\s+"((?:[^"\\]|\\.)*)"\)', blk)
                     if m_lib:
-                        m_ref = re.search(r'\(property\s+"Reference"\s+"((?:[^"\\]|\\.)*)"', blk)
-                        m_val = re.search(r'\(property\s+"Value"\s+"((?:[^"\\]|\\.)*)"', blk)
-                        m_fp = re.search(r'\(property\s+"Footprint"\s+"((?:[^"\\]|\\.)*)"', blk)
-                        ref = m_ref.group(1) if m_ref else ""
-                        val = m_val.group(1) if m_val else ""
-                        if ref and not ref.startswith("#"):
-                            placed.append({
-                                "ref": ref,
-                                "value": val,
-                                "lib_id": m_lib.group(1),
-                                "footprint": m_fp.group(1) if m_fp else "",
-                            })
-                        i = end_sym + 1
-                        continue
+                        # Exclude DNP and off-board symbols so phantom parts cannot masquerade as placed
+                        is_dnp = bool(re.search(r'\(dnp\s+yes\b', blk))
+                        is_off_board = bool(re.search(r'\(on_board\s+no\b', blk))
+                        if not is_dnp and not is_off_board:
+                            m_ref = re.search(r'\(property\s+"Reference"\s+"((?:[^"\\]|\\.)*)"', blk)
+                            m_val = re.search(r'\(property\s+"Value"\s+"((?:[^"\\]|\\.)*)"', blk)
+                            m_fp = re.search(r'\(property\s+"Footprint"\s+"((?:[^"\\]|\\.)*)"', blk)
+                            val = m_val.group(1) if m_val else ""
+                            fp = m_fp.group(1) if m_fp else ""
+                            lib_id = m_lib.group(1)
+
+                            # Prefer concrete hierarchical `(instances ... (reference "..."))` refdeses when present
+                            inst_refs: List[str] = []
+                            inst_pos = blk.find("(instances")
+                            if inst_pos >= 0:
+                                inst_end = _find_matching_paren(blk, inst_pos)
+                                inst_blk = blk[inst_pos : inst_end + 1] if inst_end >= 0 else blk[inst_pos:]
+                                for mr in re.finditer(r'\(reference\s+"((?:[^"\\]|\\.)*)"\)', inst_blk):
+                                    r_cand = mr.group(1).strip()
+                                    if r_cand and not r_cand.startswith("#") and "?" not in r_cand and r_cand not in inst_refs:
+                                        inst_refs.append(r_cand)
+
+                            refs = inst_refs
+                            if not refs:
+                                ref = m_ref.group(1).strip() if m_ref else ""
+                                if ref and not ref.startswith("#"):
+                                    refs = [ref]
+
+                            for ref in refs:
+                                placed.append({
+                                    "ref": ref,
+                                    "value": val,
+                                    "lib_id": lib_id,
+                                    "footprint": fp,
+                                    "sheet": sch_path.name,
+                                })
+                    i = end_sym + 1
+                    continue
         i += 1
+    return placed
+
+
+def parse_kicad_placed_symbols(sch_path: Path) -> List[Dict[str, str]]:
+    """Extract placed non-DNP components across `sch_path` and all hierarchical sub-sheets."""
+    placed: List[Dict[str, str]] = []
+    seen_keys: set[Tuple[str, str, str]] = set()
+    for sheet_file in collect_kicad_schematic_files(sch_path):
+        for item in _parse_single_kicad_sheet(sheet_file):
+            k = (item["ref"], item["lib_id"], item["value"])
+            if k not in seen_keys:
+                seen_keys.add(k)
+                placed.append(item)
     return placed
 
 
@@ -184,15 +284,49 @@ def parse_kicad_placed_symbols(sch_path: Path) -> List[Dict[str, str]]:
 # 2. Cached SolidCraft Assembly Metadata Extractor
 # ==============================================================================
 
+def _collect_linked_sc_files(asm_sc: Path) -> List[Path]:
+    """Collect `asm_sc` plus linked/sibling `.sc` files so child-part edits invalidate the CAD cache."""
+    files: List[Path] = [asm_sc]
+    seen: set[Path] = {asm_sc.resolve()}
+    try:
+        txt = asm_sc.read_text(encoding="utf-8", errors="ignore")
+        for m in re.finditer(r'["\']([^"\'\r\n]+\.sc)["\']', txt):
+            raw_ref = m.group(1).replace("\\", "/")
+            cand = Path(raw_ref)
+            if not cand.is_absolute():
+                cand = (asm_sc.parent / cand).resolve()
+            if cand.exists() and cand.is_file() and cand not in seen:
+                seen.add(cand)
+                files.append(cand)
+    except Exception:
+        pass
+    # Also include sibling/child `.sc` files in the same CAD directory (bounded to 200 files)
+    try:
+        for sib in sorted(asm_sc.parent.rglob("*.sc"))[:200]:
+            rs = sib.resolve()
+            if rs not in seen and sib.is_file():
+                seen.add(rs)
+                files.append(sib)
+    except Exception:
+        pass
+    return files
+
+
 def _eval_cad_assembly_cached(asm_sc: Path, out_dir: Path) -> Optional[Dict[str, Any]]:
-    """Run `SC.eval_design(asm_sc)` with mtime-keyed JSON caching (fast on repeat runs)."""
+    """Run `SC.eval_design(asm_sc)` with dependency-aware mtime-keyed JSON caching."""
     if not asm_sc.exists():
         return None
     if not probe_backends()["solidcraft"].available:
         return None
 
-    st = asm_sc.stat()
-    key = hashlib.sha256(f"{asm_sc.resolve()}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8")).hexdigest()[:12]
+    h = hashlib.sha256()
+    for dep in sorted(_collect_linked_sc_files(asm_sc), key=lambda p: str(p.resolve())):
+        try:
+            st = dep.stat()
+            h.update(f"{dep.resolve()}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+        except OSError:
+            continue
+    key = h.hexdigest()[:12]
     cache_dir = out_dir / ".cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / f"cad_eval_{asm_sc.stem}_{key}.json"
@@ -231,7 +365,7 @@ def run_requirements_integrity(design: DesignIR, out_dir: Path) -> List[GradeCar
     if status == Status.PASS:
         summary = f"All hard safety floors intact (0 violations) and system.yaml matches human-locked requirements.lock.json ({raw['current_sha256'][:12]})."
     elif status == Status.WARN:
-        summary = f"0 hard floor violations, but lockfile status is {lock_st} ({len(culprits)} notice(s) — pin via `env-lock.exe`)."
+        summary = f"0 hard floor violations, but lockfile status is {lock_st} ({len(culprits)} notice(s) — pin via `env-lock`)."
     else:
         summary = f"INTEGRITY BLOCK: {fv} hard safety-floor violation(s), {lc} loosened/tampered locked requirement(s) (lock={lock_st})!"
 
@@ -299,13 +433,42 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
     # Pillar A: CAD Report Provenance & Staleness Detection
     # ------------------------------------------------------------------
     cad_sources: List[Path] = []
+    seen_cad_sources: set[Path] = set()
+
+    def _add_cad_source(p: Optional[Path]) -> None:
+        if p and p.exists() and p.is_file():
+            rp = p.resolve()
+            if rp not in seen_cad_sources:
+                seen_cad_sources.add(rp)
+                cad_sources.append(p)
+
     asm_sc = design.resolve_path(mech["assembly_sc"]) if "assembly_sc" in mech else None
+    _add_cad_source(asm_sc)
+    for extra_k in ("shared_assembly_sc", "full_assembly_sc"):
+        if extra_k in mech and mech[extra_k]:
+            _add_cad_source(design.resolve_path(mech[extra_k]))
+    for list_k in ("part_files", "stl_files", "step_files"):
+        for pf in (mech.get(list_k) or []):
+            _add_cad_source(design.resolve_path(pf))
+    cnc_cfg = mech.get("cnc") if isinstance(mech.get("cnc"), dict) else {}
+    for list_k in ("step_files", "stl_files"):
+        for pf in (cnc_cfg.get(list_k) or []):
+            _add_cad_source(design.resolve_path(pf))
+    ccx_cfg = mech.get("calculix") if isinstance(mech.get("calculix"), dict) else {}
+    if ccx_cfg.get("stl_path"):
+        _add_cad_source(design.resolve_path(ccx_cfg["stl_path"]))
+    cfd_cfg = fl.get("cfd") if isinstance(fl.get("cfd"), dict) else {}
+    if cfd_cfg.get("hull_stl"):
+        _add_cad_source(design.resolve_path(cfd_cfg["hull_stl"]))
+    if isinstance(cfd_cfg.get("component_stls"), dict):
+        for rel_p in cfd_cfg["component_stls"].values():
+            _add_cad_source(design.resolve_path(rel_p))
+    # Track linked child `.sc` parts referenced by assembly_sc
     if asm_sc and asm_sc.exists():
-        cad_sources.append(asm_sc)
-    for pf in mech.get("part_files", []):
-        p = design.resolve_path(pf)
-        if p.exists():
-            cad_sources.append(p)
+        for dep_sc in _collect_linked_sc_files(asm_sc):
+            _add_cad_source(dep_sc)
+    for iface_cand in (design.project_root / "interfaces.yaml", design.project_root.parent / "interfaces.yaml"):
+        _add_cad_source(iface_cand)
 
     newest_cad_file: Optional[Path] = None
     newest_cad_mtime = 0.0
@@ -342,13 +505,17 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
         checked_reports += 1
         rep_mtime = rp.stat().st_mtime
 
-        # Smart per-source mtime check: if report embeds its specific source `.sc` path, check THAT file!
+        # Smart per-source mtime check: if report embeds its specific source `.sc` path, resolve via project_root!
         ref_file = newest_cad_file
         ref_mtime = newest_cad_mtime
         try:
             rdata = json.loads(rp.read_text(encoding="utf-8"))
-            if isinstance(rdata, dict) and rdata.get("sc_file"):
-                specific = Path(str(rdata["sc_file"]))
+            if not isinstance(rdata, dict):
+                raise ValueError(f"Expected JSON object at root, got {type(rdata).__name__}")
+            if rdata.get("sc_file"):
+                raw_sc = str(rdata["sc_file"])
+                p_raw = Path(raw_sc)
+                specific = p_raw if p_raw.is_absolute() else design.resolve_path(raw_sc)
                 if specific.exists():
                     ref_file = specific
                     ref_mtime = specific.stat().st_mtime
@@ -367,21 +534,22 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
             lag = ref_mtime - rep_mtime
             sev = Status.FAIL if rkey in critical_mech_keys else Status.WARN
             _bump("CAD Provenance", sev)
-            stale_reports.append({"report": rkey, "file": rp.name, "newer_source": ref_file.name, "lag_s": round(lag, 1), "severity": sev.value})
+            stale_reports.append({"domain": "cad", "report": rkey, "file": rp.name, "newer_source": ref_file.name, "lag_s": round(lag, 1), "severity": sev.value})
             culprits.append(
                 Culprit(
                     entity=f"StaleReport:{rp.name}",
                     message=f"STALE REPORT: `{rp.name}` is older than CAD source `{ref_file.name}` by {_fmt_delta_min(lag)} — ingested PASS/metrics may no longer match current CAD!",
                     severity=sev,
-                    suggested_fix=f"Re-run the CAD check (or `env-grade.exe system.yaml --force --live-cad`) after editing `{ref_file.name}`.",
+                    suggested_fix=f"Re-run the CAD check (or `env-grade system.yaml --force --live-cad`) after editing `{ref_file.name}`.",
                 )
             )
 
     # Check builder script staleness against built .sc files (catches partial script rebuilds)
     explicit_bmap = mech.get("builder_map") if isinstance(mech.get("builder_map"), dict) else {}
+    builder_glob = str(mech.get("builder_glob", "build_*.py"))
     script_files: List[Path] = []
     if (design.project_root / "scripts").exists():
-        script_files = sorted((design.project_root / "scripts").glob("build_*.py"))
+        script_files = sorted((design.project_root / "scripts").rglob(builder_glob))
     script_texts: Dict[Path, str] = {}
     for sf in script_files:
         try:
@@ -390,10 +558,16 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
             script_texts[sf] = ""
 
     for sc_src in cad_sources:
+        if sc_src.suffix.lower() != ".sc":
+            continue
         sc_mt = sc_src.stat().st_mtime
         matched_builder: Optional[Path] = None
         for k_map, v_map in explicit_bmap.items():
-            if Path(str(k_map)).name.lower() == sc_src.name.lower() or str(k_map) == str(sc_src.relative_to(design.project_root)).replace("\\", "/"):
+            try:
+                rel_sc_str = str(sc_src.relative_to(design.project_root)).replace("\\", "/")
+            except ValueError:
+                rel_sc_str = sc_src.name
+            if Path(str(k_map)).name.lower() == sc_src.name.lower() or str(k_map) == rel_sc_str:
                 cand_b = design.resolve_path(v_map)
                 if cand_b.exists():
                     matched_builder = cand_b
@@ -419,7 +593,7 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
             lag_b = matched_builder.stat().st_mtime - sc_mt
             if lag_b > staleness_grace_s:
                 _bump("CAD Provenance", Status.FAIL)
-                stale_reports.append({"report": f"cad_builder:{sc_src.name}", "file": sc_src.name, "newer_source": matched_builder.name, "lag_s": round(lag_b, 1), "severity": "FAIL"})
+                stale_reports.append({"domain": "cad", "report": f"cad_builder:{sc_src.name}", "file": sc_src.name, "newer_source": matched_builder.name, "lag_s": round(lag_b, 1), "severity": "FAIL"})
                 culprits.append(
                     Culprit(
                         entity=f"StaleCADFromBuilder:{sc_src.name}",
@@ -436,13 +610,13 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
         lag_rc = ret_cfg_p.stat().st_mtime - ret_rep_p.stat().st_mtime
         if lag_rc > staleness_grace_s:
             _bump("CAD Provenance", Status.FAIL)
-            stale_reports.append({"report": "retention_audit", "file": ret_rep_p.name, "newer_source": ret_cfg_p.name, "lag_s": round(lag_rc, 1), "severity": "FAIL"})
+            stale_reports.append({"domain": "cad", "report": "retention_audit", "file": ret_rep_p.name, "newer_source": ret_cfg_p.name, "lag_s": round(lag_rc, 1), "severity": "FAIL"})
             culprits.append(
                 Culprit(
                     entity=f"StaleReport:{ret_rep_p.name}",
                     message=f"STALE RETENTION AUDIT: `{ret_rep_p.name}` predates edited `{ret_cfg_p.name}` by {_fmt_delta_min(lag_rc)}!",
                     severity=Status.FAIL,
-                    suggested_fix="Re-run retention audit (`env-grade.exe --force --live-cad`) after editing retention_config.json.",
+                    suggested_fix="Re-run retention audit (`env-grade --force --live-cad`) after editing retention_config.json.",
                 )
             )
 
@@ -476,7 +650,7 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 lag_scs = ref_step.stat().st_mtime - rep_p.stat().st_mtime
                 if lag_scs > staleness_grace_s:
                     _bump("CAD Provenance", Status.FAIL)
-                    stale_reports.append({"report": f"sendcutsend:{rep_p.name}", "file": rep_p.name, "newer_source": ref_step.name, "lag_s": round(lag_scs, 1), "severity": "FAIL"})
+                    stale_reports.append({"domain": "cad", "report": f"sendcutsend:{rep_p.name}", "file": rep_p.name, "newer_source": ref_step.name, "lag_s": round(lag_scs, 1), "severity": "FAIL"})
                     culprits.append(
                         Culprit(
                             entity=f"StaleSendCutSend:{rep_p.name}",
@@ -508,19 +682,21 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     )
                 )
 
-    # A2.2: Auto-discover cfd/**/cfd_*_summary.json & log.checkMesh (0 failed checks, maxSkewness < 4.0)
-    cfd_roots = [d for d in (proj_root / "cfd", proj_root / "reports") if d.exists()]
+    # A2.2: Auto-discover cfd/reports/out_dir cfd_*_summary.json, openfoam_drag_report.json & log.checkMesh
+    cfd_roots = list(dict.fromkeys(d for d in (proj_root / "cfd", proj_root / "reports", out_dir) if d and d.exists()))
     seen_cfd_files: set[Path] = set()
     for croot in cfd_roots:
-        for csum in sorted(croot.rglob("cfd_*_summary.json")):
-            if csum in seen_cfd_files:
+        cfd_json_cands = sorted(set(list(croot.rglob("cfd_*_summary.json")) + list(croot.rglob("openfoam_drag_report.json"))))
+        for csum in cfd_json_cands:
+            rcsum = csum.resolve()
+            if rcsum in seen_cfd_files:
                 continue
-            seen_cfd_files.add(csum)
+            seen_cfd_files.add(rcsum)
             checked_reports += 1
             if newest_cad_file is not None and (newest_cad_mtime - csum.stat().st_mtime) > staleness_grace_s:
                 lag_c = newest_cad_mtime - csum.stat().st_mtime
                 _bump("CAD Provenance", Status.FAIL)
-                stale_reports.append({"report": f"cfd:{csum.name}", "file": csum.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_c, 1), "severity": "FAIL"})
+                stale_reports.append({"domain": "cad", "report": f"cfd:{csum.name}", "file": csum.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_c, 1), "severity": "FAIL"})
                 culprits.append(
                     Culprit(
                         entity=f"StaleCFD:{csum.name}",
@@ -530,18 +706,28 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     )
                 )
         for cm_log in sorted(croot.rglob("log.checkMesh")):
-            if cm_log in seen_cfd_files:
+            rcm = cm_log.resolve()
+            if rcm in seen_cfd_files:
                 continue
-            seen_cfd_files.add(cm_log)
+            seen_cfd_files.add(rcm)
             checked_reports += 1
             truth_checks += 1
             if newest_cad_file is not None and (newest_cad_mtime - cm_log.stat().st_mtime) > staleness_grace_s:
                 lag_m = newest_cad_mtime - cm_log.stat().st_mtime
-                _bump("CAD Provenance", Status.WARN)
-                stale_reports.append({"report": f"checkMesh:{cm_log.parent.name}", "file": cm_log.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_m, 1), "severity": "WARN"})
+                _bump("CAD Provenance", Status.FAIL)
+                stale_reports.append({"domain": "cad", "report": f"checkMesh:{cm_log.parent.name}", "file": cm_log.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_m, 1), "severity": "FAIL"})
+                culprits.append(
+                    Culprit(
+                        entity=f"StaleCheckMesh:{cm_log.parent.name}",
+                        message=f"STALE CHECKMESH LOG: `{cm_log.parent.name}/log.checkMesh` predates CAD `{newest_cad_file.name}` by {_fmt_delta_min(lag_m)}!",
+                        severity=Status.FAIL,
+                        suggested_fix="Re-run OpenFOAM meshing & `checkMesh` on the latest exported CAD geometry.",
+                    )
+                )
             txt_cm = cm_log.read_text(encoding="utf-8", errors="ignore")
             m_fail = re.search(r"Failed\s+(\d+)\s+mesh\s+checks?", txt_cm, flags=re.IGNORECASE)
-            if m_fail and int(m_fail.group(1)) > 0:
+            failed_checks_reported = bool(m_fail and int(m_fail.group(1)) > 0)
+            if failed_checks_reported:
                 truth_issues += 1
                 _bump("CAD/KiCad Truth", Status.FAIL)
                 culprits.append(
@@ -550,6 +736,17 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                         message=f"OpenFOAM `{cm_log.parent.name}/log.checkMesh` reported `Failed {m_fail.group(1)} mesh checks` (must be 0)!",
                         severity=Status.FAIL,
                         suggested_fix="Refine snappyHexMesh surface/layer settings or fix sharp/non-manifold CAD slivers until `checkMesh` reports `Mesh OK`.",
+                    )
+                )
+            elif "Mesh OK." not in txt_cm:
+                truth_issues += 1
+                _bump("CAD/KiCad Truth", Status.FAIL)
+                culprits.append(
+                    Culprit(
+                        entity=f"CFD_CheckMesh_Incomplete:{cm_log.parent.name}",
+                        message=f"OpenFOAM `{cm_log.parent.name}/log.checkMesh` is missing `Mesh OK.` (truncated, empty, or crashed checkMesh run)!",
+                        severity=Status.FAIL,
+                        suggested_fix="Re-run `checkMesh` and confirm the log finishes cleanly with `Mesh OK.`.",
                     )
                 )
             m_skew = re.search(r"Max\s+skewness\s*=\s*([0-9.eE+-]+)", txt_cm, flags=re.IGNORECASE)
@@ -566,9 +763,23 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                             suggested_fix="Improve boundary-layer/cell snap quality in snappyHexMesh until Max skewness < 4.0.",
                         )
                     )
+            m_no = re.search(r"Max\s+non-orthogonality\s*=\s*([0-9.eE+-]+)", txt_cm, flags=re.IGNORECASE)
+            if m_no:
+                no_val = float(m_no.group(1))
+                if no_val >= 70.0:
+                    truth_issues += 1
+                    _bump("CAD/KiCad Truth", Status.FAIL)
+                    culprits.append(
+                        Culprit(
+                            entity=f"CFD_CheckMesh_NonOrtho:{cm_log.parent.name}",
+                            message=f"OpenFOAM `{cm_log.parent.name}/log.checkMesh` Max non-orthogonality = {no_val:.1f}° (>= 70° degrades RANS stability)!",
+                            severity=Status.FAIL,
+                            suggested_fix="Tighten `maxNonOrtho` in snappyHexMeshDict or smooth sharp surface creases until Max non-orthogonality < 70°.",
+                        )
+                    )
 
-    # A2.3: Auto-discover fea/**/fea_*_summary.json -> freshness, moving-mass parity & locked deflection anti-loosening!
-    fea_roots = [d for d in (proj_root / "fea", proj_root / "reports") if d.exists()]
+    # A2.3: Auto-discover fea/reports/out_dir fea_*_summary.json & calculix_fea_report.json -> freshness & parity!
+    fea_roots = list(dict.fromkeys(d for d in (proj_root / "fea", proj_root / "reports", out_dir) if d and d.exists()))
     seen_fea_files: set[Path] = set()
     sys_max_defl = (
         design.requirements.get("max_deflection_mm")
@@ -581,15 +792,17 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
         or design.requirements.get("moving_mass_kg")
     )
     for froot in fea_roots:
-        for fsum in sorted(froot.rglob("fea_*_summary.json")):
-            if fsum in seen_fea_files:
+        fea_json_cands = sorted(set(list(froot.rglob("fea_*_summary.json")) + list(froot.rglob("calculix_fea_report.json"))))
+        for fsum in fea_json_cands:
+            rfsum = fsum.resolve()
+            if rfsum in seen_fea_files:
                 continue
-            seen_fea_files.add(fsum)
+            seen_fea_files.add(rfsum)
             checked_reports += 1
             if newest_cad_file is not None and (newest_cad_mtime - fsum.stat().st_mtime) > staleness_grace_s:
                 lag_f = newest_cad_mtime - fsum.stat().st_mtime
                 _bump("CAD Provenance", Status.FAIL)
-                stale_reports.append({"report": f"fea:{fsum.name}", "file": fsum.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_f, 1), "severity": "FAIL"})
+                stale_reports.append({"domain": "cad", "report": f"fea:{fsum.name}", "file": fsum.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_f, 1), "severity": "FAIL"})
                 culprits.append(
                     Culprit(
                         entity=f"StaleFEA:{fsum.name}",
@@ -710,7 +923,7 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
             lag = asm_sc.stat().st_mtime - wp.stat().st_mtime
             if lag > staleness_grace_s:
                 _bump("CAD Provenance", Status.WARN)
-                stale_reports.append({"report": "wire_lengths_json", "file": wp.name, "newer_source": asm_sc.name, "lag_s": round(lag, 1), "severity": "WARN"})
+                stale_reports.append({"domain": "cad", "report": "wire_lengths_json", "file": wp.name, "newer_source": asm_sc.name, "lag_s": round(lag, 1), "severity": "WARN"})
                 culprits.append(
                     Culprit(
                         entity=f"StaleHarness:{wp.name}",
@@ -738,7 +951,7 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     entity=f"MissingERC{sfx}",
                     message=f"Missing KiCad ERC report ({bname}): `{b_sch.name}` exists without an ERC report!",
                     severity=Status.FAIL,
-                    suggested_fix="Run `kicad-cli sch erc --format json` (or `env-grade.exe --force`) before grading.",
+                    suggested_fix="Run `kicad-cli sch erc --format json` (or `env-grade --force`) before grading.",
                 )
             )
         if b_pcb and b_pcb.exists() and not (b_drc and b_drc.exists()):
@@ -753,30 +966,39 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
             )
         if b_sch and b_erc and b_erc.exists():
             checked_reports += 1
-            lag = b_sch.stat().st_mtime - b_erc.stat().st_mtime
+            # Check root schematic, ALL hierarchical sub-sheets, and sibling .kicad_pro/.kicad_dru
+            sch_deps = collect_kicad_schematic_files(b_sch)
+            for ext_pat in ("*.kicad_pro", "*.kicad_dru"):
+                sch_deps.extend(sorted(b_sch.parent.glob(ext_pat)))
+            newest_sch_src = max((p for p in sch_deps if p.exists()), key=lambda p: p.stat().st_mtime)
+            lag = newest_sch_src.stat().st_mtime - b_erc.stat().st_mtime
             if lag > staleness_grace_s:
                 _bump("EDA Provenance", Status.FAIL)
-                stale_reports.append({"report": f"{bname}:erc", "file": b_erc.name, "newer_source": b_sch.name, "lag_s": round(lag, 1), "severity": "FAIL"})
+                stale_reports.append({"domain": "eda", "report": f"{bname}:erc", "file": b_erc.name, "newer_source": newest_sch_src.name, "lag_s": round(lag, 1), "severity": "FAIL"})
                 culprits.append(
                     Culprit(
                         entity=f"StaleERC{sfx}",
-                        message=f"STALE ERC ({bname}): `{b_erc.name}` is older than `{b_sch.name}` by {_fmt_delta_min(lag)}!",
+                        message=f"STALE ERC ({bname}): `{b_erc.name}` is older than `{newest_sch_src.name}` by {_fmt_delta_min(lag)}!",
                         severity=Status.FAIL,
-                        suggested_fix="Re-run `kicad-cli sch erc --format json` (or `env-grade.exe --force`) to verify current schematic.",
+                        suggested_fix="Re-run `kicad-cli sch erc --format json` (or `env-grade --force`) to verify current schematic.",
                     )
                 )
         if b_pcb and b_drc and b_drc.exists():
             checked_reports += 1
-            lag = b_pcb.stat().st_mtime - b_drc.stat().st_mtime
+            pcb_deps = [b_pcb]
+            for ext_pat in ("*.kicad_pro", "*.kicad_dru"):
+                pcb_deps.extend(sorted(b_pcb.parent.glob(ext_pat)))
+            newest_pcb_src = max((p for p in pcb_deps if p.exists()), key=lambda p: p.stat().st_mtime)
+            lag = newest_pcb_src.stat().st_mtime - b_drc.stat().st_mtime
             if lag > staleness_grace_s:
                 _bump("EDA Provenance", Status.FAIL)
-                stale_reports.append({"report": f"{bname}:drc", "file": b_drc.name, "newer_source": b_pcb.name, "lag_s": round(lag, 1), "severity": "FAIL"})
+                stale_reports.append({"domain": "eda", "report": f"{bname}:drc", "file": b_drc.name, "newer_source": newest_pcb_src.name, "lag_s": round(lag, 1), "severity": "FAIL"})
                 culprits.append(
                     Culprit(
                         entity=f"StaleDRC{sfx}",
-                        message=f"STALE DRC ({bname}): `{b_drc.name}` is older than `{b_pcb.name}` by {_fmt_delta_min(lag)}!",
+                        message=f"STALE DRC ({bname}): `{b_drc.name}` is older than `{newest_pcb_src.name}` by {_fmt_delta_min(lag)}!",
                         severity=Status.FAIL,
-                        suggested_fix="Re-run `kicad-cli pcb drc --schematic-parity --format json` (or `env-grade.exe --force`) to verify current layout.",
+                        suggested_fix="Re-run `kicad-cli pcb drc --schematic-parity --format json` (or `env-grade --force`) to verify current layout.",
                     )
                 )
         for rpath, kind in ((b_erc, "ERC"), (b_drc, "DRC")):
@@ -835,7 +1057,10 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                                         suggested_fix="Align symbol footprint_filters if zero-warning ERC/DRC parity is required.",
                                     )
                                 )
-                        ex_list.extend([v for v in jd.get("violations", []) if v.get("excluded") or v.get("severity") == "exclusion"])
+                        for drc_bucket in ("violations", "unconnected_items", "schematic_parity"):
+                            ex_list.extend(
+                                [v for v in (jd.get(drc_bucket) or []) if isinstance(v, dict) and (v.get("excluded") or v.get("severity") == "exclusion")]
+                            )
                     if ex_list:
                         excluded_count += len(ex_list)
                         _bump("EDA Provenance", Status.WARN)
@@ -864,22 +1089,28 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
     # C1. Pressure Hull <-> Thermal WTE Geometry & Material Parity
     ph = fl.get("pressure_hull", {})
     if th and ph:
-        parity_checks += 1
-        th_id = 2.0 * float(th.get("inner_radius_mm", 0.0))
-        th_od = 2.0 * float(th.get("outer_radius_mm", 0.0))
-        ph_id = float(ph.get("tube_id_mm", 0.0))
-        ph_od = float(ph.get("tube_od_mm", 0.0))
-        if abs(th_id - ph_id) > 0.6 or abs(th_od - ph_od) > 0.6:
-            parity_fails += 1
-            _bump("Physics Parity", Status.FAIL)
-            culprits.append(
-                Culprit(
-                    entity="WTE_Tube_Geometry_Mismatch",
-                    message=f"Tube geometry disagrees between `thermal` (ID={th_id:.1f}/OD={th_od:.1f} mm) and `fluids.pressure_hull` (ID={ph_id:.1f}/OD={ph_od:.1f} mm)!",
-                    severity=Status.FAIL,
-                    suggested_fix="Unify WTE tube ID/OD across `thermal` and `fluids.pressure_hull` in system.yaml.",
+        if (
+            "inner_radius_mm" in th
+            and "outer_radius_mm" in th
+            and "tube_id_mm" in ph
+            and "tube_od_mm" in ph
+        ):
+            parity_checks += 1
+            th_id = 2.0 * float(th["inner_radius_mm"])
+            th_od = 2.0 * float(th["outer_radius_mm"])
+            ph_id = float(ph["tube_id_mm"])
+            ph_od = float(ph["tube_od_mm"])
+            if abs(th_id - ph_id) > 0.6 or abs(th_od - ph_od) > 0.6:
+                parity_fails += 1
+                _bump("Physics Parity", Status.FAIL)
+                culprits.append(
+                    Culprit(
+                        entity="WTE_Tube_Geometry_Mismatch",
+                        message=f"Tube geometry disagrees between `thermal` (ID={th_id:.1f}/OD={th_od:.1f} mm) and `fluids.pressure_hull` (ID={ph_id:.1f}/OD={ph_od:.1f} mm)!",
+                        severity=Status.FAIL,
+                        suggested_fix="Unify WTE tube ID/OD across `thermal` and `fluids.pressure_hull` in system.yaml.",
+                    )
                 )
-            )
         th_len = float(th.get("length_mm", 0.0))
         ph_len = float(ph.get("unsupported_length_mm", 0.0))
         if th_len > 0 and ph_len > 0 and abs(th_len - ph_len) > 25.0:
@@ -1003,6 +1234,22 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
             cfd_cands.extend(sorted((out_dir / "tier2_early_tests").rglob("openfoam_drag_report.json")))
         cfd_file = next((p for p in cfd_cands if p.exists()), None)
         if cfd_file:
+            if (
+                cfd_file.resolve() not in seen_cfd_files
+                and newest_cad_file is not None
+                and (newest_cad_mtime - cfd_file.stat().st_mtime) > staleness_grace_s
+            ):
+                lag_c5 = newest_cad_mtime - cfd_file.stat().st_mtime
+                _bump("CAD Provenance", Status.FAIL)
+                stale_reports.append({"domain": "cad", "report": f"cfd:{cfd_file.name}", "file": cfd_file.name, "newer_source": newest_cad_file.name, "lag_s": round(lag_c5, 1), "severity": "FAIL"})
+                culprits.append(
+                    Culprit(
+                        entity=f"StaleCFD:{cfd_file.name}",
+                        message=f"STALE CFD REPORT: `{cfd_file.name}` predates CAD `{newest_cad_file.name}` by {_fmt_delta_min(lag_c5)}!",
+                        severity=Status.FAIL,
+                        suggested_fix="Re-run `env-cfd` on the latest exported CAD geometry.",
+                    )
+                )
             parity_checks += 1
             try:
                 cfd_d = json.loads(cfd_file.read_text(encoding="utf-8"))
@@ -1019,7 +1266,7 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                                 f"{cda_cfd/cda_ana:.2f}x higher than `system.yaml` analytical Cd·A = {cda_ana*1e4:.1f} cm²!"
                             ),
                             severity=Status.WARN,
-                            suggested_fix="Either streamline hull CAD & re-run `env-cfd.exe`, or update `fluids.hull_dims_m` in system.yaml to match OpenFOAM so mission range/speed are honest.",
+                            suggested_fix="Either streamline hull CAD & re-run `env-cfd`, or update `fluids.hull_dims_m` in system.yaml to match OpenFOAM so mission range/speed are honest.",
                         )
                     )
             except Exception as exc:
@@ -1093,17 +1340,29 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     )
                 )
 
-        # Count real motor bodies in CAD vs `fluids.thrusters`
+        # Count real thruster/propulsion motor bodies in CAD vs `fluids.thrusters`
         thrusters = fl.get("thrusters", [])
         if thrusters:
-            motor_bodies = [
-                b for b in bodies
-                if ("motor" in str(b.get("name", "")).lower() or "thruster" in str(b.get("name", "")).lower())
-                and not any(
-                    ex in str(b.get("name", "")).lower()
-                    for ex in ("nosecone", "spinner", "cone", "fairing", "shroud", "mount", "bracket", "cable", "wire", "screw", "insert")
-                )
-            ]
+            explicit_thr_names = {
+                str(t.get("body_name", "")).strip().lower()
+                for t in thrusters
+                if isinstance(t, dict) and t.get("body_name")
+            }
+            if explicit_thr_names:
+                motor_bodies = [b for b in bodies if str(b.get("name", "")).strip().lower() in explicit_thr_names]
+            else:
+                motor_bodies = [
+                    b for b in bodies
+                    if ("motor" in str(b.get("name", "")).lower() or "thruster" in str(b.get("name", "")).lower())
+                    and not any(
+                        ex in str(b.get("name", "")).lower()
+                        for ex in (
+                            "nosecone", "spinner", "cone", "fairing", "shroud", "mount", "bracket",
+                            "cable", "wire", "screw", "insert", "servo", "gimbal", "stepper",
+                            "gripper", "actuator", "linear", "fan", "blower",
+                        )
+                    )
+                ]
             if motor_bodies:
                 truth_checks += 1
                 if len(motor_bodies) != len(thrusters):
@@ -1112,13 +1371,13 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                     culprits.append(
                         Culprit(
                             entity="CAD_Thruster_Count_Mismatch",
-                            message=f"`fluids.thrusters` declares {len(thrusters)} thrusters, but CAD contains {len(motor_bodies)} motor bodies!",
+                            message=f"`fluids.thrusters` declares {len(thrusters)} thrusters, but CAD contains {len(motor_bodies)} thruster/propulsion motor bodies!",
                             severity=Status.FAIL,
-                            suggested_fix="Sync thruster count between CAD assembly and `fluids.thrusters`.",
+                            suggested_fix="Sync thruster count between CAD assembly and `fluids.thrusters` (or set explicit `body_name` per thruster).",
                         )
                     )
 
-        # Check overall hull envelope against `fluids.hull_dims_m`
+        # Check overall hull envelope against `fluids.hull_dims_m` using configurable axis mapping
         if dims and any(b.get("bbox") or b.get("bbox_mm") for b in bodies):
             truth_checks += 1
             mins, maxs = [], []
@@ -1134,7 +1393,19 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 gmin = np.min(np.asarray(mins, dtype=float), axis=0)
                 gmax = np.max(np.asarray(maxs, dtype=float), axis=0)
                 ext_m = (gmax - gmin) / 1000.0
-                for idx_a, key_a in ((0, "length"), (1, "width"), (2, "height")):
+                ax_tok_to_idx = {"x": 0, "y": 1, "z": 2, "0": 0, "1": 1, "2": 2}
+                raw_ax_map = dims.get("axis_map") if isinstance(dims.get("axis_map"), dict) else {}
+                if raw_ax_map:
+                    axis_pairs = [
+                        (ax_tok_to_idx[str(raw_ax_map[k]).lower()], k)
+                        for k in ("length", "width", "height")
+                        if k in raw_ax_map and str(raw_ax_map[k]).lower() in ax_tok_to_idx
+                    ]
+                elif design.domain in ("pressure_fed_rocket",):
+                    axis_pairs = [(2, "length"), (0, "width"), (1, "height")]
+                else:
+                    axis_pairs = [(0, "length"), (1, "width"), (2, "height")]
+                for idx_a, key_a in axis_pairs:
                     if key_a in dims:
                         decl_m = float(dims[key_a])
                         if abs(ext_m[idx_a] - decl_m) / max(ext_m[idx_a], 0.05) > 0.15:
@@ -1145,7 +1416,7 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                                     entity=f"CAD_Hull_{key_a}_Drift",
                                     message=f"CAD hull {key_a} is {ext_m[idx_a]:.3f} m vs `fluids.hull_dims_m.{key_a}={decl_m:.3f} m` (>15% discrepancy).",
                                     severity=Status.WARN,
-                                    suggested_fix=f"Update `fluids.hull_dims_m.{key_a}` to {ext_m[idx_a]:.3f} m.",
+                                    suggested_fix=f"Update `fluids.hull_dims_m.{key_a}` to {ext_m[idx_a]:.3f} m (or configure `fluids.hull_dims_m.axis_map`).",
                                 )
                             )
 
@@ -1198,11 +1469,23 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
         val_blob = " ".join(f"{p['ref']} {p['value']} {p['lib_id']}" for p in placed).lower()
 
         # Verify on-PCB ICs declared in `software.peripherals` actually appear on the schematic!
-        on_pcb_keywords = {
+        # Read `pcb_symbol_keyword` dynamically from `compatibility_db.yaml` (plus legacy aliases).
+        on_pcb_keywords: Dict[str, str] = {
             "ina238": "ina238",
             "ina219": "ina219",
+            "ina219_power_monitor": "ina219",
             "lm393_bilge_leak": "lm393",
         }
+        try:
+            from solvers.software_stack_audit import load_compatibility_db
+
+            cdb = load_compatibility_db(project_root=design.project_root)
+            for p_id, p_meta in (cdb.get("peripherals") or {}).items():
+                if isinstance(p_meta, dict) and p_meta.get("pcb_symbol_keyword"):
+                    on_pcb_keywords[str(p_id)] = str(p_meta["pcb_symbol_keyword"]).strip().lower()
+        except Exception:
+            pass
+
         for p_entry in (sw.get("peripherals") or []):
             pid = p_entry["id"] if isinstance(p_entry, dict) else str(p_entry)
             kw = on_pcb_keywords.get(pid)
@@ -1293,7 +1576,7 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
                 entity="Project_Git_Hygiene",
                 message="Project root has no `.git/` repository — CAD sources (`*.sc`), KiCad files, firmware, and `system.yaml` are not version-controlled!",
                 severity=Status.WARN,
-                suggested_fix="Run `env-init <project_dir>` or `git init -b main` with `Environment/templates/project.gitignore` + `project.gitattributes`.",
+                suggested_fix="Run `env-init <project_dir>` or `git init -b main` with `Veriment/templates/project.gitignore` + `project.gitattributes`.",
             )
         )
 
@@ -1315,37 +1598,47 @@ def run_artifact_provenance_audit(design: DesignIR, out_dir: Path) -> List[Grade
             )
 
     # ------------------------------------------------------------------
-    # Render 4-Pillar Anti-Reward-Hacking Audit Summary Plot
+    # Render 4-Pillar Anti-Reward-Hacking Audit Summary Plot (Veriment Light Style)
     # ------------------------------------------------------------------
     out_dir.mkdir(parents=True, exist_ok=True)
     plot_path = out_dir / "integrity_provenance_audit.png"
-    fig, ax = plt.subplots(figsize=(10.4, 3.6), dpi=140)
-    fig.patch.set_facecolor("#121212")
-    ax.set_facecolor("#1a1a1a")
-    for sp in ax.spines.values():
-        sp.set_color("#333333")
-    ax.tick_params(colors="#d4d4d4", labelsize=8.8)
+    fig, ax = plt.subplots(figsize=(8.4, 3.8), dpi=150)
+    pal = apply_veriment_plot_style(
+        fig,
+        ax,
+        theme="light",
+        title="Anti-Reward-Hacking Provenance & Source-of-Truth Audit",
+        grid_axis="x",
+        despine_top_right=True,
+    )
+    ax.grid(False)
 
     p_names = list(pillar_scores.keys())
-    p_cols = [{"PASS": "#4ec968", "WARN": "#e5b53a", "FAIL": "#e05252"}[pillar_scores[k]] for k in p_names]
+    col_map = {"PASS": pal["tertiary"], "WARN": "#D97706", "FAIL": "#DC2626"}
+    p_cols = [col_map[pillar_scores[k]] for k in p_names]
     yy = np.arange(len(p_names))
-    ax.barh(yy, [1.0] * len(p_names), color=p_cols, alpha=0.88, height=0.58)
+    ax.barh(yy, [0.20] * len(p_names), color=p_cols, height=0.56, edgecolor="none")
     ax.set_yticks(yy)
-    ax.set_yticklabels(p_names, fontweight="bold")
+    ax.set_yticklabels(p_names, fontweight="bold", fontsize=9.5, color=pal["fg"])
     ax.invert_yaxis()
-    ax.set_xlim(0, 1.02)
+    ax.set_xlim(0.0, 1.85)
     ax.set_xticks([])
+
+    stale_cad_cnt = len([s for s in stale_reports if s.get("domain") == "cad"])
+    stale_eda_cnt = len([s for s in stale_reports if s.get("domain") == "eda"])
+    sch_lbl = textwrap.shorten(sch_path.name if sch_path else "N/A", width=26, placeholder="...")
     details = [
-        f"{pillar_scores['CAD Provenance']}  |  {len([s for s in stale_reports if 'ERC' not in s['report'].upper() and 'DRC' not in s['report'].upper()])} stale CAD report(s) / {checked_reports} checked",
-        f"{pillar_scores['EDA Provenance']}  |  {excluded_count} hidden ERC/DRC exclusion(s) | sch={sch_path.name if sch_path else 'N/A'}",
-        f"{pillar_scores['Physics Parity']}  |  {parity_checks - parity_fails}/{parity_checks} cross-domain conservation checks passed",
-        f"{pillar_scores['CAD/KiCad Truth']}  |  {truth_checks - truth_issues}/{truth_checks} source-of-truth checks ({kicad_placed_count} KiCad parts)",
+        f"{stale_cad_cnt} stale CAD report(s) / {checked_reports} checked",
+        f"{stale_eda_cnt} stale EDA, {excluded_count} exclusion(s) | {sch_lbl}",
+        f"{parity_checks - parity_fails}/{parity_checks} cross-domain conservation checks passed",
+        f"{truth_checks - truth_issues}/{truth_checks} source-of-truth checks ({kicad_placed_count} KiCad parts)",
     ]
-    for i, txt in enumerate(details):
-        ax.text(0.03, i, txt, va="center", color="#121212", fontsize=8.4, fontweight="bold")
-    ax.set_title("Anti-Reward-Hacking Provenance & Cross-Domain Source-of-Truth Audit", color="#f26c1d", fontsize=10.2, fontweight="bold")
+    for i, (pname, txt) in enumerate(zip(p_names, details)):
+        ax.text(0.10, i, pillar_scores[pname], va="center", ha="center", color="#FFFFFF", fontsize=8.4, fontweight="bold")
+        ax.text(0.24, i, textwrap.shorten(txt, width=66, placeholder="..."), va="center", ha="left", color=pal["fg"], fontsize=8.8)
+
     fig.tight_layout()
-    fig.savefig(plot_path, facecolor=fig.get_facecolor())
+    fig.savefig(plot_path, facecolor=pal["fig_bg"])
     plt.close(fig)
 
     has_fail = any(c.severity == Status.FAIL for c in culprits)

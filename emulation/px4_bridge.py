@@ -67,13 +67,17 @@ def pack_hil_sensor(
 
 
 def unpack_hil_actuator_controls(payload: bytes) -> Optional[Dict[str, Any]]:
-    """Decode PX4 `HIL_ACTUATOR_CONTROLS` (ID 93) -> normalized `[-1..+1]` controls & mode."""
-    if len(payload) < 81:
+    """Decode PX4 `HIL_ACTUATOR_CONTROLS` (ID 93) -> normalized `[-1..+1]` controls & mode.
+
+    Zero-pads MAVLink v2 wire payloads whose trailing zero bytes were truncated.
+    """
+    if not payload or len(payload) > 81:
         return None
-    time_usec = struct.unpack_from("<Q", payload, 0)[0]
-    flags = struct.unpack_from("<Q", payload, 8)[0]
-    controls = list(struct.unpack_from("<16f", payload, 16))
-    mode = payload[80]
+    padded = payload.ljust(81, b"\x00")
+    time_usec = struct.unpack_from("<Q", padded, 0)[0]
+    flags = struct.unpack_from("<Q", padded, 8)[0]
+    controls = list(struct.unpack_from("<16f", padded, 16))
+    mode = padded[80]
     return {"time_usec": time_usec, "flags": flags, "controls": controls, "mode": mode}
 
 
@@ -100,7 +104,7 @@ class PX4LockstepBridge:
     def step_from_actuator_payload(self, payload: bytes, dt_s: Optional[float] = None) -> Tuple[Dict[str, Any], bytes]:
         decoded = unpack_hil_actuator_controls(payload)
         if not decoded:
-            raise ValueError("Malformed HIL_ACTUATOR_CONTROLS payload (< 81 bytes)")
+            raise ValueError("Malformed HIL_ACTUATOR_CONTROLS payload (empty or > 81 bytes)")
         # Map PX4 normalized [0..1] controls into standard [1000..2000] us PWM for generic PlantModel
         pwms = [int(round(1000.0 + max(0.0, min(1.0, c)) * 1000.0)) for c in decoded["controls"][:8]]
         obs = self.plant.step({"pwm": pwms, "controls": decoded["controls"]}, dt_s or self.cfg.dt_s)

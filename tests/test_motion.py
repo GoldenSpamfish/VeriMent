@@ -146,10 +146,13 @@ def arm(tmp_path_factory: pytest.TempPathFactory):
     (root / "cad").mkdir()
 
     def box(name, size, corner):
-        return ("solid.box", dict(zip(("length", "width", "height"), size), corner=corner, operation="new_component", component_name=name, name=f"{name}F", body_name=f"{name}Body"))
+        return [
+            ("component.create", {"name": name, "parent": "root", "activate": True}),
+            ("solid.box", dict(zip(("length", "width", "height"), size), corner=corner, name=f"{name}F", body_name=f"{name}Body")),
+        ]
 
     cmds = [
-        box("Base", (60, 60, 10), [0, 0, 0]), box("Wall", (10, 60, 60), [-20, 0, 10]), box("Arm", (40, 10, 5), [5, 25, 12]),
+        *box("Base", (60, 60, 10), [0, 0, 0]), *box("Wall", (10, 60, 60), [-20, 0, 10]), *box("Arm", (40, 10, 5), [5, 25, 12]),
         ("occurrence.ground", {"occurrence": "Base:1", "grounded": True}),
         ("joint.as_built", {"type": "rigid", "a": "Base", "b": "Wall", "name": "Fix"}),
         ("joint.as_built", {"type": "revolute", "a": "Base", "b": "Arm", "at": {"occurrence": "Base", "point": [5, 30, 14.5], "z": [0, -1, 0]}, "name": "Hinge", "limits": [[0, 150]]}),

@@ -1,31 +1,54 @@
 /* Veriment Precision Engineering Design System
- * Clean white architectural canvas (#ffffff) paired with deep obsidian showcase
- * bands (#0b0e14), clean humanist sans-serif typography, machined square/crisp
- * radii, and focal Veriment orange (#d95a11) reserved for accents & focal calls.
+ * Unified light-dark() tokens shared with workbench.html.
+ * Blue marks selection, focus and primary actions; orange (#d95a11) is reserved
+ * strictly for brand logo marks. Follows OS color-scheme until data-theme is set.
  */
 
 :root {
-  color-scheme: light;
-  --bg: #ffffff;
-  --surface: #ffffff;
-  --surface-subtle: #f5f6f8;
-  --surface-hover: #eceef2;
+  color-scheme: light dark;
+  /* Canonical Workbench Tokens */
+  --sunk: light-dark(#ffffff, #141414);
+  --panel: light-dark(#fbfbfc, #1b1c1e);
+  --raise: light-dark(#eff1f4, #27292c);
+  --line: light-dark(#dcdfe4, #34373b);
+  --ink: light-dark(#16181b, #ececec);
+  --ink2: light-dark(#474c54, #bcbfc4);
+  --ink3: light-dark(#525864, #a2a7b0);
+  --accent: light-dark(#1f66d6, #3b82f6);
+  --accentfill: light-dark(#1f66d6, #2563eb);
+  --link: light-dark(#1a5bc4, #7ab0ff);
+  --pick: light-dark(#dfeafc, #25334a);
+  --bad: light-dark(#bd2b24, #f28079);
+  --warn: light-dark(#8c5a00, #e2b04a);
+  --ok: light-dark(#1d7540, #5fd08a);
+  --badbg: light-dark(#fbe4e2, #3c1a19);
+  --warnbg: light-dark(#fbefd3, #3a3222);
+  --okbg: light-dark(#ddf3e4, #1f3527);
+  --view: light-dark(#e9ecf0, #1c2026);
+  --glass: light-dark(rgba(255, 255, 255, 0.94), rgba(27, 28, 30, 0.94));
+  --brand: #d95a11;
+
+  /* Compatibility Aliases for Setup & Inventory Studios */
+  --bg: var(--sunk);
+  --surface: var(--panel);
+  --surface-subtle: var(--raise);
+  --surface-hover: light-dark(#e6e9ee, #303338);
   --hero-bg: #0b0e14;
   --hero-surface: #131722;
-  --border: #e5e7eb;
-  --border-strong: #cdd2d9;
-  --text: #111317;
-  --text-secondary: #484f5c;
-  --text-muted: #68707d;
-  --btn-primary-bg: #111317;
+  --border: var(--line);
+  --border-strong: light-dark(#c2c7d0, #464b52);
+  --text: var(--ink);
+  --text-secondary: var(--ink2);
+  --text-muted: var(--ink3);
+  --btn-primary-bg: var(--accentfill);
   --btn-primary-fg: #ffffff;
-  --btn-primary-hover: #252a34;
-  --pill-active-bg: #111317;
-  --pill-active-fg: #ffffff;
-  --focus-accent: #d95a11;
-  --focus-accent-soft: rgba(217, 90, 17, 0.11);
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-md: 0 12px 30px rgba(15, 23, 42, 0.08);
+  --btn-primary-hover: light-dark(#1955b8, #1d4ed8);
+  --pill-active-bg: var(--pick);
+  --pill-active-fg: var(--ink);
+  --focus-accent: var(--accent);
+  --focus-accent-soft: var(--pick);
+  --shadow-sm: light-dark(0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(0, 0, 0, 0.28));
+  --shadow-md: light-dark(0 12px 30px rgba(15, 23, 42, 0.08), 0 10px 28px rgba(0, 0, 0, 0.42));
   --r-sm: 4px;
   --r-md: 6px;
   --r-lg: 8px;
@@ -34,32 +57,21 @@
   --font-mono: "Cascadia Mono", "SF Mono", Consolas, monospace;
 }
 
-[data-theme="dark"] {
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0e1014;
-  --surface: #15181e;
-  --surface-subtle: #1c2028;
-  --surface-hover: #232833;
-  --hero-bg: #0b0e14;
-  --hero-surface: #131722;
-  --border: #272c36;
-  --border-strong: #373e4c;
-  --text: #f3f4f6;
-  --text-secondary: #b4bac4;
-  --text-muted: #828a97;
-  --btn-primary-bg: #f3f4f6;
-  --btn-primary-fg: #0e1014;
-  --btn-primary-hover: #ffffff;
-  --pill-active-bg: #f3f4f6;
-  --pill-active-fg: #0e1014;
-  --focus-accent: #e86b24;
-  --focus-accent-soft: rgba(232, 107, 36, 0.16);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42);
 }
 
 *, *::before, *::after {
   box-sizing: border-box;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 html, body {
@@ -167,7 +179,7 @@ a:hover {
 .vm-tab.active {
   color: var(--text);
   font-weight: 600;
-  border-bottom-color: var(--text);
+  border-bottom-color: var(--accent);
 }
 
 .vm-tab-count {
@@ -303,17 +315,17 @@ a:hover {
 
 .vm-btn-sm {
   padding: 5px 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   border-radius: 6px;
 }
 
 .vm-btn-focus {
-  border-color: var(--focus-accent);
-  color: var(--focus-accent);
+  border-color: var(--accent);
+  color: var(--link);
 }
 .vm-btn-focus:hover {
-  background: var(--focus-accent-soft);
-  border-color: var(--focus-accent);
+  background: var(--pick);
+  border-color: var(--accent);
 }
 
 /* Quiet Pills & Segmented Controls (Zero Rainbow Indicator Clutter) */
@@ -345,9 +357,9 @@ a:hover {
 }
 
 .vm-chip.on {
-  background: var(--pill-active-bg);
-  color: var(--pill-active-fg);
-  border-color: var(--pill-active-bg);
+  background: var(--pick);
+  color: var(--ink);
+  border-color: var(--accent);
 }
 
 .vm-seg {
@@ -365,7 +377,7 @@ a:hover {
   border-radius: 6px;
   padding: 4px 9px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
   cursor: pointer;
@@ -377,28 +389,10 @@ a:hover {
   box-shadow: var(--shadow-sm);
 }
 
-/* Quiet Metadata Text (no loud indicator boxes) */
+/* Quiet Metadata Text (no static colored status dots) */
 .vm-meta-note {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-muted);
-}
-
-.vm-status-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  margin-right: 6px;
-  vertical-align: middle;
-}
-
-.vm-status-dot.ready {
-  background: var(--text);
-}
-
-.vm-status-dot.focal {
-  background: var(--focus-accent);
 }
 
 .vm-quiet-tag {
@@ -409,14 +403,14 @@ a:hover {
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 
 .vm-quiet-tag.focal {
-  border-color: var(--focus-accent);
-  color: var(--focus-accent);
-  background: var(--focus-accent-soft);
+  border-color: var(--accent);
+  color: var(--link);
+  background: var(--pick);
 }
 
 /* Inputs */
@@ -428,7 +422,7 @@ a:hover {
 }
 
 .vm-label {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 550;
   color: var(--text-secondary);
 }
@@ -442,18 +436,17 @@ a:hover {
   padding: 8px 11px;
   font-family: var(--font-sans);
   font-size: 13.5px;
-  outline: none;
   transition: border-color 0.12s ease;
 }
 
 .vm-input:focus, .vm-select:focus, .vm-textarea:focus {
-  border-color: var(--text);
+  border-color: var(--accent);
 }
 
 /* Monospace strictly for code/paths/part numbers */
 .code-ref {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -470,7 +463,7 @@ a:hover {
 
 .vm-table th {
   text-align: left;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
   padding: 9px 10px;
@@ -520,20 +513,23 @@ a:hover {
 }
 
 .vm-bbox.focal {
-  border: 2.5px solid var(--focus-accent);
+  border: 2.5px solid var(--accent);
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), var(--shadow-md);
-  background: rgba(217, 90, 17, 0.08);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   z-index: 3;
 }
 
 .vm-bbox-label {
   display: none;
   position: absolute;
-  top: -22px;
-  left: -1px;
+  top: 4px;
+  left: 4px;
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: #111113;
   color: #ffffff;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 5px;
@@ -547,7 +543,7 @@ a:hover {
 }
 
 .vm-bbox.focal .vm-bbox-label {
-  background: var(--focus-accent);
+  background: var(--accentfill);
   color: #ffffff;
 }
 
@@ -557,6 +553,7 @@ a:hover {
   right: 24px;
   bottom: 24px;
   z-index: 80;
+  max-width: calc(100vw - 32px);
   background: var(--btn-primary-bg);
   color: var(--btn-primary-fg);
   padding: 10px 16px;
@@ -598,21 +595,12 @@ details.vm-details[open] summary {
   border-bottom: 1px solid var(--border);
 }
 
-/* Engineering Showcase & Architectural Section Utilities */
-.vm-kicker {
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--focus-accent);
-}
-
+/* Brand Mark & Architectural Stage Utilities */
 .vm-brand-bar {
   display: inline-block;
   width: 3px;
   height: 16px;
-  background: var(--focus-accent);
+  background: var(--brand);
   border-radius: 1px;
   margin-right: 9px;
   vertical-align: middle;
@@ -643,4 +631,19 @@ details.vm-details[open] summary {
 
 .vm-stage-img-sim {
   filter: none;
+}
+
+@media (max-width: 540px) {
+  .vm-header-inner,
+  .vm-nav-inner {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .vm-main {
+    padding: 16px 12px 48px;
+  }
+  .vm-toast {
+    right: 16px;
+    bottom: 16px;
+  }
 }

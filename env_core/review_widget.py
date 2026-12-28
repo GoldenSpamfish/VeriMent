@@ -116,31 +116,113 @@ def build_inline_review_html(
             f'          <option value="{i}">{_esc(item["label"])}</option>'
             for i, item in enumerate(payload)
         )
-        nav_html = f"""      <div class="flex items-center gap-1.5 min-w-0 flex-1">
-        <button onclick="step(-1)" aria-label="Previous" class="px-2 py-0.5 text-xs border border-[var(--card-border)] rounded bg-[var(--card)] text-[var(--foreground)] shrink-0">←</button>
-        <select id="picker" onchange="go(parseInt(this.value,10))" class="clean-sel text-xs border rounded px-2 py-0.5 min-w-0 flex-1 truncate">
+        nav_html = f"""      <div class="rw-nav-pick">
+        <button type="button" onclick="step(-1)" aria-label="Previous" class="rw-btn">←</button>
+        <select id="picker" onchange="go(parseInt(this.value,10))" class="rw-sel">
 {opts}
         </select>
-        <button onclick="step(1)" aria-label="Next" class="px-2 py-0.5 text-xs border border-[var(--card-border)] rounded bg-[var(--card)] text-[var(--foreground)] shrink-0">→</button>
+        <button type="button" onclick="step(1)" aria-label="Next" class="rw-btn">→</button>
       </div>"""
     else:
         btns = "\n".join(
-            f'        <button class="tab-btn{" active" if i == 0 else ""} pb-1" onclick="go({i})">{_esc(item["label"])}</button>'
+            f'        <button type="button" class="tab-btn{" active" if i == 0 else ""}" onclick="go({i})">{_esc(item["label"])}</button>'
             for i, item in enumerate(payload)
         )
-        nav_html = f"""      <div class="flex items-center gap-3 overflow-x-auto text-xs text-[var(--muted-foreground)] min-w-0">
+        nav_html = f"""      <div class="rw-tabs">
 {btns}
       </div>"""
 
-    items_json = json.dumps(payload, ensure_ascii=False)
+    items_json = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c")
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
-    .tab-btn {{ white-space: nowrap; border-bottom: 2px solid transparent; transition: color 0.12s, border-color 0.12s; }}
+    :root {{
+      --foreground: #1c1f23;
+      --muted-foreground: #5a626b;
+      --card: #f8f9fa;
+      --card-border: #d0d7de;
+      --background: #ffffff;
+      --primary: #2563eb;
+    }}
+    @media (prefers-color-scheme: dark) {{
+      :root {{
+        --foreground: #e6e6e6;
+        --muted-foreground: #9ca3af;
+        --card: #1e1e1e;
+        --card-border: #2f2f2f;
+        --background: #141414;
+        --primary: #3b82f6;
+      }}
+    }}
+    *, *::before, *::after {{ box-sizing: border-box; }}
+    html, body {{
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--foreground);
+      font: 13px/1.4 "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+    }}
+    .hidden, [hidden] {{ display: none !important; }}
+    button, select {{ font: inherit; color: inherit; }}
+    button:focus-visible, select:focus-visible {{ outline: 2px solid var(--primary); outline-offset: -2px; }}
+    .rw-root {{ padding: 4px 0; min-width: 0; }}
+    .rw-bar {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 6px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid var(--card-border);
+    }}
+    .rw-nav-pick {{ display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }}
+    .rw-tabs {{
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      color: var(--muted-foreground);
+      min-width: 0;
+    }}
+    .rw-tools {{ display: flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; }}
+    .rw-btn {{
+      padding: 2px 8px;
+      font-size: 12px;
+      border: 1px solid var(--card-border);
+      border-radius: 4px;
+      background: var(--card);
+      color: var(--foreground);
+      cursor: pointer;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }}
+    .rw-btn.muted {{ background: transparent; color: var(--muted-foreground); }}
+    .rw-sel {{
+      font-size: 12px;
+      border: 1px solid var(--card-border);
+      border-radius: 4px;
+      padding: 2px 8px;
+      min-width: 0;
+      flex: 1;
+      background-color: var(--card);
+      color: var(--foreground);
+    }}
+    .tab-btn {{
+      background: transparent;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      padding: 0 0 4px;
+      color: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.12s, border-color 0.12s;
+    }}
     .tab-btn.active {{ color: var(--foreground); border-bottom-color: var(--primary); font-weight: 600; }}
     .stage {{
       position: relative;
@@ -151,27 +233,41 @@ def build_inline_review_html(
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 4px;
+      --split: 50%;
     }}
-    .stage img.main-img {{
+    #imgStage {{ cursor: zoom-in; }}
+    .stage img.main-img,
+    .stage img.cmp-img {{
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: contain;
-      transform-origin: 0 0;
       display: block;
       pointer-events: none;
     }}
-    .cmp-after-wrap {{
+    .stage img.main-img {{ transform-origin: 0 0; }}
+    .stage img.cmp-before {{
+      clip-path: inset(0 calc(100% - var(--split, 50%)) 0 0);
+    }}
+    .cmp-divider {{
       position: absolute;
-      inset: 0;
-      width: 50%;
-      overflow: hidden;
-      border-right: 2px solid #ffffff;
+      top: 0;
+      bottom: 0;
+      left: var(--split, 50%);
+      width: 2px;
+      margin-left: -1px;
+      background: #ffffff;
+      box-shadow: 0 0 4px rgba(0, 0, 0, 0.45);
       pointer-events: none;
     }}
     .cmp-knob {{
       position: absolute;
       top: 50%;
-      left: 50%;
+      left: var(--split, 50%);
       transform: translate(-50%, -50%);
       width: 28px;
       height: 28px;
@@ -185,40 +281,57 @@ def build_inline_review_html(
       font-size: 11px;
       pointer-events: none;
     }}
-    select.clean-sel {{
-      background-color: var(--card);
-      color: var(--foreground);
-      border-color: var(--card-border);
+    .cmp-lbl {{
+      position: absolute;
+      bottom: 8px;
+      padding: 2px 6px;
+      font-size: 12px;
+      border-radius: 4px;
+      background: rgba(20, 20, 20, 0.82);
+      color: #ffffff;
+      pointer-events: none;
     }}
+    .cmp-lbl.left {{ left: 8px; }}
+    .cmp-lbl.right {{ right: 8px; }}
+    .rw-foot {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }}
+    .rw-cap {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }}
+    .rw-hint {{ flex-shrink: 0; font-variant-numeric: tabular-nums; }}
   </style>
 </head>
-<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
-  <div class="py-1 min-w-0">
-    <div class="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-[var(--card-border)]">
+<body>
+  <div class="rw-root">
+    <div class="rw-bar">
 {nav_html}
-      <div class="flex items-center gap-1.5 shrink-0 text-xs">
-        <button id="zoomBtn" onclick="cycleZoom()" class="px-2 py-0.5 border border-[var(--card-border)] rounded bg-[var(--card)] text-[var(--foreground)] tabular-nums">1×</button>
-        <button id="resetBtn" onclick="resetZoom()" class="hidden px-2 py-0.5 border border-[var(--card-border)] rounded text-[var(--muted-foreground)]">Reset</button>
+      <div class="rw-tools">
+        <button type="button" id="zoomBtn" onclick="cycleZoom()" class="rw-btn">1×</button>
+        <button type="button" id="resetBtn" onclick="resetZoom()" class="rw-btn muted hidden">Reset</button>
       </div>
     </div>
 
-    <div id="imgStage" class="stage bg-[var(--card)] border border-[var(--card-border)] rounded cursor-zoom-in">
+    <div id="imgStage" class="stage">
       <img id="mainImg" class="main-img" src="" alt="Review visual" />
     </div>
 
-    <div id="cmpStage" class="stage hidden bg-[var(--card)] border border-[var(--card-border)] rounded">
-      <img id="cmpAfter" src="" alt="After" class="absolute inset-0 w-full h-full object-cover pointer-events-none" />
-      <div id="cmpWrap" class="cmp-after-wrap">
-        <img id="cmpBefore" src="" alt="Before" class="absolute top-0 left-0 h-full object-cover max-w-none pointer-events-none" />
-      </div>
-      <span id="cmpLblL" class="absolute bottom-2 left-2 px-1.5 py-0.5 text-xs rounded bg-[var(--background)]/85 text-[var(--foreground)] pointer-events-none">Before</span>
-      <span id="cmpLblR" class="absolute bottom-2 right-2 px-1.5 py-0.5 text-xs rounded bg-[var(--background)]/85 text-[var(--foreground)] pointer-events-none">After</span>
+    <div id="cmpStage" class="stage hidden">
+      <img id="cmpAfter" src="" alt="After" class="cmp-img" />
+      <img id="cmpBefore" src="" alt="Before" class="cmp-img cmp-before" />
+      <div id="cmpDivider" class="cmp-divider"></div>
+      <span id="cmpLblL" class="cmp-lbl left">Before</span>
+      <span id="cmpLblR" class="cmp-lbl right">After</span>
       <div id="cmpKnob" class="cmp-knob">◂▸</div>
     </div>
 
-    <div class="flex items-center justify-between gap-2 mt-1.5 text-xs text-[var(--muted-foreground)]">
-      <span id="cap" class="truncate"></span>
-      <span id="hint" class="shrink-0 tabular-nums"></span>
+    <div class="rw-foot">
+      <span id="cap" class="rw-cap"></span>
+      <span id="hint" class="rw-hint"></span>
     </div>
   </div>
 
@@ -233,8 +346,6 @@ def build_inline_review_html(
     const mainImg  = document.getElementById('mainImg');
     const cmpBefore = document.getElementById('cmpBefore');
     const cmpAfter  = document.getElementById('cmpAfter');
-    const cmpWrap   = document.getElementById('cmpWrap');
-    const cmpKnob   = document.getElementById('cmpKnob');
     const cmpLblL   = document.getElementById('cmpLblL');
     const cmpLblR   = document.getElementById('cmpLblR');
     const zoomBtn   = document.getElementById('zoomBtn');
@@ -268,13 +379,9 @@ def build_inline_review_html(
     }}
     function resetZoom() {{ zoom = 1; tx = 0; ty = 0; apply(); }}
 
-    function syncCmp() {{
-      if (cmpStage.clientWidth > 0) cmpBefore.style.width = cmpStage.clientWidth + 'px';
-    }}
     function setCmp(pct) {{
       const v = Math.max(4, Math.min(96, pct));
-      cmpWrap.style.width = v + '%';
-      cmpKnob.style.left = v + '%';
+      cmpStage.style.setProperty('--split', v + '%');
     }}
     function cmpFromEvent(e) {{
       const r = cmpStage.getBoundingClientRect();
@@ -287,6 +394,7 @@ def build_inline_review_html(
       document.querySelectorAll('.tab-btn').forEach((b, k) => b.classList.toggle('active', k === idx));
       const item = ITEMS[idx];
       cap.textContent = item.cap || item.label;
+      hint.textContent = `${{idx + 1}} / ${{ITEMS.length}}`;
       if (item.type === 'cmp') {{
         imgStage.classList.add('hidden');
         cmpStage.classList.remove('hidden');
@@ -296,15 +404,12 @@ def build_inline_review_html(
         cmpAfter.src = item.after;
         cmpLblL.textContent = item.beforeLbl || 'Before';
         cmpLblR.textContent = item.afterLbl || 'After';
-        hint.textContent = `${{idx + 1}} / ${{ITEMS.length}} · drag divider`;
         setCmp(50);
-        requestAnimationFrame(syncCmp);
       }} else {{
         cmpStage.classList.add('hidden');
         imgStage.classList.remove('hidden');
         zoomBtn.classList.remove('hidden');
         mainImg.src = item.src;
-        hint.textContent = `${{idx + 1}} / ${{ITEMS.length}} · tap to zoom`;
         resetZoom();
       }}
     }}
@@ -327,6 +432,11 @@ def build_inline_review_html(
       if (!moved) {{ const r = imgStage.getBoundingClientRect(); cycleZoom(e.clientX - r.left, e.clientY - r.top); }}
       else apply();
     }});
+    imgStage.addEventListener('pointercancel', () => {{
+      if (!dragging) return;
+      dragging = false;
+      apply();
+    }});
 
     cmpStage.style.cursor = 'ew-resize';
     cmpStage.addEventListener('pointerdown', (e) => {{
@@ -337,10 +447,14 @@ def build_inline_review_html(
     cmpStage.addEventListener('pointercancel', () => {{ cmpDrag = false; }});
 
     window.addEventListener('keydown', (e) => {{
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.key === 'ArrowLeft') step(-1);
       else if (e.key === 'ArrowRight') step(1);
     }});
-    window.addEventListener('resize', () => {{ syncCmp(); apply(); }});
+    if (typeof ResizeObserver !== 'undefined') {{
+      new ResizeObserver(() => apply()).observe(imgStage);
+    }}
+    window.addEventListener('resize', () => apply());
 
     go(0);
   </script>
@@ -532,7 +646,7 @@ def _unwrap_ext_apps_sdk(js_txt: str) -> str:
             pairs.append(f"{exported}: {local}")
         else:
             pairs.append(f"{part}: {part}")
-    body = js_txt[: m.start()].replace("</script", "<\\/script")
+    body = re.sub(r"</script", "<\\/script", js_txt[: m.start()], flags=re.IGNORECASE)
     return f"{body}\nconst __EXT_APPS__ = {{{', '.join(pairs)}}};\n"
 
 
@@ -558,13 +672,17 @@ def build_review_app_html(
 
     three_path = here / "assets" / "three_viewer.min.js"
     three_js = (
-        three_path.read_text(encoding="utf-8").replace("</script", "<\\/script")
+        re.sub(r"</script", "<\\/script", three_path.read_text(encoding="utf-8"), flags=re.IGNORECASE)
         if three_path.is_file()
         else "var __VERIMENT_3D__ = null;"
     )
+    guide_md_path = here / "assets" / "guide_markdown.js"
+    if guide_md_path.is_file():
+        guide_md_js = re.sub(r"</script", "<\\/script", guide_md_path.read_text(encoding="utf-8"), flags=re.IGNORECASE)
+        three_js = three_js + "\n" + guide_md_js
 
     if standalone_payload is not None:
-        safe_json = json.dumps(standalone_payload, ensure_ascii=False, separators=(",", ":")).replace("</script", "<\\/script")
+        safe_json = json.dumps(standalone_payload, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
         data_js = f"window.__STANDALONE_PAYLOAD__ = {safe_json};"
     else:
         data_js = "window.__STANDALONE_PAYLOAD__ = null;"

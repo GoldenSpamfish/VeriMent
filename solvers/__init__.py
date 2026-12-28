@@ -18,16 +18,16 @@ _BUILTIN_SOLVERS: Tuple[Tuple[str, str, Tuple[str, ...], Tier, Optional[str], bo
         Tier.T1_LIVE_GEOM,
         None,
         False,
-        "Audits the mandatory read-only Independent Adversarial Hardware Critic ledger.",
+        "Audits the mandatory read-only Independent Adversarial Hardware Critic ledger (freshness, scope, evidence completeness, and 0 open CRITICAL defects).",
     ),
     (
         "analysis_situs_cnc",
         "solvers.analysis_situs_cnc",
-        ("printer.cnc_machinability",),
+        ("printer.cnc_machinability", "mech.cnc_machinability"),
         Tier.T1_LIVE_GEOM,
         None,
         False,
-        "OCCT B-Rep / 3D mesh CNC machinability auditor (3-axis undercuts, internal corners, setups, thin walls).",
+        "OCCT B-Rep / 3D mesh CNC machinability auditor (3-axis undercuts, internal pocket corners, min setups, thin walls).",
     ),
     (
         "cad_bridge",
@@ -80,7 +80,7 @@ _BUILTIN_SOLVERS: Tuple[Tuple[str, str, Tuple[str, ...], Tier, Optional[str], bo
         Tier.T0_ANALYTICAL,
         None,
         False,
-        "Enforces hard domain engineering safety floors and detects loosened requirements vs requirements.lock.json.",
+        "Enforces hard domain engineering safety floors and detects loosened requirements vs `requirements.lock.json`.",
     ),
     (
         "artifact_provenance_audit",
@@ -89,12 +89,12 @@ _BUILTIN_SOLVERS: Tuple[Tuple[str, str, Tuple[str, ...], Tier, Optional[str], bo
         Tier.T1_LIVE_GEOM,
         None,
         False,
-        "Audits report freshness against CAD/KiCad source timestamps, cross-domain physics conservation, and ground-truth parity.",
+        "Audits report freshness against CAD/KiCad source timestamps, cross-domain physics conservation, and real CAD/KiCad ground-truth parity.",
     ),
     (
         "openfoam_drag",
         "solvers.openfoam_drag",
-        ("rov.cfd_rans_drag",),
+        ("rov.cfd_rans_drag", "fluids.cfd_rans_drag"),
         Tier.T2_HEAVY_SIM,
         "tier2_container",
         True,
@@ -152,7 +152,7 @@ _BUILTIN_SOLVERS: Tuple[Tuple[str, str, Tuple[str, ...], Tier, Optional[str], bo
         Tier.T0_ANALYTICAL,
         None,
         False,
-        "Audits MCU/firmware targets, peripheral drivers, bus/voltage/penetrator budgets, and sensor observability.",
+        "Audits MCU/firmware targets, peripheral drivers, bus/voltage/penetrator budgets, sensor observability, and firmware dev burden.",
     ),
     (
         "adversarial_stress_suite",
@@ -217,10 +217,27 @@ def load_all_solvers(*, eager: bool = False) -> None:
     By default registers lightweight lazy metadata (<1 ms) so CLI commands like
     `env-grade --discipline software` or cached runs do not pay the ~4 s startup
     cost of importing `trimesh`, `matplotlib`, and `mujoco` up front. Pass
-    `eager=True` to force immediate module imports.
+    `eager=True` to force immediate module imports (import before registration so
+    unavailable `optional=True` solvers are never left dangling in `REGISTRY`).
     """
-    seen_mods: set[str] = set()
+    imported_mods: set[str] = set()
+    failed_optional_mods: set[str] = set()
     for solver_id, mod_path, check_ids, tier, backend, optional, desc in _BUILTIN_SOLVERS:
+        if eager:
+            if mod_path in failed_optional_mods:
+                continue
+            if mod_path not in imported_mods:
+                try:
+                    importlib.import_module(mod_path)
+                    imported_mods.add(mod_path)
+                except ImportError:
+                    if optional:
+                        failed_optional_mods.add(mod_path)
+                        continue
+                    raise
+            # If the module's decorator already registered this solver_id, avoid redundant lazy registration
+            if solver_id in REGISTRY._solvers and REGISTRY._solvers[solver_id].fn is not None:
+                continue
         REGISTRY.register_lazy(
             solver_id=solver_id,
             check_ids=check_ids,
@@ -230,10 +247,3 @@ def load_all_solvers(*, eager: bool = False) -> None:
             description=desc,
             optional=optional,
         )
-        if eager and mod_path not in seen_mods:
-            seen_mods.add(mod_path)
-            try:
-                importlib.import_module(mod_path)
-            except ImportError:
-                if not optional:
-                    raise

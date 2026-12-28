@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
 from pathlib import Path
 import numpy as np
+import pytest
 import trimesh
 
 from env_core.coverage import evaluate_coverage, load_domain_blueprint
@@ -86,6 +88,8 @@ def test_sendcutsend_bend_binding_and_slot_fix() -> None:
 
 
 def test_mujoco_stroke_bind_check() -> None:
+    if importlib.util.find_spec("mujoco") is None:
+        pytest.skip("mujoco optional dependency not installed")
     free = run_mujoco_stroke_bind_check(misalignment_mm=0.0, stiffness_n_per_mm=400.0, drive_force_n=25.0, stroke_m=0.20)
     assert free["ran"] is True and free["stalled"] is False
 

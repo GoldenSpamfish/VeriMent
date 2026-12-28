@@ -135,7 +135,7 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
             _merge([c for cid, c in mech_all.items() if cid in ("mech.fea_static_contact", "mech.fea_heavy_modal")])
         elif mod in ("pressure_vessel", "pressure_hull"):
             _merge([{
-                "id": "struct.pressure_vessel",
+                "id": "rov.pressure_hull_buckling",
                 "title": "Pressure Vessel / Sealed Hull Buckling & Yield Audit",
                 "discipline": "structure",
                 "tier": 0,
@@ -172,7 +172,7 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
                 _merge([elec_all["sw.firmware_sitl"]])
         if (design.fluids or {}).get("pressure_hull"):
             _merge([{
-                "id": "rov.pressure_hull",
+                "id": "rov.pressure_hull_buckling",
                 "title": "Pressure Vessel / Sealed Enclosure Collapse & Yield Margin",
                 "discipline": "structure",
                 "tier": 0,
@@ -224,6 +224,53 @@ def _with_requirements(design: DesignIR, cards: List[GradeCard], verdict: str, r
     return ("CONDITIONAL_GO" if verdict == "GO" and unsettled else verdict), f"{reason} {rc.summary(d)}."
 
 
+_STATUS_SEVERITY: Dict[Status, int] = {
+    Status.ERROR: 6,
+    Status.FAIL: 5,
+    Status.MARGINAL: 4,
+    Status.WARN: 3,
+    Status.PASS: 2,
+    Status.UNVERIFIED: 1,
+    Status.SKIPPED: 0,
+}
+
+
+def _merge_duplicate_cards(cards: List[GradeCard]) -> Dict[str, GradeCard]:
+    """Index cards by `check_id`, merging duplicates under worst-status precedence so PASS never masks FAIL."""
+    merged: Dict[str, GradeCard] = {}
+    for card in cards:
+        cid = card.check_id
+        prev = merged.get(cid)
+        if prev is None:
+            merged[cid] = card
+            continue
+        prev_rank = _STATUS_SEVERITY.get(prev.status, 0)
+        cur_rank = _STATUS_SEVERITY.get(card.status, 0)
+        worse, other = (card, prev) if cur_rank > prev_rank else (prev, card)
+        margins = [m for m in (prev.margin, card.margin) if m is not None]
+        merged[cid] = GradeCard(
+            check_id=worse.check_id,
+            title=worse.title,
+            discipline=worse.discipline,
+            tier=worse.tier,
+            status=worse.status,
+            summary=worse.summary if worse.summary == other.summary or not other.summary else f"{worse.summary} | {other.summary}",
+            solver=worse.solver,
+            backend=worse.backend,
+            margin=min(margins) if margins else None,
+            confidence_note=worse.confidence_note or other.confidence_note,
+            elapsed_s=prev.elapsed_s + card.elapsed_s,
+            cache_key=worse.cache_key,
+            cached=prev.cached and card.cached,
+            timestamp_utc=worse.timestamp_utc or other.timestamp_utc,
+            metrics=[*prev.metrics, *card.metrics],
+            culprits=[*prev.culprits, *card.culprits],
+            artifacts=[*prev.artifacts, *card.artifacts],
+            raw={**other.raw, **worse.raw},
+        )
+    return merged
+
+
 def evaluate_coverage(
     design: DesignIR,
     cards: List[GradeCard],
@@ -237,10 +284,11 @@ def evaluate_coverage(
             spec for spec in blueprint
             if spec.get("discipline", "general") in disciplines or spec["id"] == "sys.requirements_integrity"
         ]
-    card_by_id: Dict[str, GradeCard] = {c.check_id: c for c in cards}
+    card_by_id: Dict[str, GradeCard] = _merge_duplicate_cards(cards)
 
     items: List[CoverageItem] = []
     g1_pass = g1_marg = g1_fail = g1_unv = g1_req_tot = 0
+    extra_fail_ids: List[str] = []
 
     for spec in blueprint:
         cid = spec["id"]
@@ -274,11 +322,13 @@ def evaluate_coverage(
                 g1_fail += 1
             else:
                 g1_unv += 1
+        elif status in (Status.FAIL, Status.ERROR):
+            extra_fail_ids.append(cid)
 
     # Also surface any extra cards not listed in the blueprint
     known_ids = {s["id"] for s in blueprint}
-    for card in cards:
-        if card.check_id not in known_ids:
+    for cid, card in card_by_id.items():
+        if cid not in known_ids:
             items.append(
                 CoverageItem(
                     check_id=card.check_id,
@@ -293,20 +343,34 @@ def evaluate_coverage(
                     card=card,
                 )
             )
+            if card.status in (Status.FAIL, Status.ERROR):
+                extra_fail_ids.append(card.check_id)
 
     verified_count = g1_pass + g1_marg + g1_fail
     cov_pct = (100.0 * verified_count / g1_req_tot) if g1_req_tot > 0 else 0.0
+    extra_fail = len(extra_fail_ids)
 
-    if verified_count == 0:
+    if g1_fail > 0 or extra_fail > 0:
+        verdict = "NO_GO"
+        if g1_fail > 0 and extra_fail > 0:
+            reason = (
+                f"{g1_fail} required Gate-1 CDR check(s) and {extra_fail} additional check(s) "
+                f"({', '.join(extra_fail_ids[:6])}) FAILED/ERRORED — resolve blockers before ordering hardware."
+            )
+        elif g1_fail > 0:
+            reason = f"{g1_fail} required Gate-1 CDR check(s) FAILED — resolve blockers before ordering hardware."
+        else:
+            reason = (
+                f"{extra_fail} executed check(s) FAILED/ERRORED ({', '.join(extra_fail_ids[:6])}) "
+                f"— resolve blockers before ordering hardware."
+            )
+    elif verified_count == 0:
         verdict = "NOT_CHECKED"
         reason = (
             f"None of the {g1_req_tot} required Gate-1 CDR checks has a result yet."
             if g1_req_tot
             else "This checklist has no required Gate-1 CDR checks, so nothing has been verified."
         )
-    elif g1_fail > 0:
-        verdict = "NO_GO"
-        reason = f"{g1_fail} required Gate-1 CDR check(s) FAILED — resolve blockers before ordering hardware."
     elif g1_unv > 0:
         verdict = "CONDITIONAL_GO"
         reason = (

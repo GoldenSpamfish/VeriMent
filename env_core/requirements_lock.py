@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -52,8 +53,27 @@ _PROCESS_MAX_HDT_C: Dict[str, float] = {
 }
 
 
+def _normalize_declared_joint_value(val: Any) -> Any:
+    """Canonicalize arbitrary declared-joint parameter values for lockfile pinning."""
+    if isinstance(val, list):
+        if all(isinstance(x, str) for x in val):
+            return sorted(x.strip() for x in val)
+        return [_normalize_declared_joint_value(x) for x in val]
+    if isinstance(val, dict):
+        return {str(k): _normalize_declared_joint_value(v) for k, v in sorted(val.items()) if v is not None}
+    if isinstance(val, str):
+        return val.strip()
+    return val
+
+
 def _extract_retention_declared_joints(design: DesignIR) -> List[Dict[str, Any]]:
-    """Extract canonical normalized `declared_joints` from `mechanical.retention_config` if present."""
+    """Extract canonical normalized `declared_joints` from `mechanical.retention_config` if present.
+
+    Pins the full normalized dict (all non-None keys) so security-critical retention parameters
+    such as `allow_low_axial_load`, `clamp_band_tension_n`, `shear_load_n`, `standoff_length_mm`,
+    `nut_factor_k`, `density_g_cm3`, `pin_body`, `pin_bodies`, `drive_pins`, `nut_body`,
+    `retainer_body`, `magnets`, and `standoff_bodies` cannot drift silently.
+    """
     mech = design.mechanical or {}
     rel = mech.get("retention_config")
     if not rel:
@@ -66,23 +86,6 @@ def _extract_retention_declared_joints(design: DesignIR) -> List[Dict[str, Any]]
     except Exception:
         return []
     raw_list = cfg.get("declared_joints") or []
-    keep_keys = (
-        "clamp_fasteners",
-        "clamp_band",
-        "clamp_mate",
-        "locating_pins",
-        "stop_bodies",
-        "split_gap_mm",
-        "liner_mm",
-        "mu",
-        "axial_load_n",
-        "mass_g",
-        "assembly_axis",
-        "bolt_preload_n",
-        "bolt_torque_Nm",
-        "bolt_substrate",
-        "bolt_dia_mm",
-    )
     out: List[Dict[str, Any]] = []
     for dj in raw_list:
         if not isinstance(dj, dict):
@@ -92,13 +95,10 @@ def _extract_retention_declared_joints(design: DesignIR) -> List[Dict[str, Any]]
             "b": str(dj.get("b", "")).strip(),
             "mechanism": str(dj.get("mechanism", "unknown")).strip().lower(),
         }
-        for k in keep_keys:
-            if k in dj and dj[k] is not None:
-                v = dj[k]
-                if isinstance(v, list):
-                    item[k] = sorted(str(x).strip() for x in v)
-                else:
-                    item[k] = v
+        for k in sorted(dj.keys()):
+            if k in ("a", "b", "mechanism") or dj[k] is None:
+                continue
+            item[str(k)] = _normalize_declared_joint_value(dj[k])
         out.append(item)
     out.sort(key=lambda x: (x["a"], x["b"], x["mechanism"]))
     return out
@@ -195,23 +195,72 @@ def write_requirements_lock(
     return lp
 
 
+def _infer_numeric_direction(key: str) -> str:
+    """Resolve direction semantics for a locked numeric parameter, failing closed ('exact') when ambiguous."""
+    if key in _NUMERIC_DIRECTIONS:
+        return _NUMERIC_DIRECTIONS[key]
+    leaf = key.rsplit(".", 1)[-1].lower()
+    if leaf.startswith("min_") or leaf.endswith("_min") or "_min_" in leaf or leaf.endswith("_sf") or leaf.endswith("_yield_pct"):
+        return "higher_is_stricter"
+    if leaf.startswith("max_") or leaf.endswith("_max") or "_max_" in leaf or leaf.startswith("limit_") or leaf.startswith("ceiling_"):
+        return "lower_is_stricter"
+    return "exact"
+
+
 def _flatten_locked_numbers(snap: Dict[str, Any]) -> Dict[str, float]:
     flat: Dict[str, float] = {}
     for k, v in (snap.get("requirements") or {}).items():
-        if isinstance(v, (int, float)):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
             flat[f"requirements.{k}"] = float(v)
     for k, v in (snap.get("thermal_limits") or {}).items():
-        if isinstance(v, (int, float)):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
             flat[f"thermal.{k}"] = float(v)
     for k, v in (snap.get("tolerance_limits") or {}).items():
-        if isinstance(v, (int, float)):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
             flat[f"tolerance.{k}"] = float(v)
     pg = snap.get("physics_guardrails") or {}
-    if "cyl_knockdown" in pg:
+    if "cyl_knockdown" in pg and not isinstance(pg["cyl_knockdown"], bool):
         flat["fluids.pressure_hull.cyl_knockdown"] = float(pg["cyl_knockdown"])
-    if "propulsive_eff" in pg:
+    if "propulsive_eff" in pg and not isinstance(pg["propulsive_eff"], bool):
         flat["fluids.propulsion.propulsive_eff"] = float(pg["propulsive_eff"])
     return flat
+
+
+def _flatten_locked_booleans(snap: Dict[str, Any]) -> Dict[str, bool]:
+    flat: Dict[str, bool] = {}
+    for k, v in (snap.get("requirements") or {}).items():
+        if isinstance(v, bool):
+            flat[f"requirements.{k}"] = v
+    for k, v in (snap.get("thermal_limits") or {}).items():
+        if isinstance(v, bool):
+            flat[f"thermal.{k}"] = v
+    for k, v in (snap.get("tolerance_limits") or {}).items():
+        if isinstance(v, bool):
+            flat[f"tolerance.{k}"] = v
+    return flat
+
+
+def _flatten_locked_other(snap: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract non-numeric, non-boolean locked values (strings, lists, dicts) from snapshot sections."""
+    flat: Dict[str, Any] = {}
+    for section, prefix in (
+        ("requirements", "requirements"),
+        ("thermal_limits", "thermal"),
+        ("tolerance_limits", "tolerance"),
+    ):
+        for k, v in (snap.get(section) or {}).items():
+            if not isinstance(v, (bool, int, float)):
+                flat[f"{prefix}.{k}"] = v
+    return flat
+
+
+def _is_finite_number(val: Any) -> bool:
+    if isinstance(val, bool):
+        return False
+    try:
+        return math.isfinite(float(val))
+    except (TypeError, ValueError):
+        return False
 
 
 def evaluate_requirements_integrity(
@@ -234,29 +283,53 @@ def evaluate_requirements_integrity(
         floor_violations += 1
         culprits.append(Culprit(entity=entity, message=msg, severity=Status.FAIL, suggested_fix=fix))
 
+    # 0. Reject non-finite (NaN / Inf) numeric values anywhere in safety-critical requirement sections
+    for section_name, section_dict in (
+        ("requirements", req),
+        ("thermal", th),
+        ("tolerance", tol),
+        ("fluids.pressure_hull", ph if isinstance(ph, dict) else {}),
+        ("fluids.propulsion", prop if isinstance(prop, dict) else {}),
+    ):
+        if isinstance(section_dict, dict):
+            for k, v in section_dict.items():
+                if isinstance(v, float) and not math.isfinite(v):
+                    _floor_fail(
+                        f"{section_name}.{k}",
+                        f"Non-finite numeric value (`{v}`) in `{section_name}.{k}` is forbidden (fails closed against NaN/Inf bypass)!",
+                        f"Replace `{section_name}.{k}` with a valid finite engineering number.",
+                    )
+
     # 1. Universal Hard Engineering Safety Floors (cannot be cheated below physics limits)
-    if design.domain == "rov":
-        min_sf = float(req.get("min_hull_depth_sf", 2.0))
-        if min_sf < 2.0:
-            _floor_fail(
-                "requirements.min_hull_depth_sf",
-                f"Pressure hull safety factor floor lowered to {min_sf:.2f}x (< 2.0x subsea minimum!).",
-                "Restore `requirements.min_hull_depth_sf >= 2.0`.",
-            )
+    has_pressure_hull = bool(ph)
+    if design.domain == "rov" or has_pressure_hull:
+        if design.domain == "rov" or "min_hull_depth_sf" in req:
+            min_sf = float(req.get("min_hull_depth_sf", 2.0))
+            if not math.isfinite(min_sf) or min_sf < 2.0:
+                _floor_fail(
+                    "requirements.min_hull_depth_sf",
+                    f"Pressure hull safety factor floor lowered to {min_sf:.2f}x (< 2.0x subsea minimum!).",
+                    "Restore `requirements.min_hull_depth_sf >= 2.0`.",
+                )
+        if "cyl_knockdown" in ph:
+            ck = float(ph["cyl_knockdown"])
+            if not math.isfinite(ck) or ck > 0.85:
+                _floor_fail(
+                    "fluids.pressure_hull.cyl_knockdown",
+                    f"Cylindrical buckling knockdown factor {ph['cyl_knockdown']} > 0.85 (unphysically optimistic for real tubes!).",
+                    "Keep `cyl_knockdown <= 0.80` (0.75 recommended for machined/extruded tubes).",
+                )
+    if design.domain == "rov" or "min_bg_z_mm" in req:
         min_bg = float(req.get("min_bg_z_mm", 12.0))
-        if min_bg < 8.0:
+        if not math.isfinite(min_bg) or min_bg < 8.0:
             _floor_fail(
                 "requirements.min_bg_z_mm",
                 f"ROV metacentric righting floor lowered to {min_bg:.1f} mm (< 8.0 mm roll stability minimum!).",
                 "Restore `requirements.min_bg_z_mm >= 10.0` (12+ mm recommended).",
             )
-        if "cyl_knockdown" in ph and float(ph["cyl_knockdown"]) > 0.85:
-            _floor_fail(
-                "fluids.pressure_hull.cyl_knockdown",
-                f"Cylindrical buckling knockdown factor {ph['cyl_knockdown']} > 0.85 (unphysically optimistic for real tubes!).",
-                "Keep `cyl_knockdown <= 0.80` (0.75 recommended for machined/extruded tubes).",
-            )
-        if "propulsive_eff" in prop and float(prop["propulsive_eff"]) > 0.72:
+    if (design.domain == "rov" or "propulsive_eff" in prop) and "propulsive_eff" in prop:
+        pe = float(prop["propulsive_eff"])
+        if not math.isfinite(pe) or pe > 0.72:
             _floor_fail(
                 "fluids.propulsion.propulsive_eff",
                 f"Declared propulsive efficiency {prop['propulsive_eff']} > 0.72 (exceeds realistic small-ROV thruster physics!).",
@@ -264,7 +337,7 @@ def evaluate_requirements_integrity(
             )
 
     min_ty = float(req.get("min_tolerance_yield_pct", 95.0))
-    if min_ty < 90.0:
+    if not math.isfinite(min_ty) or min_ty < 90.0:
         _floor_fail(
             "requirements.min_tolerance_yield_pct",
             f"Tolerance assembly yield floor lowered to {min_ty:.1f}% (< 90% minimum).",
@@ -272,30 +345,30 @@ def evaluate_requirements_integrity(
         )
     if tol:
         ty_tol = float(tol.get("target_yield_pct", min_ty))
-        if ty_tol < min_ty - 1e-6:
+        if not math.isfinite(ty_tol) or not math.isfinite(min_ty) or ty_tol < min_ty - 1e-6:
             _floor_fail(
                 "tolerance.target_yield_pct",
                 f"`tolerance.target_yield_pct` ({ty_tol:.1f}%) is looser than `requirements.min_tolerance_yield_pct` ({min_ty:.1f}%)!",
                 "Sync `tolerance.target_yield_pct` >= `requirements.min_tolerance_yield_pct`.",
             )
-        n_samp = int(tol.get("n_samples", 128))
-        if n_samp < 64:
+        raw_nsamp = tol.get("n_samples", 128)
+        if not _is_finite_number(raw_nsamp) or int(float(raw_nsamp)) < 64:
             _floor_fail(
                 "tolerance.n_samples",
-                f"Monte Carlo sample count `n_samples={n_samp}` is too small (< 64) for reliable tail yield estimation.",
+                f"Monte Carlo sample count `n_samples={raw_nsamp}` is invalid or too small (< 64) for reliable tail yield estimation.",
                 "Use at least `n_samples: 128` (256+ recommended before fabrication).",
             )
 
     if th:
         max_air = float(th.get("max_internal_air_c", 60.0))
-        if max_air > 68.0:
+        if not math.isfinite(max_air) or max_air > 68.0:
             _floor_fail(
                 "thermal.max_internal_air_c",
                 f"Internal air ceiling raised to {max_air:.1f}°C (> 68°C unsafe for LiPo packs & avionics!).",
                 "Keep `max_internal_air_c <= 60.0` °C.",
             )
         max_ic = float(th.get("max_hotspot_ic_c", 80.0))
-        if max_ic > 85.0:
+        if not math.isfinite(max_ic) or max_ic > 85.0:
             _floor_fail(
                 "thermal.max_hotspot_ic_c",
                 f"Hotspot IC ceiling raised to {max_ic:.1f}°C (> 85°C industrial rating / Pi thermal throttle!).",
@@ -304,28 +377,35 @@ def evaluate_requirements_integrity(
         # Check sled HDT vs declared sled printing process if present in tolerance interfaces (plus absolute polymer cap)
         if "sled_hdt_c" in th:
             hdt = float(th["sled_hdt_c"])
-            sled_procs = set()
-            for iface in (tol.get("interfaces") or []):
-                for part_k, proc_k in (("inner_part", "inner_process"), ("part_a", "process_a"), ("part_b", "process_b")):
-                    if "sled" in str(iface.get(part_k, "")).lower():
-                        pr = str(iface.get(proc_k, "")).lower()
-                        if pr in _PROCESS_MAX_HDT_C:
-                            sled_procs.add(pr)
-            if sled_procs:
-                for pr in sorted(sled_procs):
-                    max_hdt = _PROCESS_MAX_HDT_C[pr]
-                    if hdt > max_hdt:
-                        _floor_fail(
-                            "thermal.sled_hdt_c",
-                            f"Declared `sled_hdt_c={hdt:.1f}°C` exceeds published HDT ceiling ({max_hdt:.0f}°C) for `{pr}`!",
-                            f"Set `sled_hdt_c <= {max_hdt:.0f}` °C or upgrade sled material.",
-                        )
-            elif hdt > 110.0:
+            if not math.isfinite(hdt):
                 _floor_fail(
                     "thermal.sled_hdt_c",
-                    f"Declared `sled_hdt_c={hdt:.1f}°C` exceeds standard FDM/polymer HDT ceiling (110°C) without verified metal/PEEK sled material!",
-                    "Use published TDS HDT (e.g. <=95°C ASA, <=69°C PETG).",
+                    f"Declared `sled_hdt_c={hdt}` is non-finite!",
+                    "Set `sled_hdt_c` to a valid published TDS HDT (e.g. <=95°C ASA, <=69°C PETG).",
                 )
+            else:
+                sled_procs = set()
+                for iface in (tol.get("interfaces") or []):
+                    for part_k, proc_k in (("inner_part", "inner_process"), ("part_a", "process_a"), ("part_b", "process_b")):
+                        if "sled" in str(iface.get(part_k, "")).lower():
+                            pr = str(iface.get(proc_k, "")).lower()
+                            if pr in _PROCESS_MAX_HDT_C:
+                                sled_procs.add(pr)
+                if sled_procs:
+                    for pr in sorted(sled_procs):
+                        max_hdt = _PROCESS_MAX_HDT_C[pr]
+                        if hdt > max_hdt:
+                            _floor_fail(
+                                "thermal.sled_hdt_c",
+                                f"Declared `sled_hdt_c={hdt:.1f}°C` exceeds published HDT ceiling ({max_hdt:.0f}°C) for `{pr}`!",
+                                f"Set `sled_hdt_c <= {max_hdt:.0f}` °C or upgrade sled material.",
+                            )
+                elif hdt > 110.0:
+                    _floor_fail(
+                        "thermal.sled_hdt_c",
+                        f"Declared `sled_hdt_c={hdt:.1f}°C` exceeds standard FDM/polymer HDT ceiling (110°C) without verified metal/PEEK sled material!",
+                        "Use published TDS HDT (e.g. <=95°C ASA, <=69°C PETG).",
+                    )
 
     # 2. Cryptographic Lockfile Comparison (`requirements.lock.json`)
     lp = Path(lock_path).resolve() if lock_path else (design.manifest_path.parent / LOCK_FILENAME)
@@ -356,6 +436,30 @@ def evaluate_requirements_integrity(
                 lock_state = "MATCH"
             else:
                 lock_state = "DRIFT"
+                # Explicitly check locked top-level identity fields (prevent piggyback domain/project_id drift)
+                if lock_snap.get("domain") != cur_snap.get("domain"):
+                    loosened_count += 1
+                    changed_count += 1
+                    culprits.append(
+                        Culprit(
+                            entity="project.domain",
+                            message=f"LOCKED PROJECT DOMAIN CHANGED vs lockfile: `{lock_snap.get('domain')}` -> `{cur_snap.get('domain')}`!",
+                            severity=Status.FAIL,
+                            suggested_fix=f"Restore `project.domain: {lock_snap.get('domain')}` or explicitly re-lock via `env-lock.exe`.",
+                        )
+                    )
+                if lock_snap.get("project_id") != cur_snap.get("project_id"):
+                    loosened_count += 1
+                    changed_count += 1
+                    culprits.append(
+                        Culprit(
+                            entity="project.id",
+                            message=f"LOCKED PROJECT ID CHANGED vs lockfile: `{lock_snap.get('project_id')}` -> `{cur_snap.get('project_id')}`!",
+                            severity=Status.FAIL,
+                            suggested_fix=f"Restore `project.id: {lock_snap.get('project_id')}` or explicitly re-lock via `env-lock.exe`.",
+                        )
+                    )
+
                 old_nums = _flatten_locked_numbers(lock_snap)
                 new_nums = _flatten_locked_numbers(cur_snap)
                 for k, old_v in old_nums.items():
@@ -372,12 +476,25 @@ def evaluate_requirements_integrity(
                         )
                         continue
                     new_v = new_nums[k]
+                    if not math.isfinite(old_v) or not math.isfinite(new_v):
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=k,
+                                message=f"NON-FINITE LOCKED PARAMETER: `{k}` changed {old_v} -> {new_v} (NaN/Inf is forbidden)!",
+                                severity=Status.FAIL,
+                                suggested_fix=f"Restore a finite value for `{k}` (locked: {old_v}).",
+                            )
+                        )
+                        continue
                     if abs(new_v - old_v) <= 1e-9:
                         continue
                     changed_count += 1
-                    direction = _NUMERIC_DIRECTIONS.get(k, "exact")
+                    direction = _infer_numeric_direction(k)
                     is_looser = (
-                        (direction == "higher_is_stricter" and new_v < old_v)
+                        (direction == "exact")
+                        or (direction == "higher_is_stricter" and new_v < old_v)
                         or (direction == "lower_is_stricter" and new_v > old_v)
                     )
                     if is_looser:
@@ -385,7 +502,11 @@ def evaluate_requirements_integrity(
                         culprits.append(
                             Culprit(
                                 entity=k,
-                                message=f"REQUIREMENT LOOSENED vs lockfile: `{k}` changed {old_v} -> {new_v} (weaker than locked spec)!",
+                                message=(
+                                    f"LOCKED EXACT PARAMETER CHANGED vs lockfile: `{k}` changed {old_v} -> {new_v} (re-lock required)!"
+                                    if direction == "exact"
+                                    else f"REQUIREMENT LOOSENED vs lockfile: `{k}` changed {old_v} -> {new_v} (weaker than locked spec)!"
+                                ),
                                 severity=Status.FAIL,
                                 suggested_fix=f"Fix the design rather than loosening `{k}`, or explicitly approve the spec change with `env-lock.exe`.",
                             )
@@ -397,6 +518,84 @@ def evaluate_requirements_integrity(
                                 message=f"Locked parameter `{k}` changed {old_v} -> {new_v} (tighter/neutral vs lockfile).",
                                 severity=Status.WARN,
                                 suggested_fix="Run `env-lock.exe system.yaml` to update requirements.lock.json once confirmed.",
+                            )
+                        )
+                for k, new_v in new_nums.items():
+                    if k not in old_nums and not math.isfinite(new_v):
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=k,
+                                message=f"NON-FINITE REQUIREMENT ADDED: `{k}` = {new_v} (NaN/Inf is forbidden)!",
+                                severity=Status.FAIL,
+                                suggested_fix=f"Use a valid finite value for `{k}`.",
+                            )
+                        )
+
+                # Audit locked non-numeric / non-boolean values (strings, lists, dicts)
+                old_other = _flatten_locked_other(lock_snap)
+                new_other = _flatten_locked_other(cur_snap)
+                for ok_key, old_ov in old_other.items():
+                    if ok_key not in new_other:
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=ok_key,
+                                message=f"LOCKED REQUIREMENT DELETED: `{ok_key}` (was {old_ov!r}) was removed from system.yaml!",
+                                severity=Status.FAIL,
+                                suggested_fix=f"Restore `{ok_key}` or deliberately re-lock with `env-lock.exe`.",
+                            )
+                        )
+                    elif new_other[ok_key] != old_ov:
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=ok_key,
+                                message=f"LOCKED REQUIREMENT CHANGED vs lockfile: `{ok_key}` changed {old_ov!r} -> {new_other[ok_key]!r}!",
+                                severity=Status.FAIL,
+                                suggested_fix=f"Restore `{ok_key}` or deliberately re-lock with `env-lock.exe`.",
+                            )
+                        )
+                for ok_key, new_ov in new_other.items():
+                    if ok_key not in old_other:
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=ok_key,
+                                message=f"UNAPPROVED NON-NUMERIC REQUIREMENT ADDED vs lockfile: `{ok_key}` = {new_ov!r}!",
+                                severity=Status.FAIL,
+                                suggested_fix="Explicitly approve and re-lock via `env-lock.exe system.yaml`.",
+                            )
+                        )
+
+                # Audit locked boolean requirements separately (prevent silent bool flips/deletions)
+                old_bools = _flatten_locked_booleans(lock_snap)
+                new_bools = _flatten_locked_booleans(cur_snap)
+                for bk, old_b in old_bools.items():
+                    if bk not in new_bools:
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=bk,
+                                message=f"LOCKED BOOLEAN REQUIREMENT DELETED: `{bk}` (was {old_b}) was removed from system.yaml!",
+                                severity=Status.FAIL,
+                                suggested_fix=f"Restore `{bk}: {old_b}` or deliberately re-lock with `env-lock.exe`.",
+                            )
+                        )
+                    elif new_bools[bk] != old_b:
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=bk,
+                                message=f"LOCKED BOOLEAN REQUIREMENT FLIPPED vs lockfile: `{bk}` changed {old_b} -> {new_bools[bk]}!",
+                                severity=Status.FAIL,
+                                suggested_fix=f"Restore `{bk}: {old_b}` or deliberately re-lock with `env-lock.exe`.",
                             )
                         )
 
@@ -462,7 +661,18 @@ def evaluate_requirements_integrity(
                             )
                         else:
                             ov, nv = float(oref), float(nref)
-                            if abs(ov - nv) > 1e-9:
+                            if not math.isfinite(ov) or not math.isfinite(nv):
+                                loosened_count += 1
+                                changed_count += 1
+                                culprits.append(
+                                    Culprit(
+                                        entity=f"optimization_target:{oid}",
+                                        message=f"Optimization reference for `{oid}` is non-finite ({ov} -> {nv})!",
+                                        severity=Status.FAIL,
+                                        suggested_fix="Restore a finite reference value or re-lock explicitly.",
+                                    )
+                                )
+                            elif abs(ov - nv) > 1e-9:
                                 changed_count += 1
                                 is_weaker = (odir == "maximize" and nv < ov) or (odir == "minimize" and nv > ov)
                                 if is_weaker:
@@ -503,9 +713,29 @@ def evaluate_requirements_integrity(
                         )
                         continue
                     nr = new_cust[cid]
-                    op = str(cr.get("operator", ">="))
-                    nop = str(nr.get("operator", ">="))
+                    op = str(cr.get("operator", ">=")).strip()
+                    nop = str(nr.get("operator", ">=")).strip()
                     ov, nv = number(cr.get("value")), number(nr.get("value"))
+                    # Check unit, check, by_check, and source changes on locked custom requirements (fail closed!)
+                    for meta_fld in ("unit", "check", "by_check", "source"):
+                        old_m = str(cr.get(meta_fld) or "").strip()
+                        new_m = str(nr.get(meta_fld) or "").strip()
+                        if meta_fld == "source":
+                            old_m, new_m = old_m.lower(), new_m.lower()
+                        if old_m != new_m:
+                            loosened_count += 1
+                            changed_count += 1
+                            culprits.append(
+                                Culprit(
+                                    entity=f"custom_requirement:{cid}",
+                                    message=(
+                                        f"Custom requirement `{cr.get('name', cid)}` field `{meta_fld}` changed "
+                                        f"({old_m!r} -> {new_m!r}) vs lockfile!"
+                                    ),
+                                    severity=Status.FAIL,
+                                    suggested_fix="Restore the locked requirement metadata or ask the user to approve and re-lock.",
+                                )
+                            )
                     if (ov is None) != (nv is None) or str(cr.get("target") or "") != str(nr.get("target") or "") or (_status(cr) == "fixed" and _status(nr) != "fixed"):
                         # Words can't be compared for looser or tighter, so any change to them needs a person
                         loosened_count += 1
@@ -516,6 +746,19 @@ def evaluate_requirements_integrity(
                                 message=f"Custom requirement `{cr.get('name', cid)}` changed ({_status(cr)}, {target_text(cr)} -> {_status(nr)}, {target_text(nr)}) vs lockfile!",
                                 severity=Status.FAIL,
                                 suggested_fix="Restore it, or ask the user to approve the change and re-lock.",
+                            )
+                        )
+                    elif (isinstance(cr.get("value"), float) and not math.isfinite(cr.get("value"))) or (
+                        isinstance(nr.get("value"), float) and not math.isfinite(nr.get("value"))
+                    ) or (ov is not None and not math.isfinite(ov)) or (nv is not None and not math.isfinite(nv)):
+                        loosened_count += 1
+                        changed_count += 1
+                        culprits.append(
+                            Culprit(
+                                entity=f"custom_requirement:{cid}",
+                                message=f"Custom requirement `{cr.get('name', cid)}` has non-finite value ({cr.get('value')} -> {nr.get('value')})!",
+                                severity=Status.FAIL,
+                                suggested_fix="Restore a finite numeric value for this requirement.",
                             )
                         )
                     elif ov is None:
@@ -533,7 +776,11 @@ def evaluate_requirements_integrity(
                         )
                     elif abs(ov - nv) > 1e-9:
                         changed_count += 1
-                        is_looser = (op == ">=" and nv < ov) or (op == "<=" and nv > ov) or (op == "==")
+                        is_looser = (
+                            (op in (">=", ">") and nv < ov)
+                            or (op in ("<=", "<") and nv > ov)
+                            or (op not in (">=", ">", "<=", "<"))
+                        )
                         if is_looser:
                             loosened_count += 1
                             culprits.append(
@@ -554,11 +801,43 @@ def evaluate_requirements_integrity(
                                 )
                             )
 
+                # Explicitly check `custom_modes` and `requirement_meta` (prevent piggyback drift)
+                old_cmodes = list(lock_snap.get("custom_modes") or [])
+                new_cmodes = list(cur_snap.get("custom_modes") or [])
+                if old_cmodes != new_cmodes:
+                    loosened_count += 1
+                    changed_count += 1
+                    culprits.append(
+                        Culprit(
+                            entity="software.custom_modes",
+                            message="LOCKED CUSTOM MODES CHANGED vs lockfile (`software.custom_modes` was modified or deleted without re-lock)!",
+                            severity=Status.FAIL,
+                            suggested_fix="Restore `software.custom_modes` or explicitly approve and re-lock via `env-lock.exe`.",
+                        )
+                    )
+
+                old_meta = dict(lock_snap.get("requirement_meta") or {})
+                new_meta = dict(cur_snap.get("requirement_meta") or {})
+                if old_meta != new_meta:
+                    loosened_count += 1
+                    changed_count += 1
+                    changed_meta_keys = sorted(
+                        {k for k in set(old_meta) | set(new_meta) if old_meta.get(k) != new_meta.get(k)}
+                    )
+                    culprits.append(
+                        Culprit(
+                            entity="requirements.meta",
+                            message=f"LOCKED REQUIREMENT METADATA CHANGED vs lockfile: {changed_meta_keys[:6]}!",
+                            severity=Status.FAIL,
+                            suggested_fix="Restore `requirements.meta` or explicitly approve and re-lock via `env-lock.exe`.",
+                        )
+                    )
+
                 # Check requirement provenance: cannot silently demote a locked PRIMARY [USER] requirement to AI-INFERRED!
                 old_src = dict(lock_snap.get("requirement_sources") or {})
                 new_src = dict(cur_snap.get("requirement_sources") or {})
                 for spath, sval in old_src.items():
-                    if sval == "user_primary" and new_src.get(spath) != "user_primary" and spath in new_nums:
+                    if sval == "user_primary" and new_src.get(spath) != "user_primary" and (spath in new_nums or spath in new_bools or spath in new_src):
                         loosened_count += 1
                         changed_count += 1
                         culprits.append(
@@ -613,6 +892,19 @@ def evaluate_requirements_integrity(
                             message=f"{len(removed_dj)} previously locked declared_joint(s) removed (e.g. upgraded to bolted CAD joints): {removed_dj[:4]}.",
                             severity=Status.WARN,
                             suggested_fix="Run `env-lock.exe system.yaml` to refresh requirements.lock.json.",
+                        )
+                    )
+
+                # Fail closed: unclassified snapshot hash drift must NEVER silently return PASS
+                if changed_count == 0 and loosened_count == 0:
+                    loosened_count += 1
+                    changed_count += 1
+                    culprits.append(
+                        Culprit(
+                            entity=lp.name,
+                            message="UNCLASSIFIED LOCKFILE DRIFT: locked requirements snapshot changed outside approved tighter-only rules!",
+                            severity=Status.FAIL,
+                            suggested_fix="Inspect diff against requirements.lock.json and restore or explicitly re-lock via `env-lock system.yaml`.",
                         )
                     )
         except Exception as exc:

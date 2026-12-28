@@ -69,10 +69,10 @@ render_brep_step(
 
 ---
 
-## 2. Unified 100dvh 4-Tab Workbench, MCP App & Mobile Briefings (`v0.12.0+`)
+## 2. Unified 100dvh 5-Folder Workbench, MCP App & Mobile Briefings
 
 **One Truth Source, Zero API Keys (`env_core/workbench.html` + `env-workbench`):**
-- All desktop/mobile CAD inspection, 2D wiring/PCB sign-offs, Requirements + SHA-256 Lock + Adversarial Critic Ledgers, Pre-Order Draft Build Sequences, Shop Inventory, and Workshop Profile live in ONE portable `100vw × 100dvh` 4-Tab Workbench (`3D | 2D | Specs | Build`) served by `env-workbench` (`127.0.0.1:8765`, `--remote` tokenized `HttpOnly; SameSite=Strict` cookie mode) AND embedded verbatim inside the `veriment_review` MCP App (`ui://veriment/review-summary.html`) and offline HTML artifacts (`build_review_app_html()`).
+- All desktop/mobile CAD inspection, 2D wiring/PCB sign-offs, Requirements + SHA-256 Lock + Adversarial Critic Ledgers, Pre-Order Draft Build Sequences, Shop Inventory, and Workshop Profile live in ONE portable `100vw × 100dvh` 5-Folder Workbench (`Requirements > Blockout > Design > Analysis > Build`, with project views/tabs sitting inside their matching folder) served by `env-workbench` (`127.0.0.1:8765`, `--remote` tokenized `HttpOnly; SameSite=Strict` cookie mode) AND embedded verbatim inside the `veriment_review` MCP App (`ui://veriment/review-summary.html`) and offline HTML artifacts (`build_review_app_html()`).
 - **CAD-Grade 3D Inspector (`env_core/viewer_3d_src.js` -> `three_viewer.min.js`):**
   - **True Solid Section Cut Caps:** 3-pass WebGL Stencil Buffer Caps draw diagonal-hatched solid `#60748e` cross-section faces on `Cut to Screw`, `X`, `Y`, `Z`, and `Flip` — ZERO hollow B-Rep insides! Screw pins clip cleanly against the section plane.
   - **Onshape / SolidWorks Onion-Peel Hide:** Hover any CAD body + `Y`/`Tab` hides it; `Shift+Y`/`Shift+Tab` restores (holding `Shift` previews hidden parts as faint hoverable ghosts); `Shift+H` shows all; searchable `Parts` drawer provides `Hide / X-Ray / Isolate`.

@@ -10,14 +10,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from cad_adapters.kicad import catalog as _catalog
 from cad_adapters.kicad.sexpr import (
     Sym,
     child_val,
     dump_sexpr,
     extract_balanced_block,
-    find_direct_child_blocks,
+    first_child,
     iter_children,
     parse_sexpr,
     tag_name,
@@ -29,57 +30,21 @@ def _version_key(path: Path) -> Tuple[int, ...]:
     return tuple(nums) if nums else (0,)
 
 
-def _detect_kicad_ver_dir_name() -> str:
-    kb = find_kicad_bin()
-    if kb is not None:
-        m = re.match(r"(\d+\.\d+)", kb.parent.name)
-        if m:
-            return m.group(1)
-    cli = find_kicad_cli()
-    if cli is not None:
-        import subprocess
-        try:
-            out = subprocess.check_output([str(cli), "version"], text=True, timeout=10).strip()
-            m = re.search(r"(\d+\.\d+)", out)
-            if m:
-                return m.group(1)
-        except Exception:
-            pass
-    return "10.0"
+def _env_key() -> Tuple[str, ...]:
+    return (
+        os.environ.get("KICAD_BIN", ""),
+        os.environ.get("KICAD_SHARE", ""),
+        os.environ.get("VERIMENT_KICAD", ""),
+        os.environ.get("PATH", ""),
+        os.environ.get("LOCALAPPDATA", ""),
+        os.environ.get("APPDATA", ""),
+        os.environ.get("XDG_CONFIG_HOME", ""),
+    )
 
 
-def ensure_kicad_lib_tables() -> Optional[Path]:
-    """Ensure KiCad user `fp-lib-table` & `sym-lib-table` exist so CLI ERC/DRC has 0 lib warnings."""
-    sh = find_kicad_share()
-    if not sh:
-        return None
-    tmpl = sh / "template"
-    if not tmpl.is_dir():
-        return None
-
-    ver = _detect_kicad_ver_dir_name()
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "kicad" / ver
-    elif os.name == "posix" and os.uname().sysname.lower() == "darwin":
-        base = Path.home() / "Library" / "Preferences" / "kicad" / ver
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "kicad" / ver
-
-    try:
-        base.mkdir(parents=True, exist_ok=True)
-        for fname in ("fp-lib-table", "sym-lib-table"):
-            src = tmpl / fname
-            dst = base / fname
-            if src.is_file() and not dst.exists():
-                shutil.copy2(src, dst)
-        return base
-    except Exception:
-        return None
-
-
-def find_kicad_bin() -> Optional[Path]:
-    """Locate KiCad `bin/` directory portably across env vars, PATH, user-scope, and system installs."""
-    env_bin = os.environ.get("KICAD_BIN")
+@functools.lru_cache(maxsize=8)
+def _find_kicad_bin_cached(env_key: Tuple[str, ...]) -> Optional[Path]:
+    env_bin = env_key[0]
     if env_bin:
         p = Path(env_bin).expanduser()
         if (p / "kicad-cli.exe").exists() or (p / "kicad-cli").exists() or (p / "ngspice.dll").exists():
@@ -90,7 +55,7 @@ def find_kicad_bin() -> Optional[Path]:
         return Path(cli).resolve().parent
 
     candidates: List[Path] = []
-    local_app = os.environ.get("LOCALAPPDATA")
+    local_app = env_key[4]
     for base in (
         Path(local_app) / "Programs" / "KiCad" if local_app else None,
         Path(r"C:\Program Files\KiCad"),
@@ -106,10 +71,78 @@ def find_kicad_bin() -> Optional[Path]:
         return candidates[0].resolve()
 
     # Linux/macOS fallback
-    for unix_bin in (Path("/usr/bin"), Path("/usr/local/bin")):
+    for unix_bin in (Path("/usr/bin"), Path("/usr/local/bin"), Path("/Applications/KiCad/KiCad.app/Contents/MacOS")):
         if (unix_bin / "kicad-cli").exists():
             return unix_bin
     return None
+
+
+@functools.lru_cache(maxsize=8)
+def _detect_kicad_ver_cached(kb_str: str, cli_str: str) -> str:
+    if kb_str:
+        m = re.match(r"(\d+\.\d+)", Path(kb_str).parent.name)
+        if m:
+            return m.group(1)
+    if cli_str:
+        try:
+            out = subprocess.check_output([cli_str, "version"], text=True, timeout=10).strip()
+            m = re.search(r"(\d+\.\d+)", out)
+            if m:
+                return m.group(1)
+        except Exception:
+            pass
+    return "10.0"
+
+
+def _detect_kicad_ver_dir_name() -> str:
+    kb = find_kicad_bin()
+    cli = find_kicad_cli()
+    return _detect_kicad_ver_cached(str(kb or ""), str(cli or ""))
+
+
+@functools.lru_cache(maxsize=8)
+def _ensure_lib_tables_cached(share_str: str, ver: str, appdata: str, xdg: str) -> Optional[Path]:
+    if not share_str:
+        return None
+    tmpl = Path(share_str) / "template"
+    if not tmpl.is_dir():
+        return None
+
+    if os.name == "nt":
+        base = Path(appdata or (Path.home() / "AppData" / "Roaming")) / "kicad" / ver
+    elif os.name == "posix" and os.uname().sysname.lower() == "darwin":
+        base = Path.home() / "Library" / "Preferences" / "kicad" / ver
+    else:
+        base = Path(xdg or (Path.home() / ".config")) / "kicad" / ver
+
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        for fname in ("fp-lib-table", "sym-lib-table"):
+            src = tmpl / fname
+            dst = base / fname
+            if src.is_file() and not dst.exists():
+                shutil.copy2(src, dst)
+        return base
+    except Exception:
+        return None
+
+
+def ensure_kicad_lib_tables() -> Optional[Path]:
+    """Ensure KiCad user `fp-lib-table` & `sym-lib-table` exist so CLI ERC/DRC has 0 lib warnings."""
+    sh = find_kicad_share()
+    if not sh:
+        return None
+    return _ensure_lib_tables_cached(
+        str(sh),
+        _detect_kicad_ver_dir_name(),
+        os.environ.get("APPDATA", ""),
+        os.environ.get("XDG_CONFIG_HOME", ""),
+    )
+
+
+def find_kicad_bin() -> Optional[Path]:
+    """Locate KiCad `bin/` directory portably across env vars, PATH, user-scope, and system installs."""
+    return _find_kicad_bin_cached(_env_key())
 
 
 def find_kicad_cli() -> Optional[Path]:
@@ -149,7 +182,12 @@ def _generation(cli: str) -> int:
     return int(m[1]) if m else 0
 
 
-LIBRARY_HELP = "KiCad's symbol and footprint libraries aren't on this computer. On Ubuntu or in the cloud the first board fetches them (10 MB, without KiCad itself), so check the internet connection, or run `env-pcb-libraries`. Elsewhere, install KiCad, or set KICAD_SHARE to a folder that holds `symbols` and `footprints`"
+LIBRARY_HELP = (
+    "KiCad's symbol and footprint libraries aren't on this computer. "
+    "The first board fetches them (~10 MB, without KiCad itself), so check the internet connection, "
+    "or run `env-pcb-libraries`. Elsewhere, install KiCad, set KICAD_SHARE to a folder that holds "
+    "`symbols` and `footprints`, or use built-in curated parts from `cad_adapters.kicad.catalog`."
+)
 
 
 def find_ngspice_dll() -> Optional[Path]:
@@ -158,7 +196,6 @@ def find_ngspice_dll() -> Optional[Path]:
         for name in ("ngspice.dll", "libngspice.so", "libngspice.so.0"):
             if (kb / name).exists():
                 return kb / name
-    # Linux and macOS: the same library as its own package (`libngspice0`, `brew install libngspice`)
     for pat in ("/usr/lib/*/libngspice.so*", "/usr/lib/libngspice.so*", "/usr/local/lib/libngspice.*", "/opt/homebrew/lib/libngspice*.dylib"):
         for hit in sorted(Path("/").glob(pat[1:])):
             return hit
@@ -169,7 +206,7 @@ def find_kicad_share() -> Optional[Path]:
     env_share = os.environ.get("KICAD_SHARE")
     if env_share and Path(env_share).is_dir():
         return Path(env_share).resolve()
-    if not kicad_can_build():  # the current libraries on their own (`env-pcb-libraries`), ahead of an old KiCad's
+    if not kicad_can_build():
         for own in (Path("/opt/veriment/kicad"), Path.home() / ".veriment" / "kicad"):
             if (own / "parts.zip").is_file() or ((own / "symbols").is_dir() and (own / "footprints").is_dir()):
                 return own
@@ -198,6 +235,21 @@ def find_footprint_dir() -> Optional[Path]:
     return None
 
 
+def _catalog_enabled(explicit: Optional[bool] = None) -> bool:
+    """Whether built-in `catalog.py` fallback is permitted.
+
+    Enabled by default unless `VERIMENT_FETCH=off` is explicitly set without `VERIMENT_CATALOG=on`.
+    """
+    if explicit is not None:
+        return bool(explicit)
+    cat_env = os.environ.get("VERIMENT_CATALOG", "").lower()
+    if cat_env in ("on", "1", "yes", "true"):
+        return True
+    if cat_env in ("off", "0", "no", "false"):
+        return False
+    return os.environ.get("VERIMENT_FETCH", "").lower() not in ("off", "0", "no")
+
+
 def _pack(get: bool = True):
     """The compressed libraries Veriment keeps for itself, fetched when a board first needs a part. None where KiCad's own are used."""
     if find_symbol_dir() or find_footprint_dir():
@@ -208,18 +260,45 @@ def _pack(get: bool = True):
 
 
 def has_parts(get: bool = False) -> bool:
-    """KiCad's symbols and footprints can be read here."""
+    """KiCad's full symbols and footprints can be read here (installed KiCad share or `parts.zip`)."""
     return bool(find_symbol_dir() and find_footprint_dir()) or _pack(get) is not None
 
 
-def packed_footprint(fp_id: str) -> Optional[Path]:
-    lib, _, name = fp_id.partition(":")
+def _materialize_catalog_footprint(fp_id: str) -> Optional[Path]:
+    """Write a generated catalog `.kicad_mod` to the local cache folder so `board_writer`/`pcbnew` can load it."""
+    sexpr = _catalog.generate_footprint_sexpr(fp_id)
+    if not sexpr:
+        return None
+    part = _catalog.lookup_part(fp_id)
+    resolved = part.footprint_id if part else fp_id
+    lib, _, name = resolved.partition(":") if ":" in resolved else ("Catalog", ":", resolved)
+    from cad_adapters.kicad import get_libraries
+
+    dst = get_libraries.home() / "catalog_used" / f"{lib.removesuffix('.pretty')}.pretty" / f"{name}.kicad_mod"
+    if not dst.is_file() or dst.read_text(encoding="utf-8") != sexpr:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(f"{dst.name}.{os.getpid()}")
+        tmp.write_text(sexpr, encoding="utf-8")
+        tmp.replace(dst)
+    return dst
+
+
+def packed_footprint(fp_id: str, *, allow_catalog: Optional[bool] = None) -> Optional[Path]:
+    part = _catalog.lookup_part(fp_id)
+    resolved = part.footprint_id if (part and ":" not in fp_id) else fp_id
+    lib, _, name = resolved.partition(":")
     box = _pack()
-    return box.footprint(lib.removesuffix(".pretty"), name) if box and name else None
+    if box and name:
+        hit = box.footprint(lib.removesuffix(".pretty"), name)
+        if hit is not None:
+            return hit
+    if _catalog_enabled(allow_catalog):
+        return _materialize_catalog_footprint(resolved)
+    return None
 
 
 # ==============================================================================
-# Symbol Parser (Supports multi-level `(extends ...)`, pin types & exact coords)
+# Symbol Parser (AST-based multi-level `(extends ...)`, pin types & exact coords)
 # ==============================================================================
 
 @dataclass
@@ -250,20 +329,44 @@ class SymbolDef:
         return out
 
 
+def _multi_token_match(haystack: str, query: str) -> bool:
+    hl = haystack.lower()
+    ql = query.strip().lower()
+    if not ql:
+        return True
+    if ql in hl:
+        return True
+    toks = [t for t in re.split(r"[\s]+", ql) if t]
+    return all(t in hl for t in toks)
+
+
 def _hits(index: Dict[str, List[str]], query: str, lib_filter: Optional[str], limit: int) -> List[str]:
-    q = query.lower()
-    names = (f"{lib}:{n}" for lib in sorted(index) if not lib_filter or lib_filter.lower() in lib.lower() for n in index[lib])
-    return [n for n in names if q in n.lower()][:limit]
+    names = (
+        f"{lib}:{n}"
+        for lib in sorted(index)
+        if not lib_filter or lib_filter.lower() in lib.lower()
+        for n in index[lib]
+    )
+    return [n for n in names if _multi_token_match(n, query)][:limit]
+
+
+def _rename_subsymbol_ast(node: List[Any], parent_name: str, sym_name: str) -> List[Any]:
+    out = list(node)
+    if len(out) > 1 and isinstance(out[1], str) and out[1].startswith(f"{parent_name}_"):
+        out[1] = f"{sym_name}_{out[1][len(parent_name) + 1:]}"
+    return out
 
 
 class SymbolLibraryCache:
-    """Caches `.kicad_sym` raw files and flattened `SymbolDef` definitions."""
+    """Caches `.kicad_sym` raw files and flattened `SymbolDef` definitions, with offline `catalog.py` fallback."""
 
-    def __init__(self, sym_dir: Optional[Path] = None) -> None:
+    def __init__(self, sym_dir: Optional[Path] = None, *, allow_catalog: Optional[bool] = None) -> None:
         ensure_kicad_lib_tables()
         self.sym_dir = sym_dir or find_symbol_dir()
+        self.allow_catalog = allow_catalog
         self._file_cache: Dict[str, str] = {}
         self._sym_cache: Dict[str, SymbolDef] = {}
+        self._name_index: Optional[Dict[str, List[str]]] = None
 
     def _lib_text(self, lib_name: str) -> str:
         if lib_name not in self._file_cache:
@@ -282,7 +385,8 @@ class SymbolLibraryCache:
             self._file_cache[lib_name] = p.read_text(encoding="utf-8")
         return self._file_cache[lib_name]
 
-    def _resolve_raw_block(self, lib_name: str, sym_name: str, seen: Optional[set[str]] = None) -> str:
+    def _resolve_ast(self, lib_name: str, sym_name: str, seen: Optional[set[str]] = None) -> List[Any]:
+        """Resolve `(extends ...)` inheritance cleanly on the parsed S-expression AST."""
         seen = seen or set()
         if sym_name in seen:
             raise ValueError(f"Cyclic symbol inheritance detected for {lib_name}:{sym_name}")
@@ -293,43 +397,57 @@ class SymbolLibraryCache:
         if blk is None:
             raise KeyError(f"Symbol '{sym_name}' not found in library '{lib_name}'")
 
-        m_ext = re.search(r'\(extends\s+"([^"]+)"\)', blk)
-        if not m_ext:
-            return blk
+        child_ast = parse_sexpr(blk, coerce_numbers=True)
+        if not isinstance(child_ast, list):
+            raise ValueError(f"Malformed symbol '{lib_name}:{sym_name}'")
 
-        parent_name = m_ext.group(1)
-        p_blk = self._resolve_raw_block(lib_name, parent_name, seen)
-        p_subs = [
-            s for s in find_direct_child_blocks(p_blk, "symbol")
+        ext_node = first_child(child_ast, "extends")
+        if ext_node is None or len(ext_node) < 2:
+            return child_ast
+
+        parent_name = str(ext_node[1])
+        parent_ast = self._resolve_ast(lib_name, parent_name, seen)
+
+        # Strip (extends "...") from child
+        merged: List[Any] = [
+            item for item in child_ast
+            if not (isinstance(item, list) and tag_name(item) == "extends")
         ]
-        renamed_subs = [s.replace(f'(symbol "{parent_name}_', f'(symbol "{sym_name}_', 1) for s in p_subs]
 
-        # Remove (extends "...") from child block
-        blk_clean = re.sub(r'\s*\(extends\s+"[^"]+"\)', "", blk)
-
-        # Inherit key flags if absent in child
+        # Inherit key direct flags from parent if absent in child
+        child_tags = {tag_name(item) for item in merged[1:] if isinstance(item, list)}
+        insert_pos = 2
         for tag in ("pin_numbers", "pin_names", "power", "exclude_from_sim", "in_bom", "on_board"):
-            if f"({tag}" not in blk_clean:
-                tag_blk = extract_balanced_block(p_blk, f"({tag}")
-                if tag_blk and tag_blk in find_direct_child_blocks(p_blk, tag):
-                    blk_clean = blk_clean.replace(f'(symbol "{sym_name}"', f'(symbol "{sym_name}"\n\t\t{tag_blk}', 1)
+            if tag not in child_tags:
+                p_flag = first_child(parent_ast, tag)
+                if p_flag is not None:
+                    merged.insert(insert_pos, p_flag)
+                    insert_pos += 1
 
-        # Append parent sub-symbols if child doesn't override them
-        existing_subs = find_direct_child_blocks(blk_clean, "symbol")
-        if not existing_subs and renamed_subs:
-            blk_clean = blk_clean[:-1] + "\n\t\t" + "\n\t\t".join(renamed_subs) + "\n\t)"
-        return blk_clean
+        # Inherit parent properties (Footprint, ki_fp_filters, Datasheet, ki_description) if absent in child
+        child_props = {
+            str(item[1]) for item in iter_children(merged, "property") if len(item) >= 3
+        }
+        for prop in iter_children(parent_ast, "property"):
+            if len(prop) >= 3 and str(prop[1]) in ("Footprint", "ki_fp_filters", "Datasheet", "ki_description"):
+                if str(prop[1]) not in child_props:
+                    merged.append(prop)
+                    child_props.add(str(prop[1]))
 
-    def load(self, lib_id: str) -> SymbolDef:
-        if lib_id in self._sym_cache:
-            return self._sym_cache[lib_id]
-        if ":" not in lib_id:
-            raise ValueError(f"Expected 'Library:Symbol' lib_id, got {lib_id!r}")
-        lib_name, sym_name = lib_id.split(":", 1)
-        blk = self._resolve_raw_block(lib_name, sym_name)
-        qualified = blk.replace(f'(symbol "{sym_name}"', f'(symbol "{lib_id}"', 1)
+        # Inherit parent sub-symbols if child doesn't define its own sub-symbols
+        child_subs = list(iter_children(merged, "symbol"))
+        if not child_subs:
+            for p_sub in iter_children(parent_ast, "symbol"):
+                merged.append(_rename_subsymbol_ast(p_sub, parent_name, sym_name))
 
-        parsed = parse_sexpr(qualified, coerce_numbers=True)
+        return merged
+
+    def _resolve_raw_block(self, lib_name: str, sym_name: str, seen: Optional[set[str]] = None) -> str:
+        return dump_sexpr(self._resolve_ast(lib_name, sym_name, seen))
+
+    def _parse_symbol_def(self, lib_id: str, qualified: str, parsed: Optional[List[Any]] = None) -> SymbolDef:
+        if parsed is None:
+            parsed = parse_sexpr(qualified, coerce_numbers=True)
         is_power = any(tag_name(ch) == "power" for ch in parsed[1:] if isinstance(ch, list))
         pins_by_unit: Dict[str, Dict[str, SymbolPin]] = {}
         max_unit = 1
@@ -340,12 +458,10 @@ class SymbolLibraryCache:
             u_id = m_u.group(1) if m_u else "1"
             style_id = int(m_u.group(2)) if m_u else 1
             if style_id > 1:
-                # Filter out De Morgan / alternate body style sub-units (e.g. _1_2) so normal style pins aren't overwritten
                 continue
             u_int = int(u_id)
             if u_int > max_unit:
                 max_unit = u_int
-            # KiCad schematic instances share style 0 or 1; store all pins per unit
             for pin_node in iter_children(sub, "pin"):
                 elec_type = str(pin_node[1]) if len(pin_node) > 1 else "passive"
                 g_style = str(pin_node[2]) if len(pin_node) > 2 else "line"
@@ -371,33 +487,81 @@ class SymbolLibraryCache:
                         unit=u_int,
                     )
 
-        sdef = SymbolDef(
+        return SymbolDef(
             lib_id=lib_id,
             qualified_sexpr=qualified,
             pins_by_unit=pins_by_unit,
             is_power=is_power,
             unit_count=max_unit,
         )
-        self._sym_cache[lib_id] = sdef
-        return sdef
+
+    def load(self, lib_id: str) -> SymbolDef:
+        if lib_id in self._sym_cache:
+            return self._sym_cache[lib_id]
+
+        resolved_id = lib_id
+        if ":" not in resolved_id:
+            part = _catalog.lookup_part(resolved_id)
+            if part is not None:
+                resolved_id = part.symbol_id
+            else:
+                raise ValueError(f"Expected 'Library:Symbol' lib_id, got {lib_id!r}")
+
+        lib_name, sym_name = resolved_id.split(":", 1)
+        try:
+            ast = self._resolve_ast(lib_name, sym_name)
+            ast_q = [ast[0], resolved_id, *ast[2:]]
+            qualified = dump_sexpr(ast_q)
+            sdef = self._parse_symbol_def(resolved_id, qualified, parsed=ast_q)
+            self._sym_cache[lib_id] = sdef
+            self._sym_cache[resolved_id] = sdef
+            return sdef
+        except (FileNotFoundError, KeyError):
+            if _catalog_enabled(self.allow_catalog):
+                cat_sexpr = _catalog.generate_symbol_sexpr(resolved_id)
+                if cat_sexpr:
+                    sdef = self._parse_symbol_def(resolved_id, cat_sexpr)
+                    self._sym_cache[lib_id] = sdef
+                    self._sym_cache[resolved_id] = sdef
+                    return sdef
+            raise
+
+    def _build_index(self) -> Dict[str, List[str]]:
+        if self._name_index is not None:
+            return self._name_index
+        idx: Dict[str, List[str]] = {}
+        if self.sym_dir:
+            for lp in sorted(self.sym_dir.glob("*.kicad_sym")):
+                # Lightweight scan without caching full file text for every library
+                raw = lp.read_text(encoding="utf-8", errors="ignore")
+                idx[lp.stem] = re.findall(r'^\t\(symbol\s+"([^"]+)"', raw, re.M)
+        self._name_index = idx
+        return idx
 
     def search(self, query: str, lib_filter: Optional[str] = None, limit: int = 25) -> List[str]:
+        hits: List[str] = []
         if not self.sym_dir:
             box = _pack()
-            return _hits(box.index["symbols"], query, lib_filter, limit) if box else []
-        ql = query.lower()
-        hits: List[str] = []
-        libs = sorted(self.sym_dir.glob("*.kicad_sym"))
-        if lib_filter:
-            libs = [p for p in libs if lib_filter.lower() in p.stem.lower()]
-        for lp in libs:
-            txt = self._lib_text(lp.stem)
-            for m in re.finditer(r'^\t\(symbol\s+"([^"]+)"', txt, re.M):
-                sname = m.group(1)
-                if ql in sname.lower() or ql in f"{lp.stem}:{sname}".lower():
-                    hits.append(f"{lp.stem}:{sname}")
+            if box:
+                hits = _hits(box.index["symbols"], query, lib_filter, limit)
+            elif _catalog_enabled(self.allow_catalog):
+                cands = _catalog.catalog_symbol_ids()
+                hits = [
+                    c for c in cands
+                    if (not lib_filter or lib_filter.lower() in c.split(":", 1)[0].lower())
+                    and _multi_token_match(c, query)
+                ][:limit]
+            return hits
+        idx = self._build_index()
+        hits = _hits(idx, query, lib_filter, limit)
+        if len(hits) < limit and _catalog_enabled(self.allow_catalog):
+            seen = set(hits)
+            for c in _catalog.catalog_symbol_ids():
+                if c not in seen and (not lib_filter or lib_filter.lower() in c.split(":", 1)[0].lower()) and _multi_token_match(c, query):
+                    hits.append(c)
+                    seen.add(c)
                     if len(hits) >= limit:
-                        return hits
+                        break
         return hits
 
 
@@ -409,7 +573,7 @@ class SymbolLibraryCache:
 class PadDef:
     number: str
     pad_type: str        # "smd" | "thru_hole" | "np_thru_hole" | "connect"
-    shape: str           # "rect" | "roundrect" | "circle" | "oval" | "trapezoid"
+    shape: str           # "rect" | "roundrect" | "circle" | "oval" | "trapezoid" | "custom"
     x: float
     y: float
     angle: float
@@ -418,6 +582,9 @@ class PadDef:
     drill_x: float = 0.0
     drill_y: float = 0.0
     layers: Tuple[str, ...] = ()
+    drill_offset_x: float = 0.0
+    drill_offset_y: float = 0.0
+    roundrect_rratio: float = 0.0
 
     @property
     def drill(self) -> float:
@@ -482,9 +649,6 @@ class FootprintDef:
         for p in self.pads:
             bx, by = _fp_local_to_board(fx, fy, rot_deg, p.x, p.y, side)
             if side == "B":
-                # Empirically verified against KiCad 10 fp.Flip(pt, False):
-                # mirrors x across fx and maps pad angle -> (180 - p.angle - rot_deg)?
-                # Check MSOP-10: p.angle=0, rot=0 -> 180; rot=90 -> 90; rot=180 -> 0; rot=270 -> 270
                 ang = (180.0 - rot_deg - p.angle) % 360.0
             else:
                 ang = (p.angle + rot_deg) % 360.0
@@ -503,6 +667,9 @@ class FootprintDef:
                 drill_x=p.drill_x,
                 drill_y=p.drill_y,
                 layers=layers,
+                drill_offset_x=p.drill_offset_x,
+                drill_offset_y=-p.drill_offset_y if side == "B" else p.drill_offset_y,
+                roundrect_rratio=p.roundrect_rratio,
             ))
         return out
 
@@ -523,34 +690,41 @@ def _fp_local_to_board(fx: float, fy: float, rot_deg: float, lx: float, ly: floa
     return (bx_f, by_f)
 
 
-class FootprintLibraryCache:
-    """Caches parsed `.kicad_mod` footprints without requiring `pcbnew`."""
+def _custom_pad_extent(item: List[Any], sx: float, sy: float) -> Tuple[float, float]:
+    """Expand `(sx, sy)` to cover any `(primitives ...)` inside a `custom` pad."""
+    prims = first_child(item, "primitives")
+    if not prims:
+        return sx, sy
+    xs = [-sx * 0.5, sx * 0.5]
+    ys = [-sy * 0.5, sy * 0.5]
+    for g in prims[1:]:
+        if not isinstance(g, list):
+            continue
+        for tag in ("start", "mid", "end", "center"):
+            cn = first_child(g, tag)
+            if cn and len(cn) >= 3:
+                xs.append(float(cn[1]))
+                ys.append(float(cn[2]))
+        pts_n = first_child(g, "pts")
+        if pts_n:
+            for xy in iter_children(pts_n, "xy"):
+                if len(xy) >= 3:
+                    xs.append(float(xy[1]))
+                    ys.append(float(xy[2]))
+    return max(sx, max(xs) - min(xs)), max(sy, max(ys) - min(ys))
 
-    def __init__(self, fp_dir: Optional[Path] = None) -> None:
+
+class FootprintLibraryCache:
+    """Caches parsed `.kicad_mod` footprints without requiring `pcbnew`, with offline `catalog.py` fallback."""
+
+    def __init__(self, fp_dir: Optional[Path] = None, *, allow_catalog: Optional[bool] = None) -> None:
         ensure_kicad_lib_tables()
         self.fp_dir = fp_dir or find_footprint_dir()
+        self.allow_catalog = allow_catalog
         self._cache: Dict[str, FootprintDef] = {}
 
-    def load(self, fp_id: str, extra_search_dirs: Optional[List[Path]] = None) -> FootprintDef:
-        if fp_id in self._cache:
-            return self._cache[fp_id]
-        if ":" not in fp_id:
-            raise ValueError(f"Expected 'Lib.pretty:Footprint' or 'Lib:Footprint', got {fp_id!r}")
-        lib_name, fp_name = fp_id.split(":", 1)
-        pretty_name = lib_name if lib_name.endswith(".pretty") else f"{lib_name}.pretty"
-
-        cand_paths: List[Path] = []
-        for d in (extra_search_dirs or []):
-            cand_paths.append(Path(d) / pretty_name / f"{fp_name}.kicad_mod")
-            cand_paths.append(Path(d) / f"{fp_name}.kicad_mod")
-        if self.fp_dir:
-            cand_paths.append(self.fp_dir / pretty_name / f"{fp_name}.kicad_mod")
-
-        mod_path = next((p for p in cand_paths if p.exists()), None) or (None if self.fp_dir else packed_footprint(fp_id))
-        if mod_path is None:
-            raise FileNotFoundError(f"Footprint '{fp_id}' not found in {[str(c) for c in cand_paths]}")
-
-        tree = parse_sexpr(mod_path.read_text(encoding="utf-8"), coerce_numbers=True)
+    def _parse_mod_text(self, fp_id: str, text: str) -> FootprintDef:
+        tree = parse_sexpr(text, coerce_numbers=True)
         pads: List[PadDef] = []
         cy_xs: List[float] = []
         cy_ys: List[float] = []
@@ -573,21 +747,30 @@ class FootprintLibraryCache:
                 sz = next(iter_children(item, "size"), None)
                 sx = float(sz[1]) if sz and len(sz) > 1 else 0.5
                 sy = float(sz[2]) if sz and len(sz) > 2 else sx
+                if pshape == "custom":
+                    sx, sy = _custom_pad_extent(item, sx, sy)
                 dr = next(iter_children(item, "drill"), None)
                 dx = dy = 0.0
+                dox = doy = 0.0
                 if dr:
                     nums = [float(v) for v in dr[1:] if isinstance(v, (int, float))]
                     if len(nums) == 1:
                         dx = dy = nums[0]
                     elif len(nums) >= 2:
                         dx, dy = nums[0], nums[1]
+                    off_n = first_child(dr, "offset")
+                    if off_n and len(off_n) >= 3:
+                        dox, doy = float(off_n[1]), float(off_n[2])
+                rr = float(child_val(item, "roundrect_rratio", 0.0) or 0.0)
                 ly_node = next(iter_children(item, "layers"), None)
                 lys = tuple(str(v) for v in ly_node[1:]) if ly_node else ()
-                pads.append(PadDef(pnum, ptype, pshape, px, py, pang, sx, sy, dx, dy, lys))
+                pads.append(PadDef(pnum, ptype, pshape, px, py, pang, sx, sy, dx, dy, lys, dox, doy, rr))
             elif t in ("fp_line", "fp_rect", "fp_poly", "fp_circle", "fp_arc"):
                 ly = str(child_val(item, "layer", ""))
-                target_xs = cy_xs if ly in ("F.CrtYd", "B.CrtYd") else (fab_xs if ly in ("F.Fab", "B.Fab") else None)
-                target_ys = cy_ys if ly in ("F.CrtYd", "B.CrtYd") else (fab_ys if ly in ("F.Fab", "B.Fab") else None)
+                is_cy = ly in ("F.CrtYd", "B.CrtYd", "F.Courtyard", "B.Courtyard")
+                is_fab = ly in ("F.Fab", "B.Fab")
+                target_xs = cy_xs if is_cy else (fab_xs if is_fab else None)
+                target_ys = cy_ys if is_cy else (fab_ys if is_fab else None)
                 if target_xs is not None and target_ys is not None:
                     for tag in ("start", "mid", "end", "center"):
                         cnode = next(iter_children(item, tag), None)
@@ -623,7 +806,6 @@ class FootprintLibraryCache:
             elif t == "model" and len(item) >= 2:
                 models.append(str(item[1]))
 
-        # Fallback courtyard from pads if F.CrtYd absent
         if not cy_xs and pads:
             for p in pads:
                 cy_xs.extend([p.x - p.size_x * 0.5 - 0.25, p.x + p.size_x * 0.5 + 0.25])
@@ -633,16 +815,61 @@ class FootprintLibraryCache:
 
         cy_bbox = (min(cy_xs), min(cy_ys), max(cy_xs), max(cy_ys)) if cy_xs else (0.0, 0.0, 0.0, 0.0)
         fab_bbox = (min(fab_xs), min(fab_ys), max(fab_xs), max(fab_ys)) if fab_xs else cy_bbox
+        return FootprintDef(fp_id=fp_id, pads=pads, courtyard_bbox=cy_bbox, fab_bbox=fab_bbox, models=models)
 
-        fdef = FootprintDef(fp_id=fp_id, pads=pads, courtyard_bbox=cy_bbox, fab_bbox=fab_bbox, models=models)
-        self._cache[fp_id] = fdef
-        return fdef
+    def load(self, fp_id: str, extra_search_dirs: Optional[List[Path]] = None) -> FootprintDef:
+        if fp_id in self._cache:
+            return self._cache[fp_id]
+
+        resolved_id = fp_id
+        if ":" not in resolved_id:
+            part = _catalog.lookup_part(resolved_id)
+            if part is not None:
+                resolved_id = part.footprint_id
+            else:
+                raise ValueError(f"Expected 'Lib.pretty:Footprint' or 'Lib:Footprint', got {fp_id!r}")
+
+        lib_name, fp_name = resolved_id.split(":", 1)
+        pretty_name = lib_name if lib_name.endswith(".pretty") else f"{lib_name}.pretty"
+
+        cand_paths: List[Path] = []
+        for d in (extra_search_dirs or []):
+            cand_paths.append(Path(d) / pretty_name / f"{fp_name}.kicad_mod")
+            cand_paths.append(Path(d) / f"{fp_name}.kicad_mod")
+        if self.fp_dir:
+            cand_paths.append(self.fp_dir / pretty_name / f"{fp_name}.kicad_mod")
+
+        mod_path = next((p for p in cand_paths if p.exists()), None) or (
+            None if self.fp_dir else packed_footprint(resolved_id, allow_catalog=self.allow_catalog)
+        )
+        if mod_path is not None:
+            fdef = self._parse_mod_text(resolved_id, mod_path.read_text(encoding="utf-8"))
+            self._cache[fp_id] = fdef
+            self._cache[resolved_id] = fdef
+            return fdef
+
+        if _catalog_enabled(self.allow_catalog):
+            cat_text = _catalog.generate_footprint_sexpr(resolved_id)
+            if cat_text:
+                fdef = self._parse_mod_text(resolved_id, cat_text)
+                self._cache[fp_id] = fdef
+                self._cache[resolved_id] = fdef
+                return fdef
+
+        raise FileNotFoundError(f"Footprint '{fp_id}' not found in {[str(c) for c in cand_paths]}")
 
     def search(self, query: str, lib_filter: Optional[str] = None, limit: int = 25) -> List[str]:
         if not self.fp_dir:
             box = _pack()
-            return _hits(box.index["footprints"], query, lib_filter, limit) if box else []
-        ql = query.lower()
+            if box:
+                return _hits(box.index["footprints"], query, lib_filter, limit)
+            if _catalog_enabled(self.allow_catalog):
+                return [
+                    c for c in _catalog.catalog_footprint_ids()
+                    if (not lib_filter or lib_filter.lower() in c.split(":", 1)[0].lower())
+                    and _multi_token_match(c, query)
+                ][:limit]
+            return []
         hits: List[str] = []
         libs = sorted(self.fp_dir.glob("*.pretty"))
         if lib_filter:
@@ -650,8 +877,16 @@ class FootprintLibraryCache:
         for lp in libs:
             for mp in sorted(lp.glob("*.kicad_mod")):
                 full = f"{lp.stem}:{mp.stem}"
-                if ql in full.lower():
+                if _multi_token_match(full, query):
                     hits.append(full)
                     if len(hits) >= limit:
                         return hits
+        if len(hits) < limit and _catalog_enabled(self.allow_catalog):
+            seen = set(hits)
+            for c in _catalog.catalog_footprint_ids():
+                if c not in seen and (not lib_filter or lib_filter.lower() in c.split(":", 1)[0].lower()) and _multi_token_match(c, query):
+                    hits.append(c)
+                    seen.add(c)
+                    if len(hits) >= limit:
+                        break
         return hits

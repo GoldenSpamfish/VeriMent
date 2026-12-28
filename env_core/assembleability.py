@@ -332,6 +332,21 @@ _TORQUE_TABLE: Dict[Tuple[str, str], Tuple[float, float, float, str, str]] = {
 }
 
 
+def _parse_fastener_dia_mm(sz: str) -> float:
+    import re
+
+    m = re.match(r"^(?:M|BT)(\d+(?:\.\d+)?)\b", sz)
+    if m:
+        return max(0.5, float(m.group(1)))
+    frac = re.match(r"^(\d+)/(\d+)(?:-\d+)?\b", sz)
+    if frac and int(frac.group(2)) > 0:
+        return max(0.5, (int(frac.group(1)) / int(frac.group(2))) * 25.4)
+    num = re.match(r"^#(\d+)(?:-\d+)?\b", sz)
+    if num:
+        return max(0.5, (0.060 + 0.013 * int(num.group(1))) * 25.4)
+    return 3.0
+
+
 def recommend_fastener_torque(
     size: str = "M3",
     thread_engagement: str = "machine_metal",
@@ -344,7 +359,7 @@ def recommend_fastener_torque(
     if row is None:
         # Clean scaling fallback from M3
         base = _TORQUE_TABLE.get(("M3", eng), _TORQUE_TABLE[("M3", "machine_metal")])
-        m = float("".join(ch for ch in sz if ch.isdigit() or ch == ".") or 3.0)
+        m = _parse_fastener_dia_mm(sz)
         scale = (m / 3.0) ** 2.6
         row = (round(base[0] * scale, 2), round(base[1] * scale, 2), round(base[2] * scale, 2), base[3], base[4])
 
@@ -733,12 +748,33 @@ def _changed_triangles_aabb(
     return pts.min(axis=0).astype(np.float64) - pad_mm, pts.max(axis=0).astype(np.float64) + pad_mm
 
 
+def _catalog_max_extents() -> Tuple[float, float]:
+    max_ax = 490.0
+    max_rad = 330.0
+    for tp in TOOL_CATALOG:
+        for seg in tp.axial_segments:
+            max_ax = max(max_ax, float(seg[1]) + 10.0)
+            max_rad = max(max_rad, float(seg[2]) * 0.5 + 10.0)
+        if tp.fixed_radial_body:
+            max_ax = max(max_ax, float(tp.fixed_radial_body[0]) + float(tp.fixed_radial_body[2]))
+            max_rad = max(max_rad, float(tp.fixed_radial_body[1]) + float(tp.fixed_radial_body[2]) * 0.5 + 10.0)
+        if tp.radial_handle:
+            max_rad = max(max_rad, float(tp.radial_handle[1]) + float(tp.radial_handle[2]) * 0.5 + 10.0)
+        if tp.pistol_grip:
+            max_ax = max(max_ax, float(tp.pistol_grip[0]) + float(tp.pistol_grip[2]) + 10.0)
+            max_rad = max(max_rad, float(tp.pistol_grip[1]) + float(tp.pistol_grip[3]) * 0.5 + 10.0)
+    return max_ax, max_rad
+
+
+_MAX_SWEPT_AXIAL_MM, _MAX_SWEPT_RADIAL_MM = _catalog_max_extents()
+
+
 def _fastener_swept_aabb(origin: np.ndarray, axis: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """Conservative AABB enclosing ALL 16 tool envelopes (axial reach + radial handles/swings + back-nut)."""
+    """Conservative AABB enclosing ALL tool envelopes (axial reach + radial handles/swings + back-nut)."""
     ax = axis / max(float(np.linalg.norm(axis)), 1e-12)
-    p0 = origin - ax * 35.0
-    p1 = origin + ax * 345.0
-    perp_ext = 185.0 * np.sqrt(np.maximum(0.0, 1.0 - ax * ax))
+    p0 = origin - ax * 45.0
+    p1 = origin + ax * _MAX_SWEPT_AXIAL_MM
+    perp_ext = _MAX_SWEPT_RADIAL_MM * np.sqrt(np.maximum(0.0, 1.0 - ax * ax))
     return np.minimum(p0, p1) - perp_ext - 2.0, np.maximum(p0, p1) + perp_ext + 2.0
 
 
@@ -1254,24 +1290,36 @@ def load_owned_tools_from_profile() -> Optional[List[str]]:
     import os
     from pathlib import Path
 
-    cand_paths = []
-    if os.environ.get("VERIMENT_PROFILE"):
-        cand_paths.append(Path(os.environ["VERIMENT_PROFILE"]))
-    cand_paths.append(Path.home() / ".veriment" / "profile.yaml")
-    for p in cand_paths:
-        if not p.is_file():
-            continue
-        try:
-            import yaml  # type: ignore
+    def _extract(data: Any) -> Optional[List[str]]:
+        if not isinstance(data, dict):
+            return None
+        ws = data.get("workshop") if isinstance(data.get("workshop"), dict) else {}
+        tools = ws.get("owned_tools") or ws.get("tools") or data.get("owned_tools")
+        if isinstance(tools, list) and tools:
+            valid = [str(t) for t in tools if str(t) in TOOL_BY_ID]
+            if valid:
+                return valid
+        return None
 
-            data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-            tools = (data.get("workshop") or {}).get("tools") or data.get("owned_tools")
-            if isinstance(tools, list) and tools:
-                valid = [str(t) for t in tools if str(t) in TOOL_BY_ID]
-                if valid:
-                    return valid
-        except Exception:
-            continue
+    if os.environ.get("VERIMENT_PROFILE"):
+        p = Path(os.environ["VERIMENT_PROFILE"])
+        if p.is_file():
+            try:
+                import yaml  # type: ignore
+
+                got = _extract(yaml.safe_load(p.read_text(encoding="utf-8")) or {})
+                if got:
+                    return got
+            except Exception:
+                pass
+    try:
+        from env_core import user_profile
+
+        got = _extract(user_profile.load_profile())
+        if got:
+            return got
+    except Exception:
+        pass
     return None
 
 
@@ -1902,16 +1950,22 @@ def audit_assembleability_fast(
         torque = recommend_fastener_torque(size=size, thread_engagement=engagement, drive=drive)
         unique_bits.add(torque["drive_bit"])
 
-        # Fast-path 1: Check slim electric screwdriver envelope (Ø34 body x 175 mm)
+        # Fast-path 1: Check slim electric screwdriver envelope (Ø34 body x 175 mm) respecting torque rating
         clr_body, blk_body = _fast_axial_aabb_clearance_mm(origin, axis, 17.0, 175.0, prep_obs, ign)
         clr_slim, blk_slim = (175.0, None) if blk_body is None else _fast_axial_aabb_clearance_mm(origin, axis, 3.6, 102.0, prep_obs, ign)
 
+        req_torque = float(torque["torque_nm"])
         tool_id: Optional[str] = None
         power_ok = False
-        if blk_body is None:
+        if blk_body is None and req_torque <= TOOL_BY_ID["electric_screwdriver"].max_torque_nm:
             tool_id = "electric_screwdriver"
             power_ok = True
-        elif blk_slim is None:
+        elif blk_body is None and "cordless_drill" in TOOL_BY_ID and req_torque <= TOOL_BY_ID["cordless_drill"].max_torque_nm:
+            clr_drill, blk_drill = _fast_axial_aabb_clearance_mm(origin, axis, 27.0, 210.0, prep_obs, ign)
+            if blk_drill is None:
+                tool_id = "cordless_drill"
+                power_ok = True
+        if tool_id is None and blk_slim is None and req_torque <= TOOL_BY_ID["drill_ext_slim_100"].max_torque_nm:
             # Slim 100mm bit clears; verify drill body clears beyond z=102..220mm
             clr_far, blk_far = _fast_axial_aabb_clearance_mm(origin + axis * 102.0, axis, 27.0, 120.0, prep_obs, ign)
             if blk_far is None:
@@ -1921,12 +1975,12 @@ def audit_assembleability_fast(
         if tool_id is None:
             # Check low-profile right-angle ratchet (23 mm headroom) or short L-key (18 mm headroom)
             clr_head, blk_head = _fast_axial_aabb_clearance_mm(origin, axis, 7.2, 23.0, prep_obs, ign)
-            if blk_head is None:
+            if blk_head is None and req_torque <= TOOL_BY_ID["right_angle_ratchet"].max_torque_nm:
                 # Quick radial swing check for right-angle ratchet
                 ev_r = _evaluate_single_tool(TOOL_BY_ID["right_angle_ratchet"], origin, axis, prep_obs, ign)
                 if ev_r["fits"]:
                     tool_id = "right_angle_ratchet"
-            if tool_id is None:
+            if tool_id is None and req_torque <= TOOL_BY_ID["hex_l_key_short"].max_torque_nm:
                 ev_l = _evaluate_single_tool(TOOL_BY_ID["hex_l_key_short"], origin, axis, prep_obs, ign)
                 if ev_l["fits"]:
                     tool_id = "hex_l_key_short"
@@ -1955,7 +2009,8 @@ def audit_assembleability_fast(
 
         # Check nut counter-hold requirement if loose nut declared without captive hex trap
         if f.get("back_nut") == "loose":
-            back_clr, back_blk = _fast_axial_aabb_clearance_mm(origin, -axis, 11.0, 28.0, prep_obs, ign)
+            back_origin = np.asarray(f.get("back_nut_origin_xyz") or origin, dtype=np.float64)
+            back_clr, back_blk = _fast_axial_aabb_clearance_mm(back_origin, -axis, 11.0, 28.0, prep_obs, ign)
             if back_blk is not None:
                 status = "FAIL" if status != "FAIL" else status
                 issues.append({
@@ -2109,9 +2164,12 @@ def audit_bonding_and_pours(operations: Sequence[Dict[str, Any]]) -> Dict[str, A
                 _flag("FAIL", "SOLVENT_CRAZE_PLASTIC", f"Anaerobic threadlocker (`{mat}`) chemically crazes/cracks {substrates} — omit or use mechanical nyloc/heat-set.")
             if any(s in _LOW_SURFACE_ENERGY for s in substrates) and "polyolefin" not in mat and not op.get("surface_primer"):
                 _flag("FAIL", "LOW_SURFACE_ENERGY_NO_BOND", f"Substrate {substrates} resists `{mat}` adhesion — add mechanical interlock or primer.")
-            if "ca" in mat and near_optics:
+            import re
+
+            is_ca = bool(re.search(r"(?:^|[^a-z])ca(?:[^a-z]|$)|cyano|superglue", mat))
+            if is_ca and near_optics:
                 _flag("WARN", "CA_OPTICS_BLOOM_FOG", "Cyanoacrylate outgassing fogs nearby acrylic/glass optics — switch to silicone RTV, UV optical cement, or low-bloom CA.")
-            if "ca" in mat and gap > 0.20:
+            if is_ca and gap > 0.20:
                 _flag("WARN", "CA_GAP_TOO_WIDE", f"Bondline gap {gap:.2f} mm > 0.20 mm for standard CA — tighten fit or use gap-filling epoxy.")
             if "epoxy" in mat and gap < 0.08:
                 _flag("WARN", "EPOXY_STARVED_JOINT", f"Bondline gap {gap:.2f} mm < 0.08 mm risks starved epoxy joint — add 0.15 mm spacer standoffs.")
@@ -2508,6 +2566,8 @@ class IncrementalAssembleabilitySession:
                     np.array([bm0 - 2.0, bm1 - 2.0, bm2 - 2.0], dtype=np.float64),
                     np.array([bx0 + 2.0, bx1 + 2.0, bx2 + 2.0], dtype=np.float64),
                 )
+            self._body_acc.pop(bn, None)
+            self.body_pack_cache.pop(bn, None)
             self._body_vf.pop(bn, None)
         changed_set = set(changed_bodies) | set(removed_bodies)
         self._body_fp = new_fp
@@ -2536,7 +2596,11 @@ class IncrementalAssembleabilitySession:
             dirty_f: List[Dict[str, Any]] = []
             for f in step_f:
                 fname = str(f["name"])
-                fsig = f"{f.get('origin_xyz')}|{f.get('axis_dir')}|{f.get('size')}|{f.get('thread_engagement')}|{f.get('ignore_bodies')}|{sorted(obs_names)}"
+                fsig = (
+                    f"{f.get('origin_xyz')}|{f.get('axis_dir')}|{f.get('size')}|{f.get('qty')}|"
+                    f"{f.get('drive')}|{f.get('head_dia_mm')}|{f.get('thread_engagement')}|"
+                    f"{f.get('back_nut')}|{f.get('back_nut_origin_xyz')}|{f.get('ignore_bodies')}|{sorted(obs_names)}"
+                )
                 sig_same = (self._fastener_sig.get(fname) == fsig) and (fname in self._fastener_res)
                 spatially_hit = False
                 if sig_same and step_dirty_bodies:
@@ -2870,12 +2934,13 @@ def build_assembly_replay_scene(
             "mean_score_delta": iteration_diff.get("mean_score_delta"),
         }
         # Auto-land on highest-impact changed step (regressed > fixed > upgraded) so iteration diffs appear instantly!
-        best_init = max(
-            range(len(timeline_steps)),
-            key=lambda k: (delta_prio.get(timeline_steps[k].get("delta_kind", "unchanged"), 0), -k),
-        )
-        if delta_prio.get(timeline_steps[best_init].get("delta_kind", "unchanged"), 0) > 0:
-            tl_meta["initial_step"] = best_init
+        if timeline_steps:
+            best_init = max(
+                range(len(timeline_steps)),
+                key=lambda k: (delta_prio.get(timeline_steps[k].get("delta_kind", "unchanged"), 0), -k),
+            )
+            if delta_prio.get(timeline_steps[best_init].get("delta_kind", "unchanged"), 0) > 0:
+                tl_meta["initial_step"] = best_init
     if prev_ghost_meshes:
         tl_meta["has_prev_ghost"] = True
     scene["assembly_timeline"] = tl_meta

@@ -176,53 +176,101 @@ async function decodeEdgesField(body, key, pos) {
 }
 
 /** Smooth shading for a mesh that came without surface directions: blend neighbors, keep corners sharp. */
-export function creased(geo, deg) {
+export function creased(geo, deg, reindex = true) {
   const p = geo.getAttribute('position').array;
   const ix = geo.index ? geo.index.array : null;
-  const n = ix ? ix.length : p.length / 3;
-  const at = (c) => (ix ? ix[c] : c);
+  const n = ix ? ix.length : (p.length / 3) | 0;
+  if (n === 0) return new BufferGeometry();
   const ids = new Map();
   const id = new Uint32Array(n);
   const face = new Float32Array(n); // area-weighted, three numbers per triangle
+  const faceLen = new Float32Array((n / 3) | 0);
   const pos = new Float32Array(n * 3);
+  const OFF = 33554432; // fits +-33,554 mm (+-33.5 m) relative span at 1e-3 mm precision in 26 bits per axis
+  const v0 = (ix ? ix[0] : 0) * 3;
+  const x0 = p[v0] || 0; const y0 = p[v0 + 1] || 0; const z0 = p[v0 + 2] || 0;
   for (let c = 0; c < n; c++) {
-    const v = at(c) * 3;
-    pos.set(p.subarray(v, v + 3), c * 3);
-    const key = `${Math.round(p[v] * 1e3)},${Math.round(p[v + 1] * 1e3)},${Math.round(p[v + 2] * 1e3)}`;
+    const v = (ix ? ix[c] : c) * 3;
+    const px = p[v]; const py = p[v + 1]; const pz = p[v + 2];
+    const co = c * 3;
+    pos[co] = px; pos[co + 1] = py; pos[co + 2] = pz;
+    const key = (BigInt((Math.round((px - x0) * 1000) + OFF) & 0x3ffffff) << 52n)
+      | (BigInt((Math.round((py - y0) * 1000) + OFF) & 0x3ffffff) << 26n)
+      | BigInt((Math.round((pz - z0) * 1000) + OFF) & 0x3ffffff);
     let k = ids.get(key);
     if (k === undefined) ids.set(key, (k = ids.size));
     id[c] = k;
   }
-  const near = Array.from({ length: ids.size }, () => []);
+  const uniqueCount = ids.size;
+  // CSR adjacency list avoids allocating `uniqueCount` JS arrays
+  const degCount = new Uint32Array(uniqueCount);
+  for (let c = 0; c < n; c++) degCount[id[c]]++;
+  const offsets = new Uint32Array(uniqueCount + 1);
+  for (let i = 0; i < uniqueCount; i++) offsets[i + 1] = offsets[i] + degCount[i];
+  const near = new Uint32Array(n);
+  const cursor = new Uint32Array(offsets.subarray(0, uniqueCount));
   for (let t = 0; t < n; t += 3) {
     const a = t * 3;
-    const [ux, uy, uz] = [pos[a + 3] - pos[a], pos[a + 4] - pos[a + 1], pos[a + 5] - pos[a + 2]];
-    const [vx, vy, vz] = [pos[a + 6] - pos[a], pos[a + 7] - pos[a + 1], pos[a + 8] - pos[a + 2]];
-    face[t] = uy * vz - uz * vy;
-    face[t + 1] = uz * vx - ux * vz;
-    face[t + 2] = ux * vy - uy * vx;
-    for (let c = t; c < t + 3; c++) near[id[c]].push(t);
+    const ux = pos[a + 3] - pos[a]; const uy = pos[a + 4] - pos[a + 1]; const uz = pos[a + 5] - pos[a + 2];
+    const vx = pos[a + 6] - pos[a]; const vy = pos[a + 7] - pos[a + 1]; const vz = pos[a + 8] - pos[a + 2];
+    const fx = uy * vz - uz * vy; const fy = uz * vx - ux * vz; const fz = ux * vy - uy * vx;
+    face[t] = fx; face[t + 1] = fy; face[t + 2] = fz;
+    faceLen[(t / 3) | 0] = Math.hypot(fx, fy, fz) || 1;
+    for (let c = t; c < t + 3; c++) { const vid = id[c]; near[cursor[vid]++] = t; }
   }
   const nor = new Float32Array(n * 3);
   const cos = Math.cos((deg * Math.PI) / 180);
   for (let t = 0; t < n; t += 3) {
-    const l = Math.hypot(face[t], face[t + 1], face[t + 2]) || 1;
+    const l = faceLen[(t / 3) | 0];
+    const ftx = face[t]; const fty = face[t + 1]; const ftz = face[t + 2];
     for (let c = t; c < t + 3; c++) {
-      let x = 0;
-      let y = 0;
-      let z = 0;
-      for (const q of near[id[c]]) {
-        const m = Math.hypot(face[q], face[q + 1], face[q + 2]) || 1;
-        if ((face[t] * face[q] + face[t + 1] * face[q + 1] + face[t + 2] * face[q + 2]) / (l * m) < cos) continue;
-        x += face[q];
-        y += face[q + 1];
-        z += face[q + 2];
+      let x = 0; let y = 0; let z = 0;
+      const vid = id[c];
+      const start = offsets[vid]; const end = offsets[vid + 1];
+      for (let j = start; j < end; j++) {
+        const q = near[j];
+        const m = faceLen[(q / 3) | 0];
+        if ((ftx * face[q] + fty * face[q + 1] + ftz * face[q + 2]) / (l * m) < cos) continue;
+        x += face[q]; y += face[q + 1]; z += face[q + 2];
       }
       const m = Math.hypot(x, y, z) || 1;
-      nor.set([x / m, y / m, z / m], c * 3);
+      const o = c * 3;
+      nor[o] = x / m; nor[o + 1] = y / m; nor[o + 2] = z / m;
     }
   }
-  return new BufferGeometry().setAttribute('position', new BufferAttribute(pos, 3)).setAttribute('normal', new BufferAttribute(nor, 3));
+  if (!reindex) {
+    return new BufferGeometry()
+      .setAttribute('position', new BufferAttribute(pos, 3))
+      .setAttribute('normal', new BufferAttribute(nor, 3));
+  }
+  // Re-index shared smooth vertices so GPU buffers & raycasts stay compact
+  const vMap = new Map();
+  const outPos = [];
+  const outNor = [];
+  const outIdx = new Uint32Array(n);
+  for (let c = 0; c < n; c++) {
+    const o = c * 3;
+    const nx = Math.round(nor[o] * 500) + 512;
+    const ny = Math.round(nor[o + 1] * 500) + 512;
+    const nz = Math.round(nor[o + 2] * 500) + 512;
+    const vKey = (BigInt(id[c]) << 33n) | (BigInt(nx & 0x7ff) << 22n) | (BigInt(ny & 0x7ff) << 11n) | BigInt(nz & 0x7ff);
+    let vi = vMap.get(vKey);
+    if (vi === undefined) {
+      vi = (outPos.length / 3) | 0;
+      vMap.set(vKey, vi);
+      outPos.push(pos[o], pos[o + 1], pos[o + 2]);
+      outNor.push(nor[o], nor[o + 1], nor[o + 2]);
+    }
+    outIdx[c] = vi;
+  }
+  const outVerts = (outPos.length / 3) | 0;
+  const idxAttr = outVerts < 65536
+    ? new BufferAttribute(new Uint16Array(outIdx), 1)
+    : new Uint32BufferAttribute(outIdx, 1);
+  return new BufferGeometry()
+    .setAttribute('position', new BufferAttribute(new Float32Array(outPos), 3))
+    .setAttribute('normal', new BufferAttribute(new Float32Array(outNor), 3))
+    .setIndex(idxAttr);
 }
 
 export async function decodeIndicesField(body) {
@@ -805,6 +853,7 @@ export class VeriMent3DViewport {
     this.onHoverChange = typeof options.onHoverChange === 'function' ? options.onHoverChange : null;
     this.onVisibilityChange = typeof options.onVisibilityChange === 'function' ? options.onVisibilityChange : null;
     this.onMeasureChange = typeof options.onMeasureChange === 'function' ? options.onMeasureChange : null;
+    this.onMeasureModeChange = typeof options.onMeasureModeChange === 'function' ? options.onMeasureModeChange : null;
     this.onReplayTick = typeof options.onReplayTick === 'function' ? options.onReplayTick : null;
 
     this.sceneData = null;
@@ -860,6 +909,11 @@ export class VeriMent3DViewport {
     this._selectedMarker = null;
     this._disposed = false;
     this._rafId = 0;
+    this._loadToken = 0;
+    this._needsRender = true;
+    this._annotCamKey = '';
+    this._baseCapSpan = 100;
+    this._explodeListeners = new Set();
 
     this._clipPlane = new Plane(new Vector3(-1, 0, 0), 1e9);
     this._activeClipPlanes = [];
@@ -913,7 +967,8 @@ export class VeriMent3DViewport {
     this.controls.panSpeed = 0.85;
     this.controls.zoomSpeed = 1.1;
     // Immediately cancel smooth camera glide the instant the user interacts with trackpad/mouse
-    this.controls.addEventListener('start', () => { this._camAnim = null; });
+    this.controls.addEventListener('start', () => { this._camAnim = null; this.requestRender(); });
+    this.controls.addEventListener('change', () => { this.requestRender(); });
 
     // Light that comes with the camera, as in CAD programs: every face you look at is lit, from any side.
     this.scene.add(new HemisphereLight(0xffffff, 0x59616e, 0.95));
@@ -1015,36 +1070,55 @@ export class VeriMent3DViewport {
     this._measureGroup = new Group();
     this.scene.add(this._measureGroup);
 
-    // Selection sphere indicator
+    // Selection sphere indicator (clipped by active section plane)
     const selGeo = new SphereGeometry(1, 16, 12);
-    const selMat = new MeshBasicMaterial({ color: 0x3b82f6 });
+    const selMat = new MeshBasicMaterial({ color: 0x3b82f6, clippingPlanes: this._activeClipPlanes });
     this._selectedMarker = new Mesh(selGeo, selMat);
     this._selectedMarker.visible = false;
     this.scene.add(this._selectedMarker);
 
     this._raycaster = new Raycaster();
-    this._ptrDown = { x: 0, y: 0, active: false };
+    this._ptrDown = { x: 0, y: 0, active: false, pointerId: -1 };
     this._bindPointerEvents();
 
     this._resizeObserver = new ResizeObserver(() => this.resize());
     this._resizeObserver.observe(this.container);
     this.resize();
-    this._loop();
+    this.requestRender();
+  }
+
+  requestRender() {
+    if (this._disposed) return;
+    this._needsRender = true;
+    if (!this._rafId) {
+      this._rafId = requestAnimationFrame(() => this._loop());
+    }
+  }
+
+  addExplodeListener(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._explodeListeners.add(fn);
+    return () => { this._explodeListeners.delete(fn); };
   }
 
   _bindPointerEvents() {
     const dom = this.renderer.domElement;
     this._onPtrDown = (e) => {
-      this._ptrDown = { x: e.clientX, y: e.clientY, active: true };
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      this._ptrDown = { x: e.clientX, y: e.clientY, active: true, pointerId: e.pointerId };
     };
     this._onPtrUp = (e) => {
-      if (!this._ptrDown.active) return;
+      if (!this._ptrDown.active || e.pointerId !== this._ptrDown.pointerId) return;
       this._ptrDown.active = false;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       const dx = e.clientX - this._ptrDown.x;
       const dy = e.clientY - this._ptrDown.y;
       if (Math.hypot(dx, dy) <= 5) {
         this._handleClickPick(e);
       }
+    };
+    this._onPtrCancel = () => {
+      this._ptrDown.active = false;
     };
     this._onPtrMove = (e) => {
       this._lastPtrClient = { x: e.clientX, y: e.clientY };
@@ -1059,10 +1133,28 @@ export class VeriMent3DViewport {
       this._lastPtrClient = null;
       this._setHoveredTarget(null, false);
     };
+    this._onKeyDown = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      let changed = false;
+      if (this.measureMode) {
+        this.setMeasureMode(false);
+        this.clearMeasurements();
+        changed = true;
+      }
+      if ((this._selectedMarker && this._selectedMarker.visible) || this._lastPickedBodyName) {
+        if (this._selectedMarker) this._selectedMarker.visible = false;
+        this._lastPickedBodyName = null;
+        if (this.onPickNone) this.onPickNone();
+        changed = true;
+      }
+      if (changed) this.requestRender();
+    };
     dom.addEventListener('pointerdown', this._onPtrDown);
     dom.addEventListener('pointerup', this._onPtrUp);
+    dom.addEventListener('pointercancel', this._onPtrCancel);
     dom.addEventListener('pointermove', this._onPtrMove);
     dom.addEventListener('pointerleave', this._onPtrLeave);
+    window.addEventListener('keydown', this._onKeyDown);
   }
 
   _setHoveredTarget(rec, isHiddenGhost) {
@@ -1219,8 +1311,12 @@ export class VeriMent3DViewport {
   _rebuildMeasureVisuals() {
     this._clearGroup(this._measureGroup);
     this._clearMeasureLabel();
+    this._annotCamKey = '';
 
-    if (!this._measurePts.length) return;
+    if (!this._measurePts.length) {
+      this.requestRender();
+      return;
+    }
 
     const r = Math.max(0.7, this._radius * 0.011);
     for (const pt of this._measurePts) {
@@ -1284,6 +1380,8 @@ export class VeriMent3DViewport {
         });
       }
     }
+    this._annotCamKey = '';
+    this.requestRender();
   }
 
   _handleMeasureClick(e) {
@@ -1326,12 +1424,16 @@ export class VeriMent3DViewport {
   }
 
   setMeasureMode(flag) {
+    const prev = this.measureMode;
     this.measureMode = Boolean(flag);
     if (this.renderer && this.renderer.domElement) {
       this.renderer.domElement.style.cursor = this.measureMode ? 'crosshair' : '';
     }
     if (!this.measureMode && this._measurePts.length === 1) {
       this.clearMeasurements();
+    }
+    if (this.onMeasureModeChange && this.measureMode !== prev) {
+      this.onMeasureModeChange(this.measureMode);
     }
     return this.measureMode;
   }
@@ -1340,7 +1442,9 @@ export class VeriMent3DViewport {
     this._measurePts = [];
     this._clearGroup(this._measureGroup);
     this._clearMeasureLabel();
+    this._annotCamKey = '';
     if (this.onMeasureChange) this.onMeasureChange(null);
+    this.requestRender();
   }
 
   _handleClickPick(e) {
@@ -1393,12 +1497,15 @@ export class VeriMent3DViewport {
     }
     if (!this._pickables.length) return;
     const hits = this._raycaster.intersectObjects(this._pickables, false);
-    // Filter out hidden bodies and hits clipped away by active section plane
+    // Filter out hidden bodies and hits clipped away by active section plane (allow Shift-ghosts when Shift preview is active)
     let hit = null;
     for (const h of hits) {
       if (!h.object.visible) continue;
       const urec = h.object.userData && h.object.userData.record;
-      if (urec && (!urec.wrapper.visible || urec.userHidden)) continue;
+      if (urec) {
+        if (!urec.wrapper.visible) continue;
+        if (urec.userHidden && !(this._shiftGhostActive && urec.replayVisible)) continue;
+      }
       if (this._activeClipPlanes.length > 0 && this._clipPlane.distanceToPoint(h.point) < -1e-4) {
         continue;
       }
@@ -1406,6 +1513,9 @@ export class VeriMent3DViewport {
       break;
     }
     if (!hit) {
+      if (this._selectedMarker) this._selectedMarker.visible = false;
+      this._lastPickedBodyName = null;
+      this.requestRender();
       if (this.onPickNone) this.onPickNone();
       return;
     }
@@ -1417,6 +1527,7 @@ export class VeriMent3DViewport {
     this._selectedMarker.scale.setScalar(r);
     this._selectedMarker.position.copy(pt);
     this._selectedMarker.visible = true;
+    this.requestRender();
 
     let scalarVal = null;
     let scalarName = null;
@@ -1456,9 +1567,12 @@ export class VeriMent3DViewport {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this._annotCamKey = '';
+    this.requestRender();
   }
 
   _clearGroup(grp) {
+    if (!grp) return;
     while (grp.children.length > 0) {
       const ch = grp.children[0];
       grp.remove(ch);
@@ -1472,8 +1586,48 @@ export class VeriMent3DViewport {
     }
   }
 
+  _disposeBodyRecords() {
+    const sharedMats = new Set([
+      this._stencilBackMat,
+      this._stencilFrontMat,
+      this._shiftGhostMat,
+      this._shiftGhostHoverMat,
+      this._shiftGhostEdgeMat,
+    ]);
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    const disposeMat = (m) => {
+      if (m && !sharedMats.has(m) && !disposedMats.has(m)) {
+        disposedMats.add(m);
+        m.dispose();
+      }
+    };
+    for (const rec of this._bodyRecords) {
+      if (rec.wrapper && this.rootGroup) this.rootGroup.remove(rec.wrapper);
+      if (rec.wrapper) {
+        rec.wrapper.traverse((obj) => {
+          if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+            disposedGeos.add(obj.geometry);
+            obj.geometry.dispose();
+          }
+          if (obj.material) {
+            if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
+            else disposeMat(obj.material);
+          }
+        });
+      }
+      disposeMat(rec.cadMat);
+      disposeMat(rec.edgeMat);
+      if (rec.resultMesh) disposeMat(rec.resultMesh.material);
+      if (rec.ghostMesh) disposeMat(rec.ghostMesh.material);
+    }
+    this._bodyRecords = [];
+  }
+
   async loadScene(sceneData, opts = {}) {
-    if (!this.renderer) return;
+    if (!this.renderer || this._disposed) return null;
+    const token = ++this._loadToken;
+    const aborted = () => token !== this._loadToken || this._disposed;
     const preserveCamera = Boolean(opts.preserveCamera && this.sceneData);
     this.sceneData = sceneData;
 
@@ -1487,37 +1641,12 @@ export class VeriMent3DViewport {
     this.replayShowBlocked = false;
     this.replayPinIdx = -1;
     this._activeToolObj = null;
-    // Remove body wrappers directly on rootGroup (keep setupGroup & resultGroup; preserve shared materials)
-    const sharedMats = new Set([
-      this._stencilBackMat,
-      this._stencilFrontMat,
-      this._shiftGhostMat,
-      this._shiftGhostHoverMat,
-      this._shiftGhostEdgeMat,
-    ]);
-    const disposedGeos = new Set();
-    for (const rec of this._bodyRecords) {
-      this.rootGroup.remove(rec.wrapper);
-      rec.wrapper.traverse((obj) => {
-        if (obj.geometry && !disposedGeos.has(obj.geometry)) {
-          disposedGeos.add(obj.geometry);
-          obj.geometry.dispose();
-        }
-        if (obj.material) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) {
-            if (m && !sharedMats.has(m)) m.dispose();
-          }
-        }
-      });
-      if (rec.cadMat && !sharedMats.has(rec.cadMat)) rec.cadMat.dispose();
-      if (rec.edgeMat && !sharedMats.has(rec.edgeMat)) rec.edgeMat.dispose();
-    }
-    this._bodyRecords = [];
+    this._disposeBodyRecords();
     this._pickables = [];
     this._annotations = [];
     this._overlayEl.innerHTML = '';
-    this._selectedMarker.visible = false;
+    this._annotCamKey = '';
+    if (this._selectedMarker) this._selectedMarker.visible = false;
     this._userHiddenSet.clear();
     this._userHiddenStack = [];
     this._userXRaySet.clear();
@@ -1543,12 +1672,17 @@ export class VeriMent3DViewport {
     this.cutToScrewActive = false;
     const bodies = Array.isArray(sceneData.bodies) ? sceneData.bodies : [];
     for (let bi = 0; bi < bodies.length; bi++) {
+      if (aborted()) return null;
       const b = bodies[bi];
       const posArr = await decodePositionsField(b);
+      if (aborted()) return null;
       if (!posArr || !posArr.length) continue;
       const nrmArr = await decodeNormalsField(b);
+      if (aborted()) return null;
       const idxArr = await decodeIndicesField(b);
+      if (aborted()) return null;
       const dispArr = await decodeFloat32Field(b, 'disp_b64', 'disp_gz_b64');
+      if (aborted()) return null;
       if (dispArr && dispArr.length === posArr.length) {
         maxDispScale = Math.max(maxDispScale, Number(b.default_disp_scale || 15.0));
       }
@@ -1564,15 +1698,17 @@ export class VeriMent3DViewport {
       }
       const hasProvidedNormals = Boolean(nrmArr && nrmArr.length === posArr.length);
       const needsSmoothNormals = Boolean(b.result_field || (Array.isArray(b.result_fields) && b.result_fields.length));
+      // One body in several colors: `tones` says which of `palette` each triangle has (needs unindexed triangles)
+      const toned = Boolean(b.tones && b.palette && !hasProvidedNormals && !needsSmoothNormals && !dispArr);
       if (hasProvidedNormals) {
         baseGeo.setAttribute('normal', new BufferAttribute(new Float32Array(nrmArr), 3));
       } else if (needsSmoothNormals) {
         baseGeo.computeVertexNormals();
       } else if (!dispArr) {
-        baseGeo = creased(baseGeo, 32);
+        const rawGeo = baseGeo;
+        baseGeo = creased(rawGeo, 32, !toned);
+        rawGeo.dispose();
       }
-      // One body in several colors: `tones` says which of `palette` each triangle has
-      const toned = b.tones && b.palette && !hasProvidedNormals && !needsSmoothNormals && !dispArr;
       if (toned) {
         const col = new Float32Array(b.tones.length * 9);
         b.tones.forEach((t, i) => { const c = new Color(...b.palette[t]).toArray(); for (let k = 0; k < 9; k++) col[i * 9 + k] = c[k % 3]; });
@@ -1616,6 +1752,12 @@ export class VeriMent3DViewport {
       if (b.show_edges !== false) {
         // The model's own edges when the drawing has them, otherwise wherever the surface turns sharply
         const real = await decodeEdgesField(b, 'edges', posArr);
+        if (aborted()) {
+          if (real) real.dispose();
+          baseGeo.dispose();
+          cadMat.dispose();
+          return null;
+        }
         const edgeGeo = real || new EdgesGeometry(baseGeo, Number(b.edge_angle_deg || 32));
         const dark = !toned && 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2] < 0.24; // black lines vanish on black parts
         edgeMat = new LineBasicMaterial({
@@ -1659,6 +1801,13 @@ export class VeriMent3DViewport {
         : (b.result_field ? [b.result_field] : []);
       for (const rf of rawFields) {
         const values = await decodeFloat32Field(rf, 'values_b64', 'values_gz_b64');
+        if (aborted()) {
+          baseGeo.dispose();
+          cadMat.dispose();
+          if (edgeLines && edgeLines.geometry) edgeLines.geometry.dispose();
+          if (edgeMat) edgeMat.dispose();
+          return null;
+        }
         if (!values || !values.length) continue;
         resultFields.push({
           name: rf.name || 'Field',
@@ -1795,6 +1944,7 @@ export class VeriMent3DViewport {
           : null,
       };
       cadMesh.userData.record = rec;
+      for (const fhMesh of highlightMeshes) fhMesh.userData.record = rec;
       if (!isPrevGhost) this._pickables.push(cadMesh);
       if (resultMesh) {
         resultMesh.userData = { bodyName: rec.name, record: rec };
@@ -1816,6 +1966,7 @@ export class VeriMent3DViewport {
     this._radius = Math.max(5, sizeVec.length() * 0.5);
     if (this._sectionCapMesh) {
       const capSpan = Math.max(40, sizeVec.length() * 3.2);
+      this._baseCapSpan = capSpan;
       this._sectionCapMesh.scale.set(capSpan, capSpan, 1);
       if (this._sectionCapTex) {
         const rep = Math.max(20, Math.min(72, Math.round(capSpan / 14)));
@@ -1947,7 +2098,7 @@ export class VeriMent3DViewport {
       const pos = new Vector3(hs.xyz[0], hs.xyz[1], hs.xyz[2]);
       const sevCol = hs.severity === 'critical' ? 0xef4444 : (hs.severity === 'warn' ? 0xf59e0b : 0x38bdf8);
       const pinGeo = new SphereGeometry(Math.max(0.8, this._radius * 0.018), 14, 10);
-      const pinMat = new MeshBasicMaterial({ color: sevCol });
+      const pinMat = new MeshBasicMaterial({ color: sevCol, clippingPlanes: this._activeClipPlanes });
       const pin = new Mesh(pinGeo, pinMat);
       pin.position.copy(pos);
       this.resultGroup.add(pin);
@@ -2092,8 +2243,7 @@ export class VeriMent3DViewport {
       return this.sectionFlipped;
     }
     if (this.sectionAxis === 'screw' && this.cutToScrewActive) {
-      this._clipPlane.negate();
-      this._syncSectionCapAndStencils();
+      this.setCutToScrew(true);
       return this.sectionFlipped;
     }
     this.setSection(this.sectionAxis, this.sectionFrac);
@@ -2141,8 +2291,8 @@ export class VeriMent3DViewport {
     if (rec.edgeLines) rec.edgeLines.material = rec.edgeMat;
 
     const mat = rec.cadMat;
-    let baseOpacity = rec.baseAlpha !== undefined ? rec.baseAlpha : 1.0;
-    let baseEmissive = 0x000000;
+    let baseOpacity = rec.customAlpha != null ? rec.customAlpha : (rec.baseAlpha !== undefined ? rec.baseAlpha : 1.0);
+    let baseEmissive = rec.customEmissiveHex != null ? rec.customEmissiveHex : 0x000000;
     if (rec.replayBlockerState === 'blocker') {
       mat.color.setHex(0xf59e0b);
       baseEmissive = 0x3a1800;
@@ -2150,18 +2300,21 @@ export class VeriMent3DViewport {
     } else if (rec.replayBlockerState === 'muted') {
       const lum = 0.299 * rec.baseColor.r + 0.587 * rec.baseColor.g + 0.114 * rec.baseColor.b;
       mat.color.setRGB(lum, lum, lum).lerp(new Color(0x475569), 0.55);
-      baseEmissive = 0x000000;
+      baseEmissive = rec.customEmissiveHex != null ? rec.customEmissiveHex : 0x000000;
     } else if (rec.replayBlockerState === 'active') {
       mat.color.copy(rec.baseColor).lerp(new Color(0x60a5fa), 0.16);
-      baseEmissive = 0x000000;
+      baseEmissive = rec.customEmissiveHex != null ? rec.customEmissiveHex : 0x000000;
     } else {
       mat.color.copy(rec.baseColor);
-      baseEmissive = 0x000000;
     }
 
     if (mat.emissive) {
       if (rec.isHovered) {
-        mat.emissive.setHex(rec.replayBlockerState === 'blocker' ? 0x542c08 : 0x1b2d42);
+        mat.emissive.setHex(
+          rec.replayBlockerState === 'blocker'
+            ? 0x542c08
+            : (rec.customEmissiveHex != null ? rec.customEmissiveHex : 0x1b2d42),
+        );
       } else {
         mat.emissive.setHex(baseEmissive);
       }
@@ -2176,12 +2329,13 @@ export class VeriMent3DViewport {
       if (rec.ghostMesh) rec.ghostMesh.visible = false;
       if (rec.edgeLines) rec.edgeLines.visible = this.showEdges;
       for (const fh of rec.highlightMeshes) fh.visible = false;
+      this.requestRender();
       return;
     }
 
     mat.opacity = baseOpacity;
     mat.transparent = baseOpacity < 0.99;
-    mat.depthWrite = true;
+    mat.depthWrite = baseOpacity >= 0.99;
 
     const useResultMesh = Boolean(rec.resultMesh && showResult);
     rec.cadMesh.visible = !useResultMesh;
@@ -2200,6 +2354,7 @@ export class VeriMent3DViewport {
         (fl === 'setup' && showSetup) ||
         (fl === 'result' && showResult);
     }
+    this.requestRender();
   }
 
   _syncSectionCapAndStencils() {
@@ -2208,6 +2363,8 @@ export class VeriMent3DViewport {
     if (this._sectionCapMesh) {
       this._sectionCapMesh.visible = active;
       if (active) {
+        const capSpan = (this._baseCapSpan || 100) * (1 + (this.explodeFrac || 0) * 1.8);
+        this._sectionCapMesh.scale.set(capSpan, capSpan, 1);
         const n = this._clipPlane.normal;
         const pt = new Vector3();
         this._clipPlane.projectPoint(this._center, pt);
@@ -2253,6 +2410,8 @@ export class VeriMent3DViewport {
         if (rec.stencilFront.geometry !== activeGeo) rec.stencilFront.geometry = activeGeo;
       }
     }
+    this._annotCamKey = '';
+    this.requestRender();
   }
 
   _notifyVisibilityChange() {
@@ -2515,7 +2674,8 @@ export class VeriMent3DViewport {
     // 1.32x generous framing margin guarantees 100% of tool handles + battery packs stay cleanly inside frame!
     const needV = (maxAbsY / tanHalfV) * 1.32 + maxNearZ;
     const needH = (maxAbsX / tanHalfH) * 1.32 + maxNearZ;
-    return Math.max(215, needV, needH);
+    const minDist = Math.max(15, this._radius * 0.6);
+    return Math.max(minDist, needV, needH);
   }
 
   setReplayPlaying(flag, speed = null) {
@@ -2529,6 +2689,7 @@ export class VeriMent3DViewport {
         this.setReplayStep(this.replayStepIdx, 0.0, { autoFocus: false });
       }
     }
+    this.requestRender();
   }
 
   focusReplayStep(stepIdx = null, animate = true) {
@@ -2547,12 +2708,13 @@ export class VeriMent3DViewport {
     const visBox = this._getVisibleBodiesBox();
     const visCtr = visBox.getCenter(new Vector3());
     const visSize = visBox.getSize(new Vector3());
-    const visRad = Math.max(40, visSize.length() * 0.5);
-    const aspect = Math.max(0.75, (this.container.clientWidth || 1000) / Math.max(1, this.container.clientHeight || 560));
+    const visRad = Math.max(5, visSize.length() * 0.5);
+    const aspect = Math.max(0.75, (this._lastW || this.container.clientWidth || 1000) / Math.max(1, this._lastH || this.container.clientHeight || 560));
 
     let target = visCtr.clone();
     let bestDir = new Vector3(-0.88, -0.82, 0.48).normalize();
-    let bestDist = Math.max(220, Math.min(visRad * 2.25, 620));
+    const minFrameDist = Math.max(20, this._radius * 0.65);
+    let bestDist = Math.max(minFrameDist, Math.min(visRad * 2.25, Math.max(620, visRad * 3.0)));
 
     if (activeTool && Array.isArray(activeTool.origin) && activeTool.origin.length === 3) {
       const org = new Vector3(Number(activeTool.origin[0]), Number(activeTool.origin[1]), Number(activeTool.origin[2]));
@@ -2588,14 +2750,16 @@ export class VeriMent3DViewport {
       // Center vertically on the tool+screw assembly so long axial drivers zoom ~30% closer without wasted bottom space
       target = org.clone().lerp(toolCtr, 0.78);
 
-      // Collect currently visible OPAQUE CAD meshes as raycast occluders (ignore translucent glass, Prev Rev ghosts & sequence-hidden parts!)
+      // Collect currently visible OPAQUE CAD meshes + world bounding boxes for fast ray-box coarse pruning
       const hiddenSetF = new Set(Array.isArray(ent.hidden_bodies) ? ent.hidden_bodies : []);
       const occluders = [];
+      const occBoxes = [];
       for (const rec of this._bodyRecords) {
         if (rec.isPrevGhost || hiddenSetF.has(rec.name) || rec.userHidden || rec.userXRay) continue;
         if (!rec.wrapper.visible || !rec.cadMesh.visible) continue;
         if (rec.baseAlpha !== undefined && rec.baseAlpha < 0.45) continue;
         occluders.push(rec.cadMesh);
+        occBoxes.push(new Box3().setFromObject(rec.cadMesh));
       }
 
       const screwPt = org.clone().addScaledVector(ax, 6.0);
@@ -2634,35 +2798,31 @@ export class VeriMent3DViewport {
         }
       }
 
-      // Generate 44 diverse candidate viewing angles (12x 24°, 8x 42°, 12x 6°/-16° low, 8x 60°, 4x 72°)
+      // Generate 18 well-stratified candidate viewing angles (6x 24°, 4x 44°, 4x low, 4x 62°)
       const cands = [];
-      for (let i = 0; i < 12; i++) {
-        const az = (i / 12) * Math.PI * 2.0;
+      for (let i = 0; i < 6; i++) {
+        const az = (i / 6) * Math.PI * 2.0;
         const el = 24 * Math.PI / 180;
-        cands.push(new Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)).normalize());
-      }
-      for (let i = 0; i < 8; i++) {
-        const az = ((i + 0.5) / 8) * Math.PI * 2.0;
-        const el = 42 * Math.PI / 180;
-        cands.push(new Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)).normalize());
-      }
-      for (let i = 0; i < 12; i++) {
-        const az = (i / 12) * Math.PI * 2.0;
-        const el = (ax.z < -0.45 ? -16 : 6) * Math.PI / 180;
-        cands.push(new Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)).normalize());
-      }
-      for (let i = 0; i < 8; i++) {
-        const az = (i / 8) * Math.PI * 2.0;
-        const el = 60 * Math.PI / 180;
         cands.push(new Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)).normalize());
       }
       for (let i = 0; i < 4; i++) {
         const az = ((i + 0.5) / 4) * Math.PI * 2.0;
-        const el = 72 * Math.PI / 180;
+        const el = 44 * Math.PI / 180;
+        cands.push(new Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)).normalize());
+      }
+      for (let i = 0; i < 4; i++) {
+        const az = ((i + 0.25) / 4) * Math.PI * 2.0;
+        const el = (ax.z < -0.45 ? -16 : 8) * Math.PI / 180;
+        cands.push(new Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)).normalize());
+      }
+      for (let i = 0; i < 4; i++) {
+        const az = ((i + 0.5) / 4) * Math.PI * 2.0;
+        const el = 62 * Math.PI / 180;
         cands.push(new Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)).normalize());
       }
 
       const ray = new Raycaster();
+      const coarseTargets = [];
       const isClear = (fromPos, toPos, tolMm) => {
         const seg = toPos.clone().sub(fromPos);
         const segLen = seg.length();
@@ -2670,7 +2830,12 @@ export class VeriMent3DViewport {
         ray.set(fromPos, seg.divideScalar(segLen));
         ray.near = 1.0;
         ray.far = Math.max(1.5, segLen - tolMm);
-        const hits = ray.intersectObjects(occluders, false);
+        coarseTargets.length = 0;
+        for (let oi = 0; oi < occluders.length; oi++) {
+          if (ray.ray.intersectsBox(occBoxes[oi])) coarseTargets.push(occluders[oi]);
+        }
+        if (!coarseTargets.length) return true;
+        const hits = ray.intersectObjects(coarseTargets, false);
         return hits.length === 0;
       };
 
@@ -2680,7 +2845,7 @@ export class VeriMent3DViewport {
       let bestScore = -1e9;
       for (const dir of cands) {
         let dCand = this._computeFitDistanceForBox(toolBox, target, dir, aspect);
-        dCand = Math.max(215, Math.min(dCand, Math.max(660, visRad * 2.65)));
+        dCand = Math.max(minFrameDist, Math.min(dCand, Math.max(660, visRad * 2.65)));
         const camPos = target.clone().addScaledVector(dir, dCand);
 
         let sc = 0;
@@ -2707,9 +2872,10 @@ export class VeriMent3DViewport {
         if (hitPt && !hitClear) sc -= 1200;
 
         // Dense spine probes along actual tool barrel / right-angle adapter (zero hidden barrels or beam crossings!)
+        let allSpineClear = true;
         for (const sp of spinePts) {
           if (isClear(camPos, sp, 3.0)) sc += spineClearPts;
-          else sc -= spineBlockPen;
+          else { sc -= spineBlockPen; allSpineClear = false; }
         }
         // Full-width +-18 mm barrel flank check on axial tools so corner posts NEVER hide a drill body while centerline grazes!
         if (!activeTool.fixed_radial_body && spinePts.length >= 3) {
@@ -2724,7 +2890,12 @@ export class VeriMent3DViewport {
         ray.set(camPos, target.clone().sub(camPos).normalize());
         ray.near = 0.5;
         ray.far = 95.0;
-        if (ray.intersectObjects(occluders, false).length > 0) sc -= 1800;
+        coarseTargets.length = 0;
+        for (let oi = 0; oi < occluders.length; oi++) {
+          if (ray.ray.intersectsBox(occBoxes[oi])) coarseTargets.push(occluders[oi]);
+        }
+        const nearWall = coarseTargets.length > 0 && ray.intersectObjects(coarseTargets, false).length > 0;
+        if (nearWall) sc -= 1800;
 
         // Nonlinear barrel-stare avoidance + broadside L-plane / tilt-plane reward!
         const dLong = Math.abs(dir.dot(longVec));
@@ -2747,6 +2918,10 @@ export class VeriMent3DViewport {
           bestDir = dir.clone();
           bestDist = dCand;
         }
+        // Early exit when we already found an unobstructed broadside view
+        if (screwClear && bitClear && midClear && wideClear && hitClear && allSpineClear && !nearWall && dLong < 0.55 && (!hasPlaneN || Math.abs(dir.dot(planeN)) > 0.65)) {
+          break;
+        }
       }
     }
 
@@ -2760,6 +2935,7 @@ export class VeriMent3DViewport {
       this.camera.position.copy(goalPos);
       this.controls.target.copy(target);
       this.controls.update();
+      this.requestRender();
       return;
     }
     this._camAnim = {
@@ -2770,6 +2946,7 @@ export class VeriMent3DViewport {
       fromTgt: this.controls.target.clone(),
       toTgt: target,
     };
+    this.requestRender();
   }
 
   setReplayStep(stepIdx, progress01 = 1.0, opts = {}) {
@@ -3053,6 +3230,7 @@ export class VeriMent3DViewport {
       }
       attr.needsUpdate = true;
     }
+    this.requestRender();
   }
 
   setDispScale(scale) {
@@ -3075,20 +3253,24 @@ export class VeriMent3DViewport {
         rec.ghostMesh.visible = showResult && s > 0.01 && !rec.userHidden && !rec.userXRay;
       }
     }
+    this.requestRender();
   }
 
   setSection(axis, frac) {
-    this.sectionAxis = axis || 'off';
-    if (this.sectionAxis === 'screw') {
+    const cleanAxis = axis || 'off';
+    if (cleanAxis === 'screw') {
+      this.sectionAxis = 'screw';
       return this.setCutToScrew(true);
     }
     this.cutToScrewActive = false;
     this.sectionFrac = Math.max(0.02, Math.min(0.98, Number(frac ?? 0.5)));
-    if (this.sectionAxis === 'off') {
+    if (cleanAxis !== 'x' && cleanAxis !== 'y' && cleanAxis !== 'z') {
+      this.sectionAxis = 'off';
       this._activeClipPlanes.length = 0;
       this._syncSectionCapAndStencils();
       return;
     }
+    this.sectionAxis = cleanAxis;
     const minV = this._bounds.min;
     const maxV = this._bounds.max;
     const sign = this.sectionFlipped ? 1 : -1;
@@ -3110,10 +3292,15 @@ export class VeriMent3DViewport {
 
   setExplode(frac) {
     this.explodeFrac = Math.max(0, Math.min(1, Number(frac || 0)));
+    for (const fn of this._explodeListeners) {
+      try { fn(this.explodeFrac); } catch (_) { /* listener error isolated */ }
+    }
     const dist = this.explodeFrac * this._radius * 0.9;
     for (const rec of this._bodyRecords) {
       rec.wrapper.position.copy(rec.explodeDir).multiplyScalar(dist);
     }
+    this._syncSectionCapAndStencils();
+    this.requestRender();
   }
 
   setViewPreset(preset) {
@@ -3123,8 +3310,10 @@ export class VeriMent3DViewport {
     const box = isReplay ? this._getVisibleBodiesBox() : this._bounds;
     const c = box.getCenter(new Vector3());
     const sz = box.getSize(new Vector3());
-    const rad = Math.max(25, sz.length() * 0.5);
-    const d = rad * (isReplay ? 2.45 : 2.95);
+    const rad = Math.max(0.5, sz.length() * 0.5);
+    const vFov = ((this.camera.fov || 36) * Math.PI) / 180;
+    const aspectFactor = Math.min(1, this.camera.aspect || 1);
+    const d = (rad / Math.max(0.1, Math.sin(vFov * 0.5) * aspectFactor)) * (isReplay ? 1.05 : 1.18);
     const p = new Vector3();
     const customIso = this.sceneData && Array.isArray(this.sceneData.default_view_dir) && this.sceneData.default_view_dir.length === 3
       ? new Vector3(
@@ -3133,11 +3322,20 @@ export class VeriMent3DViewport {
           Number(this.sceneData.default_view_dir[2]),
         ).normalize()
       : null;
-    if (preset === 'front') p.set(c.x, c.y - d, c.z);
-    else if (preset === 'side') p.set(c.x + d, c.y, c.z);
-    else if (preset === 'top') p.set(c.x, c.y - d * 0.02, c.z + d);
-    else if (customIso) p.copy(c).addScaledVector(customIso, d);
-    else p.set(c.x + d * 0.68, c.y - d * 0.68, c.z + d * 0.52); // clean engineering iso
+    const yUp = this.camera.up.y > 0.5;
+    if (yUp) {
+      if (preset === 'front') p.set(c.x, c.y, c.z + d);
+      else if (preset === 'side') p.set(c.x + d, c.y, c.z);
+      else if (preset === 'top') p.set(c.x, c.y + d, c.z + d * 0.02);
+      else if (customIso) p.copy(c).addScaledVector(customIso, d);
+      else p.set(c.x + d * 0.68, c.y + d * 0.52, c.z + d * 0.68);
+    } else {
+      if (preset === 'front') p.set(c.x, c.y - d, c.z);
+      else if (preset === 'side') p.set(c.x + d, c.y, c.z);
+      else if (preset === 'top') p.set(c.x, c.y - d * 0.02, c.z + d);
+      else if (customIso) p.copy(c).addScaledVector(customIso, d);
+      else p.set(c.x + d * 0.68, c.y - d * 0.68, c.z + d * 0.52); // clean engineering iso
+    }
 
     this.camera.near = Math.max(0.05, this._radius * 0.0025);
     this.camera.far = Math.max(2000, this._radius * 60);
@@ -3145,14 +3343,20 @@ export class VeriMent3DViewport {
     this.controls.target.copy(c);
     this.camera.updateProjectionMatrix();
     this.controls.update();
+    this.requestRender();
   }
 
   _updateAnnotations() {
     if ((!this._annotations.length && !this._measureLabelEl) || !this.renderer) return;
-    const w = this.container.clientWidth || 1;
-    const h = this.container.clientHeight || 1;
+    const w = this._lastW || 1;
+    const h = this._lastH || 1;
+    const m = this.camera.matrixWorldInverse.elements;
+    const camKey = `${w}x${h}|${this.layerMode}|${this._activeClipPlanes.length}|${this._clipPlane.constant.toFixed(3)}|${m[0].toFixed(3)},${m[5].toFixed(3)},${m[10].toFixed(3)},${m[12].toFixed(2)},${m[13].toFixed(2)},${m[14].toFixed(2)}`;
+    if (camKey === this._annotCamKey) return;
+    this._annotCamKey = camKey;
     const showSetup = this.layerMode === 'setup' || this.layerMode === 'both';
     const showResult = this.layerMode === 'result' || this.layerMode === 'both';
+    const clipActive = this._activeClipPlanes.length > 0;
     const v = new Vector3();
     const placed = [];
     for (const a of this._annotations) {
@@ -3160,7 +3364,7 @@ export class VeriMent3DViewport {
         a.layer === 'both' ||
         (a.layer === 'setup' && showSetup) ||
         (a.layer === 'result' && showResult);
-      if (!layerVis) {
+      if (!layerVis || (clipActive && this._clipPlane.distanceToPoint(a.worldPos) < -1e-3)) {
         a.el.style.display = 'none';
         continue;
       }
@@ -3203,10 +3407,10 @@ export class VeriMent3DViewport {
   }
 
   _loop() {
+    this._rafId = 0;
     if (this._disposed) return;
-    this._rafId = requestAnimationFrame(() => this._loop());
-    this.resize();
     const now = performance.now();
+    let keepGoing = false;
     if (this.replayPlaying && this.replaySteps.length > 0) {
       const dt = Math.min(0.1, Math.max(0.0, (now - (this._lastFrameMs || now)) / 1000.0));
       this._lastFrameMs = now;
@@ -3218,6 +3422,8 @@ export class VeriMent3DViewport {
       }
       this.setReplayStep(this.replayStepIdx, nextP, { autoFocus: false });
       if (this.onReplayTick) this.onReplayTick(this.replayStepIdx, nextP, this.replayPlaying);
+      if (this.replayPlaying) keepGoing = true;
+      this._needsRender = true;
     } else {
       this._lastFrameMs = now;
     }
@@ -3228,26 +3434,54 @@ export class VeriMent3DViewport {
       this.camera.position.lerpVectors(this._camAnim.fromPos, this._camAnim.toPos, ease);
       this.controls.target.lerpVectors(this._camAnim.fromTgt, this._camAnim.toTgt, ease);
       if (u >= 1.0) this._camAnim = null;
+      else keepGoing = true;
+      this._needsRender = true;
     }
-    if (this.controls) this.controls.update();
-    if (this.renderer && this.scene && this.camera) {
+    const ctrlMoved = Boolean(this.controls && this.controls.update());
+    if (ctrlMoved) {
+      keepGoing = true;
+      this._needsRender = true;
+    }
+    if (this._needsRender && this.renderer && this.scene && this.camera) {
+      this._needsRender = false;
       this.renderer.render(this.scene, this.camera);
       this._updateAnnotations();
+    }
+    if (keepGoing || this._needsRender) {
+      this._rafId = requestAnimationFrame(() => this._loop());
     }
   }
 
   dispose() {
     this._disposed = true;
-    if (this._rafId) cancelAnimationFrame(this._rafId);
-    if (this._resizeObserver) this._resizeObserver.disconnect();
+    this._loadToken++;
+    if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
+    if (this._resizeObserver) { this._resizeObserver.disconnect(); this._resizeObserver = null; }
     if (this.renderer && this.renderer.domElement) {
       const dom = this.renderer.domElement;
       if (this._onPtrDown) dom.removeEventListener('pointerdown', this._onPtrDown);
       if (this._onPtrUp) dom.removeEventListener('pointerup', this._onPtrUp);
+      if (this._onPtrCancel) dom.removeEventListener('pointercancel', this._onPtrCancel);
       if (this._onPtrMove) dom.removeEventListener('pointermove', this._onPtrMove);
       if (this._onPtrLeave) dom.removeEventListener('pointerleave', this._onPtrLeave);
     }
+    if (this._onKeyDown) window.removeEventListener('keydown', this._onKeyDown);
     this.clearMeasurements();
+    this._clearGroup(this.setupGroup);
+    this._clearGroup(this.resultGroup);
+    this._clearGroup(this.replayToolGroup);
+    this._clearGroup(this.replayPinGroup);
+    this._disposeBodyRecords();
+    if (this._selectedMarker) {
+      if (this.scene) this.scene.remove(this._selectedMarker);
+      if (this._selectedMarker.geometry) this._selectedMarker.geometry.dispose();
+      if (this._selectedMarker.material) this._selectedMarker.material.dispose();
+      this._selectedMarker = null;
+    }
+    this._pickables = [];
+    this._pinPickables = [];
+    this._annotations = [];
+    this._explodeListeners.clear();
     if (this._stencilBackMat) this._stencilBackMat.dispose();
     if (this._stencilFrontMat) this._stencilFrontMat.dispose();
     if (this._shiftGhostMat) this._shiftGhostMat.dispose();
@@ -3258,7 +3492,7 @@ export class VeriMent3DViewport {
       if (this._sectionCapMesh.geometry) this._sectionCapMesh.geometry.dispose();
       if (this._sectionCapMesh.material) this._sectionCapMesh.material.dispose();
     }
-    if (this.controls) this.controls.dispose();
+    if (this.controls) { this.controls.dispose(); this.controls = null; }
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer = null;

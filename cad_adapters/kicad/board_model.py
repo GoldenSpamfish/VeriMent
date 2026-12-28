@@ -28,11 +28,13 @@ import re
 import struct
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from cad_adapters.kicad import board_check as bc, parts3d
+from cad_adapters.kicad import board_check as bc, catalog as _catalog, parts3d
 from cad_adapters.kicad.fab import Fab
+from cad_adapters.kicad.schematic import sym_pin_world
 from cad_adapters.kicad.sexpr import child_float, child_val, first_child, iter_children, parse_sexpr, tag_name
+from cad_adapters.kicad.stackup import solder_mask_palette
 
-VERSION = 4
+VERSION = 5
 
 
 def _r(v: float, n: int = 3) -> float:
@@ -65,7 +67,7 @@ def extras(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
 
         sys_yaml = yaml.safe_load((Path(project) / "system.yaml").read_text(encoding="utf-8")) or {}
         boards = ((sys_yaml.get("electronics") or {}).get("boards")) or []
-    except Exception:  # noqa: BLE001 - a broken system.yaml has its own place to complain
+    except Exception:  # noqa: BLE001
         boards = []
     for b in boards if isinstance(boards, list) else []:
         if isinstance(b, dict) and b.get("kicad_pcb") and (Path(project) / str(b["kicad_pcb"])).resolve() == pcb:
@@ -87,24 +89,48 @@ def extras(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def carries(width: float, thick: float, inner: bool, rise: float = 10.0) -> float:
-    """Amps for a copper track that warms by `rise` °C (IPC-2221)."""
+    """Amps for a copper track that warms by `rise` °C (IPC-2221 baseline)."""
     mils2 = (width / 0.0254) * (thick / 0.0254)
-    return (0.024 if inner else 0.048) * rise**0.44 * mils2**0.725
+    return (0.024 if inner else 0.048) * max(rise, 0.5) ** 0.44 * mils2**0.725
+
+
+def carries_ipc2152(
+    width: float,
+    thick: float,
+    inner: bool,
+    rise: float = 10.0,
+    *,
+    has_plane: bool = True,
+    board_thick_mm: float = 1.6,
+) -> float:
+    """IPC-2152 track ampacity estimate backed by `library/pcb/pcb_standards.yaml` (KICAD-25)."""
+    area_mil2 = max((width / 0.0254) * (thick / 0.0254), 1e-4)
+    dt = max(float(rise), 0.5)
+    try:
+        from env_core.electronics_lib import _ipc2152_params
+        _, k, b, c, int_mult, plane_mult, _ = _ipc2152_params()
+    except Exception:
+        k, b, c, int_mult, plane_mult = 0.0647, 0.4281, 0.6732, 0.80, 1.38
+    # Canonical IPC-2152 universal curve is already the no-plane baseline (1.6 mm FR-4, still air)
+    inner_mod = int_mult if inner else 1.0
+    plane_mod = plane_mult if has_plane else 1.0
+    thick_mod = min(1.25, max(0.80, (board_thick_mm / 1.6) ** 0.18))
+    return float(k * inner_mod * plane_mod * thick_mod * (dt ** b) * (area_mil2 ** c))
 
 
 # --- Schematic ----------------------------------------------------------------------------------
 
 
-def schematic(path: Path) -> Dict[str, Any]:
+def schematic(path: Path, *, schematic_obj: Optional[bc.Schematic] = None) -> Dict[str, Any]:
     """The drawing as simple strokes and words, each tagged with its part or net."""
-    s = bc.Schematic(path)
+    s = schematic_obj if schematic_obj is not None else bc.Schematic(path)
     net_at = {k: n for n, ps in s.nets.items() for k in {s._find(p["key"]) for p in ps}}
     sheets: List[Dict[str, Any]] = []
 
     def sheet(file: Path, where: str, title: str, depth: int) -> None:
         tree = parse_sexpr(file.read_text(encoding="utf-8"), coerce_numbers=True)
         name = lambda p: net_at.get(s._find((where, round(p[0], 2), round(p[1], 2))), "").lstrip("/")  # noqa: E731
-        L: List[Any] = []  # [kind, tag, ...]
+        L: List[Any] = []
         for w in iter_children(tree, "wire"):
             a, b = bc._pts(w)[0], bc._pts(w)[-1]
             L.append(["w", name(a), _r(a[0]), _r(a[1]), _r(b[0]), _r(b[1])])
@@ -146,15 +172,11 @@ def schematic(path: Path) -> Dict[str, Any]:
             power = raw is not None and first_child(raw, "power") is not None
             props = {str(q[1]): q for q in iter_children(sy, "property")}
             ref = str(props["Reference"][2]) if "Reference" in props else "?"
-            c, sn = math.cos(math.radians(rot)), math.sin(math.radians(rot))
 
+            # Use shared KiCad-exact rotate-first-then-mirror transform (KICAD-10)
             def put(px: float, py: float) -> Tuple[float, float]:
-                if mir == "x":
-                    py = -py
-                elif mir == "y":
-                    px = -px
-                qx, qy = (px * c - py * sn, px * sn + py * c)
-                return _r(x + qx), _r(y - qy)  # library drawings have y up
+                wx, wy = sym_pin_world(x, y, rot, px, py, mir)
+                return _r(wx), _r(wy)
 
             hide_n = raw is not None and _hides(raw, "pin_numbers")
             hide_m = raw is not None and _hides(raw, "pin_names")
@@ -210,7 +232,7 @@ def schematic(path: Path) -> Dict[str, Any]:
         sheets.append({"title": title or str(child_val(tb, "title", "")) or file.stem.replace("_", " "), "items": L, "paper": page})
         if depth < 6:
             for sh in iter_children(tree, "sheet"):
-                props = {str(q[1]): str(q[2]) for q in iter_children(sh, "property")}
+                props = {str(q[1]): str(q[2]) for q in iter_children(sh, "property") if len(q) > 2}
                 sub, label = props.get("Sheetfile") or props.get("Sheet file"), props.get("Sheetname") or props.get("Sheet name") or "Sheet"
                 a, z = first_child(sh, "at"), first_child(sh, "size")
                 L.append(["B", label, _r(a[1]), _r(a[2]), _r(z[1]), _r(z[2])])
@@ -283,7 +305,6 @@ def matrix(g: Any, thick: float) -> List[List[float]]:
     c, s = math.cos(a), math.sin(a)
     if not back:
         return [[c, -s, 0, x], [s, c, 0, -y], [0, 0, 1, 0]]
-    # Turned over about its own y axis (the file keeps such a part turned by half a turn more), then turned with the board
     return [[c, s, 0, x], [s, -c, 0, -y], [0, 0, -1, -thick]]
 
 
@@ -335,12 +356,33 @@ def heatsink(ref: str, parts: Mapping[str, Dict[str, Any]], gap: float = 0.5) ->
     return {"w": _r(2 * hx, 1), "d": _r(2 * hy, 1), "at": [_r(cx), _r(cy)], "seat": _r(top, 2), "stops": [n[0] for n in touch[:4]], "clear": _r(max((n[3] for n in near if n[1] < 25 and n[2] < 25), default=top) - top + gap, 1), "open": hx >= 25 and hy >= 25}
 
 
+def export_connector_ports(board_data: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Export PCB connectors in `views/wiring.yaml` `devices.<board>.ports` schema so Board & Wiring modes share one truth (KICAD-04)."""
+    ports: Dict[str, Dict[str, Any]] = {}
+    for p in board_data.get("parts") or []:
+        if p.get("kind") != "connector":
+            continue
+        cf = p.get("connector_family") or {}
+        pins_map = {str(q["n"]): (q["net"] or q["name"] or "") for q in p.get("pins") or [] if q.get("n")}
+        ports[p["ref"]] = {
+            "type": cf.get("type") or f"plug-{max(1, len(pins_map))}",
+            "label": p.get("value") or p["ref"],
+            "pins": pins_map,
+            "family": cf.get("family", ""),
+            "rated_amps": cf.get("rated_amps"),
+            "gauge_awg": cf.get("gauge_awg"),
+            "mating_part": cf.get("mating_part", ""),
+        }
+    return ports
+
+
 def build(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
-    """All of it, as plain data."""
+    """All of it, as plain data. Parses `.kicad_pcb` and `.kicad_sch` ONCE (eliminating 7x redundant parsing — KICAD-23)."""
     project, pcb = Path(project).resolve(), Path(pcb).resolve()
     tree = parse_sexpr(pcb.read_text(encoding="utf-8"), coerce_numbers=True)
-    fab, rules = Fab(pcb), bc.Rules(pcb)
-    B = fab.board
+    B = bc.Board(pcb, tree=tree)
+    rules = bc.Rules(pcb)
+    fab = Fab(pcb, tree=tree, board=B)
     say = extras(project, pcb, view)
     thick = child_float(first_child(tree, "general") or [None], "thickness", 1.6)
     copper = {}
@@ -351,25 +393,28 @@ def build(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
     sch_path = pcb.with_suffix(".kicad_sch")
     sch = bc.Schematic(sch_path) if sch_path.is_file() else None
 
-    # Parts
-    names = [p for _, p in parts3d.footprints(pcb)]
-    shape = parts3d.shapes(names)
+    # Parts (parsed once from shared `tree`)
+    fp_pairs = parts3d.footprints(pcb, tree=tree)
+    names = [p for _, p in fp_pairs]
+    shape = parts3d.shapes(names, board_thick=thick)
     pin_name = {(p["ref"], p["num"]): p for p in (sch.pins if sch else []) if not p["power"]}
     parts: Dict[str, Dict[str, Any]] = {}
+    placed_refs: List[Tuple[str, Any, parts3d.Print]] = []
     net_name = {str(n[1]): str(n[2]) for n in iter_children(tree, "net") if len(n) > 2}
 
     def net_of(q: Any) -> str:
         c = first_child(q, "net")
         return "" if not c or len(c) < 2 else str(c[2]) if len(c) > 2 else net_name.get(str(c[1]), str(c[1]))
 
-    for g, p in parts3d.footprints(pcb):
+    for g, p in fp_pairs:
         words = {str(q[1]).lower(): str(q[2]) for q in [*iter_children(g, "property"), *iter_children(g, "fp_text")] if len(q) > 2}
         ref = words.get("reference", "") or f"?{len(parts)}"
         while ref in parts:
             ref += "'"
+        placed_refs.append((ref, g, p))
         x, y, rot, back = _place(g)
         m = matrix(g, thick)
-        s = shape[p.name]
+        s = shape[p.shape_key()]
         pins, seen = [], set()
         for q in iter_children(g, "pad"):
             n = str(q[1])
@@ -378,7 +423,26 @@ def build(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
                 sp = pin_name.get((ref, n)) or {}
                 pins.append({"n": n, "name": _pin(sp.get("name"), n), "net": net_of(q).lstrip("/"), "type": sp.get("kind", "")})
         kind = parts3d.kind_of(p.name)
-        row = {"ref": ref, "value": words.get("value", ""), "package": p.name.split(":")[-1], "kind": kind, "side": "bottom" if back else "top", "x": _r(x), "y": _r(y), "rot": _r(rot, 1), "pins": pins, "height": s["height"], "shape": s["source"], "why": s["why"], "fp": p.name}
+        row: Dict[str, Any] = {
+            "ref": ref,
+            "value": words.get("value", ""),
+            "package": p.name.split(":")[-1],
+            "kind": kind,
+            "side": "bottom" if back else "top",
+            "x": _r(x),
+            "y": _r(y),
+            "rot": _r(rot, 1),
+            "pins": pins,
+            "height": s["height"],
+            "shape": s["source"],
+            "why": s["why"],
+            "fp": p.name,
+        }
+        # Attach canonical connector_family metadata so Board & Wiring modes share one truth (KICAD-04)
+        if kind == "connector":
+            cf = _catalog.connector_family_for_footprint(p.name, pin_count=len(pins) or None)
+            if cf:
+                row["connector_family"] = cf
         extra = {k: v for k, v in ((str(q[1]), str(q[2])) for q in iter_children(g, "property") if len(q) > 2) if k not in ("Reference", "Value", "Footprint", "Description", "KiLib_Generator") and not k.startswith("ki_") and v and v != "~" and len(v) < 200}
         if extra:
             row["fields"] = dict(list(extra.items())[:12])
@@ -396,14 +460,15 @@ def build(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
             row["plug"] = {"dir": d, "plug": float(mine.get("plug", plug["plug"])), "wire": float(mine.get("wire", plug["wire"])), "given": bool(mine)}
             row["plug"]["room"] = _room(box, d, row["plug"]["plug"], row["plug"]["wire"], p, m)
         parts[ref] = row
+
     for ref, p in parts.items():
         if p.get("plug"):
             r = p["plug"]["room"]
             p["plug"]["hits"] = [o for o, q in parts.items() if o != ref and q.get("box3") and all(q["box3"][i] < r[i + 3] - 0.05 and q["box3"][i + 3] > r[i] + 0.05 for i in range(3))]
             e = B.outline.bounds
             d = p["plug"]["dir"]
-            out = {(1, 0): r[3] - e[2], (-1, 0): e[0] - r[0], (0, 1): r[4] + e[1], (0, -1): -e[3] - r[1]}.get((round(d[0]), round(d[1])))
-            p["plug"]["past_edge"] = _r(max(out, 0), 1) if out is not None else None
+            out_edge = {(1, 0): r[3] - e[2], (-1, 0): e[0] - r[0], (0, 1): r[4] + e[1], (0, -1): -e[3] - r[1]}.get((round(d[0]), round(d[1])))
+            p["plug"]["past_edge"] = _r(max(out_edge, 0), 1) if out_edge is not None else None
         if p.get("watts") or p["kind"] == "ic":
             h = heatsink(ref, parts)
             if h:
@@ -411,7 +476,13 @@ def build(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
                 if p.get("watts") and say["air_c"] is not None and say["limit_c"] is not None and p["watts"] > 0:
                     h["need"] = _r((float(say["limit_c"]) - float(say["air_c"])) / p["watts"], 1)
 
-    # Nets
+    # Nets (with configured thermal rise budget & IPC-2152 estimate — KICAD-25)
+    has_plane = any(it.type == "Zone" for it in B.items)
+    temp_rise = (
+        max(5.0, float(say["limit_c"]) - float(say["air_c"]))
+        if (say["air_c"] is not None and say["limit_c"] is not None and float(say["limit_c"]) > float(say["air_c"]))
+        else 10.0
+    )
     nets: Dict[str, Dict[str, Any]] = {}
 
     def of(n: str) -> Dict[str, Any]:
@@ -433,16 +504,17 @@ def build(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
                 e = of(n)
                 e["length"] += sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
                 e["layers"].add(ly)
-                a = carries(w, copper.get(ly, 0.035), ly not in outer)
-                if e["thin"] is None or a < e["thin"]["amps"]:
-                    e["thin"] = {"mm": _r(w), "layer": ly, "amps": _r(a, 1), "at": [_r(v) for v in pts[0]]}
+                cu_t = copper.get(ly, 0.035)
+                a_2152 = carries_ipc2152(w, cu_t, ly not in outer, rise=temp_rise, has_plane=has_plane, board_thick_mm=thick)
+                if e["thin"] is None or a_2152 < e["thin"]["amps"]:
+                    e["thin"] = {"mm": _r(w), "layer": ly, "amps": _r(a_2152, 1), "rise_c": _r(temp_rise, 1), "at": [_r(v) for v in pts[0]]}
         for s, at, fn, n, pin in L.flashes:
             if fn == "ViaPad":
                 continue
             from shapely import affinity
 
             draw[ly]["pads"].append([n.lstrip("/"), pin.replace(",", "."), _r(at[0]), _r(at[1]), _rings(affinity.translate(s, *at), 0.004)])
-            if n and fn.startswith("SMD"):  # a through-hole pin is on every layer, which says nothing
+            if n and fn.startswith("SMD"):
                 of(n)["layers"].add(ly)
     for it in B.items:
         if it.type in ("Zone", "Graphic"):
@@ -471,7 +543,7 @@ def build(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
                 e[k] = src[n]
         pins = [pin_name.get(tuple(a.rsplit(".", 1))) for a in e["pads"]]
         e["power"] = any(q and str(q["kind"]).startswith("power") for q in pins) or bool(re.match(r"[+-]?\d*V|GND|VCC|VDD|VBUS|VSS", n)) or n.startswith("+")
-    # Everything else that is drawn
+
     side = {}
     for f in "FB":
         words = []
@@ -479,30 +551,67 @@ def build(project: Path, pcb: Path, view: Mapping[str, Any]) -> Dict[str, Any]:
             words.append(_rings(fab.shape(f"{f}.{w}").intersection(B.outline.buffer(5)), 0.02))
         side[f] = {"silk": words[0], "mask": words[1], "paste": words[2]}
     holes = [[_r(d), *map(_r, (a[0], a[1], b[0], b[1])), int(pl)] for d, a, b, pl, _ in fab.drills]
-    rep = bc.check_board(pcb, sch_path if sch else None)
-    issues = [{"text": v["description"], "type": v["type"], "bad": v["severity"] == "error", "items": [i["description"] for i in v["items"]], "at": [_r(v["items"][0]["pos"]["x"]), _r(v["items"][0]["pos"]["y"])] if v["items"] and v["items"][0].get("pos") else None} for v in [*rep["violations"], *rep["unconnected_items"], *rep["schematic_parity"]] if not v.get("excluded")]
+
+    # Reuse already-parsed Board, Rules, and Schematic (ZERO duplicate parsing — KICAD-23)
+    rep = bc.check_board(pcb, sch_path if sch else None, board=B, rules=rules, schematic_obj=sch)
+    poke_yoke = bc.check_connector_poke_yoke(B)
+    all_v = [*rep["violations"], *rep["unconnected_items"], *rep["schematic_parity"], *poke_yoke]
+    issues = [
+        {
+            "text": v["description"],
+            "type": v["type"],
+            "bad": v["severity"] == "error",
+            "items": [i["description"] for i in v["items"]],
+            "at": [_r(v["items"][0]["pos"]["x"]), _r(v["items"][0]["pos"]["y"])] if v["items"] and v["items"][0].get("pos") else None,
+        }
+        for v in all_v
+        if not v.get("excluded")
+    ]
     b = B.outline.bounds
     tall = {s: max((p["height"] for p in parts.values() if p["side"] == s), default=0.0) for s in ("top", "bottom")}
-    under = max((-3.0 for p in names if any(q["kind"] == "thru_hole" for q in p.pads)), default=0.0)
-    out = {"name": pcb.stem, "size": [_r(b[2] - b[0], 2), _r(b[3] - b[1], 2)], "box": [_r(v) for v in b], "thick": _r(thick, 2), "layers": B.layers, "copper": {k: _r(v, 4) for k, v in copper.items()}, "stack": stack, "outline": _rings(B.outline, 0.005), "parts": list(parts.values()), "nets": sorted(nets.values(), key=lambda n: (not n["power"], n["name"])), "draw": draw, "vias": vias, "holes": holes, "side": side, "issues": issues, "tall": tall, "tails": under, "air_c": say["air_c"], "limit_c": say["limit_c"], "schematic": schematic(sch_path) if sch else None, "file": pcb.relative_to(project).as_posix() if project in pcb.parents else pcb.name}
+    under = max((-(thick + 1.2) for p in names if any(q["kind"] == "thru_hole" for q in p.pads)), default=0.0)
+    out = {
+        "name": pcb.stem,
+        "size": [_r(b[2] - b[0], 2), _r(b[3] - b[1], 2)],
+        "box": [_r(v) for v in b],
+        "thick": _r(thick, 2),
+        "mask_color": fab.mask_color,
+        "layers": B.layers,
+        "copper": {k: _r(v, 4) for k, v in copper.items()},
+        "stack": stack,
+        "outline": _rings(B.outline, 0.005),
+        "parts": list(parts.values()),
+        "nets": sorted(nets.values(), key=lambda n: (not n["power"], n["name"])),
+        "draw": draw,
+        "vias": vias,
+        "holes": holes,
+        "side": side,
+        "issues": issues,
+        "tall": tall,
+        "tails": _r(under, 2),
+        "air_c": say["air_c"],
+        "limit_c": say["limit_c"],
+        "schematic": schematic(sch_path, schematic_obj=sch) if sch else None,
+        "file": pcb.relative_to(project).as_posix() if project in pcb.parents else pcb.name,
+    }
+    out["connector_ports"] = export_connector_ports(out)
     out["models_wanted"] = len(parts3d.wanted(names))
     out["heat"] = heat(pcb, say)
     for ref, t in ((out["heat"] or {}).get("parts") or {}).items():
         if ref in parts:
             parts[ref]["temp"] = t
-    out["scene"] = scene(pcb, out, shape, B.outline, holes, thick)
+    out["scene"] = scene(pcb, out, shape, B.outline, holes, thick, fab=fab, placed_refs=placed_refs)
     return out
 
 
 def _room(b: Sequence[float], d: Sequence[float], plug: float, wire: float, p: Any, m: Any) -> List[float]:
-    """The space a plug and its wires take: the housing's own section, carried on in the plug's direction."""
     r = list(b)
     k = max(range(3), key=lambda i: abs(d[i]))
     if d[k] > 0:
         r[k], r[k + 3] = b[k + 3], b[k + 3] + plug + wire
     else:
         r[k], r[k + 3] = b[k] - plug - wire, b[k]
-    if k != 2:  # tails under the board aren't part of the plug
+    if k != 2:
         if m[2][2] > 0:
             r[2] = max(r[2], 0.0)
         else:
@@ -522,7 +631,7 @@ def heat(pcb: Path, say: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
 
         geom = extract_pcb_geometry(pcb)
         _, th = solve_coupled_electro_thermal(geom, say["rails"], component_power_w={k: float(v) for k, v in say["power_w"].items()}, t_amb_c=float(say["air_c"]), h_conv_top_w_m2k=say["top"], h_conv_bot_w_m2k=say["bottom"])
-    except Exception as exc:  # noqa: BLE001 - the view still shows the rest, and says this is missing
+    except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)[:200]}
     maps = th.t_maps_by_layer or {}
     first, last = (maps.get("F.Cu", th.t_map_c), maps.get("B.Cu", th.t_map_c))
@@ -549,25 +658,142 @@ def _b64(raw: bytes) -> str:
     return base64.b64encode(gzip.compress(raw, 6, mtime=0)).decode()
 
 
-def triangles(g: Any) -> Tuple[List[Tuple[float, float]], List[int]]:
-    """A flat shape as triangles."""
-    import mapbox_earcut as ec
-    import numpy as np
+def _quantize_palette(palette: Sequence[Sequence[float]], tone: Sequence[int], max_colors: int = 255) -> Tuple[List[List[float]], List[int]]:
+    """Quantize/cap STEP color palettes to `<= 255` entries so `bytes(tone)` never raises ValueError (KICAD-24)."""
+    if len(palette) <= max_colors:
+        return [list(c) for c in palette], list(tone)
+    # First pass: merge colors quantized to 2 decimals (~6-bit per channel)
+    new_pal: List[List[float]] = []
+    remap: Dict[int, int] = {}
+    bucket: Dict[Tuple[int, int, int], int] = {}
+    for idx, c in enumerate(palette):
+        key = (int(round(c[0] * 31)), int(round(c[1] * 31)), int(round(c[2] * 31)))
+        if key in bucket:
+            remap[idx] = bucket[key]
+        elif len(new_pal) < max_colors:
+            nid = len(new_pal)
+            bucket[key] = nid
+            new_pal.append([round(float(c[0]), 3), round(float(c[1]), 3), round(float(c[2]), 3)])
+            remap[idx] = nid
+        else:
+            # Map overflow color to nearest existing palette entry in RGB Euclidean space
+            best_j = min(
+                range(len(new_pal)),
+                key=lambda j: (new_pal[j][0] - c[0]) ** 2 + (new_pal[j][1] - c[1]) ** 2 + (new_pal[j][2] - c[2]) ** 2,
+            )
+            remap[idx] = best_j
+    return new_pal, [remap.get(int(t), 0) for t in tone]
 
-    from cad_adapters.kicad.board_writer import _polys
+
+def _earclip_ring(ring: Sequence[Tuple[float, float]]) -> List[int]:
+    """Pure-Python ear-clipping triangulator for a simple 2D polygon ring (fallback when mapbox_earcut is absent)."""
+    pts = list(ring)
+    n = len(pts)
+    if n < 3:
+        return []
+    # Ensure CCW winding
+    area2 = sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
+    idxs = list(range(n)) if area2 >= 0 else list(reversed(range(n)))
+    tris: List[int] = []
+
+    def _cross(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float]) -> float:
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    def _in_tri(p: Tuple[float, float], a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float]) -> bool:
+        return _cross(a, b, p) >= -1e-12 and _cross(b, c, p) >= -1e-12 and _cross(c, a, p) >= -1e-12
+
+    guard = len(idxs) * len(idxs) + 16
+    while len(idxs) > 3 and guard > 0:
+        guard -= 1
+        clipped = False
+        m = len(idxs)
+        for k in range(m):
+            i0, i1, i2 = idxs[(k - 1) % m], idxs[k], idxs[(k + 1) % m]
+            a, b, c = pts[i0], pts[i1], pts[i2]
+            if _cross(a, b, c) <= 1e-12:
+                continue
+            if any(
+                j not in (i0, i1, i2) and _in_tri(pts[j], a, b, c)
+                for j in idxs
+            ):
+                continue
+            tris.extend((i0, i1, i2))
+            del idxs[k]
+            clipped = True
+            break
+        if not clipped:
+            # Degenerate/collinear vertex fallback: drop most collinear corner
+            best_k = min(
+                range(len(idxs)),
+                key=lambda k: abs(_cross(pts[idxs[(k - 1) % len(idxs)]], pts[idxs[k]], pts[idxs[(k + 1) % len(idxs)]])),
+            )
+            i0, i1, i2 = idxs[(best_k - 1) % len(idxs)], idxs[best_k], idxs[(best_k + 1) % len(idxs)]
+            if abs(_cross(pts[i0], pts[i1], pts[i2])) > 1e-12:
+                tris.extend((i0, i1, i2))
+            del idxs[best_k]
+    if len(idxs) == 3:
+        tris.extend(idxs)
+    return tris
+
+
+def triangles(g: Any) -> Tuple[List[Tuple[float, float]], List[int]]:
+    """A flat shape as triangles (uses mapbox_earcut if installed, else Shapely / pure-Python earclip)."""
+    from cad_adapters.kicad.board_writer import _polys, one_ring
+
+    try:
+        import mapbox_earcut as ec
+        import numpy as np
+    except ImportError:
+        ec = None  # type: ignore[assignment]
+        np = None  # type: ignore[assignment]
 
     pos: List[Tuple[float, float]] = []
     tri: List[int] = []
+    if ec is not None:
+        for p in _polys(g):
+            rings = [list(r.coords)[:-1] for r in (p.exterior, *p.interiors)]
+            flat = [q[:2] for r in rings for q in r]
+            ends, n = [], 0
+            for r in rings:
+                n += len(r)
+                ends.append(n)
+            t = ec.triangulate_float64(np.asarray(flat, float), np.asarray(ends, np.uint32))
+            tri += [int(i) + len(pos) for i in t]
+            pos += [(float(a), float(b)) for a, b in flat]
+        return pos, tri
+
+    try:
+        from shapely import constrained_delaunay_triangles as _cdt
+    except ImportError:
+        _cdt = None
+
     for p in _polys(g):
-        rings = [list(r.coords)[:-1] for r in (p.exterior, *p.interiors)]
-        flat = [q[:2] for r in rings for q in r]
-        ends, n = [], 0
-        for r in rings:
-            n += len(r)
-            ends.append(n)
-        t = ec.triangulate_float64(np.asarray(flat, float), np.asarray(ends, np.uint32))
-        tri += [int(i) + len(pos) for i in t]
-        pos += [(float(a), float(b)) for a, b in flat]
+        if _cdt is not None:
+            try:
+                coll = _cdt(p)
+                vmap: Dict[Tuple[float, float], int] = {}
+                for tp in getattr(coll, "geoms", ()):
+                    coords = list(tp.exterior.coords)[:-1]
+                    if len(coords) != 3:
+                        continue
+                    t_idx = []
+                    for cx, cy in coords:
+                        key = (round(float(cx), 6), round(float(cy), 6))
+                        idx = vmap.get(key)
+                        if idx is None:
+                            idx = len(pos)
+                            vmap[key] = idx
+                            pos.append((float(cx), float(cy)))
+                        t_idx.append(idx)
+                    tri.extend(t_idx)
+                continue
+            except Exception:
+                pass
+        ring = one_ring(p)
+        t = _earclip_ring(ring)
+        base = len(pos)
+        pos.extend((float(a), float(b)) for a, b in ring)
+        tri.extend(i + base for i in t)
     return pos, tri
 
 
@@ -575,10 +801,22 @@ def _body(name: str, pos: Sequence[float], tri: Sequence[int], color: Sequence[f
     return {"name": name, "color_rgb": [round(c, 3) for c in color], "positions_gz_b64": _b64(struct.pack(f"<{len(pos)}f", *pos)), "indices_gz_b64": _b64(struct.pack(f"<{len(tri)}I", *tri)), **kw}
 
 
-def scene(pcb: Path, d: Mapping[str, Any], shape: Mapping[str, Dict[str, Any]], outline: Any, holes: Sequence[Sequence[float]], thick: float) -> Dict[str, Any]:
+def scene(
+    pcb: Path,
+    d: Mapping[str, Any],
+    shape: Mapping[str, Dict[str, Any]],
+    outline: Any,
+    holes: Sequence[Sequence[float]],
+    thick: float,
+    *,
+    fab: Optional[Fab] = None,
+    placed_refs: Optional[Sequence[Tuple[str, Any, parts3d.Print]]] = None,
+) -> Dict[str, Any]:
     """The board and its parts for the 3D viewer. Each shape is sent once and placed by a matrix."""
     from shapely.geometry import LineString
+    from shapely.geometry.polygon import orient
     from shapely.ops import unary_union
+    from cad_adapters.kicad.board_writer import _polys
 
     big = [LineString([(h[1], h[2]), (h[3] + 1e-6, h[4])]).buffer(h[0] / 2, 8) for h in holes if h[0] >= 0.6]
     cut = unary_union(big) if big else None
@@ -593,40 +831,55 @@ def scene(pcb: Path, d: Mapping[str, Any], shape: Mapping[str, Dict[str, Any]], 
         up = (flat[b][0] - flat[a][0]) * -(flat[c][1] - flat[a][1]) + (flat[b][1] - flat[a][1]) * (flat[c][0] - flat[a][0]) > 0
         tri += [a, b, c] if up else [a, c, b]
         tri += [n + a, n + c, n + b] if up else [n + a, n + b, n + c]
-    from cad_adapters.kicad.board_writer import _polys
 
-    from shapely.geometry.polygon import orient
-
-    for p in (orient(q, 1.0) for q in _polys(face)):  # all walls face outwards
+    for p in (orient(q, 1.0) for q in _polys(face)):
         for r in (p.exterior, *p.interiors):
             q = list(r.coords)
             for (x0, y0), (x1, y1) in zip([z[:2] for z in q], [z[:2] for z in q[1:]]):
                 k = len(pos) // 3
                 pos += [x0, -y0, 0.0, x1, -y1, 0.0, x1, -y1, -thick, x0, -y0, -thick]
                 tri += [k, k + 1, k + 2, k, k + 2, k + 3]
-    bodies = [_body("Board", pos, tri, (0.09, 0.33, 0.22), edge_angle_deg=60)]
 
-    fab = Fab(pcb)
+    fab = fab if fab is not None else Fab(pcb)
+    board_rgb, cu_rgb, _, _ = solder_mask_palette(d.get("mask_color") or fab.mask_color)
+    bodies = [_body("Board", pos, tri, board_rgb, edge_angle_deg=60)]
+
     for f, ly, z in (("F", d["layers"][0], 1), ("B", d["layers"][-1], -1)):
         at = (lambda e: e if z > 0 else -thick - e)  # noqa: B023
         cu, mask = fab.shape(ly).intersection(face), fab.shape(f"{f}.Mask")
-        for name, g, e, c in (("Tracks", cu.difference(mask), 0.012, (0.12, 0.42, 0.29)), ("Pads", cu.intersection(mask), 0.03, (0.85, 0.71, 0.38)), ("Print", fab.shape(f"{f}.SilkS").difference(mask).intersection(face), 0.02, (0.94, 0.94, 0.91))):
+        for name, g, e, c in (("Tracks", cu.difference(mask), 0.012, cu_rgb), ("Pads", cu.intersection(mask), 0.03, (0.85, 0.71, 0.38)), ("Print", fab.shape(f"{f}.SilkS").difference(mask).intersection(face), 0.02, (0.94, 0.94, 0.91))):
             fl, t = triangles(g.simplify(0.015))
             if t:
                 bodies.append(_body(f"{name} {'top' if z > 0 else 'bottom'}", [v for x, y in fl for v in (x, -y, at(e))], t, c, show_edges=False, flat=True))
 
     protos, use = {}, []
-    placed = {(p["x"], p["y"], p["rot"], p["side"], p["fp"]): p["ref"] for p in d["parts"]}
-    for g, p in parts3d.footprints(pcb):
-        s = shape[p.name]
-        if not s.get("tri"):
+    if placed_refs is None:
+        placed_refs = []
+        seen_r: set[str] = set()
+        for g, p in parts3d.footprints(pcb):
+            words = {str(q[1]).lower(): str(q[2]) for q in [*iter_children(g, "property"), *iter_children(g, "fp_text")] if len(q) > 2}
+            ref = words.get("reference", "") or f"?{len(placed_refs)}"
+            while ref in seen_r:
+                ref += "'"
+            seen_r.add(ref)
+            placed_refs.append((ref, g, p))
+
+    # Match 3D instances by exact placement reference (never clobber parts at same XY — KICAD-24)
+    for ref, g, p in placed_refs:
+        skey = p.shape_key()
+        s = shape.get(skey) or shape.get(p.name)
+        if not s or not s.get("tri"):
             continue
-        if p.name not in protos:
-            protos[p.name] = {"id": f"p{len(protos)}", "pos": _b64(struct.pack(f"<{len(s['pos'])}f", *s["pos"])), "tri": _b64(struct.pack(f"<{len(s['tri'])}I", *s["tri"])), "tone": _b64(bytes(s["tone"])), "palette": s["palette"]}
-        x, y, rot, back = _place(g)
-        ref = placed.get((_r(x), _r(y), _r(rot, 1), "bottom" if back else "top", p.name))
-        if ref:
-            use.append([ref, protos[p.name]["id"], [round(v, 5) for r in matrix(g, thick) for v in r]])
+        if skey not in protos:
+            pal_q, tone_q = _quantize_palette(s["palette"], s["tone"], max_colors=255)
+            protos[skey] = {
+                "id": f"p{len(protos)}",
+                "pos": _b64(struct.pack(f"<{len(s['pos'])}f", *s["pos"])),
+                "tri": _b64(struct.pack(f"<{len(s['tri'])}I", *s["tri"])),
+                "tone": _b64(bytes(tone_q)),
+                "palette": pal_q,
+            }
+        use.append([ref, protos[skey]["id"], [round(v, 5) for r in matrix(g, thick) for v in r]])
     return {"bodies": bodies, "shapes": {q["id"]: q for q in protos.values()}, "parts": use}
 
 
@@ -643,11 +896,38 @@ def find(project: Path, view: Mapping[str, Any]) -> Path:
     return p
 
 
+def _collect_schematic_sheets(root_sch: Path, seen: Optional[set[Path]] = None, depth: int = 0) -> List[Path]:
+    """Walk root + hierarchical sub-sheets recursively so sub-sheet edits invalidate cache (KICAD-24)."""
+    if seen is None:
+        seen = set()
+    p = root_sch.resolve()
+    if not p.is_file() or p in seen or depth > 12:
+        return []
+    seen.add(p)
+    out = [p]
+    try:
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        for m in re.finditer(r'\(property\s+"Sheet\s*file"\s+"([^"]+)"', text, re.I):
+            sub = (p.parent / m.group(1)).resolve()
+            out.extend(_collect_schematic_sheets(sub, seen, depth + 1))
+    except OSError:
+        pass
+    return out
+
+
 def stamp(project: Path, view: Mapping[str, Any]) -> str:
     pcb = find(project, view)
     h = hashlib.sha256(json.dumps([VERSION, parts3d.VERSION, {k: view.get(k) for k in ("power_w", "volts", "amps", "air_c", "limit_c", "plugs")}], sort_keys=True, default=str).encode())
-    for f in (*(pcb.with_suffix(e) for e in (".kicad_pcb", ".kicad_sch", ".kicad_pro", ".kicad_dru")), Path(project) / "system.yaml"):
+    for f in (*(pcb.with_suffix(e) for e in (".kicad_pcb", ".kicad_pro", ".kicad_dru")), Path(project) / "system.yaml"):
         h.update(f.read_bytes() if f.is_file() else b"-")
+    # Include root schematic + all hierarchical sub-sheets (KICAD-24)
+    sch_files = _collect_schematic_sheets(pcb.with_suffix(".kicad_sch"))
+    if sch_files:
+        for sf in sorted(sch_files):
+            h.update(sf.name.encode("utf-8"))
+            h.update(sf.read_bytes())
+    else:
+        h.update(b"-")
     models = parts3d.lib.home() / "3dmodels"
     h.update(str(sorted(str(q.relative_to(models)) for q in models.rglob("*.step"))).encode() if models.is_dir() else b"-")
     return h.hexdigest()[:20]

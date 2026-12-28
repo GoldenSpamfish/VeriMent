@@ -74,6 +74,21 @@ class PlantModel(ABC):
         return None
 
 
+def _euler_zyx_to_rotmat(roll: float, pitch: float, yaw: float) -> np.ndarray:
+    """Aerospace ZYX body-to-NED rotation matrix R_b2n = Rz(yaw) @ Ry(pitch) @ Rx(roll)."""
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    return np.array(
+        [
+            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+            [-sp, cp * sr, cp * cr],
+        ],
+        dtype=np.float64,
+    )
+
+
 class Generic6DOFPlant(PlantModel):
     """Lightweight domain-agnostic 6-DOF rigid-body vehicle plant for ArduPilot/PX4 lockstep tests.
 
@@ -90,6 +105,7 @@ class Generic6DOFPlant(PlantModel):
         linear_drag: Tuple[float, float, float] = (0.4, 0.4, 0.8),
         gravity_m_s2: float = 9.80665,
         ground_z_ned_m: float = 0.0,
+        bidirectional: bool = False,
     ) -> None:
         self.mass_kg = float(mass_kg)
         self.inertia = np.asarray(inertia_diag, dtype=np.float64)
@@ -97,6 +113,7 @@ class Generic6DOFPlant(PlantModel):
         self.drag = np.asarray(linear_drag, dtype=np.float64)
         self.g = float(gravity_m_s2)
         self.ground_z = float(ground_z_ned_m)
+        self.bidirectional = bool(bidirectional)
         self.reset()
 
     def reset(self) -> Dict[str, Any]:
@@ -114,12 +131,23 @@ class Generic6DOFPlant(PlantModel):
             self.motor_fault_idx = int(payload.get("index", 0))
 
     def step(self, actuators: Dict[str, Any], dt: float) -> Dict[str, Any]:
-        pwms = list(actuators.get("pwm") or [1000, 1000, 1000, 1000])
-        u = np.clip((np.asarray(pwms[:4], dtype=np.float64) - 1000.0) / 1000.0, 0.0, 1.0)
+        neutral_us = 1500.0 if self.bidirectional else 1000.0
+        armed = actuators.get("armed", True)
+        if armed is False:
+            u = np.zeros(4, dtype=np.float64)
+        else:
+            pwms = list(actuators.get("pwm") or [neutral_us, neutral_us, neutral_us, neutral_us])
+            if len(pwms) < 4:
+                pwms = pwms + [neutral_us] * (4 - len(pwms))
+            arr = np.asarray(pwms[:4], dtype=np.float64)
+            if self.bidirectional:
+                u = np.clip((arr - 1500.0) / 500.0, -1.0, 1.0)
+            else:
+                u = np.clip((arr - 1000.0) / 1000.0, 0.0, 1.0)
         if self.motor_fault_idx is not None and 0 <= self.motor_fault_idx < len(u):
             u[self.motor_fault_idx] = 0.0
 
-        # Simple X-quad thrust & torque mapping (vertical lift in -Z NED)
+        # Simple X-quad thrust & torque mapping (vertical lift along body -Z)
         thrust_n = float(np.mean(u)) * self.max_thrust_n
         tau_roll = (u[1] + u[2] - u[0] - u[3]) * 0.25 * self.max_thrust_n * 0.15
         tau_pitch = (u[0] + u[2] - u[1] - u[3]) * 0.25 * self.max_thrust_n * 0.15
@@ -128,15 +156,27 @@ class Generic6DOFPlant(PlantModel):
 
         ang_acc = tau / np.maximum(self.inertia, 1e-4)
         self.gyro_rad_s += ang_acc * dt
-        self.euler_rad += self.gyro_rad_s * dt
-        self.euler_rad[0] = float(np.clip(self.euler_rad[0], -1.2, 1.2))
-        self.euler_rad[1] = float(np.clip(self.euler_rad[1], -1.2, 1.2))
 
-        r, p, y = self.euler_rad
-        fz_ned = self.mass_kg * self.g - thrust_n * math.cos(r) * math.cos(p)
-        fx_ned = thrust_n * math.sin(p)
-        fy_ned = -thrust_n * math.sin(r)
-        force_ned = np.array([fx_ned, fy_ned, fz_ned], dtype=np.float64) - self.drag * self.vel_ned
+        # ZYX Euler kinematics from body angular rates [p, q, r]
+        r, p, y = float(self.euler_rad[0]), float(self.euler_rad[1]), float(self.euler_rad[2])
+        cr, sr = math.cos(r), math.sin(r)
+        cp = max(math.cos(p), 1e-3)
+        tp = math.tan(p)
+        wx, wy, wz = float(self.gyro_rad_s[0]), float(self.gyro_rad_s[1]), float(self.gyro_rad_s[2])
+        r_dot = wx + wy * sr * tp + wz * cr * tp
+        p_dot = wy * cr - wz * sr
+        y_dot = (wy * sr + wz * cr) / cp
+        self.euler_rad[0] = float(np.clip(r + r_dot * dt, -1.2, 1.2))
+        self.euler_rad[1] = float(np.clip(p + p_dot * dt, -1.2, 1.2))
+        y_new = y + y_dot * dt
+        self.euler_rad[2] = float(math.atan2(math.sin(y_new), math.cos(y_new)))
+
+        r_b2n = _euler_zyx_to_rotmat(
+            float(self.euler_rad[0]), float(self.euler_rad[1]), float(self.euler_rad[2])
+        )
+        thrust_ned = r_b2n @ np.array([0.0, 0.0, -thrust_n], dtype=np.float64)
+        gravity_ned = np.array([0.0, 0.0, self.mass_kg * self.g], dtype=np.float64)
+        force_ned = thrust_ned + gravity_ned - self.drag * self.vel_ned
         acc_ned = force_ned / max(self.mass_kg, 1e-3)
 
         self.vel_ned += acc_ned * dt
@@ -147,8 +187,12 @@ class Generic6DOFPlant(PlantModel):
             self.gyro_rad_s[:] = 0.0
             self.euler_rad[:2] *= 0.85
             acc_ned = np.zeros(3, dtype=np.float64)
+            r_b2n = _euler_zyx_to_rotmat(
+                float(self.euler_rad[0]), float(self.euler_rad[1]), float(self.euler_rad[2])
+            )
 
-        self.accel_body = np.array([acc_ned[0], acc_ned[1], acc_ned[2] - self.g], dtype=np.float64)
+        # Specific force measured by body-fixed IMU accelerometer: R_n2b @ (acc_ned - g_ned)
+        self.accel_body = r_b2n.T @ (acc_ned - np.array([0.0, 0.0, self.g], dtype=np.float64))
         self.t += dt
         return self.sensor_frame()
 

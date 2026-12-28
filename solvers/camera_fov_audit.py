@@ -21,11 +21,15 @@ import argparse
 import json
 import math
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import trimesh
+
+from env_core.registry import REGISTRY
+from env_core.schema import Culprit, DesignIR, GradeCard, Metric, Status, Tier
 
 
 def _normalize(v: np.ndarray) -> np.ndarray:
@@ -33,20 +37,33 @@ def _normalize(v: np.ndarray) -> np.ndarray:
     return v / n if n > 1e-12 else v.copy()
 
 
+def _orthogonal_fallback_right(fwd: np.ndarray) -> np.ndarray:
+    """Return a unit vector strictly orthogonal to `fwd` when `fwd` is parallel to `up_world`."""
+    ref = np.array([0.0, 1.0, 0.0], dtype=np.float64) if abs(float(fwd[0])) > 0.85 else np.array([1.0, 0.0, 0.0], dtype=np.float64)
+    return _normalize(np.cross(fwd, ref))
+
+
 def camera_basis_from_yaw_pitch(yaw_deg: float, pitch_deg: float, up_world: Sequence[float] = (0.0, 0.0, 1.0)) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return right-handed orthonormal (forward, right, up) vectors from world yaw/pitch (deg).
 
     - `yaw_deg`: azimuth in XY plane (`0° = +X`, `90° = +Y`, `180° = -X`).
     - `pitch_deg`: elevation above XY plane (`+` = up, `-` = down).
+    Gimbal-lock free at nadir/zenith (`pitch_deg = ±90°`): preserves `yaw_deg` roll orientation.
     """
     yr = math.radians(yaw_deg)
     pr = math.radians(pitch_deg)
     fwd = _normalize(np.array([math.cos(pr) * math.cos(yr), math.cos(pr) * math.sin(yr), math.sin(pr)], dtype=np.float64))
     up_w = _normalize(np.asarray(up_world, dtype=np.float64))
-    right = np.cross(fwd, up_w)
-    if float(np.linalg.norm(right)) < 1e-6:
-        right = np.array([1.0, 0.0, 0.0], dtype=np.float64)
-    right = _normalize(right)
+    # Default world-Z up: exact analytical `right = [sin(yaw), -cos(yaw), 0]` is continuous through pitch = ±90°
+    if abs(float(up_w[2])) > 0.999999:
+        sign_z = 1.0 if float(up_w[2]) >= 0.0 else -1.0
+        right = _normalize(np.array([sign_z * math.sin(yr), -sign_z * math.cos(yr), 0.0], dtype=np.float64))
+    else:
+        right = np.cross(fwd, up_w)
+        if float(np.linalg.norm(right)) < 1e-6:
+            right = _orthogonal_fallback_right(fwd)
+        else:
+            right = _normalize(right)
     up = _normalize(np.cross(right, fwd))
     return fwd, right, up
 
@@ -54,11 +71,14 @@ def camera_basis_from_yaw_pitch(yaw_deg: float, pitch_deg: float, up_world: Sequ
 def camera_basis_from_forward(forward: Sequence[float], up_world: Sequence[float] = (0.0, 0.0, 1.0)) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return orthonormal (forward, right, up) from an explicit optical forward vector."""
     fwd = _normalize(np.asarray(forward, dtype=np.float64))
+    if float(np.linalg.norm(fwd)) < 1e-12:
+        raise ValueError("Camera `forward` vector must be non-zero.")
     up_w = _normalize(np.asarray(up_world, dtype=np.float64))
     right = np.cross(fwd, up_w)
     if float(np.linalg.norm(right)) < 1e-6:
-        right = np.array([1.0, 0.0, 0.0], dtype=np.float64)
-    right = _normalize(right)
+        right = _orthogonal_fallback_right(fwd)
+    else:
+        right = _normalize(right)
     up = _normalize(np.cross(right, fwd))
     return fwd, right, up
 
@@ -157,11 +177,14 @@ def audit_camera_fov(
     if pts.ndim != 2 or pts.shape[1] != 3 or len(pts) == 0:
         raise ValueError("target_points_mm must be a non-empty (N, 3) array.")
 
+    if not (0.0 < float(hfov_deg) < 179.0) or not (0.0 < float(vfov_deg) < 179.0):
+        raise ValueError(f"hfov_deg ({hfov_deg}) and vfov_deg ({vfov_deg}) must lie strictly in (0, 179).")
+
     tan_h = math.tan(math.radians(0.5 * hfov_deg))
     tan_v = math.tan(math.radians(0.5 * vfov_deg))
 
     # Precompute mesh triangles + AABB for fast coarse ray-slab pruning
-    tris = np.asarray(mesh.triangles, dtype=np.float64)
+    tris = np.asarray(mesh.triangles, dtype=np.float64) if mesh is not None and len(getattr(mesh, "faces", ())) > 0 else np.zeros((0, 3, 3), dtype=np.float64)
     has_tris = len(tris) > 0
     if has_tris:
         v0 = tris[:, 0, :]
@@ -169,49 +192,72 @@ def audit_camera_fov(
         e2 = tris[:, 2, :] - v0
         tri_min = tris.min(axis=1)
         tri_max = tris.max(axis=1)
+        mesh_min = tri_min.min(axis=0) - 0.5
+        mesh_max = tri_max.max(axis=0) + 0.5
     else:
         v0 = e1 = e2 = tri_min = tri_max = np.zeros((0, 3), dtype=np.float64)
+        mesh_min = mesh_max = np.zeros(3, dtype=np.float64)
 
     n_total = len(pts)
-    n_in_fov = 0
+    # Vectorized FOV classification + near-clip accounting
+    vecs = pts - orig[None, :]
+    dists = np.linalg.norm(vecs, axis=1)
+    clipped_mask = dists <= (near_clip_mm + target_margin_mm)
+    n_clipped = int(np.sum(clipped_mask))
+
+    z_cam = vecs @ fwd
+    x_cam = vecs @ right
+    y_cam = vecs @ up
+    in_front = (~clipped_mask) & (z_cam > 1e-6)
+    in_fov_mask = np.zeros(n_total, dtype=bool)
+    if np.any(in_front):
+        in_fov_mask[in_front] = (
+            (np.abs(x_cam[in_front] / z_cam[in_front]) <= tan_h)
+            & (np.abs(y_cam[in_front] / z_cam[in_front]) <= tan_v)
+        )
+
+    fov_idx = np.flatnonzero(in_fov_mask)
+    n_in_fov = int(len(fov_idx))
     n_unobstructed = 0
     occluder_pts: List[List[float]] = []
 
-    for pt in pts:
-        vec = pt - orig
-        dist = float(np.linalg.norm(vec))
-        if dist <= near_clip_mm + target_margin_mm:
-            continue
-        rdir = vec / dist
-        z_cam = float(np.dot(vec, fwd))
-        if z_cam <= 1e-6:
-            continue
-        x_cam = float(np.dot(vec, right))
-        y_cam = float(np.dot(vec, up))
-        if abs(x_cam / z_cam) > tan_h or abs(y_cam / z_cam) > tan_v:
-            continue
-        n_in_fov += 1
-
-        if not has_tris:
-            n_unobstructed += 1
-            continue
-
-        # Coarse segment AABB filter before Möller–Trumbore
-        seg_min = np.minimum(orig, pt) - 0.5
-        seg_max = np.maximum(orig, pt) + 0.5
-        cand = np.all((tri_max >= seg_min) & (tri_min <= seg_max), axis=1)
-        if not np.any(cand):
-            n_unobstructed += 1
-            continue
-
-        t_hit = _moller_trumbore_any_hit(
-            orig, rdir, v0[cand], e1[cand], e2[cand], near_clip_mm, dist - target_margin_mm
-        )
-        if t_hit is None:
-            n_unobstructed += 1
+    if not has_tris:
+        n_unobstructed = n_in_fov
+    elif n_in_fov > 0:
+        # Global frustum AABB pre-cull against all FOV rays at once
+        fov_pts = pts[fov_idx]
+        frust_min = np.minimum(orig, fov_pts.min(axis=0)) - 0.5
+        frust_max = np.maximum(orig, fov_pts.max(axis=0)) + 0.5
+        frust_cand = np.flatnonzero(np.all((tri_max >= frust_min) & (tri_min <= frust_max), axis=1))
+        if len(frust_cand) == 0:
+            n_unobstructed = n_in_fov
         else:
-            hit_xyz = orig + t_hit * rdir
-            occluder_pts.append([round(float(x), 1) for x in hit_xyz])
+            f_v0 = v0[frust_cand]
+            f_e1 = e1[frust_cand]
+            f_e2 = e2[frust_cand]
+            f_tmin = tri_min[frust_cand]
+            f_tmax = tri_max[frust_cand]
+            for idx in fov_idx:
+                pt = pts[idx]
+                dist = float(dists[idx])
+                rdir = vecs[idx] / dist
+                seg_min = np.minimum(orig, pt) - 0.5
+                seg_max = np.maximum(orig, pt) + 0.5
+                if np.any(seg_max < mesh_min) or np.any(seg_min > mesh_max):
+                    n_unobstructed += 1
+                    continue
+                cand = np.all((f_tmax >= seg_min) & (f_tmin <= seg_max), axis=1)
+                if not np.any(cand):
+                    n_unobstructed += 1
+                    continue
+                t_hit = _moller_trumbore_any_hit(
+                    orig, rdir, f_v0[cand], f_e1[cand], f_e2[cand], near_clip_mm, dist - target_margin_mm
+                )
+                if t_hit is None:
+                    n_unobstructed += 1
+                else:
+                    hit_xyz = orig + t_hit * rdir
+                    occluder_pts.append([round(float(x), 1) for x in hit_xyz])
 
     in_fov_pct = round(100.0 * n_in_fov / max(1, n_total), 1)
     unobstructed_pct = round(100.0 * n_unobstructed / max(1, n_total), 1)
@@ -232,7 +278,7 @@ def audit_camera_fov(
 
     if unobstructed_pct >= min_unobstructed_pct and in_fov_pct >= min_in_fov_pct:
         verdict = "PASS"
-    elif unobstructed_pct >= 0.75 * min_unobstructed_pct:
+    elif unobstructed_pct >= 0.75 * min_unobstructed_pct and in_fov_pct >= 0.75 * min_in_fov_pct:
         verdict = "WARN"
     else:
         verdict = "FAIL"
@@ -248,6 +294,7 @@ def audit_camera_fov(
         },
         "coverage": {
             "samples_total": n_total,
+            "samples_clipped": n_clipped,
             "samples_in_fov": n_in_fov,
             "samples_unobstructed": n_unobstructed,
             "samples_occluded_in_fov": occluded_in_fov,
@@ -278,6 +325,149 @@ def _parse_bounds4(txt: str) -> Tuple[Tuple[float, float], Tuple[float, float]]:
     return (parts[0], parts[1]), (parts[2], parts[3])
 
 
+def _load_occluder_mesh(mesh_path: Path, cache_root: Optional[Path] = None) -> trimesh.Trimesh:
+    """Load an STL/OBJ/PLY or cached SolidCraft `.sc` assembly into a single Trimesh (safe on empty Scenes)."""
+    if mesh_path.suffix.lower() == ".sc":
+        from env_core.stl_cache import discover_sc_bodies, find_solidcraft_cli, load_cached_sc_meshes
+
+        sc_exe = find_solidcraft_cli()
+        c_root = cache_root or (mesh_path.parent / ".stl_cache")
+        if sc_exe:
+            bodies = discover_sc_bodies(mesh_path, cache_root=c_root, sc_exe=sc_exe)
+            if bodies:
+                meshes = load_cached_sc_meshes(mesh_path, bodies, c_root, sc_exe=sc_exe)
+                valid = [m for m in meshes.values() if isinstance(m, trimesh.Trimesh) and len(m.faces) > 0]
+                return trimesh.util.concatenate(valid) if valid else trimesh.Trimesh()
+            return trimesh.Trimesh()
+        import tempfile
+        from antigravity_cad import sc_client as SC
+
+        with tempfile.TemporaryDirectory(prefix="env_fov_") as td:
+            stl_tmp = Path(td) / f"{mesh_path.stem}.stl"
+            SC.run_script([], in_file=mesh_path, out_files=[stl_tmp], timeout=240)
+            loaded = trimesh.load(str(stl_tmp), force="mesh")
+    else:
+        loaded = trimesh.load(str(mesh_path), force="mesh")
+
+    if isinstance(loaded, trimesh.Scene):
+        dumped = loaded.dump(concatenate=True)
+        if isinstance(dumped, trimesh.Trimesh):
+            return dumped
+        return trimesh.Trimesh()
+    if isinstance(loaded, trimesh.Trimesh):
+        return loaded
+    return trimesh.Trimesh()
+
+
+@REGISTRY.register(
+    solver_id="camera_fov_audit",
+    check_ids=["mech.camera_fov"],
+    tier=Tier.T1_LIVE_GEOM,
+    description="3D camera / optical sensor line-of-sight and FOV occlusion raycast gate.",
+)
+def run_camera_fov_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
+    t0 = time.perf_counter()
+    mech = design.mechanical or {}
+    raw_specs = mech.get("camera_fov")
+    if not raw_specs:
+        return []
+    specs = raw_specs if isinstance(raw_specs, list) else [raw_specs]
+
+    cache_root = design.project_root / ".stl_cache"
+    results: List[Dict[str, Any]] = []
+    culprits: List[Culprit] = []
+    worst_status = Status.PASS
+    worst_margin = 100.0
+
+    for idx, sp in enumerate(specs):
+        if not isinstance(sp, dict):
+            continue
+        cam_name = str(sp.get("name") or f"camera_{idx + 1}")
+        mesh_rel = sp.get("mesh") or mech.get("assembly_sc")
+        if not mesh_rel:
+            continue
+        mp = design.resolve_path(str(mesh_rel))
+        if not mp.exists():
+            worst_status = Status.FAIL
+            culprits.append(Culprit(cam_name, f"Occluder mesh not found: {mp}", Status.FAIL))
+            continue
+        mesh = _load_occluder_mesh(mp, cache_root=cache_root)
+        tb = sp.get("target_bounds") or (-100.0, 100.0, -100.0, 100.0)
+        tpts = build_planar_target_grid(
+            (float(tb[0]), float(tb[1])),
+            (float(tb[2]), float(tb[3])),
+            float(sp.get("target_z_mm", 0.0)),
+            grid_n=int(sp.get("grid_n", 13)),
+        )
+        res = audit_camera_fov(
+            mesh,
+            sp.get("origin_mm", [0.0, 0.0, 100.0]),
+            forward=sp.get("forward"),
+            yaw_deg=sp.get("yaw_deg"),
+            pitch_deg=float(sp.get("pitch_deg", 0.0)),
+            hfov_deg=float(sp.get("hfov_deg", 100.0)),
+            vfov_deg=float(sp.get("vfov_deg", 64.0)),
+            target_points_mm=tpts,
+            target_z_plane_mm=float(sp.get("target_z_mm", 0.0)),
+            near_clip_mm=float(sp.get("near_clip_mm", 8.0)),
+            min_in_fov_pct=float(sp.get("min_in_fov_pct", 85.0)),
+            min_unobstructed_pct=float(sp.get("min_unobstructed_pct", 80.0)),
+        )
+        res["name"] = cam_name
+        results.append(res)
+        cov = res["coverage"]
+        m_cur = min(cov["unobstructed_pct"] - cov["min_unobstructed_pct"], cov["in_fov_pct"] - cov["min_in_fov_pct"])
+        worst_margin = min(worst_margin, m_cur)
+        if res["verdict"] == "FAIL":
+            worst_status = Status.FAIL
+            culprits.append(
+                Culprit(
+                    entity=cam_name,
+                    message=f"in_fov={cov['in_fov_pct']:.1f}% (min {cov['min_in_fov_pct']:.0f}%), unobstructed={cov['unobstructed_pct']:.1f}% (min {cov['min_unobstructed_pct']:.0f}%)",
+                    severity=Status.FAIL,
+                    location_xyz_mm=res["occlusion"]["occluder_centroid_mm"],
+                    suggested_fix="Relocate camera mount or trim occluding bracket/structure along line of sight.",
+                )
+            )
+        elif res["verdict"] == "WARN" and worst_status != Status.FAIL:
+            worst_status = Status.WARN
+            culprits.append(
+                Culprit(
+                    entity=cam_name,
+                    message=f"Marginal FOV coverage: in_fov={cov['in_fov_pct']:.1f}%, unobstructed={cov['unobstructed_pct']:.1f}%",
+                    severity=Status.WARN,
+                )
+            )
+
+    if not results and not culprits:
+        return []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rep_p = out_dir / "camera_fov_audit.json"
+    rep_p.write_text(json.dumps({"cameras": results}, indent=2), encoding="utf-8")
+    min_unob = min((r["coverage"]["unobstructed_pct"] for r in results), default=0.0)
+    min_fov = min((r["coverage"]["in_fov_pct"] for r in results), default=0.0)
+    return [
+        GradeCard(
+            check_id="mech.camera_fov",
+            title="3D Camera Line-of-Sight & FOV Occlusion",
+            discipline="assembly",
+            tier=Tier.T1_LIVE_GEOM,
+            status=worst_status,
+            summary=f"Audited {len(results)} camera(s): worst in_fov={min_fov:.1f}%, unobstructed={min_unob:.1f}%.",
+            solver="solvers.camera_fov_audit",
+            margin=round(worst_margin, 2) if results else -1.0,
+            elapsed_s=time.perf_counter() - t0,
+            metrics=[
+                Metric("Cameras Audited", len(results), ""),
+                Metric("Worst In-FOV Coverage", round(min_fov, 1), "%"),
+                Metric("Worst Unobstructed LOS", round(min_unob, 1), "%"),
+            ],
+            culprits=culprits,
+            raw={"cameras": results},
+        )
+    ]
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Veriment 3D Camera Line-of-Sight & FOV Occlusion Raycast Gate (`env-camera-fov`)")
     ap.add_argument("--mesh", type=Path, required=True, help="Assembly occluder mesh (.stl/.obj/.ply) or SolidCraft .sc file")
@@ -297,21 +487,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     mesh_path = args.mesh.resolve()
-    if mesh_path.suffix.lower() == ".sc":
-        import tempfile
-        from antigravity_cad import sc_client as SC
-
-        with tempfile.TemporaryDirectory(prefix="env_fov_") as td:
-            stl_tmp = Path(td) / f"{mesh_path.stem}.stl"
-            SC.run_script([], in_file=mesh_path, out_files=[stl_tmp], timeout=240)
-            loaded = trimesh.load(str(stl_tmp), force="mesh")
-    else:
-        loaded = trimesh.load(str(mesh_path), force="mesh")
-
-    if isinstance(loaded, trimesh.Scene):
-        mesh = loaded.dump(concatenate=True)
-    else:
-        mesh = loaded
+    mesh = _load_occluder_mesh(mesh_path)
 
     orig = _parse_vec3(args.origin)
     fwd = _parse_vec3(args.aim_dir) if args.aim_dir else None

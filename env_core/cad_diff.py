@@ -16,12 +16,14 @@ import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
@@ -33,9 +35,22 @@ CAD = (".sc", ".step", ".stp")
 TOL = 0.04  # mm off the other version's surface before it counts as a change
 LEAF = 0.8  # mm: a triangle that is only partly changed is cut down to about this
 MAX_COMMITS = 300
+_MAX_SPLIT_ITERS = 8
 _LOCK = threading.Lock()
 _BUSY: Dict[str, threading.Thread] = {}
 _WHY: Dict[str, str] = {}
+_VERSION_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    for attempt in range(6):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt >= 5:
+                raise
+            time.sleep(0.005 * (attempt + 1))
 
 
 def _git(root: Path, *args: str) -> Optional[bytes]:
@@ -134,26 +149,36 @@ def version(root: Path, live_dir: Path, model: Mapping[str, Any], rev: str) -> T
         raise LookupError(f"{Path(rel).name} isn't in that version yet")
     key = _key(rows, rel)
     keep = _folder(live_dir) / f"{key}.npz"
-    if keep.is_file():
-        with np.load(keep, allow_pickle=False) as z:
-            names = json.loads(bytes(z["names"]).decode())
-            return key, {n: z[f"b{i}"] for i, n in enumerate(names)}
-    with tempfile.TemporaryDirectory(prefix="veriment_version_", ignore_cleanup_errors=True) as td:
-        tar = _git(root, "archive", "--format=tar", rev, "--", *sorted({r[0].split("/")[0] for r in rows}))
-        if not tar:
-            raise RuntimeError("Git couldn't hand over that version")
-        base = Path(td).resolve()
-        with tarfile.open(fileobj=io.BytesIO(tar)) as t:
-            t.extractall(base, members=[m for m in t.getmembers() if m.isdir() or (m.isfile() and m.name.lower().endswith(CAD))], filter="data")
-        live = base / "_live"
-        status = cad_model.build_model(live, {**model, "path": base / rel})
-        if status.get("state") != "ready":
-            raise RuntimeError(status.get("error") or "SolidCraft couldn't draw that version")
-        got = _bodies(json.loads(cad_model.scene_path(live, model["id"]).read_text(encoding="utf-8")))
-    part = keep.with_suffix(".part.npz")
-    np.savez_compressed(part, names=np.frombuffer(json.dumps(list(got)).encode(), np.uint8), **{f"b{i}": t for i, t in enumerate(got.values())})
-    part.replace(keep)
-    return key, got
+    with _LOCK:
+        vlock = _VERSION_LOCKS.setdefault(key, threading.Lock())
+    with vlock:
+        if keep.is_file():
+            with np.load(keep, allow_pickle=False) as z:
+                names = json.loads(bytes(z["names"]).decode())
+                return key, {n: z[f"b{i}"] for i, n in enumerate(names)}
+        with tempfile.TemporaryDirectory(prefix="veriment_version_", ignore_cleanup_errors=True) as td:
+            cad_paths = [r[0] for r in rows]
+            # Archive exact CAD paths (avoiding non-CAD assets/renders in RAM) unless arg list would be huge
+            archive_targets = cad_paths if sum(len(p) + 1 for p in cad_paths) < 16_000 else sorted({r[0].split("/")[0] for r in rows})
+            tar = _git(root, "archive", "--format=tar", rev, "--", *archive_targets)
+            if not tar:
+                raise RuntimeError("Git couldn't hand over that version")
+            base = Path(td).resolve()
+            with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+                t.extractall(base, members=[m for m in t.getmembers() if m.isdir() or (m.isfile() and m.name.lower().endswith(CAD))], filter="data")
+            live = base / "_live"
+            status = cad_model.build_model(live, {**model, "path": base / rel})
+            if status.get("state") != "ready":
+                raise RuntimeError(status.get("error") or "SolidCraft couldn't draw that version")
+            got = _bodies(json.loads(cad_model.scene_path(live, model["id"]).read_text(encoding="utf-8")))
+        part = keep.with_name(f".{keep.stem}.{os.getpid()}.{time.time_ns()}.part.npz")
+        try:
+            np.savez_compressed(part, names=np.frombuffer(json.dumps(list(got)).encode(), np.uint8), **{f"b{i}": t for i, t in enumerate(got.values())})
+            _replace_with_retry(part, keep)
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        return key, got
 
 
 # --- What is different ------------------------------------------------------------------------
@@ -208,18 +233,20 @@ class _Skin:
         return (ok & same & (off < TOL + 0.02 * np.where(ok, d, 0))).any(axis=1)
 
 
-def _split(t: np.ndarray, skin: _Skin) -> Tuple[np.ndarray, np.ndarray]:
+def _split(t: np.ndarray, skin: _Skin, *, max_iters: int = _MAX_SPLIT_ITERS) -> Tuple[np.ndarray, np.ndarray]:
     """The triangles that lie on the other surface, and the ones that don't. Partly changed ones are cut up."""
     kept, new = [np.zeros((0, 3, 3))], [np.zeros((0, 3, 3))]
     t = t.astype(float)
+    iters = 0
     while len(t):
         q, own = _grid(t, 1.5)
         hit = np.bincount(own, skin.on(q, _normals(t)[own]), len(t)) / np.bincount(own, minlength=len(t))
         big = np.linalg.norm(t - np.roll(t, 1, 1), axis=2).max(axis=1) > LEAF
-        mixed = (hit > 0.0) & (hit < 1.0) & big
+        mixed = (hit > 0.0) & (hit < 1.0) & big & (iters < max_iters)
         kept.append(t[~mixed & (hit >= 0.5)])
         new.append(t[~mixed & (hit < 0.5)])
         t = t[mixed]
+        iters += 1
         if len(t):
             a, b, c = t[:, 0], t[:, 1], t[:, 2]
             ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
@@ -360,14 +387,21 @@ def ask(root: Path, live_dir: Path, model: Mapping[str, Any], a: str, b: str, pe
         if not full:
             return {"error": "That version isn't on this computer"}
         revs.append(full)
-    now = None if model.get("alone") and not Path(model["path"]).is_file() else cad_model.scene_path(live_dir, model["id"]) if not model.get("alone") else Path(model["path"])
-    mark = hashlib.sha256(json.dumps(["v3", *revs, model["id"], now.stat().st_mtime_ns if now else 0]).encode()).hexdigest()[:20]
+    # Only include local mtime in the diff cache key when comparing against `NOW`
+    now_mtime = 0
+    if NOW in revs:
+        now = None if model.get("alone") and not Path(model["path"]).is_file() else cad_model.scene_path(live_dir, model["id"]) if not model.get("alone") else Path(model["path"])
+        now_mtime = now.stat().st_mtime_ns if now and now.is_file() else 0
+    mark = hashlib.sha256(json.dumps(["v3", *revs, model["id"], now_mtime]).encode()).hexdigest()[:20]
     keep = _folder(live_dir) / f"diff_{mark}.json"
     if keep.is_file():
         return json.loads(keep.read_text(encoding="utf-8"))
     if peek:
         return {"none": True}
     with _LOCK:
+        # Prune finished worker threads to prevent unbounded `_BUSY` accumulation
+        for dead in [k for k, th in _BUSY.items() if not th.is_alive()]:
+            del _BUSY[dead]
         if mark in _WHY:
             return {"error": _WHY.pop(mark)}
         t = _BUSY.get(mark)
@@ -378,11 +412,16 @@ def ask(root: Path, live_dir: Path, model: Mapping[str, Any], a: str, b: str, pe
                     with waits.on(live_dir, f"diff:{a}:{b}", kind="compare", size=Path(model["path"]).stat().st_size if Path(model["path"]).is_file() else 0, what=str(model["path"])) as w:
                         got = _result(root, live_dir, model, *revs, w)
                     got.update(a=a, b=b)
-                    part = keep.with_suffix(".part")
-                    part.write_text(json.dumps(got, separators=(",", ":")), encoding="utf-8")
-                    part.replace(keep)
+                    part = keep.with_name(f".{keep.stem}.{os.getpid()}.{time.time_ns()}.part")
+                    try:
+                        part.write_text(json.dumps(got, separators=(",", ":")), encoding="utf-8")
+                        _replace_with_retry(part, keep)
+                    except BaseException:
+                        part.unlink(missing_ok=True)
+                        raise
                 except Exception as exc:  # noqa: BLE001 - the reason is shown to the person
-                    _WHY[mark] = str(exc)[:300] or type(exc).__name__
+                    with _LOCK:
+                        _WHY[mark] = str(exc)[:300] or type(exc).__name__
 
             t = _BUSY[mark] = threading.Thread(target=work, daemon=True)
             t.start()

@@ -624,7 +624,11 @@ def lint_workbench_html(
     sheets = sheets or ["#s0", "#s1", "#s2", "#s3", "#s4"]
 
     raw = html_p.read_text(encoding="utf-8")
-    probed = raw.replace("</body>", _build_probe_js(svg_id) + "\n</body>")
+    probe_js = _build_probe_js(svg_id)
+    if re.search(r"</body>", raw, flags=re.I):
+        probed = re.sub(r"</body>", lambda _: probe_js + "\n</body>", raw, count=1, flags=re.I)
+    else:
+        probed = raw + "\n" + probe_js
 
     results: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="veriment_wlint_") as td:

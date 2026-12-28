@@ -71,13 +71,13 @@ Run separate chats for **Mechanical**, **Electrical**, and **Software** inside t
 - Use `env-grade system.yaml --discipline <scope>` so each chat writes its own `subsystem_<scope>.html` without overwriting `readiness_dossier.html` or tripping on another subsystem's unfinished work.
 - Never edit Veriment core solvers ad-hoc from a project chat — put project-specific physics in `<project>/sim/*.py` (`project.solver_plugins`) and append reusable solver needs to `PROMOTION_QUEUE.md`.
 
-## Mandatory Visual Walkthrough (`.md` Artifact) & Skim-First Reporting
-After **every** CAD/hardware design iteration, blockout, or verification/simulation pass, always create (or update) a user-facing Markdown walkthrough artifact containing:
-- **Embedded views:** Hero 3/4, isolated part shots, and hatched cross-sections proving each changed joint, clearance, or mechanism.
-- **Description of changes:** Clear plain-language summary of what changed, why, and remaining trade-offs/risks.
-- **Simulations & verification (when applicable):** Embedded FEA, CFD, thermal, tolerance, kinematic, assembleability, retention, and critic plots/tables (with honest status of any stale or blocked runs).
+## Unified Workbench Reviews & Skim-First Reporting
+After **every** CAD/hardware design iteration, blockout, or verification/simulation pass, present results through the **Unified Workbench** (`env-workbench`), **MCP Review App** (`veriment_review:open_review_summary` / `html_out` standalone fallback via `env_core.review_widget.write_review_summary_spec()`), or a 4-line **Static Mobile Briefing** (`env_core.briefing.build_static_briefing()`) with cropped `<= 1000 px` WebP visuals:
+- **Views & Evidence:** Keep CAD models live in the Design/3D tab, wiring in `views/wiring.yaml` (`kind: harness`), boards in `views/board.yaml` (`kind: board`), and solver plots/tables in Analysis views or the Review App (with honest status of any stale or blocked runs).
+- **When to write a `.md` doc:** Only for Git-tracked milestone docs (`PROJECT_STATE.md`, repo READMEs) or when explicitly requested.
 
-Keep the direct chat reply skim-first and point to the artifact:
-1. **1-line verdict + link to the visual `.md` walkthrough**
-2. **3–5 short bullet deltas** (what changed, key risk or decision needed)
-3. **Compact table** (metric | value | limit | status) — exhaustive logs stay in artifacts/dossiers.
+Keep direct chat replies to **1–4 dense lines** with the clickable Workbench/review link on the **very bottom** line:
+1. **1-line verdict** (what changed, what is met now, what isn't)
+2. **Compact deltas / metric table** (only changed or failing numbers)
+3. **1–2 crisp decisions** needed from the user
+4. **Clickable Workbench / review link**

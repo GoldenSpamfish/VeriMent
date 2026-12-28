@@ -23,12 +23,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+import uuid
 
 import yaml
 
@@ -87,10 +91,11 @@ def read(root: Path, path: Path, wanted: Sequence[Mapping[str, Any]], push: Sequ
     return out
 
 
-def load(root: Path) -> Dict[str, Any]:
+def load(root: Path, g: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """Every option, and the requirements they are compared on. The picked one comes first. Requirements in words aren't scored."""
     root = Path(root).resolve()
-    g = goals.load(root)
+    if g is None:
+        g = goals.load(root)
     rows = [r for r in g["rows"] if r["value"] is not None]
     found = [read(root, p, rows, g["push"]) for p in sorted((root / DIR).glob("*.yaml"))]
     found.sort(key=lambda b: ("picked", "open", "dropped").index(b["state"]))
@@ -112,21 +117,81 @@ def models(root: Path) -> List[Dict[str, Any]]:
 
 
 def _put(path: Path, **new: str) -> None:
-    """Change simple fields and keep the rest of the file, comments included."""
+    """Change simple top-level fields and keep the rest of the file, comments included."""
     lines = path.read_text(encoding="utf-8").splitlines()
     for k, v in new.items():
-        line = f"{k}: {yaml.safe_dump(v, allow_unicode=True, width=9999, default_style=chr(34) if v == '' or not v.isalnum() else None).splitlines()[0]}"
-        at = next((i for i, l in enumerate(lines) if re.match(rf"{k}\s*:", l)), None)
+        val = str(v)
+        encoded = val if (val and val.isalnum() and val.lower() not in ("true", "false", "null", "yes", "no", "on", "off")) else json.dumps(val, ensure_ascii=False)
+        line = f"{k}: {encoded}"
+        # Find top-level key at column 0 (ignoring lines inside block scalars of earlier keys)
+        at = None
+        i = 0
+        key_pat = re.compile(rf"^{re.escape(k)}\s*:")
+        while i < len(lines):
+            l = lines[i]
+            if not l or l[0].isspace() or l[0] == "#":
+                i += 1
+                continue
+            if key_pat.match(l):
+                at = i
+                break
+            # Skip any indented block lines belonging to another top-level key
+            i += 1
+            while i < len(lines):
+                ln = lines[i]
+                if not ln.strip():
+                    nxt = i + 1
+                    while nxt < len(lines) and not lines[nxt].strip():
+                        nxt += 1
+                    if nxt < len(lines) and lines[nxt][:1].isspace():
+                        i = nxt
+                        continue
+                    break
+                if ln[:1].isspace():
+                    i += 1
+                    continue
+                break
         if at is None:
             lines.append(line)
         else:
             end = at + 1
-            while end < len(lines) and lines[end][:1].isspace() and lines[end].strip():
-                end += 1
+            while end < len(lines):
+                ln = lines[end]
+                if not ln.strip():
+                    nxt = end + 1
+                    while nxt < len(lines) and not lines[nxt].strip():
+                        nxt += 1
+                    if nxt < len(lines) and lines[nxt][:1].isspace():
+                        end = nxt + 1
+                        continue
+                    break
+                if ln[:1].isspace():
+                    end += 1
+                    continue
+                break
             lines[at:end] = [line]
     text = "\n".join(lines) + "\n"
     yaml.safe_load(text)
-    path.write_text(text, encoding="utf-8")
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        last_exc: Optional[OSError] = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.005 * (attempt + 1))
+        if last_exc is not None:
+            raise last_exc
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def decide(root: Path, bid: str, state: str, because: str = "") -> Dict[str, Any]:
@@ -186,9 +251,9 @@ def draw(root: Path, bid: str) -> Path:
         raise ValueError("SolidCraft isn't installed here. Run scripts/setup_cloud.sh, or point model: at a STEP file")
     out = p.with_suffix(".sc")
     names = [c["params"]["name"] for c in steps]
-    paint = [s for s in d["shapes"] if s.get("color")]
+    paint = [(n, s["color"]) for s, n in zip(d["shapes"], names) if isinstance(s, dict) and s.get("color")]
     steps += [{"command": "body.rename", "params": {"body": f"Body{i + 1}", "name": n}} for i, n in enumerate(names)]
-    steps += [{"command": "appearance.assign", "params": {"bodies": [str(s.get("name"))], "color": str(s["color"])}} for s in paint]
+    steps += [{"command": "appearance.assign", "params": {"bodies": [n], "color": str(col)}} for n, col in paint]
     with tempfile.TemporaryDirectory() as t:
         f = Path(t) / "steps.json"
         f.write_text(json.dumps(steps), encoding="utf-8")

@@ -26,9 +26,22 @@ EPS = 0.002  # mm. Curves are drawn with many short sides, so a distance can be 
 ROUND = 24  # sides in a quarter circle
 NOT_BOARD = ["silkscreen over copper and text size", "solder mask slivers", "thermal spokes", "differential pair and length tuning", "footprints that differ from their library", "whether zones would fill the same way if they were filled again"]
 NOT_SCH = ["simulation models", "symbols that differ from their library", "footprint filters"]
-SEVERITY = {"clearance": "error", "shorting_items": "error", "hole_clearance": "error", "hole_to_hole": "error", "track_width": "error", "via_diameter": "error", "drill_out_of_range": "error",
-            "annular_width": "error", "copper_edge_clearance": "error", "track_dangling": "warning", "via_dangling": "warning", "courtyards_overlap": "error", "items_not_allowed": "error",
-            "invalid_outline": "error", "unfilled_zone": "error", "isolated_copper": "warning", "rule_not_read": "error"}
+SEVERITY = {
+    "clearance": "error", "shorting_items": "error", "hole_clearance": "error", "hole_to_hole": "error",
+    "track_width": "error", "via_diameter": "error", "drill_out_of_range": "error",
+    "annular_width": "error", "copper_edge_clearance": "error", "track_dangling": "warning",
+    "via_dangling": "warning", "courtyards_overlap": "error", "items_not_allowed": "error",
+    "invalid_outline": "error", "unfilled_zone": "error", "isolated_copper": "warning", "rule_not_read": "error",
+}
+ERC_SEVERITY = {
+    "pin_not_connected": "error", "no_connect_connected": "warning", "pin_to_pin": "error",
+    "power_pin_not_driven": "error", "pin_not_driven": "error", "duplicate_reference": "error",
+    "unannotated": "error", "lib_symbol_missing": "error", "label_dangling": "error",
+    "no_connect_dangling": "warning", "unconnected_wire_endpoint": "warning",
+    "sheet_missing": "error", "multiple_net_names": "warning", "single_global_label": "error",
+    "footprint_missing": "warning",
+}
+_NUM_RE = re.compile(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 
 
 # --- Rules ------------------------------------------------------------------------------------
@@ -51,6 +64,9 @@ class Rules:
         ds = ((doc.get("board") or {}).get("design_settings") or {})
         self.min: Dict[str, float] = {k: float(v) for k, v in (ds.get("rules") or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
         self.severity = {**SEVERITY, **{k: v for k, v in (ds.get("rule_severities") or {}).items() if k in SEVERITY}}
+        erc_cfg = doc.get("erc") or {}
+        self.erc_severity = {**ERC_SEVERITY, **{k: v for k, v in (erc_cfg.get("rule_severities") or {}).items() if isinstance(v, str)}}
+        self.erc_exclusions: List[str] = [str(e) for e in (erc_cfg.get("erc_exclusions") or [])]
         net = doc.get("net_settings") or {}
         self.classes = {c["name"]: c for c in net.get("classes") or [] if c.get("name")}
         self.patterns = [(p.get("pattern", ""), p.get("netclass", "")) for p in net.get("netclass_patterns") or []]
@@ -101,7 +117,7 @@ class Rules:
         return 0.0
 
     def rule(self, kind: str, a: "Item", b: Optional["Item"], layer: str) -> Optional[Dict[str, Any]]:
-        for r in reversed(self.custom):  # the last one that fits wins, as in KiCad
+        for r in reversed(self.custom):
             if r["kind"] != kind or (r["layer"] and not _on(r["layer"], layer)):
                 continue
             if r["test"](a, b, self) or (b is not None and r["test"](b, a, self)):
@@ -122,7 +138,7 @@ class Rules:
 
 
 def _mm(s: str) -> float:
-    m = re.fullmatch(r"\s*(-?[\d.]+)\s*(mm|mil|in|um)?\s*", s)
+    m = re.fullmatch(r"\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|mil|in|um)?\s*", s)
     if not m:
         raise ValueError(f"`{s}` isn't a length")
     return float(m[1]) * {"mm": 1.0, None: 1.0, "mil": 0.0254, "in": 25.4, "um": 0.001}[m[2]]
@@ -201,7 +217,7 @@ def _condition(text: str) -> Callable[[Any, Any, Rules], bool]:
             x = a if who == "A" else b
             if x is None:
                 return False
-            if prop == "NetClass":  # a net can be in several classes
+            if prop == "NetClass":
                 hit = any(fnmatch.fnmatchcase(c, want) for c in r.net_classes(x.net))
             else:
                 hit = fnmatch.fnmatchcase({"NetName": x.net, "Type": x.type, "Reference": x.ref, "Pad_Type": x.pad_type, "Via_Type": "Through"}[prop], want)
@@ -330,14 +346,16 @@ def _graphic(g: Any) -> Any:
 
 
 class Board:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, tree: Optional[Any] = None) -> None:
         from shapely import affinity
         from shapely.geometry import LineString, MultiPolygon, Point, Polygon
         from shapely.ops import polygonize, unary_union
 
-        tree = parse_sexpr(Path(path).read_text(encoding="utf-8"), coerce_numbers=True)
+        if tree is None:
+            tree = parse_sexpr(Path(path).read_text(encoding="utf-8"), coerce_numbers=True)
         if tag_name(tree) != "kicad_pcb":
             raise ValueError(f"{Path(path).name} is not a KiCad board")
+        self.tree = tree
         self.made_with = str(child_val(tree, "generator_version", ""))
         self.layers = [str(x[1]) for x in (first_child(tree, "layers") or [None])[1:] if isinstance(x, list) and len(x) > 1 and str(x[1]).endswith(".Cu")]
         self.layers.sort(key=lambda n: (n == "B.Cu", n != "F.Cu", int(re.sub(r"\D", "", n) or 0)))
@@ -378,14 +396,13 @@ class Board:
                 fp = {"ref": ref, "layer": str(child_val(g, "layer", "F.Cu")), "at": (x0, y0), "lib": str(g[1]) if len(g) > 1 else "", "pads": [], "yard": {}, "attr": [str(q) for q in (first_child(g, "attr") or [None])[1:]], "value": next((str(q[2]) for q in iter_children(g, "property") if str(q[1]) == "Value"), "")}
                 place = lambda s, rot=rot, x0=x0, y0=y0: affinity.translate(affinity.rotate(s, -rot, origin=(0, 0)), x0, y0)  # noqa: E731
                 yard: Dict[str, List[Any]] = {}
-                loose = 0
                 for q in g[1:]:
                     qt = tag_name(q)
                     if qt == "pad":
                         num, kind, shape = str(q[1]), str(q[2]), str(q[3])
                         pa = first_child(q, "at")
                         dx, dy = _turn((float(pa[1]), float(pa[2])), rot)
-                        prot = float(pa[3]) if len(pa) > 3 else 0.0  # the pad's own angle is written for the board, not the footprint
+                        prot = float(pa[3]) if len(pa) > 3 else 0.0
                         sz = first_child(q, "size")
                         s = _pad_shape(q, shape, float(sz[1]), float(sz[2]))
                         d = first_child(q, "drill")
@@ -395,7 +412,7 @@ class Board:
                             off = first_child(d, "offset")
                             if off:
                                 s = affinity.translate(s, float(off[1]), float(off[2]))
-                            nums = [float(str(z)) for z in d[1:] if not isinstance(z, list) and re.fullmatch(r"-?[\d.]+", str(z))]
+                            nums = [float(str(z)) for z in d[1:] if not isinstance(z, list) and _NUM_RE.fullmatch(str(z))]
                             if nums:
                                 hw, hh = nums[0], nums[1] if len(nums) > 1 else nums[0]
                                 hs = _pad_shape(q, "oval" if hw != hh else "circle", hw, hh)
@@ -409,14 +426,13 @@ class Board:
                         self.items.append(it)
                     elif qt in ("fp_line", "fp_arc", "fp_circle", "fp_rect", "fp_poly"):
                         ly = str(child_val(q, "layer", ""))
-                        if ly.endswith(".CrtYd"):
+                        if ly.endswith(".CrtYd") or ly.endswith(".Courtyard"):
                             yard.setdefault(ly, []).append(q)
                         elif ly == "Edge.Cuts":
                             edge.append(place(_center(q)))
                         elif ly in self.layers:
                             s = _graphic(q)
                             if s is not None:
-                                loose += 1
                                 self.items.append(Item("Graphic", net(q), {ly: place(s)}, (x0, y0), f"Drawing on {ly} in {ref}", ref=ref, fp=fp))
                 for ly, gs in yard.items():
                     rings = list(polygonize(unary_union([_snap(_center(q)) for q in gs])))
@@ -502,13 +518,21 @@ class _Groups:
         self.p[self.find(a)] = self.find(b)
 
 
-def check_board(pcb: Path, sch: Optional[Path] = None) -> Dict[str, Any]:
-    """DRC, in the format of KiCad's own report."""
+def check_board(
+    pcb: Path,
+    sch: Optional[Path] = None,
+    *,
+    board: Optional[Board] = None,
+    rules: Optional[Rules] = None,
+    schematic_obj: Optional["Schematic"] = None,
+) -> Dict[str, Any]:
+    """DRC, in the format of KiCad's own report. Enforces all 8 supported `.kicad_dru` constraint kinds."""
     from shapely import STRtree
     from shapely.geometry import Point
 
     pcb = Path(pcb)
-    b, rules = Board(pcb), Rules(pcb)
+    b = board if board is not None else Board(pcb)
+    rules = rules if rules is not None else Rules(pcb)
     out: List[Dict[str, Any]] = []
 
     def say(kind: str, text: str, *items: Item, at: Optional[Tuple[float, float]] = None) -> None:
@@ -542,7 +566,7 @@ def check_board(pcb: Path, sch: Optional[Path] = None) -> Dict[str, Any]:
                     g.join(idx[x], idx[y])
                 continue
             if p.fp is not None and p.fp is q.fp and (p.type == "Graphic" or q.type == "Graphic"):
-                continue  # copper drawn as part of a footprint, such as an antenna
+                continue
             if p.type == q.type == "Zone" and not (p.net and q.net):
                 continue
             if d <= 1e-6 and not (p.net == q.net == ""):
@@ -551,8 +575,9 @@ def check_board(pcb: Path, sch: Optional[Path] = None) -> Dict[str, Any]:
             need, why = rules.clearance(p, q, ly)
             if d < need - EPS and not (p.net == q.net == "" and p.fp is q.fp and p.fp is not None):
                 say("clearance", f"Clearance violation ({why} clearance {need:.4f} mm; actual {d:.4f} mm)", p, q)
+
     holes = [(i, it, it.hole[0]) for i, it in enumerate(b.items) if it.hole]
-    for ly in b.layers:  # copper of another net beside a hole
+    for ly in b.layers:
         idx = [i for i, it in enumerate(b.items) if ly in it.shapes]
         geo = [b.items[i].shapes[ly] for i in idx]
         if not geo or not holes:
@@ -565,59 +590,110 @@ def check_board(pcb: Path, sch: Optional[Path] = None) -> Dict[str, Any]:
             if i == idx[y] or (it.net and it.net == q.net and it.plated):
                 continue
             r = rules.rule("hole_clearance", it, q, ly)
-            need = r["min"] if r else need0
+            need = max(r["min"] if r else 0.0, need0)
             d = hs.distance(geo[y])
             if d < need - EPS:
                 say("hole_clearance", f"Hole clearance violation ({'rule ' + repr(r['name']) if r else 'board setup constraints'} hole clearance {need:.4f} mm; actual {d:.4f} mm)", it, q)
-    need = rules.min.get("min_hole_to_hole", 0.0)
-    if holes and need:
+
+    # Hole-to-hole (enforcing custom `.kicad_dru` `hole_to_hole` rules too — KICAD-16)
+    h2h_base = rules.min.get("min_hole_to_hole", 0.0)
+    h2h_reach = max([h2h_base, *[r["min"] for r in rules.custom if r["kind"] == "hole_to_hole"]])
+    if holes and h2h_reach > 0:
         geo = [x[2] for x in holes]
-        for x, y in zip(*STRtree(geo).query(geo, predicate="dwithin", distance=need)):
-            if x < y and geo[x].distance(geo[y]) < need - EPS and geo[x].centroid.distance(geo[y].centroid) > 0.001:
-                say("hole_to_hole", f"Drilled holes too close together (board setup constraints min {need:.4f} mm; actual {geo[x].distance(geo[y]):.4f} mm)", holes[x][1], holes[y][1])
+        for x, y in zip(*STRtree(geo).query(geo, predicate="dwithin", distance=h2h_reach + 0.01)):
+            if x >= y:
+                continue
+            if geo[x].centroid.distance(geo[y].centroid) <= 0.001:
+                continue
+            r_h2h = rules.rule("hole_to_hole", holes[x][1], holes[y][1], b.layers[0] if b.layers else "F.Cu")
+            need_h2h = max(h2h_base, r_h2h["min"] if r_h2h else 0.0)
+            actual = geo[x].distance(geo[y])
+            if actual < need_h2h - EPS:
+                say("hole_to_hole", f"Drilled holes too close together ({'rule ' + repr(r_h2h['name']) if r_h2h else 'board setup constraints'} min {need_h2h:.4f} mm; actual {actual:.4f} mm)", holes[x][1], holes[y][1])
+
+    # Per-item checks: track_width, via_diameter, annular_width, hole_size, edge_clearance (KICAD-16 + KICAD-17)
     for it in b.items:
+        item_layer = next(iter(it.shapes), b.layers[0] if b.layers else "F.Cu")
         if it.type == "Track":
-            r = rules.rule("track_width", it, None, next(iter(it.shapes)))
+            r = rules.rule("track_width", it, None, item_layer)
             need = max(r["min"] if r else 0.0, rules.min.get("min_track_width", 0.0))
             if it.what < need - 1e-6:
                 say("track_width", f"Track width (minimum {need:.4f} mm; actual {it.what:.4f} mm)", it)
         elif it.type == "Via":
-            if it.what < rules.min.get("min_via_diameter", 0.0) - 1e-6:
-                say("via_diameter", f"Via diameter (minimum {rules.min['min_via_diameter']:.4f} mm; actual {it.what:.4f} mm)", it)
-            ring = (it.what - it.hole[1]) / 2
-            if ring < rules.min.get("min_via_annular_width", 0.0) - 1e-6:
-                say("annular_width", f"Annular width (minimum {rules.min['min_via_annular_width']:.4f} mm; actual {ring:.4f} mm)", it)
-        if it.hole and it.plated and it.hole[1] < rules.min.get("min_through_hole_diameter", 0.0) - 1e-6:
-            say("drill_out_of_range", f"Hole size (minimum {rules.min['min_through_hole_diameter']:.4f} mm; actual {it.hole[1]:.4f} mm)", it)
-        elif it.hole and it.type == "Pad" and it.plated and it.shapes and not all(s.buffer(1e-3).contains(it.hole[0]) for s in it.shapes.values()):
-            say("annular_width", "The hole reaches past its pad", it)
-        need = rules.min.get("min_copper_edge_clearance", 0.0)
+            r_vd = rules.rule("via_diameter", it, None, item_layer)
+            min_vd = max(rules.min.get("min_via_diameter", 0.0), r_vd["min"] if r_vd else 0.0)
+            if it.what < min_vd - 1e-6:
+                say("via_diameter", f"Via diameter (minimum {min_vd:.4f} mm; actual {it.what:.4f} mm)", it)
+            r_aw = rules.rule("annular_width", it, None, item_layer)
+            min_aw = max(rules.min.get("min_via_annular_width", 0.0), r_aw["min"] if r_aw else 0.0)
+            ring = (it.what - it.hole[1]) / 2.0
+            if ring < min_aw - 1e-6:
+                say("annular_width", f"Annular width (minimum {min_aw:.4f} mm; actual {ring:.4f} mm)", it)
+
+        if it.hole and it.plated:
+            r_hs = rules.rule("hole_size", it, None, item_layer)
+            min_hs = max(rules.min.get("min_through_hole_diameter", 0.0), r_hs["min"] if r_hs else 0.0)
+            if it.hole[1] < min_hs - 1e-6:
+                say("drill_out_of_range", f"Hole size (minimum {min_hs:.4f} mm; actual {it.hole[1]:.4f} mm)", it)
+
+        # THT pad annular ring check (separate `if`, not `elif`! Enforces actual pad annular width — KICAD-17)
+        if it.hole and it.type == "Pad" and it.plated and it.shapes:
+            r_aw = rules.rule("annular_width", it, None, item_layer)
+            min_pad_aw = max(rules.min.get("min_via_annular_width", 0.0), r_aw["min"] if r_aw else 0.0)
+            for s in it.shapes.values():
+                if not s.buffer(1e-3).contains(it.hole[0]):
+                    say("annular_width", "The hole reaches past its pad", it)
+                    break
+                if min_pad_aw > 0:
+                    ring_w = s.exterior.distance(it.hole[0])
+                    if ring_w < min_pad_aw - EPS:
+                        say("annular_width", f"THT pad annular width (minimum {min_pad_aw:.4f} mm; actual {ring_w:.4f} mm)", it)
+                        break
+
         if b.edges is not None and b.outline is not None:
+            edge_base = rules.min.get("min_copper_edge_clearance", 0.0)
             for ly, s in it.shapes.items():
+                r_ec = rules.rule("edge_clearance", it, None, ly)
+                need_ec = max(edge_base, r_ec["min"] if r_ec else 0.0)
                 d = s.distance(b.edges)
-                if d < need - EPS and it.pad_type != "NPTH, mechanical":
-                    say("copper_edge_clearance", f"Board edge clearance violation (board setup constraints edge clearance {need:.4f} mm; actual {d:.4f} mm)", it)
+                if d < need_ec - EPS and it.pad_type != "NPTH, mechanical":
+                    say("copper_edge_clearance", f"Board edge clearance violation ({'rule ' + repr(r_ec['name']) if r_ec else 'board setup constraints'} edge clearance {need_ec:.4f} mm; actual {d:.4f} mm)", it)
                     break
                 if not b.outline.intersects(s):
                     say("copper_edge_clearance", "Copper outside the board", it)
                     break
-    for z in b.zones:  # keep-out areas, and zones nobody filled
+
+    # Keep-out areas (copper items + footprints — KICAD-17) and unfilled zones
+    for z in b.zones:
         if z["bans"] is None:
             if z["layers"] and z["net"] and not z["filled"]:
                 say("unfilled_zone", f"Zone '{z['name'] or z['net']}' has not been filled")
             continue
+        if z["area"] is None:
+            continue
         for it in b.items:
             word = {"Track": "tracks", "Via": "vias", "Pad": "pads", "Zone": "copperpour"}.get(it.type)
-            if word and z["bans"].get(word) and z["area"] is not None and any(ly in it.shapes and it.shapes[ly].intersection(z["area"]).area > 1e-4 for ly in z["layers"]):
+            if word and z["bans"].get(word) and any(ly in it.shapes and it.shapes[ly].intersection(z["area"]).area > 1e-4 for ly in z["layers"]):
                 say("items_not_allowed", f"Items not allowed (keepout area{' ' + repr(z['name']) if z['name'] else ''})", it)
-    yards = [(f, side, s) for f in b.footprints for side, s in f["yard"].items() if "allow_soldermask_bridges" not in f["attr"]]
+        if z["bans"].get("footprints"):
+            for fp in b.footprints:
+                if fp["layer"] in z["layers"]:
+                    sd = "B" if fp["layer"] == "B.Cu" else "F"
+                    ys = fp["yard"].get(sd)
+                    if ys is not None and ys.intersection(z["area"]).area > 1e-4:
+                        fake = Item("Footprint", "", {}, fp["at"], f"Footprint {fp['ref']}")
+                        say("items_not_allowed", f"Footprint not allowed (keepout area{' ' + repr(z['name']) if z['name'] else ''})", fake)
+
+    # Courtyard overlaps (do NOT skip parts with `allow_soldermask_bridges`! — KICAD-17)
+    yards = [(f, side, s) for f in b.footprints for side, s in f["yard"].items()]
     for side in ("F", "B"):
         rows = [(f, s) for f, sd, s in yards if sd == side]
         for x, y in zip(*STRtree([s for _, s in rows]).query([s for _, s in rows], predicate="intersects")) if rows else ():
             if x < y and rows[x][1].intersection(rows[y][1]).area > 1e-3:
                 fake = [Item("Footprint", "", {}, rows[k][0]["at"], f"Footprint {rows[k][0]['ref']}") for k in (x, y)]
                 say("courtyards_overlap", "Courtyards overlap", *fake)
-    # Ends that touch nothing
+
+    # Dangling ends
     by_net: Dict[str, List[int]] = {}
     for i, it in enumerate(b.items):
         if it.net:
@@ -635,7 +711,8 @@ def check_board(pcb: Path, sch: Optional[Path] = None) -> Dict[str, Any]:
                 hit = sum(any(trees[ly][0][k] != i and b.items[trees[ly][0][k]].type != "Via" for k in trees[ly][1].query(it.shapes[ly], predicate="intersects")) for ly in it.shapes)
                 if hit < 2:
                     say("via_dangling", "Via is not connected or connected on only one layer", it)
-    # Nets in more than one piece
+
+    # Unconnected islands
     loose = []
     for n, ids in sorted(by_net.items()):
         real: Dict[int, List[int]] = {}
@@ -649,9 +726,19 @@ def check_board(pcb: Path, sch: Optional[Path] = None) -> Dict[str, Any]:
         for other in islands[1:]:
             p, q = b.items[islands[0][0]], b.items[other[0]]
             loose.append({"type": "unconnected_items", "severity": "error", "description": "Missing connection between items", "items": [{"description": x.name, "pos": {"x": round(x.at[0], 4), "y": round(x.at[1], 4)}, "uuid": x.uuid} for x in (p, q)]})
-    parity = _parity(b, sch) if sch and Path(sch).is_file() else []
-    return {"source": pcb.name, "date": time.strftime("%Y-%m-%dT%H:%M:%S"), "checked_by": "Veriment", "coordinate_units": "mm", "ignored_checks": [{"key": k} for k, v in rules.severity.items() if v == "ignore"],
-            "violations": out, "unconnected_items": loose, "schematic_parity": parity, "not_checked": NOT_BOARD if sch else [*NOT_BOARD, "whether the board matches a schematic"]}
+
+    parity = _parity(b, sch, schematic_obj=schematic_obj) if (schematic_obj is not None or (sch and Path(sch).is_file())) else []
+    return {
+        "source": pcb.name,
+        "date": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "checked_by": "Veriment",
+        "coordinate_units": "mm",
+        "ignored_checks": [{"key": k} for k, v in rules.severity.items() if v == "ignore"],
+        "violations": out,
+        "unconnected_items": loose,
+        "schematic_parity": parity,
+        "not_checked": NOT_BOARD if (sch or schematic_obj is not None) else [*NOT_BOARD, "whether the board matches a schematic"],
+    }
 
 
 # --- The schematic ----------------------------------------------------------------------------
@@ -661,15 +748,18 @@ class Schematic:
     """Pins and what connects them. Sheets inside sheets are followed."""
 
     def __init__(self, path: Path) -> None:
+        self.path = Path(path)
         self.pins: List[Dict[str, Any]] = []
         self.parts: Dict[str, Dict[str, Any]] = {}
         self.problems: List[Dict[str, Any]] = []
         self.nets: Dict[str, List[Dict[str, Any]]] = {}
         self.dups: List[str] = []
-        self._names: List[Tuple[Any, int, str]] = []  # (point, how strong, name)
+        self.global_labels: List[Tuple[str, str, Tuple[float, float]]] = []
+        self.sheet_files: List[Path] = []
+        self._names: List[Tuple[Any, int, str]] = []
         self._up: Dict[Any, Any] = {}
         self._seen: Dict[Tuple[str, int], int] = {}
-        self._sheet(Path(path), "/", None, 0)
+        self._sheet(self.path, "/", None, 0)
         self._finish()
 
     def _find(self, k: Any) -> Any:
@@ -685,6 +775,7 @@ class Schematic:
     def _sheet(self, path: Path, where: str, inst: Optional[str], depth: int) -> None:
         from cad_adapters.kicad.schematic import sym_pin_world
 
+        self.sheet_files.append(path)
         tree = parse_sexpr(path.read_text(encoding="utf-8"), coerce_numbers=True)
         if tag_name(tree) != "kicad_sch":
             raise ValueError(f"{path.name} is not a KiCad schematic")
@@ -713,21 +804,23 @@ class Schematic:
         for t, strong in (("label", 1), ("global_label", 3), ("hierarchical_label", 2)):
             for lb in iter_children(tree, t):
                 p = _pt(lb, "at")
-                labels.append((t, str(lb[1]), p))
+                lname = str(lb[1])
+                labels.append((t, lname, p))
                 spots.append(p)
-                self._names.append((key(p), strong, str(lb[1]) if t == "global_label" else where + str(lb[1]) if where != "/" else str(lb[1]) if t == "label" else str(lb[1])))
+                self._names.append((key(p), strong, lname if t == "global_label" else where + lname if where != "/" else lname))
                 if t == "global_label":
-                    self._join(("global", str(lb[1])), key(p))
+                    self.global_labels.append((lname, where, p))
+                    self._join(("global", lname), key(p))
                 elif t == "label":
-                    self._join(("local", where, str(lb[1])), key(p))
+                    self._join(("local", where, lname), key(p))
                 else:
-                    self._join(("hier", where, str(lb[1])), key(p))
+                    self._join(("hier", where, lname), key(p))
         pins_here = []
         for s in iter_children(tree, "symbol"):
             lib = str(child_val(s, "lib_name", "") or child_val(s, "lib_id", ""))
             at = first_child(s, "at")
             sx, sy, rot = float(at[1]), float(at[2]), float(at[3]) if len(at) > 3 else 0.0
-            props = {str(p[1]): str(p[2]) for p in iter_children(s, "property")}
+            props = {str(p[1]): str(p[2]) for p in iter_children(s, "property") if len(p) > 2}
             ref = props.get("Reference", "?")
             for proj in iter_children(first_child(s, "instances"), "project"):
                 for ip in iter_children(proj, "path"):
@@ -746,14 +839,31 @@ class Schematic:
                     self.problems.append(_note("duplicate_reference", "error", f"Duplicate items {ref}", f"Symbol {ref}", (sx, sy)))
                 if ref.endswith("?"):
                     self.problems.append(_note("unannotated", "error", "Symbol is not annotated", f"Symbol {ref}", (sx, sy)))
-                self.parts.setdefault(ref, {"value": props.get("Value", ""), "footprint": props.get("Footprint", ""), "on_board": on_board, "lib": lib})
+                # Preserve ALL custom component properties (MPN, LCSC, Description, Manufacturer, etc. — KICAD-34!)
+                custom_fields = {
+                    k: v for k, v in props.items()
+                    if k not in ("Reference", "Value", "Footprint", "Datasheet")
+                    and not k.startswith("ki_")
+                    and v and v != "~"
+                }
+                self.parts.setdefault(
+                    ref,
+                    {
+                        "value": props.get("Value", ""),
+                        "footprint": props.get("Footprint", ""),
+                        "on_board": on_board,
+                        "lib": lib,
+                        "fields": custom_fields,
+                        "at": (sx, sy),
+                    },
+                )
             for u, st, p in lib_pins(lib):
                 if u not in (0, unit) or st not in (0, style):
                     continue
                 pp = _pt(p, "at")
                 mirror = str(child_val(s, "mirror", "") or "")
-                # KiCad turns first and mirrors after; sym_pin_world mirrors first, so a quarter turn swaps the axis
-                w = sym_pin_world(sx, sy, rot if not mirror else (-rot) % 360, pp[0], pp[1], mirror) if mirror else sym_pin_world(sx, sy, rot, pp[0], pp[1])
+                # sym_pin_world now matches KiCad eeschema directly (rotate first, mirror second — KICAD-10)
+                w = sym_pin_world(sx, sy, rot, pp[0], pp[1], mirror)
                 num, name = str(child_val(p, "number", "")), str(child_val(p, "name", ""))
                 hidden = any(str(x) == "hide" for x in p if not isinstance(x, list)) or str(child_val(p, "hide", "no")) == "yes"
                 row = {"ref": ref, "num": num, "name": name, "kind": str(p[1]), "at": w, "key": key(w), "power": power, "nc": key(w) in ncs, "on_board": on_board, "hidden": hidden}
@@ -763,12 +873,14 @@ class Schematic:
                 if power and row["kind"] == "power_in":
                     self._names.append((key(w), 4, props.get("Value", name)))
                     self._join(("global", props.get("Value", name)), key(w))
-        # A wire end, a label or a junction on another wire joins it. A pin joins only a wire that ends on it, or through a junction
+
+        # A wire end, label or junction on another wire joins it. A pin joins ONLY a wire endpoint or junction (NOT wire interiors! — KICAD-18)
         for a, b in wires:
             lo, hi = (min(a[0], b[0]) - 0.01, min(a[1], b[1]) - 0.01), (max(a[0], b[0]) + 0.01, max(a[1], b[1]) + 0.01)
-            for p in [*spots, *[x["at"] for x in pins_here]]:
+            for p in spots:
                 if lo[0] <= p[0] <= hi[0] and lo[1] <= p[1] <= hi[1] and abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) <= 0.02 * max(math.dist(a, b), 0.01):
                     self._join(key(p), key(a))
+
         ends = {key(p) for w in wires for p in w}
         on_pin = {x["key"] for x in pins_here}
         touched = {key(p) for t, _, p in labels} | on_pin
@@ -789,7 +901,7 @@ class Schematic:
                 if busy[k] == 1 and k not in touched and k not in mids and not _on_other(p, (a, b), wires):
                     self.problems.append(_note("unconnected_wire_endpoint", "warning", "Unconnected wire endpoint", "Wire", p))
         for sh in iter_children(tree, "sheet"):
-            props = {str(p[1]): str(p[2]) for p in iter_children(sh, "property")}
+            props = {str(p[1]): str(p[2]) for p in iter_children(sh, "property") if len(p) > 2}
             f = props.get("Sheetfile") or props.get("Sheet file") or ""
             sub = path.parent / f
             name = props.get("Sheetname") or props.get("Sheet name") or f
@@ -849,43 +961,105 @@ def _note(kind: str, sev: str, text: str, item: str, at: Sequence[float]) -> Dic
 _DRIVES = {"output", "power_out"}
 
 
-def check_schematic(sch: Path) -> Dict[str, Any]:
-    """ERC, in the format of KiCad's own report."""
-    s = Schematic(Path(sch))
-    out = list(s.problems)
+def check_schematic(sch: Path, *, schematic_obj: Optional[Schematic] = None) -> Dict[str, Any]:
+    """ERC, in the format of KiCad's own report (including `single_global_label`, missing footprints & `.kicad_pro` severities)."""
+    sch_p = Path(sch)
+    s = schematic_obj if schematic_obj is not None else Schematic(sch_p)
+    # Load ERC severities & exclusions from `.kicad_pro` when present (KICAD-18)
+    erc_sev = dict(ERC_SEVERITY)
+    exclusions: List[str] = []
+    pro_p = sch_p.with_suffix(".kicad_pro")
+    if pro_p.is_file():
+        try:
+            doc = json.loads(pro_p.read_text(encoding="utf-8"))
+            erc_cfg = doc.get("erc") or {}
+            for k, v in (erc_cfg.get("rule_severities") or {}).items():
+                if isinstance(v, str):
+                    erc_sev[k] = v
+            exclusions = [str(e) for e in (erc_cfg.get("erc_exclusions") or [])]
+        except ValueError:
+            pass
+
+    out: List[Dict[str, Any]] = []
+
+    def emit(kind: str, default_sev: str, text: str, item: str, at: Sequence[float]) -> None:
+        sev = erc_sev.get(kind, default_sev)
+        if sev == "ignore":
+            return
+        note = _note(kind, sev, text, item, at)
+        if exclusions and any(kind in ex and item in ex for ex in exclusions):
+            note["excluded"] = True
+        out.append(note)
+
+    for prob in s.problems:
+        sev = erc_sev.get(prob["type"], prob["severity"])
+        if sev == "ignore":
+            continue
+        p_copy = {**prob, "severity": sev}
+        out.append(p_copy)
+
+    # Check single_global_label (dangling global label appearing only once in schematic — KICAD-18)
+    gl_counts: Dict[str, List[Tuple[str, Tuple[float, float]]]] = {}
+    for gname, gwhere, gpt in s.global_labels:
+        gl_counts.setdefault(gname, []).append((gwhere, gpt))
+    power_names = {p["name"] for p in s.pins if p["power"]} | {n for k, st, n in s._names if st >= 4}
+    for gname, locs in gl_counts.items():
+        if len(locs) == 1 and gname not in power_names:
+            gwhere, gpt = locs[0]
+            # Verify the net doesn't already join >= 2 real pins directly by wire
+            r = s._find((gwhere, round(gpt[0], 2), round(gpt[1], 2)))
+            net_pins = [p for p in s.pins if not p["power"] and s._find(p["key"]) == r]
+            if len({(p["ref"], p["num"]) for p in net_pins}) <= 1:
+                emit("single_global_label", "error", f"Global label '{gname}' is not connected to any other global label", f"Global label '{gname}'", gpt)
+
+    # Check missing footprints for on-board parts (KICAD-18)
+    for ref, info in s.parts.items():
+        if info["on_board"] and not info["footprint"]:
+            emit("footprint_missing", "warning", f"Symbol {ref} has no footprint assigned", f"Symbol {ref}", info.get("at", (0, 0)))
+
     for name, ps in s.nets.items():
         real = [p for p in ps if not p["ref"].startswith("#")]
         who = lambda p: f"Symbol {p['ref']} Pin {p['num']} [{p['name']}, {p['kind']}]"  # noqa: E731
         alone = len({(p["ref"], p["num"], p["at"]) for p in ps}) == 1
         for p in real:
             if alone and not p["nc"] and p["kind"] not in ("no_connect", "free"):
-                out.append(_note("pin_not_connected", "error", "Pin not connected", who(p), p["at"]))
+                emit("pin_not_connected", "error", "Pin not connected", who(p), p["at"])
             elif not alone and p["nc"]:
-                out.append(_note("no_connect_connected", "warning", "A pin with a \"no connection\" flag is connected", who(p), p["at"]))
+                emit("no_connect_connected", "warning", "A pin with a \"no connection\" flag is connected", who(p), p["at"])
         if alone:
             continue
         kinds = [p["kind"] for p in ps]
         if any(k == "no_connect" for k in kinds) and len({(p["ref"], p["num"]) for p in real}) > 1:
             p = next(p for p in ps if p["kind"] == "no_connect")
-            out.append(_note("pin_to_pin", "warning", "A pin that must stay free is connected", who(p), p["at"]))
+            emit("pin_to_pin", "warning", "A pin that must stay free is connected", who(p), p["at"])
         hard = [p for p in ps if p["kind"] in _DRIVES]
-        spots = {(p["ref"], p["name"]) for p in hard}
+        # Key by (ref, num) — NOT (ref, name) — so two same-named output pins on one IC aren't missed (KICAD-18)
+        spots = {(p["ref"], p["num"]) for p in hard}
         if len(spots) > 1 and any(p["kind"] == "output" for p in hard):
-            out.append(_note("pin_to_pin", "error", f"Two outputs drive one net ({name})", " and ".join(who(p) for p in hard[:2]), hard[0]["at"]))
+            emit("pin_to_pin", "error", f"Two outputs drive one net ({name})", " and ".join(who(p) for p in hard[:2]), hard[0]["at"])
         elif len(spots) > 1:
-            out.append(_note("pin_to_pin", "error", f"Two power outputs on one net ({name})", " and ".join(who(p) for p in hard[:2]), hard[0]["at"]))
+            emit("pin_to_pin", "error", f"Two power outputs on one net ({name})", " and ".join(who(p) for p in hard[:2]), hard[0]["at"])
         needs = [p for p in real if p["kind"] == "power_in"]
         if needs and not any(p["kind"] == "power_out" for p in ps):
-            out.append(_note("power_pin_not_driven", "error", "Input Power pin not driven by any Output Power pins", who(needs[0]), needs[0]["at"]))
+            emit("power_pin_not_driven", "error", "Input Power pin not driven by any Output Power pins", who(needs[0]), needs[0]["at"])
         ins = [p for p in real if p["kind"] == "input"]
         if ins and all(p["kind"] in ("input", "power_in") for p in ps if not (p["ref"].startswith("#") and p["kind"] == "power_in")) and not any(p["power"] for p in ps):
-            out.append(_note("pin_not_driven", "error", "Input pin not driven by any Output pins", who(ins[0]), ins[0]["at"]))
-    return {"source": Path(sch).name, "date": time.strftime("%Y-%m-%dT%H:%M:%S"), "checked_by": "Veriment", "coordinate_units": "mm", "ignored_checks": [], "sheets": [{"path": "/", "violations": out}], "not_checked": NOT_SCH}
+            emit("pin_not_driven", "error", "Input pin not driven by any Output pins", who(ins[0]), ins[0]["at"])
+
+    return {
+        "source": sch_p.name,
+        "date": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "checked_by": "Veriment",
+        "coordinate_units": "mm",
+        "ignored_checks": [{"key": k} for k, v in erc_sev.items() if v == "ignore"],
+        "sheets": [{"path": "/", "violations": out}],
+        "not_checked": NOT_SCH,
+    }
 
 
-def _parity(b: Board, sch: Path) -> List[Dict[str, Any]]:
+def _parity(b: Board, sch: Optional[Path], *, schematic_obj: Optional[Schematic] = None) -> List[Dict[str, Any]]:
     """Does the board have the schematic's parts and connections?"""
-    s = Schematic(Path(sch))
+    s = schematic_obj if schematic_obj is not None else Schematic(Path(sch))  # type: ignore[arg-type]
     out = []
     fps: Dict[str, Dict[str, Any]] = {}
     for f in b.footprints:
@@ -898,7 +1072,6 @@ def _parity(b: Board, sch: Path) -> List[Dict[str, Any]]:
     for r in sorted(set(fps) - want):
         if not {"board_only", "exclude_from_bom"} & set(fps[r]["attr"]):
             out.append(_note("extra_footprint", "warning", "Extra footprint", f"Footprint {r}", fps[r]["at"]))
-    # Net names can differ, so what counts is that the same pins are together
     on_board: Dict[Tuple[str, str], str] = {(r, num): it.net for r, f in fps.items() for num, it in f["pads"] if num}
     of: Dict[Tuple[str, str], str] = {}
     for name, ps in s.nets.items():
@@ -926,6 +1099,47 @@ def _parity(b: Board, sch: Path) -> List[Dict[str, Any]]:
             a, c = list(m.items())[:2]
             out.append(_note("net_conflict", "error", f"The board joins {'.'.join(a[1])} and {'.'.join(c[1])} on {n}, but the schematic keeps them apart ({a[0]} and {c[0]})", f"Pad {a[1][1]} of {a[1][0]}", fps[a[1][0]]["at"]))
     return out
+
+
+def check_connector_poke_yoke(b: Board) -> List[Dict[str, Any]]:
+    """Warn if two connectors with the exact same footprint & pin count carry incompatible power rails (KICAD-38)."""
+    from env_core import connectors as ec_conn
+
+    by_fp: Dict[Tuple[str, int], List[Tuple[str, set[str], Tuple[float, float]]]] = {}
+    for fp in b.footprints:
+        lib = fp["lib"]
+        if not re.search(r"^Connector|^TerminalBlock|USB|XT\d\d|JST|Molex|PinHeader|Phoenix", lib, re.I):
+            continue
+        rails: set[str] = set()
+        pin_nums = set()
+        for num, it in fp["pads"]:
+            if num:
+                pin_nums.add(num)
+            if it.net:
+                r = ec_conn.rail(it.net.lstrip("/"))
+                if r and r != "0 V":
+                    rails.add(r)
+        by_fp.setdefault((lib, len(pin_nums)), []).append((fp["ref"], rails, fp["at"]))
+
+    warnings: List[Dict[str, Any]] = []
+    for (lib, cnt), group in by_fp.items():
+        if len(group) < 2:
+            continue
+        for i in range(len(group)):
+            r1, rails1, at1 = group[i]
+            for j in range(i + 1, len(group)):
+                r2, rails2, _ = group[j]
+                if rails1 != rails2 and (rails1 or rails2):
+                    warnings.append(
+                        _note(
+                            "connector_poke_yoke",
+                            "warning",
+                            f"Connectors {r1} ({', '.join(sorted(rails1)) or 'logic'}) and {r2} ({', '.join(sorted(rails2)) or 'logic'}) share identical {cnt}-pin footprint '{lib.split(':')[-1]}' across incompatible voltage domains — risk of misplugging!",
+                            f"Footprint {r1}",
+                            at1,
+                        )
+                    )
+    return warnings
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

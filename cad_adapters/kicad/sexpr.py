@@ -7,8 +7,9 @@ and `.kicad_sym` files containing tens of thousands of tokens.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import re
-from typing import Any, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Iterator, List, Optional, Tuple, Union
 
 
 @dataclass(frozen=True)
@@ -24,7 +25,7 @@ class Sym:
 SExpr = Union[Sym, str, int, float, List[Any]]
 
 _TOKEN_RE = re.compile(
-    r'[\x00- ]*(?:(\()|(\))|"((?:\\.|[^"\\])*\\?)(?:"|$)|([^\x00- ()"]+))',
+    r'[\x00- ]*(?:(\()|(\))|"((?:\\.|[^"\\])*)"|(")|([^\x00- ()"]+))',
     re.DOTALL,
 )
 _UNESCAPE_RE = re.compile(r"\\(.)", re.DOTALL)
@@ -47,8 +48,10 @@ def tokenize_sexpr(text: str) -> Iterator[Tuple[str, str]]:
         elif li == 3:
             raw = m.group(3)
             yield ("str", raw if "\\" not in raw else _UNESCAPE_RE.sub(_unescape_cb, raw))
+        elif li == 4:
+            raise ValueError(f"Unclosed string literal in S-expression at offset {m.start(4)}")
         else:
-            yield ("atom", m.group(4))
+            yield ("atom", m.group(5))
 
 
 def parse_sexpr(text: str, *, coerce_numbers: bool = False) -> SExpr:
@@ -70,13 +73,16 @@ def parse_sexpr(text: str, *, coerce_numbers: bool = False) -> SExpr:
         elif kind == "str":
             stack[-1].append(val)
         else:
-            if coerce_numbers:
+            if coerce_numbers and "_" not in val:
                 try:
                     if "." in val or "e" in val or "E" in val:
-                        stack[-1].append(float(val))
+                        num = float(val)
+                        if math.isfinite(num):
+                            stack[-1].append(num)
+                            continue
                     else:
                         stack[-1].append(int(val))
-                    continue
+                        continue
                 except ValueError:
                     pass
             stack[-1].append(Sym(val))
@@ -118,23 +124,41 @@ def find_matching_paren(text: str, start_idx: int) -> int:
 
 
 def extract_balanced_block(text: str, prefix: str, start_pos: int = 0) -> Optional[str]:
-    """Find `prefix` at parenthesis level and return balanced `(...)` slice, or None."""
-    idx = text.find(prefix, start_pos)
-    while idx >= 0:
-        # Ensure prefix starts an S-expression block
-        if text[idx] == "(":
-            end = find_matching_paren(text, idx)
-            return text[idx : end + 1]
-        idx = text.find(prefix, idx + 1)
+    """Find `prefix` outside quoted strings at parenthesis level and return balanced `(...)` slice, or None."""
+    if not prefix:
+        return None
+    n = len(text)
+    i = max(0, start_pos)
+    in_str = False
+    esc = False
+    first_ch = prefix[0]
+    while i < n:
+        ch = text[i]
+        if esc:
+            esc = False
+            i += 1
+            continue
+        if in_str:
+            if ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == first_ch and ch == "(" and text.startswith(prefix, i):
+            end = find_matching_paren(text, i)
+            return text[i : end + 1]
+        i += 1
     return None
 
 
 def find_blocks(text: str, tag: str, start_pos: int = 0) -> List[str]:
     """Extract all balanced blocks beginning with `(<tag> ` or `(<tag>)` after `start_pos`."""
     blocks: List[str] = []
-    pat1 = f"({tag} "
-    pat2 = f"({tag}\n"
-    pat3 = f"({tag}\t"
     n = len(text)
     i = start_pos
     in_str = False
@@ -260,8 +284,7 @@ def escape_str(s: str) -> str:
     )
 
 
-def dump_sexpr(node: Any, indent: int = 0) -> str:
-    """Serialize a nested Python S-expression back to KiCad text."""
+def _format_scalar(node: Any) -> str:
     if isinstance(node, Sym):
         return node.name
     if isinstance(node, bool):
@@ -269,30 +292,58 @@ def dump_sexpr(node: Any, indent: int = 0) -> str:
     if isinstance(node, int):
         return str(node)
     if isinstance(node, float):
-        return f"{node:.6g}"
+        if not math.isfinite(node):
+            return "0"
+        s = f"{node:.6f}".rstrip("0").rstrip(".")
+        return "0" if s in ("", "-0") else s
     if isinstance(node, str):
         return f'"{escape_str(node)}"'
-    if isinstance(node, (list, tuple)):
-        has_sublists = any(isinstance(x, (list, tuple)) for x in node)
-        if not has_sublists:
-            return "(" + " ".join(dump_sexpr(x) for x in node) + ")"
-        pad = "\t" * indent
-        cpad = "\t" * (indent + 1)
-        parts = [dump_sexpr(node[0])]
-        inline_head: List[str] = []
-        idx = 1
-        while idx < len(node) and not isinstance(node[idx], (list, tuple)):
-            inline_head.append(dump_sexpr(node[idx]))
-            idx += 1
-        head_str = "(" + " ".join([parts[0], *inline_head])
-        if idx >= len(node):
-            return head_str + ")"
-        lines = [head_str]
-        for sub in node[idx:]:
-            if isinstance(sub, (list, tuple)):
-                lines.append(cpad + dump_sexpr(sub, indent + 1))
-            else:
-                lines.append(cpad + dump_sexpr(sub, indent + 1))
-        lines.append(pad + ")")
-        return "\n".join(lines)
     return str(node)
+
+
+def dump_sexpr(node: Any, indent: int = 0) -> str:
+    """Serialize a nested Python S-expression back to KiCad text iteratively (no recursion limit)."""
+    if not isinstance(node, (list, tuple)):
+        return _format_scalar(node)
+
+    out: List[str] = []
+    # Explicit work stack entries: ("node", item, ind) | ("raw", text)
+    work: List[Tuple[str, Any, int]] = [("node", node, indent)]
+
+    while work:
+        kind, payload, ind = work.pop()
+        if kind == "raw":
+            out.append(payload)
+            continue
+        if not isinstance(payload, (list, tuple)):
+            out.append(_format_scalar(payload))
+            continue
+        if not payload:
+            out.append("()")
+            continue
+
+        has_sublists = any(isinstance(x, (list, tuple)) for x in payload)
+        if not has_sublists:
+            out.append("(" + " ".join(_format_scalar(x) for x in payload) + ")")
+            continue
+
+        pad = "\t" * ind
+        cpad = "\t" * (ind + 1)
+        inline_head: List[str] = [_format_scalar(payload[0])] if not isinstance(payload[0], (list, tuple)) else []
+        idx = 1 if inline_head else 0
+        while idx < len(payload) and not isinstance(payload[idx], (list, tuple)):
+            inline_head.append(_format_scalar(payload[idx]))
+            idx += 1
+
+        if idx >= len(payload):
+            out.append("(" + " ".join(inline_head) + ")")
+            continue
+
+        out.append("(" + " ".join(inline_head))
+        # Push closing paren first (LIFO), then children in reverse order
+        work.append(("raw", "\n" + pad + ")", ind))
+        for sub in reversed(payload[idx:]):
+            work.append(("node", sub, ind + 1))
+            work.append(("raw", "\n" + cpad, ind))
+
+    return "".join(out)

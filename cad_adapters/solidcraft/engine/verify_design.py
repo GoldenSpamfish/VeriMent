@@ -251,6 +251,8 @@ def _filter_overlaps(
     min_overlap_mm3: float,
     extra_ignore: Sequence[Sequence[str]],
     only_involving: Optional[Sequence[str]] = None,
+    ref_bodies: Optional[Sequence[str]] = None,
+    ref_allowed_pairs: Optional[Sequence[Sequence[str]]] = None,
 ) -> List[Dict[str, Any]]:
     """Filter raw SolidCraft overlap records to genuine collisions >= min_overlap_mm3."""
     inv_set = set(only_involving) if only_involving is not None else None
@@ -260,7 +262,7 @@ def _filter_overlaps(
         vol = float(ov.get("volume_mm3", 0.0))
         if vol < min_overlap_mm3:
             continue
-        if _is_ignored_pair(a, b, extra_ignore):
+        if _is_ignored_pair(a, b, extra_ignore, ref_bodies=ref_bodies, ref_allowed_pairs=ref_allowed_pairs):
             continue
         if inv_set is not None and (a not in inv_set and b not in inv_set):
             continue
@@ -439,14 +441,22 @@ def run_gate1(
     joint_ids = [j["id"] for j in joint_res.get("joints", [])]
 
     extra_ignore = manifest.get("ignore_pairs", [])
-    raw_overlaps = interf_res.get("interferences", interf_res.get("overlaps", []))
+    ref_allowed_pairs = manifest.get("ref_only_allowed_pairs", [])
+    try:
+        raw_overlaps, interf_meta = SC._validate_interference_payload([interf_res])
+    except RuntimeError as exc:
+        raw_overlaps = interf_res.get("interferences", interf_res.get("overlaps", [])) if isinstance(interf_res, dict) else []
+        interf_meta = interf_res if isinstance(interf_res, dict) else {}
+        errors.append(str(exc))
     mod_collisions = _filter_overlaps(
         raw_overlaps,
         min_overlap_mm3=min_overlap_mm3,
         extra_ignore=extra_ignore,
         only_involving=mod_bodies,
+        ref_bodies=ref_bodies,
+        ref_allowed_pairs=ref_allowed_pairs,
     )
-    unchecked = interf_res.get("unchecked", [])
+    unchecked = interf_meta.get("unchecked", [])
     if unchecked:
         errors.append(f"Unchecked bodies in inspect.interference: {unchecked}")
     if mod_collisions:
@@ -511,7 +521,14 @@ def _run_sc_rigid_check(
         ]
         if in_file is not None:
             args.extend(["--in", str(in_file)])
-        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
         out_data = json.loads(json_out.read_text(encoding="utf-8")) if json_out.exists() else {}
         if proc.returncode != 0:
             raise RuntimeError(
@@ -540,10 +557,10 @@ def run_gate2(
     cmds: List[SC.Cmd] = list(prefix_cmds) + _unlock_joints_cmds(scene_info)
     check_tags: List[Tuple[int, str, Optional[List[str]], Optional[List[List[str]]]]] = []
 
-    # 2A. Stage X Carriage travel sweep: dX in {0, +60 mm}
-    x_bodies = [b for b in slew_cfg.get("stage_x_bodies", ["Stage_X_Carriage"]) if b in all_names]
-    x_travels = [float(x) for x in slew_cfg.get("stage_x_travels", [0.0, 60.0])]
-    if x_bodies and mod_bodies:
+    # 2A. Linear Stage X travel sweep (manifest-driven; empty default for project-agnostic builds)
+    x_bodies = [b for b in slew_cfg.get("stage_x_bodies", []) if b in all_names]
+    x_travels = [float(x) for x in slew_cfg.get("stage_x_travels", [])]
+    if x_bodies and x_travels and mod_bodies:
         cur_x = 0.0
         for dx in x_travels:
             if abs(dx - cur_x) > 1e-6:
@@ -561,30 +578,21 @@ def run_gate2(
         if abs(cur_x) > 1e-6:
             cmds.extend(_emit_move_cmds(x_bodies, body_occ_map, translate=[-cur_x, 0.0, 0.0]))
 
-    # 2B. Stage Y + Z extreme corners: (-15,-7), (-15,+4.5), (+15,-7), (+15,+4.5)
-    yz_default = ["Stage_Y_Table", "Stage_X_Carriage", "Slide_Holder_Clip", "Slide_Thumbscrews", "Upper_Y_Knob", "Lower_X_Knob"]
+    # 2B. Stage Y + Z extreme corners (manifest-driven; zero hardcoded project part names)
     yz_listed = list(slew_cfg.get("stage_yz_bodies", []))
-    body_bbox_by_name = {b["name"]: b.get("bbox") for b in scene_info.get("scene_bodies", [])}
+    yz_exclude = set(slew_cfg.get("stage_yz_exclude_bodies", []))
     yz_bodies: List[str] = []
-    for cand in yz_default + yz_listed:
+    for cand in yz_listed:
         for bn in scene_info["scene_body_names"]:
             if not (bn == cand or bn.startswith(cand + " ")):
                 continue
-            if bn in yz_bodies:
+            if bn in yz_bodies or bn in yz_exclude:
                 continue
-            # Never drag a stationary left-side Focus XL430 servo into Stage YZ slew when
-            # an XY manifest lists generic "XL430_W250_T" in stage_yz_bodies!
-            if "xl430" in bn.lower() or "servo" in bn.lower():
-                occ_info = body_occ_map.get(bn, {})
-                occ_name = str(occ_info.get("occ_name", "")).lower()
-                bb = body_bbox_by_name.get(bn)
-                if "focus" in occ_name or (bb is not None and float(bb["max"][0]) < 0.0):
-                    continue
             yz_bodies.append(bn)
 
     yz_moving_mod = [b for b in yz_bodies if b in mod_bodies]
     yz_static = [b for b in scene_info["scene_body_names"] if b not in yz_bodies]
-    yz_corners = slew_cfg.get("stage_yz_corners", [[-15.0, -7.0], [-15.0, 4.5], [15.0, -7.0], [15.0, 4.5]])
+    yz_corners = slew_cfg.get("stage_yz_corners", [])
 
     if yz_bodies and yz_static and (yz_moving_mod or mod_bodies):
         # Check ONLY moving mod bodies against static bodies (+ moving ref against static mod!)
@@ -632,19 +640,10 @@ def run_gate2(
         axis = _vec_norm(g["axis"])
         coupled = g.get("coupled_pinion")
         g_ignore = set(g.get("ignore_bodies", []))
-        # The concentric knob clamped inside this split-collar gear rotates rigidly WITH
-        # the gear (bore fit is already verified in Gate 1); skipping that flush-touching
-        # knob avoids ~5s/angle tangent face-face SMLib intersection overhead!
+        # The concentric shaft/knob clamped inside this split-collar gear rotates rigidly WITH
+        # the gear (bore fit is already verified in Gate 1); declare `clamped_knob` or `ignore_bodies` in manifest.
         if g.get("clamped_knob"):
             g_ignore.add(str(g["clamped_knob"]))
-        else:
-            low_n = (g_name + " " + g_body).lower()
-            if "focus" in low_n or "fine" in low_n:
-                g_ignore.add("Fine_Focus_Knobs")
-            elif "upper" in low_n or "_y" in low_n:
-                g_ignore.add("Upper_Y_Knob")
-            elif "lower" in low_n or "_x" in low_n:
-                g_ignore.add("Lower_X_Knob")
         coupled_body: Optional[str] = None
         coupled_origin: Optional[List[float]] = None
         coupled_axis: Optional[List[float]] = None
@@ -718,6 +717,8 @@ def run_gate2(
             min_overlap_mm3=min_overlap_mm3,
             extra_ignore=list(extra_ignore) + list(pose_ign or []),
             only_involving=involving,
+            ref_bodies=scene_info.get("ref_bodies"),
+            ref_allowed_pairs=manifest.get("ref_only_allowed_pairs", []),
         )
         pose_summary.append({"pose": label, "collisions": len(cols)})
         if cols:
@@ -908,10 +909,10 @@ def run_gate4(
         if not moving:
             continue
 
-        # Optional temporary stage Z-raise before installing (e.g. +4.5 mm to top of Z travel)
+        # Optional temporary stage Z-raise before installing (manifest-driven `stage_z_bodies`)
         stage_z_off = float(item.get("stage_z_offset_mm", 0.0))
         stage_z_bodies = [
-            b for b in ["Stage_Y_Table", "Stage_X_Carriage", "Upper_Y_Knob", "Lower_X_Knob"]
+            b for b in item.get("stage_z_bodies", [])
             if b in all_names and b not in moving
         ]
         if abs(stage_z_off) > 1e-6 and stage_z_bodies:
@@ -992,6 +993,8 @@ def run_gate4(
             min_overlap_mm3=min_overlap_mm3,
             extra_ignore=extra_ignore,
             only_involving=moving,
+            ref_bodies=ref_bodies,
+            ref_allowed_pairs=manifest.get("ref_only_allowed_pairs", []),
         )
         if cols:
             failures.append({"step": label, "collisions": cols})
@@ -1043,26 +1046,41 @@ def run_gate5(
             if sw_is_standalone:
                 with tempfile.TemporaryDirectory(prefix="sc_swap_") as td:
                     tmp_sc = Path(td) / sw_sc.name
-                    SC.run_script([], in_file=sw_sc, save_file=tmp_sc, params=params, param_check="strict", timeout=240)
+                    SC.run_script(
+                        [],
+                        in_file=sw_sc,
+                        save_file=tmp_sc,
+                        params=params,
+                        param_check="strict",
+                        backup=False,
+                        track_baseline=False,
+                        timeout=240,
+                    )
                     _, pfx = _build_context_prefix(tmp_sc, True, context_arg, manifest)
                     icmds = list(pfx) + [SC.cmd("inspect.measure"), SC.cmd("inspect.interference")]
                     ires = SC.run_script(icmds, results=True, param_check="strict", timeout=240)
                     sw_all = [b["name"] for b in ires[-2].get("bodies", [])]
-                    _, sw_mod, _ = _classify_bodies(sw_all, manifest)
+                    sw_ref, sw_mod, _ = _classify_bodies(sw_all, manifest)
+                    raw_sw_overlaps, _ = SC._validate_interference_payload([ires[-1]])
                     sw_cols = _filter_overlaps(
-                        ires[-1].get("interferences", ires[-1].get("overlaps", [])),
+                        raw_sw_overlaps,
                         min_overlap_mm3=min_overlap_mm3,
                         extra_ignore=extra_ignore,
                         only_involving=sw_mod,
+                        ref_bodies=sw_ref,
+                        ref_allowed_pairs=manifest.get("ref_only_allowed_pairs", []),
                     )
             else:
                 icmds = [SC.cmd("inspect.interference")]
                 ires = SC.run_script(icmds, in_file=sw_sc, params=params, results=True, param_check="strict", timeout=240)
+                raw_sw_overlaps, _ = SC._validate_interference_payload([ires[-1]])
                 sw_cols = _filter_overlaps(
-                    ires[-1].get("interferences", ires[-1].get("overlaps", [])),
+                    raw_sw_overlaps,
                     min_overlap_mm3=min_overlap_mm3,
                     extra_ignore=extra_ignore,
                     only_involving=scene_info["mod_bodies"],
+                    ref_bodies=scene_info.get("ref_bodies"),
+                    ref_allowed_pairs=manifest.get("ref_only_allowed_pairs", []),
                 )
 
             ok = (len(ev_errors) == 0) and (len(ev_open) == 0) and (len(sw_cols) == 0)
@@ -1235,36 +1253,38 @@ def verify_design(
     rigid_tmp_dir = None
     rigid_in_file = in_file
     rigid_scene_info = scene_info
-    if in_file is not None and not prefix_cmds and any(g in gate_set for g in (2, 3, 4)):
-        import tempfile
-        rigid_tmp_dir = tempfile.TemporaryDirectory(prefix="sc_brep_cache_")
-        cache_sc = Path(rigid_tmp_dir.name) / "brep_cache.sc"
-        try:
-            wres = SC.run_script(
-                [
-                    SC.cmd("file.new", name="BRep_Cache"),
-                    SC.insert_design(in_file, name="Target_BRep"),
-                    SC.cmd("inspect.measure"),
-                ],
-                save_file=cache_sc,
-                results=True,
-                param_check="strict",
-                timeout=180,
-            )
-            wbodies = wres[-1].get("bodies", [])
-            wnames = [b["name"] for b in wbodies]
-            if all(m in wnames for m in scene_info["mod_bodies"]):
-                rigid_in_file = cache_sc
-                rigid_scene_info = dict(scene_info)
-                rigid_scene_info["scene_body_names"] = wnames
-                rigid_scene_info["scene_bodies"] = wbodies
-                rigid_scene_info["joint_ids"] = []
-                rigid_scene_info["body_occ_map"] = {}
-        except Exception:
-            rigid_in_file = in_file
-
-    futs: Dict[int, Any] = {}
     try:
+        if in_file is not None and not prefix_cmds and any(g in gate_set for g in (2, 3, 4)):
+            import tempfile
+            rigid_tmp_dir = tempfile.TemporaryDirectory(prefix="sc_brep_cache_")
+            cache_sc = Path(rigid_tmp_dir.name) / "brep_cache.sc"
+            try:
+                wres = SC.run_script(
+                    [
+                        SC.cmd("file.new", name="BRep_Cache"),
+                        SC.insert_design(in_file, name="Target_BRep"),
+                        SC.cmd("inspect.measure"),
+                    ],
+                    save_file=cache_sc,
+                    results=True,
+                    param_check="strict",
+                    backup=False,
+                    track_baseline=False,
+                    timeout=180,
+                )
+                wbodies = wres[-1].get("bodies", [])
+                wnames = [b["name"] for b in wbodies]
+                if all(m in wnames for m in scene_info["mod_bodies"]):
+                    rigid_in_file = cache_sc
+                    rigid_scene_info = dict(scene_info)
+                    rigid_scene_info["scene_body_names"] = wnames
+                    rigid_scene_info["scene_bodies"] = wbodies
+                    rigid_scene_info["joint_ids"] = []
+                    rigid_scene_info["body_occ_map"] = {}
+            except Exception:
+                rigid_in_file = in_file
+
+        futs: Dict[int, Any] = {}
         with ThreadPoolExecutor(max_workers=3) as pool:
             if 2 in gate_set:
                 futs[2] = pool.submit(run_gate2, rigid_in_file, prefix_cmds, manifest, rigid_scene_info, min_overlap_mm3)
@@ -1272,36 +1292,34 @@ def verify_design(
                 futs[3] = pool.submit(run_gate3, rigid_in_file, prefix_cmds, manifest, rigid_scene_info, min_overlap_mm3)
             if 4 in gate_set:
                 futs[4] = pool.submit(run_gate4, rigid_in_file, prefix_cmds, manifest, rigid_scene_info, min_overlap_mm3)
+
+        if 2 in futs:
+            g2 = futs[2].result()
+            report["gates"]["gate2"] = g2
+            print(f"[Gate 2] {'PASS' if g2['passed'] else 'FAIL'} ({g2['elapsed_s']}s) | "
+                  f"poses={g2['poses_checked']} failures={len(g2['failures'])}")
+            for f in g2["failures"]:
+                print(f"    ! {f['pose']}: {f['collisions']}")
+
+        if 3 in futs:
+            g3 = futs[3].result()
+            report["gates"]["gate3"] = g3
+            print(f"[Gate 3] {'PASS' if g3['passed'] else 'FAIL'} ({g3['elapsed_s']}s) | "
+                  f"fasteners={g3['fasteners_checked']} blocked={len(g3['failures'])}")
+            for f in g3["failures"]:
+                print(f"    ! {f['name']} ({f['stage']}): blocked by {f['blockers']}")
+
+        if 4 in futs:
+            g4 = futs[4].result()
+            report["gates"]["gate4"] = g4
+            print(f"[Gate 4] {'PASS' if g4['passed'] else 'FAIL'} ({g4['elapsed_s']}s) | "
+                  f"paths={g4['paths_checked']} samples={g4.get('sweep_samples_checked', 0)} "
+                  f"failures={len(g4['failures'])}")
+            for f in g4["failures"][:10]:
+                print(f"    ! {f['step']}: {f['collisions']}")
     finally:
-        pass
-
-    if 2 in futs:
-        g2 = futs[2].result()
-        report["gates"]["gate2"] = g2
-        print(f"[Gate 2] {'PASS' if g2['passed'] else 'FAIL'} ({g2['elapsed_s']}s) | "
-              f"poses={g2['poses_checked']} failures={len(g2['failures'])}")
-        for f in g2["failures"]:
-            print(f"    ! {f['pose']}: {f['collisions']}")
-
-    if 3 in futs:
-        g3 = futs[3].result()
-        report["gates"]["gate3"] = g3
-        print(f"[Gate 3] {'PASS' if g3['passed'] else 'FAIL'} ({g3['elapsed_s']}s) | "
-              f"fasteners={g3['fasteners_checked']} blocked={len(g3['failures'])}")
-        for f in g3["failures"]:
-            print(f"    ! {f['name']} ({f['stage']}): blocked by {f['blockers']}")
-
-    if 4 in futs:
-        g4 = futs[4].result()
-        report["gates"]["gate4"] = g4
-        print(f"[Gate 4] {'PASS' if g4['passed'] else 'FAIL'} ({g4['elapsed_s']}s) | "
-              f"paths={g4['paths_checked']} samples={g4.get('sweep_samples_checked', 0)} "
-              f"failures={len(g4['failures'])}")
-        for f in g4["failures"][:10]:
-            print(f"    ! {f['step']}: {f['collisions']}")
-
-    if rigid_tmp_dir is not None:
-        rigid_tmp_dir.cleanup()
+        if rigid_tmp_dir is not None:
+            rigid_tmp_dir.cleanup()
 
     if 5 in gate_set:
         g5 = run_gate5(target_sc, standalone_mode, context_arg, manifest, scene_info, min_overlap_mm3)
@@ -1357,7 +1375,7 @@ def _run_extended_tools(
         t0 = time.time()
         sk_json = out_root / f"{target_sc.stem}_sketch_audit.json"
         cmd = [py, "-m", "antigravity_cad.sketch_audit", str(target_sc), "--json-out", str(sk_json)]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
         sk_data = json.loads(sk_json.read_text(encoding="utf-8")) if sk_json.exists() else {}
         passed = (proc.returncode == 0) and bool(sk_data.get("pass", False))
         ext["sketch_audit"] = {
@@ -1382,7 +1400,7 @@ def _run_extended_tools(
         ]
         if exclude_bodies:
             cmd.extend(["--exclude-bodies", ",".join(exclude_bodies)])
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
         dfm_data = json.loads(dfm_json.read_text(encoding="utf-8")) if dfm_json.exists() else {}
         verdict = str(dfm_data.get("overall_status", dfm_data.get("overall_verdict", "ERROR"))).upper()
         passed = (proc.returncode == 0) and (verdict == "PASS")
@@ -1410,7 +1428,7 @@ def _run_extended_tools(
         if manifest_paths:
             cmd.append("--manifest")
             cmd.extend(str(m) for m in manifest_paths)
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
         plan_data = json.loads(plan_json.read_text(encoding="utf-8")) if plan_json.exists() else {}
         trapped = plan_data.get("trapped", [])
         passed = (proc.returncode == 0) and (len(trapped) == 0) and bool(plan_data.get("assembleable", False))
@@ -1440,16 +1458,21 @@ def _run_extended_tools(
                 "--json-out", str(fea_json),
                 "--plot", str(fea_png),
             ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
             fea_data = json.loads(fea_json.read_text(encoding="utf-8")) if fea_json.exists() else {}
             slip = bool(fea_data.get("clamp_slip_or_liftoff", True))
             exc_def = bool(fea_data.get("excessive_deflection", True))
-            if proc.returncode != 0 or not fea_data:
+            sf_p99 = float(fea_data.get("safety_factor_p99", 0.0)) if fea_data else 0.0
+            if not fea_data or proc.returncode not in (0, 1):
                 status = "ERROR"
             elif slip:
                 status = "CLAMP_SLIP_OR_LIFTOFF"
+            elif sf_p99 < 1.0:
+                status = "YIELD_FAILURE"
             elif exc_def:
                 status = "EXCESSIVE_DEFLECTION"
+            elif proc.returncode != 0:
+                status = "ERROR"
             else:
                 status = "OK"
             passed = (status == "OK")

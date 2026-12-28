@@ -20,7 +20,7 @@ WebGL B-Rep CAD Pipeline (`export_webgl_cad_bundle`):
 from __future__ import annotations
 
 import base64
-from collections import defaultdict
+from collections import deque
 import hashlib
 import json
 import math
@@ -29,8 +29,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import numpy as np
 import trimesh
@@ -98,6 +99,54 @@ def file_content_sha256(path: Path, length: int = 16) -> str:
     return h.hexdigest()[:length]
 
 
+def sc_dependency_sha256(sc_path: Path, length: int = 16) -> str:
+    """Composite SHA-256 covering `sc_path` and all recursively linked child `.sc` parts."""
+    root_sc = Path(sc_path).resolve()
+    if root_sc.suffix.lower() != ".sc":
+        return file_content_sha256(root_sc, length=length)
+
+    visited: Set[Path] = set()
+    queue: deque[Path] = deque([root_sc])
+    try:
+        from env_core import cad_context
+    except Exception:
+        cad_context = None  # type: ignore[assignment]
+
+    while queue:
+        cur = queue.popleft()
+        if cur in visited or not cur.is_file():
+            continue
+        visited.add(cur)
+        if cad_context is None or cur.suffix.lower() != ".sc":
+            continue
+        try:
+            links = cad_context._document(cur).get("links")
+            if isinstance(links, dict):
+                for v in links.values():
+                    if isinstance(v, dict) and v.get("path"):
+                        child = (cur.parent / str(v["path"])).resolve()
+                        if child not in visited and child.is_file():
+                            queue.append(child)
+        except Exception:
+            continue
+
+    if len(visited) <= 1:
+        return file_content_sha256(root_sc, length=length)
+
+    h = hashlib.sha256()
+    base_dir = root_sc.parent
+    for p in sorted(visited):
+        try:
+            label = p.relative_to(base_dir).as_posix()
+        except ValueError:
+            label = p.as_posix()
+        h.update(label.encode("utf-8"))
+        h.update(b":")
+        h.update(file_content_sha256(p, length=64).encode("ascii"))
+        h.update(b"\n")
+    return h.hexdigest()[:length]
+
+
 def discover_sc_bodies(
     sc_path: Path,
     *,
@@ -106,7 +155,7 @@ def discover_sc_bodies(
 ) -> List[str]:
     """Return body names in a `.sc` file, using content-hashed metadata cache when available."""
     sc_path = Path(sc_path).resolve()
-    sha = file_content_sha256(sc_path)
+    sha = sc_dependency_sha256(sc_path)
     meta_file: Optional[Path] = None
     if cache_root is not None:
         bucket = Path(cache_root).resolve() / f"{sc_path.stem}_{sha}"
@@ -129,6 +178,8 @@ def discover_sc_bodies(
             [exe, "eval", str(sc_path), "--json-out", str(jout)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
         )
         if proc.returncode != 0 or not jout.exists():
@@ -138,10 +189,12 @@ def discover_sc_bodies(
 
     if meta_file is not None:
         meta_file.parent.mkdir(parents=True, exist_ok=True)
-        meta_file.write_text(
+        tmp_meta = meta_file.with_name(f".bodies_{os.getpid()}_{threading.get_ident()}.tmp")
+        tmp_meta.write_text(
             json.dumps({"source": str(sc_path), "sha256": sha, "bodies": bodies}, indent=2),
             encoding="utf-8",
         )
+        os.replace(tmp_meta, meta_file)
     return bodies
 
 
@@ -162,7 +215,7 @@ def get_cached_sc_stls(
     post-hoc decimation.
     """
     sc_path = Path(sc_path).resolve()
-    sha = file_content_sha256(sc_path)
+    sha = sc_dependency_sha256(sc_path)
     wanted = [str(b) for b in dict.fromkeys(body_names)]
 
     def _chord_for(b: str) -> Optional[float]:
@@ -186,11 +239,16 @@ def get_cached_sc_stls(
         exe = sc_exe or find_solidcraft_cli()
         if not exe:
             raise RuntimeError("solidcraft-cli not found on PATH; cannot export `.sc` bodies to STL.")
+        uniq = f"{os.getpid()}_{threading.get_ident()}"
+        tmp_for: Dict[str, Path] = {}
         cmds = []
         for b in missing:
             ch = _chord_for(b)
+            dst = path_for[b]
+            tmp_stl = dst.with_name(f".{dst.stem}_{uniq}.tmp.stl")
+            tmp_for[b] = tmp_stl
             params: Dict[str, Any] = {
-                "path": str(path_for[b]),
+                "path": str(tmp_stl),
                 "format": "stl",
                 "bodies": [b],
             }
@@ -200,19 +258,32 @@ def get_cached_sc_stls(
                 params["quality"] = quality
             cmds.append({"command": "file.export", "params": params})
 
-        with tempfile.TemporaryDirectory(prefix="env_sc_exp_") as td:
-            script_path = Path(td) / f"export_{sc_path.stem}.json"
-            script_path.write_text(json.dumps({"commands": cmds}, indent=2), encoding="utf-8")
-            proc = subprocess.run(
-                [exe, "run", str(script_path), "--in", str(sc_path)],
-                capture_output=True,
-                text=True,
-                timeout=240,
-            )
-            if proc.returncode != 0:
-                raise RuntimeError(
-                    f"solidcraft-cli STL export failed for {sc_path.name}: {proc.stderr.strip()[:400]}"
+        try:
+            with tempfile.TemporaryDirectory(prefix="env_sc_exp_") as td:
+                script_path = Path(td) / f"export_{sc_path.stem}.json"
+                script_path.write_text(json.dumps({"commands": cmds}, indent=2), encoding="utf-8")
+                proc = subprocess.run(
+                    [exe, "run", str(script_path), "--in", str(sc_path)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=240,
                 )
+                if proc.returncode != 0:
+                    raise RuntimeError(
+                        f"solidcraft-cli STL export failed for {sc_path.name}: {proc.stderr.strip()[:400]}"
+                    )
+            for b, tmp_stl in tmp_for.items():
+                if tmp_stl.exists():
+                    os.replace(tmp_stl, path_for[b])
+        finally:
+            for tmp_stl in tmp_for.values():
+                if tmp_stl.exists():
+                    try:
+                        tmp_stl.unlink()
+                    except OSError:
+                        pass
 
     return {b: path_for[b] for b in wanted if path_for[b].exists()}
 
@@ -338,35 +409,57 @@ def compute_crease_normals(
     w_normals = cross * 0.5  # area-weighted normal = 0.5 * cross(e1, e2)!
 
     cos_thresh = math.cos(math.radians(float(crease_angle_deg)))
+    n_faces = len(faces)
 
-    # Vertex -> incident face list
-    v_to_faces: Dict[int, List[int]] = defaultdict(list)
-    for fi in range(len(faces)):
-        a, b, c = int(faces[fi, 0]), int(faces[fi, 1]), int(faces[fi, 2])
-        v_to_faces[a].append(fi)
-        v_to_faces[b].append(fi)
-        v_to_faces[c].append(fi)
+    # Vectorized vertex-corner incidence grouping (O(F) memory, <50ms for 100k triangles)
+    corner_verts = faces.ravel()
+    corner_faces = np.repeat(np.arange(n_faces, dtype=np.int64), 3)
+    order = np.argsort(corner_verts, kind="mergesort")
+    v_sorted = corner_verts[order]
+    f_sorted = corner_faces[order]
 
-    out_pos = np.empty((len(faces) * 3, 3), dtype=np.float32)
-    out_nrm = np.empty((len(faces) * 3, 3), dtype=np.float32)
+    _, starts, counts = np.unique(v_sorted, return_index=True, return_counts=True)
+    corner_start = np.repeat(starts, counts)
+    corner_k = np.repeat(counts, counts)
 
-    for fi in range(len(faces)):
-        nf = f_normals[fi]
-        base = fi * 3
-        for corner in range(3):
-            vi = int(faces[fi, corner])
-            out_pos[base + corner] = verts[vi]
-            inc = v_to_faces[vi]
-            if len(inc) == 1:
-                out_nrm[base + corner] = nf
-                continue
-            acc = np.zeros(3, dtype=np.float64)
-            for fj in inc:
-                if float(np.dot(nf, f_normals[fj])) >= cos_thresh:
-                    acc += w_normals[fj]
-            al = float(np.linalg.norm(acc))
-            out_nrm[base + corner] = (acc / al) if al > 1e-12 else nf
+    fn_sorted = f_normals[f_sorted]
+    wn_sorted = w_normals[f_sorted]
+    acc = np.zeros((len(order), 3), dtype=np.float64)
 
+    # Normal-valence vertices (<= 32 incident corners): vectorized offset sweeps with O(F) memory
+    low_val_cap = 32
+    low_corners = corner_k <= low_val_cap
+    max_low_k = int(counts[counts <= low_val_cap].max()) if np.any(counts <= low_val_cap) else 0
+    for d in range(max_low_k):
+        ci = np.flatnonzero(low_corners & (corner_k > d))
+        if ci.size == 0:
+            break
+        cj = corner_start[ci] + d
+        dots = np.einsum("ij,ij->i", fn_sorted[ci], fn_sorted[cj])
+        hit = dots >= cos_thresh
+        if np.any(hit):
+            acc[ci[hit]] += wn_sorted[cj[hit]]
+
+    # High-valence hub vertices (> 32 incident corners): BLAS matrix multiply per hub
+    high_idx = np.flatnonzero(counts > low_val_cap)
+    for u in high_idx:
+        s = int(starts[u])
+        k = int(counts[u])
+        sl = slice(s, s + k)
+        fn_g = fn_sorted[sl]
+        wn_g = wn_sorted[sl]
+        mask = (fn_g @ fn_g.T) >= cos_thresh
+        acc[sl] = mask.astype(np.float64) @ wn_g
+
+    al = np.linalg.norm(acc, axis=1)
+    good = al > 1e-12
+    res_sorted = np.where(good[:, None], acc / np.where(good, al, 1.0)[:, None], fn_sorted)
+
+    out_nrm_f64 = np.empty((len(order), 3), dtype=np.float64)
+    out_nrm_f64[order] = res_sorted
+
+    out_pos = verts[corner_verts].astype(np.float32)
+    out_nrm = out_nrm_f64.astype(np.float32)
     return out_pos, out_nrm
 
 

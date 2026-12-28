@@ -64,9 +64,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy import ndimage
+from scipy.spatial import cKDTree
 import trimesh
 
-from antigravity_cad import sc_client as SC
+from . import sc_client as SC
 
 
 def _import_matplotlib():
@@ -111,20 +112,29 @@ class WindingTester:
     """
 
     def __init__(self, vertices: np.ndarray, faces: np.ndarray, *, grid_n: int = 28) -> None:
-        self.V = np.asarray(vertices, dtype=np.float64)
-        self.F = np.asarray(faces, dtype=np.int32)
+        self.V = np.asarray(vertices, dtype=np.float64).reshape(-1, 3)
+        self.F = np.asarray(faces, dtype=np.int32).reshape(-1, 3)
+        self.grid_n = grid_n
+        self._grids: List[Dict[str, Any]] = []
+        if len(self.V) == 0 or len(self.F) == 0:
+            self.A = np.zeros((0, 3), dtype=np.float64)
+            self.B = np.zeros((0, 3), dtype=np.float64)
+            self.C = np.zeros((0, 3), dtype=np.float64)
+            self.bbox_min = np.zeros(3, dtype=np.float64)
+            self.bbox_max = np.zeros(3, dtype=np.float64)
+            return
         self.A = self.V[self.F[:, 0]]
         self.B = self.V[self.F[:, 1]]
         self.C = self.V[self.F[:, 2]]
         self.bbox_min = self.V.min(axis=0)
         self.bbox_max = self.V.max(axis=0)
-        self.grid_n = grid_n
 
         # Pre-build 2D spatial grids for +Z (XY), +X (YZ), +Y (ZX) ray casting
         # Each grid maps (ix, iy) -> 1D int32 array of triangle indices whose 2D AABB overlaps cell!
-        self._grids: List[Dict[str, Any]] = []
         tri_min = np.minimum(np.minimum(self.A, self.B), self.C)
         tri_max = np.maximum(np.maximum(self.A, self.B), self.C)
+        n_cells = grid_n * grid_n
+        empty_i32 = np.empty(0, dtype=np.int32)
 
         for ray_ax, u_ax, v_ax in ((2, 0, 1), (0, 1, 2), (1, 2, 0)):
             u0 = float(self.bbox_min[u_ax]) - 1e-2
@@ -139,13 +149,40 @@ class WindingTester:
             iv0 = np.clip(np.floor((tri_min[:, v_ax] - v0) / dv).astype(np.int32), 0, grid_n - 1)
             iv1 = np.clip(np.floor((tri_max[:, v_ax] - v0) / dv).astype(np.int32), 0, grid_n - 1)
 
-            buckets: List[List[int]] = [[] for _ in range(grid_n * grid_n)]
-            for ti in range(len(self.F)):
-                for iv in range(int(iv0[ti]), int(iv1[ti]) + 1):
-                    row = iv * grid_n
-                    for iu in range(int(iu0[ti]), int(iu1[ti]) + 1):
-                        buckets[row + iu].append(ti)
-            cells = [np.asarray(b, dtype=np.int32) for b in buckets]
+            # Vectorized bucket construction: fast path for 1-cell triangles + compact expansion for multi-cell
+            du_cnt = iu1 - iu0 + 1
+            dv_cnt = iv1 - iv0 + 1
+            single_mask = (du_cnt == 1) & (dv_cnt == 1)
+            cid_parts: List[np.ndarray] = []
+            tri_parts: List[np.ndarray] = []
+            if np.any(single_mask):
+                s_idx = np.nonzero(single_mask)[0].astype(np.int32)
+                cid_parts.append(iv0[s_idx] * grid_n + iu0[s_idx])
+                tri_parts.append(s_idx)
+            multi_idx = np.nonzero(~single_mask)[0]
+            if len(multi_idx) > 0:
+                m_cids: List[int] = []
+                m_tris: List[int] = []
+                for ti in multi_idx.tolist():
+                    t_iu0, t_iu1 = int(iu0[ti]), int(iu1[ti])
+                    for iv in range(int(iv0[ti]), int(iv1[ti]) + 1):
+                        row = iv * grid_n
+                        for iu in range(t_iu0, t_iu1 + 1):
+                            m_cids.append(row + iu)
+                            m_tris.append(ti)
+                cid_parts.append(np.asarray(m_cids, dtype=np.int32))
+                tri_parts.append(np.asarray(m_tris, dtype=np.int32))
+
+            all_cids = np.concatenate(cid_parts) if cid_parts else empty_i32
+            all_tris = np.concatenate(tri_parts) if tri_parts else empty_i32
+            cells: List[np.ndarray] = [empty_i32] * n_cells
+            if len(all_cids) > 0:
+                ord_c = np.argsort(all_cids, kind="mergesort")
+                scids = all_cids[ord_c]
+                stris = all_tris[ord_c]
+                u_c, starts, cnts = np.unique(scids, return_index=True, return_counts=True)
+                for cid_val, st, cnt in zip(u_c.tolist(), starts.tolist(), cnts.tolist()):
+                    cells[cid_val] = stris[st : st + cnt]
 
             # Pre-extract 2D vertices (Au, Av, Bu, Bv, Cu, Cv) and ray-axis coords (Ar, Br, Cr)
             Au, Av, Ar = self.A[:, u_ax], self.A[:, v_ax], self.A[:, ray_ax]
@@ -221,8 +258,8 @@ class WindingTester:
     def contains(self, points: np.ndarray, *, threshold: float = 0.5) -> np.ndarray:
         pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
         n = len(pts)
-        if n == 0:
-            return np.zeros((0,), dtype=bool)
+        if n == 0 or not self._grids:
+            return np.zeros((n,), dtype=bool)
         pad = 1e-3
         in_box = np.all((pts >= self.bbox_min - pad) & (pts <= self.bbox_max + pad), axis=1)
         out = np.zeros(n, dtype=bool)
@@ -2081,14 +2118,22 @@ def check_mating_corner_mismatches(
     if len(mod_names) < 2:
         return per_body_defects
 
-    # Precompute WindingTesters, face classifications, and bboxes for all non-gear mod parts
+    # Reuse WindingTesters, face classifications, and bboxes already computed in audit_body() when available
     cache: Dict[str, Dict[str, Any]] = {}
     for bn in mod_names:
         bd = brep_map[bn]
         V, F = bd["vertices"], bd["triangles"]
-        fk, ebf = _classify_faces_geometric(bd["faces"], bd["edges"])
+        if len(V) == 0 or len(F) == 0:
+            continue
+        fk = bd.get("_cached_fk")
+        ebf = bd.get("_cached_ebf")
+        if fk is None or ebf is None:
+            fk, ebf = _classify_faces_geometric(bd["faces"], bd["edges"])
+        tester = bd.get("_cached_tester")
+        if tester is None:
+            tester = WindingTester(V, F)
         cache[bn] = {
-            "tester": WindingTester(V, F),
+            "tester": tester,
             "bmin": V.min(axis=0),
             "bmax": V.max(axis=0),
             "faces": bd["faces"],
@@ -2096,6 +2141,7 @@ def check_mating_corner_mismatches(
             "fk": fk,
             "ebf": ebf,
         }
+    mod_names = [bn for bn in mod_names if bn in cache]
 
     for an in mod_names:
         ca = cache[an]
@@ -2842,23 +2888,43 @@ def check_boolean_and_fillet_hygiene(
         })
 
     # 6B. HOLE_FILLET_COLLISION — cylindrical hole/counterbore touching or crowding a concave fillet blend
+    #     Exclude convex exterior corner fillets from concave-blend vertices (and Check 6C dead-end tracking).
     blend_pts: List[Tuple[str, np.ndarray]] = []
     concave_blend_verts: Dict[Tuple[int, int, int], List[str]] = defaultdict(list)
+    convex_blends: set = set()
     for f in faces:
         nm = f["name"]
         if face_kinds.get(nm) != "blend":
             continue
+        is_convex_blend = False
+        cyl = f.get("cylinder")
+        if cyl is not None:
+            b_rad = float(cyl["radius"])
+            b_ax = _norm(np.asarray(cyl["axis"], dtype=np.float64))
+            b_org = np.asarray(cyl["origin"], dtype=np.float64)
+            b_cent = np.asarray(f["centroid"], dtype=np.float64)
+            b_sc = float(np.dot(b_cent - b_org, b_ax))
+            b_ur = _norm((b_cent - b_org) - b_sc * b_ax)
+            if float(np.linalg.norm(b_ur)) >= 1e-4:
+                b_surf = b_org + b_sc * b_ax + b_rad * b_ur
+                in_inner = bool(tester.contains((b_surf - 0.25 * b_ur)[None, :])[0])
+                in_outer = bool(tester.contains((b_surf + 0.25 * b_ur)[None, :])[0])
+                if in_inner and not in_outer:
+                    is_convex_blend = True
+                    convex_blends.add(nm)
         for e in edges_by_face.get(nm, []):
             st = np.asarray(e["start"], dtype=np.float64)
             en = np.asarray(e["end"], dtype=np.float64)
             md = np.asarray(e["mid"], dtype=np.float64)
-            blend_pts.append((nm, st))
-            blend_pts.append((nm, en))
-            blend_pts.append((nm, md))
-            concave_blend_verts[_vkey(st)].append(nm)
-            concave_blend_verts[_vkey(en)].append(nm)
+            if not is_convex_blend:
+                blend_pts.append((nm, st))
+                blend_pts.append((nm, en))
+                blend_pts.append((nm, md))
+                concave_blend_verts[_vkey(st)].append(nm)
+                concave_blend_verts[_vkey(en)].append(nm)
 
     blend_arr = np.asarray([p for _, p in blend_pts], dtype=np.float64) if blend_pts else np.zeros((0, 3))
+    blend_tree = cKDTree(blend_arr) if len(blend_arr) > 0 else None
     hole_collisions: List[Dict[str, Any]] = []
     for f in faces:
         nm = f["name"]
@@ -2882,13 +2948,13 @@ def check_boolean_and_fillet_hygiene(
         if not (tester.contains((surf_pt + 0.25 * u_rad)[None, :])[0] and not tester.contains((surf_pt - 0.25 * u_rad)[None, :])[0]):
             continue
 
-        # Check direct edge touch with any blend face OR < 0.45 mm rim proximity to a blend face
+        # Check direct edge touch with any concave blend face OR < 0.45 mm rim proximity to a concave blend face
         hit_xyz = None
         hit_reason = ""
         for e in edges_by_face.get(nm, []):
             fa_nm, fb_nm = _split_edge_faces(e["name"])
             onm = fb_nm if fa_nm == nm else fa_nm
-            if face_kinds.get(onm) == "blend":
+            if face_kinds.get(onm) == "blend" and onm not in convex_blends:
                 bf = face_by_name.get(onm, {})
                 bcyl = bf.get("cylinder")
                 # Ignore intentional small chamfer/countersink coaxial with the hole itself
@@ -2897,7 +2963,7 @@ def check_boolean_and_fillet_hygiene(
                 hit_xyz = [round(float(x), 2) for x in e["mid"]]
                 hit_reason = "direct intersection with fillet blend"
                 break
-        if hit_xyz is None and len(blend_arr) > 0:
+        if hit_xyz is None and blend_tree is not None:
             rim_pts = []
             for e in edges_by_face.get(nm, []):
                 rim_pts.append(np.asarray(e["start"], dtype=np.float64))
@@ -2905,10 +2971,10 @@ def check_boolean_and_fillet_hygiene(
                 rim_pts.append(np.asarray(e["end"], dtype=np.float64))
             if rim_pts:
                 rp = np.asarray(rim_pts, dtype=np.float64)
-                dists = np.linalg.norm(rp[:, None, :] - blend_arr[None, :, :], axis=2)
-                min_d = float(np.min(dists))
+                min_dists, _ = blend_tree.query(rp, k=1)
+                idx_r = int(np.argmin(min_dists))
+                min_d = float(min_dists[idx_r])
                 if min_d < 0.45:
-                    idx_r = int(np.argmin(np.min(dists, axis=1)))
                     hit_xyz = [round(float(x), 2) for x in rp[idx_r]]
                     hit_reason = f"within {min_d:.2f} mm of fillet blend"
         if hit_xyz is not None:
@@ -2999,11 +3065,35 @@ def audit_body(
 ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     """Run all 6 DFM checks on a single extracted SolidCraft body."""
     t0 = time.time()
-    V = bdata["vertices"]
-    F = bdata["triangles"]
+    V = np.asarray(bdata["vertices"], dtype=np.float64).reshape(-1, 3)
+    F = np.asarray(bdata["triangles"], dtype=np.int32).reshape(-1, 3)
     faces = bdata["faces"]
     edges = bdata["edges"]
     is_gear = bdata["is_gear"]
+
+    if len(V) == 0 or len(F) == 0:
+        empty_def = [{
+            "check": "Geometry Integrity",
+            "code": "EMPTY_MESH",
+            "severity": "CRITICAL",
+            "xyz": [0.0, 0.0, 0.0],
+            "message": f"Body `{bdata['name']}` has 0 mesh vertices/triangles — cannot audit DFM.",
+        }]
+        return {
+            "body": bdata["name"],
+            "source_file": source_file,
+            "is_gear": is_gear,
+            "status": "FAIL",
+            "elapsed_s": round(time.time() - t0, 2),
+            "bbox_mm": {"min": [0.0, 0.0, 0.0], "max": [0.0, 0.0, 0.0]},
+            "counts": {"CRITICAL": 1, "FAIL": 0, "WARN": 0},
+            "defects": empty_def,
+            "check1_holes": {"holes_checked": 0, "slots_checked": 0, "defects": []},
+            "check2_thin_necks": {"volume_cm3": 0.0, "defects": []},
+            "check3_fillets": {"partial_fillet_breaks_count": 0, "unfilleted_interior_count": 0, "defects": []},
+            "check4_fdm": {"best_orientation": {"orientation": "none", "unsupported_overhang_pct": 0.0, "bed_normal": [0.0, 0.0, -1.0]}, "defects": []},
+            "check6_hygiene": {"sliver_count": 0, "hole_fillet_collision_count": 0, "dead_end_concave_count": 0, "defects": []},
+        }, None
 
     mesh = trimesh.Trimesh(vertices=V, faces=F, process=False)
     tester = WindingTester(V, F)
@@ -3011,6 +3101,10 @@ def audit_body(
 
     # Run Check 4 first so Check 3 knows the exact print-bed bottom face!
     face_kinds, edges_by_face = _classify_faces_geometric(faces, edges)
+    # Cache tester & face classifications on bdata so Check 5 reuses them instead of rebuilding (~2x faster)
+    bdata["_cached_tester"] = tester
+    bdata["_cached_fk"] = face_kinds
+    bdata["_cached_ebf"] = edges_by_face
     c4 = check_fdm_printability(mesh, tester, bed_normal_arg=bed_normal_arg, faces=faces)
     bed_n = np.asarray(c4["best_orientation"]["bed_normal"], dtype=np.float64)
 
@@ -3255,7 +3349,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"         ! [{d['severity']:8s}] {d['code']:28s} {d['message']}")
 
         if args.out_dir is not None:
-            sheet_png = args.out_dir / f"dfm_{bn}.png"
+            sheet_png = args.out_dir / f"dfm_{SC.sanitize_filename(bn)}.png"
             render_studio_audit_sheet(rep, V, F, vsl, sheet_png)
             print(f"       [PNG] {sheet_png}")
 

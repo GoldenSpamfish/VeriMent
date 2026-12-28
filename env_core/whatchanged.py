@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -42,15 +43,42 @@ def base(root: Path) -> Optional[Dict[str, str]]:
     if not here:
         return None
     own = _git(root, "branch", "--show-current") or ""
+    # Fast path: check upstream tracking branch first if HEAD is ahead of it
+    upstream = _git(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    if upstream and upstream != own:
+        up_sha = _git(root, "rev-parse", upstream)
+        if up_sha and up_sha != here:
+            b = _git(root, "merge-base", "HEAD", upstream)
+            if b and b != here:
+                short_up = upstream.split("/", 1)[1] if "/" in upstream else upstream
+                return {"rev": b, "name": short_up}
+
     near = []  # a branch can start from another branch that isn't merged yet. The closest one is what it changes
-    for m in (_git(root, "for-each-ref", "--sort=-committerdate", "--count=30", "--format=%(refname)", "refs/remotes", "refs/heads") or "").splitlines():
-        name = m.split("/", 3)[3] if m.startswith("refs/remotes/") and m.count("/") > 2 else m.replace("refs/heads/", "")
-        if name in (own, "HEAD"):
+    seen_shas: set[str] = {here}
+    refs_out = _git(
+        root,
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--count=30",
+        "--format=%(objectname) %(refname)",
+        "refs/remotes",
+        "refs/heads",
+    ) or ""
+    for line in refs_out.splitlines():
+        parts_ln = line.split(" ", 1)
+        if len(parts_ln) != 2:
             continue
-        b = _git(root, "merge-base", "HEAD", m)
+        sha, m = parts_ln
+        name = m.split("/", 3)[3] if m.startswith("refs/remotes/") and m.count("/") > 2 else m.replace("refs/heads/", "")
+        if name in (own, "HEAD") or sha in seen_shas:
+            continue
+        seen_shas.add(sha)
+        b = _git(root, "merge-base", "HEAD", sha)
         n = int(_git(root, "rev-list", "--count", f"{b}..HEAD") or 0) if b else 0
         if n:
             near.append((n, name not in ("main", "master"), name, b))
+            if n == 1 and name in ("main", "master"):
+                break
     if near:
         _, _, name, b = min(near)
         return {"rev": b, "name": name}
@@ -210,23 +238,37 @@ def _id(root: Path, f: Path) -> str:
     return cad_repo.blob_id(f) if cad_repo.filtered(cad_repo.top(root)) else _git(root, "hash-object", str(f))
 
 
+def _is_assembly_sc(f: Path) -> bool:
+    if f.name.startswith("asm_"):
+        return True
+    try:
+        from env_core import cad_context
+
+        links = cad_context._document(f).get("links")
+        return isinstance(links, dict) and bool(links)
+    except Exception:
+        return False
+
+
 def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
     """CAD files that changed. Volumes are measured in the background, once per version of a file."""
     prefix = _git(root, "rev-parse", "--show-prefix") or ""
     rows = [r.split("\t") for r in (_git(root, "diff", "--name-status", "--no-renames", rev, "--", ".") or "").splitlines()]
     files = [(r[0][0], r[1][len(prefix):] if r[1].startswith(prefix) else r[1]) for r in rows if len(r) > 1]
     keep = Path(live_dir) / "part_volumes.json"
-    try:
-        known = json.loads(keep.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        known = {}
+    with _LOCK:
+        try:
+            raw_known = json.loads(keep.read_text(encoding="utf-8"))
+            known: Dict[str, Any] = raw_known if isinstance(raw_known, dict) else {}
+        except (OSError, ValueError):
+            known = {}
     out, todo = [], []
     for how, rel in files:
         if not rel.lower().endswith(".sc"):
             continue
         row: Dict[str, Any] = {"path": rel, "state": {"A": "new", "D": "gone"}.get(how, "changed"), "volume": None}
         f = Path(root) / rel
-        if how == "M" and f.is_file() and not f.name.startswith("asm_"):
+        if how == "M" and f.is_file() and not _is_assembly_sc(f):
             a, z = _git(root, "rev-parse", f"{rev}:{prefix}{rel}"), _id(root, f)
             if a in known and z in known:
                 if known[a] and known[z]:
@@ -236,24 +278,42 @@ def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
         out.append(row)
 
     def work() -> None:
+        updates: Dict[str, Any] = {}
         with waits.on(live_dir, "volumes", kind="volumes", size=len(todo), what=str(live_dir)) as w:
             for i, row in enumerate(todo):
-                measure(*row)
+                measure(*row, updates)
                 w.at(i + 1, len(todo))
-        keep.write_text(json.dumps(known), encoding="utf-8")
-
-    def measure(rel: str, a: str, z: str) -> None:
-        if rel:
-            for k, data in ((a, _old(root, rev, rel)), (z, (Path(root) / rel).read_bytes())):
-                if k in known:
-                    continue
+        if updates:
+            with _LOCK:
                 try:
-                    with tempfile.TemporaryDirectory(prefix="veriment_old_") as td:
-                        q = Path(td) / Path(rel).name
-                        q.write_bytes(data or b"")
-                        known[k] = _measure(q)
-                except Exception:  # noqa: BLE001 - no SolidCraft here, or an old file it can't open
-                    known[k] = None
+                    cur = json.loads(keep.read_text(encoding="utf-8"))
+                    if not isinstance(cur, dict):
+                        cur = {}
+                except (OSError, ValueError):
+                    cur = {}
+                cur.update(updates)
+                keep.parent.mkdir(parents=True, exist_ok=True)
+                tmp = keep.with_name(f".part_volumes_{os.getpid()}_{threading.get_ident()}.tmp")
+                tmp.write_text(json.dumps(cur), encoding="utf-8")
+                os.replace(tmp, keep)
+
+    def measure(rel: str, a: str, z: str, updates: Dict[str, Any]) -> None:
+        from env_core.stl_cache import find_solidcraft_cli
+
+        if not rel or not find_solidcraft_cli():
+            return
+        for k, data in ((a, _old(root, rev, rel)), (z, (Path(root) / rel).read_bytes())):
+            if not k or k in known or k in updates:
+                continue
+            try:
+                with tempfile.TemporaryDirectory(prefix="veriment_old_") as td:
+                    q = Path(td) / Path(rel).name
+                    q.write_bytes(data or b"")
+                    measured = _measure(q)
+                    if measured is not None:
+                        updates[k] = measured
+            except Exception:  # noqa: BLE001 - transient SolidCraft error; do not poison cache with None
+                continue
 
     busy = False
     if todo:

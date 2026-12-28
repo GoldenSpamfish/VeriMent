@@ -28,6 +28,19 @@ CORE_SCAN_DIRS: Tuple[str, ...] = (
     "cad_adapters",
     "emulation",
     "inventory_core",
+    "workflows",
+    "scripts",
+    "plugin",
+)
+
+AST_SCAN_DIRS: Tuple[str, ...] = (
+    "env_core",
+    "solvers",
+    "cad_adapters",
+    "emulation",
+    "inventory_core",
+    "scripts",
+    "workflows",
 )
 
 EXCLUDED_DIR_NAMES = {
@@ -54,11 +67,32 @@ EXCLUDED_FILENAMES = {
 _LEAK_PATTERNS: Tuple[Tuple[str, re.Pattern[str], str], ...] = (
     (
         "windows_user_path",
-        re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+(?![\\/]|(?:foo|bar|user|username|example)\b|<)", re.IGNORECASE),
+        re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+(?!(?:foo|bar|user|username|example)\b)[A-Za-z0-9._-]+", re.IGNORECASE),
+        "FAIL",
+    ),
+    (
+        "windows_engineering_path",
+        re.compile(r"[A-Za-z]:[\\/]+Engineering[\\/]+[A-Za-z0-9._-]+", re.IGNORECASE),
+        "FAIL",
+    ),
+    (
+        "macos_user_path",
+        re.compile(r"(?<![A-Za-z0-9_:])/Users/(?!(?:foo|bar|user|username|example)\b|<)[A-Za-z0-9._-]+/", re.IGNORECASE),
+        "FAIL",
+    ),
+    (
+        "linux_home_path",
+        re.compile(r"(?<![A-Za-z0-9_:])/home/(?!(?:foo|bar|user|username|example)\b|<)[A-Za-z0-9._-]+/", re.IGNORECASE),
         "FAIL",
     ),
     ("private_project_quadrinator", re.compile(r"Quadrinator", re.IGNORECASE), "FAIL"),
     ("private_project_squidrov", re.compile(r"SquidROV", re.IGNORECASE), "FAIL"),
+)
+
+_RETIRED_UI_TOKENS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("retired_dark_orange_hex", re.compile(r"#d95a11", re.IGNORECASE)),
+    ("retired_dark_orange_chrome", re.compile(r"dark-orange\s+(?:outer\s+)?chrome", re.IGNORECASE)),
+    ("retired_4tab_workbench", re.compile(r"4-tab\s+workbench", re.IGNORECASE)),
 )
 
 _SHOWCASE_ASSET_ALLOW_RE = re.compile(r"/docs_assets/[a-zA-Z0-9_.-]+\.(?:png|jpg|webp|svg)", re.IGNORECASE)
@@ -147,7 +181,7 @@ def _check_html_js_budgets(repo_root: Path) -> Dict[str, Any]:
     sdk_bytes = (assets_dir / "ext_apps_with_deps.js").stat().st_size if (assets_dir / "ext_apps_with_deps.js").is_file() else 0
     three_bytes = (assets_dir / "three_viewer.min.js").stat().st_size if (assets_dir / "three_viewer.min.js").is_file() else 0
 
-    for tpl_name, is_mcp_app in (("workbench.html", True), ("review_app.html", True)):
+    for tpl_name, is_mcp_app in (("workbench.html", True), ("review_app.html", True), ("setup_ui.html", False)):
         tpl_path = env_dir / tpl_name
         if not tpl_path.is_file():
             continue
@@ -253,10 +287,43 @@ def _check_skill_and_rule_parity(repo_root: Path) -> Dict[str, Any]:
     rule_warnings: List[str] = []
     plugin_agents = repo_root / "plugin" / "rules" / "AGENTS.md"
     root_agents = repo_root / "AGENTS.md"
-    if (repo_root / "plugin").is_dir() and not plugin_agents.is_file() and root_agents.is_file():
-        rule_warnings.append("Missing plugin/rules/AGENTS.md")
+    if (repo_root / "plugin").is_dir() and root_agents.is_file():
+        if not plugin_agents.is_file():
+            rule_warnings.append("Missing plugin/rules/AGENTS.md")
+        elif plugin_agents.read_bytes() != root_agents.read_bytes():
+            diffs.append("DRIFTED: plugin/rules/AGENTS.md != AGENTS.md")
     if (repo_root / "skills").is_dir():
         rule_warnings.append("Legacy top-level skills/ directory should stay removed")
+
+    # Version parity across pyproject.toml & plugin/plugin.json when both exist
+    pyproject_p = repo_root / "pyproject.toml"
+    plugin_json_p = repo_root / "plugin" / "plugin.json"
+    if pyproject_p.is_file() and plugin_json_p.is_file():
+        try:
+            m_ver = re.search(r'^\s*version\s*=\s*"([^"]+)"', pyproject_p.read_text(encoding="utf-8"), flags=re.M)
+            p_ver = json.loads(plugin_json_p.read_text(encoding="utf-8")).get("version")
+            if m_ver and p_ver and m_ver.group(1) != p_ver:
+                diffs.append(f"VERSION DRIFT: pyproject.toml ({m_ver.group(1)}) != plugin/plugin.json ({p_ver})")
+        except Exception:
+            pass
+
+    # Retired UI token guard across canonical AI rule/skill files
+    ui_audit_files = [
+        repo_root / "AGENTS.md",
+        repo_root / "CLAUDE.md",
+        repo_root / "plugin" / "rules" / "AGENTS.md",
+        repo_root / "plugin" / "plugin.json",
+    ]
+    if (repo_root / "plugin" / "skills").is_dir():
+        ui_audit_files.extend(sorted((repo_root / "plugin" / "skills").rglob("SKILL.md")))
+    for uf in ui_audit_files:
+        if not uf.is_file():
+            continue
+        utxt = uf.read_text(encoding="utf-8", errors="ignore")
+        urel = uf.relative_to(repo_root).as_posix()
+        for tok_name, rx in _RETIRED_UI_TOKENS:
+            if rx.search(utxt):
+                diffs.append(f"RETIRED UI TOKEN [{tok_name}] in {urel}")
 
     status = "FAIL" if diffs else ("WARN" if rule_warnings else "PASS")
     return {
@@ -473,7 +540,7 @@ def _check_python_syntax_and_leaks(repo_root: Path) -> Dict[str, Any]:
     resource_findings: List[Dict[str, Any]] = []
     checked_files = 0
 
-    for rel_dir in ("env_core", "solvers"):
+    for rel_dir in AST_SCAN_DIRS:
         base = repo_root / rel_dir
         if not base.is_dir():
             continue
@@ -484,7 +551,10 @@ def _check_python_syntax_and_leaks(repo_root: Path) -> Dict[str, Any]:
             checked_files += 1
             try:
                 src = p.read_text(encoding="utf-8")
-                tree = ast.parse(src, filename=rel)
+                if rel.startswith("workflows/"):
+                    tree = compile(src, rel, "exec", flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+                else:
+                    tree = ast.parse(src, filename=rel)
             except SyntaxError as exc:
                 syntax_errors.append(
                     {

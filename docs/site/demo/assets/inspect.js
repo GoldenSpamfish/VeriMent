@@ -6,7 +6,7 @@
 .inBar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:22;display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center;background:var(--glass);border:1px solid var(--line);border-radius:11px;padding:6px 8px;font-size:13px;color:var(--ink);max-width:calc(100% - 24px)}.inBar[hidden]{display:none}
 .inBar button{border:0;background:none;color:var(--ink);font:inherit;padding:5px 10px;border-radius:7px;min-height:30px;cursor:pointer}.inBar button:hover{background:var(--raise)}.inBar button.on{background:var(--pick);font-weight:600}.inBar input[type=range]{width:190px;accent-color:var(--accent)}.inBar input[type=number]{width:76px;font:inherit;background:var(--sunk);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px 6px}.inBar i{width:1px;height:18px;background:var(--line)}
 #inMs{position:absolute;left:12px;bottom:14px;z-index:24;width:252px;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--ink)}#inMs[hidden]{display:none}#inMs h3{margin:0;font-size:13px;font-weight:600;color:var(--ink2)}#inMs .big{font-size:22px;font-weight:650;margin:4px 0 6px;font-variant-numeric:tabular-nums}#inMs dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}#inMs dt{color:var(--ink3)}#inMs dd{margin:0;font-variant-numeric:tabular-nums}#inMs .row{display:flex;gap:4px;margin-top:9px;flex-wrap:wrap}#inMs .row button{border:1px solid var(--line);background:none;color:var(--ink);font:inherit;padding:4px 9px;border-radius:7px;cursor:pointer}#inMs .row button.on{background:var(--pick);border-color:transparent}#inMs p{margin:0;color:var(--ink3)}
-.inTag{position:absolute;z-index:21;pointer-events:none;transform:translate(-50%,-50%);background:var(--accent);color:#fff;border-radius:6px;padding:2px 7px;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.inTag{position:absolute;left:0;top:0;z-index:21;pointer-events:none;background:var(--accent);color:#fff;border-radius:6px;padding:2px 7px;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;will-change:transform}
 @media (max-width:640px){.inBar input[type=range]{width:120px}#inMs{width:auto;right:12px}}`;
   const mm = (v) => `${(Math.abs(v) < 1e-3 ? 0 : v).toLocaleString(undefined, { maximumFractionDigits: Math.abs(v) < 100 ? 2 : 1 })} mm`;
   const deg = (v) => `${v.toFixed(1)}°`;
@@ -17,12 +17,12 @@
     const T = (window.__VERIMENT_3D__ || {}).THREE; if (!T) return null;
     const v3 = (a) => new T.Vector3(a[0], a[1], a[2]);
     const host = bridge.host;
-    let vp = null; let group = null; let tags = [];
+    let vp = null; let group = null; let tags = []; let tagRev = 0;
     const canvas = () => vp.renderer.domElement;
     const colorOf = (name, back) => { const c = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); const m = c.match(/^light-dark\(([^,]+),([^)]+)\)$/); const t = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light'); return m ? (t === 'dark' ? m[2] : m[1]).trim() : c || back; };
     function ready() {
       const now = bridge.vp(); if (!now || !now.scene) return null;
-      if (now !== vp) { vp = now; group = new T.Group(); group.renderOrder = 990; cutG = null; }
+      if (now !== vp) { drop(cutG); drop(drawnG); drop(hoverG); cutG = null; drawnG = null; hoverG = null; vp = now; group = new T.Group(); group.renderOrder = 990; }
       if (!group.parent) vp.scene.add(group);
       return vp;
     }
@@ -78,7 +78,7 @@
     }
     function cut(on) {
       if (!ready()) return; C.on = on; bar.hidden = !on; facing = false; faceB.classList.remove('on'); canvas().style.cursor = '';
-      if (on) { if (!C.n) setAxis('x'); else { span(); place(); } } else { vp.sectionAxis = 'off'; vp._activeClipPlanes.length = 0; vp._syncSectionCapAndStencils(); if (cutG) { group.remove(cutG); cutG = null; } }
+      if (on) { if (!C.n) setAxis('x'); else { span(); place(); } } else { vp.sectionAxis = 'off'; vp._activeClipPlanes.length = 0; vp._syncSectionCapAndStencils(); if (cutG) { drop(cutG); cutG = null; } }
       changed();
     }
 
@@ -248,31 +248,51 @@
       else { const F = tris(x); const a = new Float32Array(F.length * 9); F.forEach((t, i) => t.forEach((q, j) => a.set(q, i * 9 + j * 3))); const b = new T.BufferGeometry(); b.setAttribute('position', new T.Float32BufferAttribute(a, 3)); const m = new T.Mesh(b, new T.MeshBasicMaterial({ color: c, transparent: true, opacity: soft ? 0.22 : 0.42, side: T.DoubleSide, depthTest: x.kind !== 'part', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); m.renderOrder = 60; g.add(m); }
       return g;
     }
-    function drop(g) { if (g && g.parent) { g.parent.remove(g); g.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); } }
-    function tag(text, at) { const n = el('div', 'inTag', text); host.append(n); tags.push([n, v3(at)]); }
+    function drop(g) {
+      if (!g) return;
+      if (g.parent) g.parent.remove(g);
+      const mats = new Set();
+      g.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => { if (m && m.dispose) mats.add(m); });
+          else if (o.material.dispose) mats.add(o.material);
+        }
+      });
+      mats.forEach((m) => m.dispose());
+    }
+    function tag(text, at) { const n = el('div', 'inTag', text); host.append(n); tags.push([n, v3(at)]); tagRev++; }
+    const copyVal = async (text, b) => {
+      try { await navigator.clipboard.writeText(text); } catch (_) {
+        const x = el('textarea'); x.value = text; x.style.cssText = 'position:fixed;opacity:0'; document.body.append(x); x.select();
+        try { document.execCommand('copy'); } catch (_e) { /* unavailable */ } x.remove();
+      }
+      if (b) { const w = b.textContent; b.textContent = 'Copied'; setTimeout(() => { if (b.isConnected) b.textContent = w; }, 1200); }
+    };
     function draw() {
-      drop(drawnG); drawnG = new T.Group(); group.add(drawnG); tags.forEach(([n]) => n.remove()); tags = []; ms.replaceChildren();
+      drop(drawnG); drawnG = new T.Group(); group.add(drawnG); tags.forEach(([n]) => n.remove()); tags = []; tagRev++; ms.replaceChildren();
       for (const x of [A, B]) if (x) drawnG.add(mark(x));
       const head = el('h3', '', B ? `${NAME[A.kind]} to ${NAME[B.kind].toLowerCase()}` : A ? NAME[A.kind] : 'Measure'); ms.append(head);
-      const row = el('div', 'row'); const list = el('dl');
+      const row = el('div', 'row'); const list = el('dl'); let copyText = '';
       if (B) {
-        const r = between(A, B); ms.append(el('div', 'big', mm(r.big))); for (const [k, v] of r.rows) list.append(el('dt', '', k), el('dd', '', v)); ms.append(list);
-        const l = new T.Line(new T.BufferGeometry().setFromPoints([v3(r.line.p), v3(r.line.q)]), new T.LineBasicMaterial({ color: new T.Color(colorOf('--accent', '#1f66d6')), depthTest: false, transparent: true })); l.renderOrder = 999; drawnG.add(l, mark({ kind: 'point', P: [r.line.p] }), mark({ kind: 'point', P: [r.line.q] })); tag(mm(r.big), r.line.p.map((v, i) => (v + r.line.q[i]) / 2));
+        const r = between(A, B); copyText = mm(r.big); ms.append(el('div', 'big', copyText)); for (const [k, v] of r.rows) list.append(el('dt', '', k), el('dd', '', v)); ms.append(list);
+        const l = new T.Line(new T.BufferGeometry().setFromPoints([v3(r.line.p), v3(r.line.q)]), new T.LineBasicMaterial({ color: new T.Color(colorOf('--accent', '#1f66d6')), depthTest: false, transparent: true })); l.renderOrder = 999; drawnG.add(l, mark({ kind: 'point', P: [r.line.p] }), mark({ kind: 'point', P: [r.line.q] })); tag(copyText, r.line.p.map((v, i) => (v + r.line.q[i]) / 2));
         for (const [k, t] of [['closest', 'Closest'], ['farthest', 'Farthest'], ['centers', 'Centers']]) { const b = btn(t, `Measure ${t.toLowerCase()}`, () => { how = k; draw(); }); b.classList.toggle('on', how === k); row.append(b); }
-      } else if (A) { const [big, rows] = facts(A); if (big) { ms.append(el('div', 'big', big)); tag(big, A.kind === 'line' ? middle(A) : A.kind === 'circle' ? A.P[0] : middle(A)); } for (const [k, v] of rows) list.append(el('dt', '', k), el('dd', '', v)); ms.append(list, el('p', '', 'Click a second thing for the distance.')); ms.lastChild.style.marginTop = '8px'; } else ms.append(el('p', '', 'Click an edge, a hole, a face or a corner.'));
-      const w = btn('Whole parts', 'Measure between whole parts, for clearance', () => { whole = !whole; A = B = null; draw(); }); w.classList.toggle('on', whole); row.append(w); if (A) row.append(btn('Clear', 'Start again', () => { A = B = null; draw(); })); row.append(btn('Close', 'Stop measuring', () => measure(false))); ms.append(row);
+      } else if (A) { const [big, rows] = facts(A); copyText = big || rows.map(([k, v]) => `${k}: ${v}`).join(', '); if (big) { ms.append(el('div', 'big', big)); tag(big, A.kind === 'line' ? middle(A) : A.kind === 'circle' ? A.P[0] : middle(A)); } for (const [k, v] of rows) list.append(el('dt', '', k), el('dd', '', v)); ms.append(list, el('p', '', 'Click a second thing for the distance.')); ms.lastChild.style.marginTop = '8px'; } else ms.append(el('p', '', 'Click an edge, a hole, a face or a corner.'));
+      const w = btn('Whole parts', 'Measure between whole parts, for clearance', () => { whole = !whole; A = B = null; draw(); }); w.classList.toggle('on', whole); row.append(w); if (copyText) { const cp = btn('Copy', `Copy ${copyText}`, () => copyVal(copyText, cp)); row.append(cp); } if (A) row.append(btn('Clear', 'Start again', () => { A = B = null; draw(); })); row.append(btn('Close', 'Stop measuring', () => measure(false))); ms.append(row);
     }
     function measure(want) {
-      if (!ready()) return; on = want; ms.hidden = !on; A = B = null; hover = null; drop(hoverG); hoverG = null; if (on) draw(); else { drop(drawnG); drawnG = null; tags.forEach(([n]) => n.remove()); tags = []; } canvas().style.cursor = on ? 'crosshair' : ''; changed();
+      if (!ready()) return; on = want; ms.hidden = !on; A = B = null; hover = null; drop(hoverG); hoverG = null; if (on) draw(); else { drop(drawnG); drawnG = null; tags.forEach(([n]) => n.remove()); tags = []; tagRev++; } canvas().style.cursor = on ? 'crosshair' : ''; changed();
     }
 
     // --- Pointer. Taken before the view's own handlers when a tool is in use -----
 
     let pull = null; let down = null;
     const inside = (e) => vp && e.target === canvas();
+    const releasePull = () => { if (pull) { pull = null; if (vp && vp.controls) vp.controls.enabled = true; } };
     host.addEventListener('pointerdown', (e) => {
       if (!inside(e) || !(C.on || on)) return; down = [e.clientX, e.clientY];
-      if (C.on && cutG) { aim(e); if (caster.intersectObject(cutG.userData.grab, false).length) { const c = cutG.position.clone(); pull = { at: along(c), d: C.d, c }; vp.controls.enabled = false; e.stopPropagation(); e.preventDefault(); canvas().setPointerCapture(e.pointerId); } }
+      if (C.on && cutG) { aim(e); if (caster.intersectObject(cutG.userData.grab, false).length) { const c = cutG.position.clone(); pull = { at: along(c), d: C.d, c }; if (vp.controls) vp.controls.enabled = false; e.stopPropagation(); e.preventDefault(); try { canvas().setPointerCapture(e.pointerId); } catch (_) { /* capture unavailable */ } } }
     }, true);
     /** Where the pointer's ray passes closest to the line through c along the cut's direction. */
     function along(c) { const o = caster.ray.origin; const d = caster.ray.direction; const w = o.clone().sub(c); const b = d.dot(C.n); const k = 1 - b * b; return Math.abs(k) < 1e-3 ? 0 : (w.dot(C.n) - b * d.dot(w)) / k; }
@@ -287,16 +307,53 @@
     /** This click was for a tool, so the view doesn't also select the part. The event itself goes on: the camera has to hear that the button was let go. */
     const mine = () => { if (vp._ptrDown) vp._ptrDown.active = false; };
     const up = (e) => {
-      if (pull) { pull = null; vp.controls.enabled = true; e.stopPropagation(); return; }
+      if (pull) { releasePull(); e.stopPropagation(); return; }
       if (!down || !inside(e)) return; const still = Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5; down = null; if (!still || e.button) return;
       if (facing) { aim(e); const h = hits(); if (h) { const f = world(faceAt(h.object, h), h.object); if (f.n) { C.axis = ''; C.n = v3(f.n).normalize(); C.side = 1; span(); C.d = Math.min(C.hi, dot(f.c, f.n) - 0.01); place(); } } facing = false; faceB.classList.remove('on'); canvas().style.cursor = ''; mine(); return; }
       if (on) { const x = entity(e); if (x) { if (!A || B) { A = x; B = null; } else B = x; draw(); } mine(); }
     };
+    const cancel = () => { releasePull(); down = null; };
     host.addEventListener('pointerup', up, true);
+    host.addEventListener('pointercancel', cancel, true);
+    host.addEventListener('lostpointercapture', cancel, true);
+    addEventListener('blur', cancel);
     addEventListener('keydown', (e) => { if (e.key === 'Escape' && (on || C.on) && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) { if (on) measure(false); else cut(false); } });
-    (function follow() { requestAnimationFrame(follow); if (!vp || !tags.length || !host.clientWidth) return; const p = new T.Vector3(); for (const [n, at] of tags) { p.copy(at).project(vp.camera); n.style.left = `${(p.x * 0.5 + 0.5) * host.clientWidth}px`; n.style.top = `${(-p.y * 0.5 + 0.5) * host.clientHeight}px`; n.hidden = p.z > 1; } })();
+    const scratch = new T.Vector3();
+    let lastCamKey = '';
+    (function follow() {
+      requestAnimationFrame(follow);
+      if (document.hidden || !vp || !vp.camera || !tags.length) return;
+      const cw = host.clientWidth; const ch = host.clientHeight;
+      if (!cw || !ch) return;
+      const me = vp.camera.matrixWorldInverse.elements; const pe = vp.camera.projectionMatrix.elements;
+      const key = `${tagRev}|${cw}|${ch}|${me[0].toFixed(4)},${me[5].toFixed(4)},${me[10].toFixed(4)},${me[12].toFixed(3)},${me[13].toFixed(3)},${me[14].toFixed(3)}|${pe[0].toFixed(4)},${pe[5].toFixed(4)},${pe[8].toFixed(4)},${pe[9].toFixed(4)}`;
+      if (key === lastCamKey) return;
+      lastCamKey = key;
+      for (const [n, at] of tags) {
+        scratch.copy(at).project(vp.camera);
+        n.hidden = scratch.z > 1;
+        if (!n.hidden) n.style.transform = `translate3d(${(scratch.x * 0.5 + 0.5) * cw}px,${(-scratch.y * 0.5 + 0.5) * ch}px,0) translate(-50%,-50%)`;
+      }
+    })();
 
-    return { cut, measure, cutting: () => C.on, measuring: () => on, reset: () => { if (on || C.on) { on = false; ms.hidden = true; C.on = false; bar.hidden = true; tags.forEach(([n]) => n.remove()); tags = []; if (group) while (group.children.length) group.remove(group.children[0]); cutG = null; const v = bridge.vp(); if (v && v._activeClipPlanes.length) { v._activeClipPlanes.length = 0; v._syncSectionCapAndStencils(); } changed(); } C.n = null; }, _test: { entity, between: (a, b) => between(a, b), topo, faceAt, circle } };
+    return {
+      cut, measure, cutting: () => C.on, measuring: () => on,
+      reset: () => {
+        releasePull(); down = null; facing = false; faceB.classList.remove('on'); A = B = null; hover = null;
+        if (vp && vp.renderer && vp.renderer.domElement) canvas().style.cursor = '';
+        drop(cutG); cutG = null; drop(drawnG); drawnG = null; drop(hoverG); hoverG = null;
+        if (on || C.on) {
+          on = false; ms.hidden = true; C.on = false; bar.hidden = true;
+          tags.forEach(([n]) => n.remove()); tags = []; tagRev++;
+          if (group) while (group.children.length) drop(group.children[0]);
+          const v = bridge.vp();
+          if (v && v._activeClipPlanes.length) { v._activeClipPlanes.length = 0; v._syncSectionCapAndStencils(); }
+          changed();
+        }
+        C.n = null; lastCamKey = '';
+      },
+      _test: { entity, between: (a, b) => between(a, b), topo, faceAt, circle },
+    };
   }
   window.__VERIMENT_INSPECT__ = { init };
 })();

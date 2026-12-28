@@ -98,7 +98,7 @@ Never judge CAD accuracy from a single generic isometric view:
 
 ## Stage 6: Automated Engineering Verification (`antigravity_cad`)
 
-Before prototyping or printing any functional mechanical part or modification in SolidCraft, run the `antigravity_cad` verification suite (see `skills/solidcraft-cad-engineering/SKILL.md` for full details):
+Before prototyping or printing any functional mechanical part or modification in SolidCraft, run the `antigravity_cad` verification suite (see `plugin/skills/solidcraft-cad-engineering/SKILL.md` for full details):
 
 ```bash
 python -m antigravity_cad.verify_design cad/asm_project.sc \

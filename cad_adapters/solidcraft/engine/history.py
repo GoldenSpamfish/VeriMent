@@ -26,6 +26,7 @@ CLI Usage (also exposed via `agcad-collab`):
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -33,10 +34,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 HISTORY_DIR_NAME = ".sc_history"
 BLOBS_DIR_NAME = "blobs"
@@ -236,13 +238,65 @@ def history_dir_for(path: Path) -> Path:
     return base / HISTORY_DIR_NAME
 
 
-def _design_rel_dir(sc_path: Path) -> str:
-    return f"{DESIGNS_DIR_NAME}/{sc_path.stem}"
+def _design_rel_dir(sc_path: Path, *, hist_root: Optional[Path] = None) -> str:
+    p = Path(sc_path).resolve()
+    if hist_root is not None:
+        root = Path(hist_root).resolve()
+        try:
+            rel = p.relative_to(root)
+            if len(rel.parts) > 1:
+                rel_no_ext = rel.with_suffix("").as_posix()
+                return f"{DESIGNS_DIR_NAME}/{rel_no_ext}"
+        except ValueError:
+            pass
+    return f"{DESIGNS_DIR_NAME}/{p.stem}"
 
 
-def _run_git(hist_dir: Path, args: Sequence[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+@contextmanager
+def _history_lock(hist_dir: Path, timeout_s: float = 30.0) -> Iterator[None]:
+    """Cross-process advisory lockfile preventing concurrent `.git/index.lock` races."""
+    hist_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = hist_dir / ".sc_history.lock"
+    deadline = time.monotonic() + float(timeout_s)
+    fd: Optional[int] = None
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+            break
+        except FileExistsError:
+            # Break stale locks older than 120s
+            try:
+                if lock_path.exists() and (time.time() - lock_path.stat().st_mtime) > 120.0:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out waiting for history lock {lock_path}")
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _run_git(hist_dir: Path, args: Sequence[str], *, check: bool = True, retries: int = 4) -> subprocess.CompletedProcess[str]:
     cmd = ["git", "-C", str(hist_dir), *args]
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    attempt = 0
+    while proc.returncode != 0 and attempt < retries and "index.lock" in (proc.stderr or ""):
+        attempt += 1
+        time.sleep(0.1 * attempt)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed (rc={proc.returncode}): {proc.stderr.strip()}")
     return proc
@@ -292,6 +346,7 @@ def commit_design(
     author: str = "human",
     message: Optional[str] = None,
     auto_init: bool = True,
+    hist_root: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
     """Snapshot `sc_path` into `<dir>/.sc_history/` (JSON-only + deduplicated blobs).
 
@@ -302,88 +357,97 @@ def commit_design(
     if not p.exists() or not p.is_file():
         return None
 
-    hist_dir = history_dir_for(p)
+    root_dir = Path(hist_root).resolve() if hist_root is not None else p.parent
+    hist_dir = history_dir_for(root_dir)
     if not (hist_dir / ".git").exists():
         if not auto_init:
             return None
-        init_history(p.parent)
+        init_history(root_dir)
 
     doc_new, container_bytes, blobs = _extract_sc_payload(p)
 
-    # Store any embedded STEP blobs exact-once in immutable `.sc_history/blobs/`
-    blob_rel_names: List[str] = []
-    for rel_name, data in blobs:
-        fname = Path(rel_name).name
-        blob_rel_names.append(rel_name)
-        dst_blob = hist_dir / BLOBS_DIR_NAME / fname
-        if not dst_blob.exists():
-            dst_blob.parent.mkdir(parents=True, exist_ok=True)
-            tmp_b = dst_blob.with_suffix(dst_blob.suffix + ".tmp")
-            tmp_b.write_bytes(data)
-            os.replace(tmp_b, dst_blob)
+    with _history_lock(hist_dir):
+        # Store any embedded STEP blobs exact-once in immutable `.sc_history/blobs/`
+        blob_rel_names: List[str] = []
+        for rel_name, data in blobs:
+            fname = Path(rel_name).name
+            blob_rel_names.append(rel_name)
+            dst_blob = hist_dir / BLOBS_DIR_NAME / fname
+            if not dst_blob.exists():
+                dst_blob.parent.mkdir(parents=True, exist_ok=True)
+                tmp_b = dst_blob.with_name(f"{dst_blob.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+                try:
+                    tmp_b.write_bytes(data)
+                    os.replace(tmp_b, dst_blob)
+                finally:
+                    if tmp_b.exists():
+                        try:
+                            tmp_b.unlink()
+                        except OSError:
+                            pass
 
-    rel_dir = _design_rel_dir(p)
-    design_dir = hist_dir / rel_dir
-    design_dir.mkdir(parents=True, exist_ok=True)
+        rel_dir = _design_rel_dir(p, hist_root=hist_root)
+        design_dir = hist_dir / rel_dir
+        design_dir.mkdir(parents=True, exist_ok=True)
 
-    doc_file = design_dir / "document.json"
-    cont_file = design_dir / "container.json"
-    meta_file = design_dir / "meta.json"
+        doc_file = design_dir / "document.json"
+        cont_file = design_dir / "container.json"
+        meta_file = design_dir / "meta.json"
 
-    prev_doc: Optional[Dict[str, Any]] = None
-    if doc_file.exists():
-        try:
-            prev_doc = json.loads(doc_file.read_text(encoding="utf-8"))
-        except Exception:
-            prev_doc = None
+        prev_doc: Optional[Dict[str, Any]] = None
+        if doc_file.exists():
+            try:
+                prev_doc = json.loads(doc_file.read_text(encoding="utf-8"))
+            except Exception:
+                prev_doc = None
 
-    # Pretty-printed sorted JSON -> ~1-5 KB Git deltas & clean line-by-line diffs!
-    pretty_doc = json.dumps(doc_new, indent=2, sort_keys=True) + "\n"
-    doc_changed = (not doc_file.exists()) or (doc_file.read_text(encoding="utf-8") != pretty_doc)
-    cont_changed = (not cont_file.exists()) or (cont_file.read_bytes() != container_bytes)
+        # Pretty-printed sorted JSON -> ~1-5 KB Git deltas & clean line-by-line diffs!
+        pretty_doc = json.dumps(doc_new, indent=2, sort_keys=True) + "\n"
+        doc_changed = (not doc_file.exists()) or (doc_file.read_text(encoding="utf-8") != pretty_doc)
+        cont_changed = (not cont_file.exists()) or (cont_file.read_bytes() != container_bytes)
 
-    if not doc_changed and not cont_changed:
-        return None
+        if not doc_changed and not cont_changed:
+            return None
 
-    doc_file.write_text(pretty_doc, encoding="utf-8")
-    cont_file.write_bytes(container_bytes)
+        doc_file.write_text(pretty_doc, encoding="utf-8")
+        cont_file.write_bytes(container_bytes)
 
-    if prev_doc is not None:
-        diff = diff_documents(prev_doc, doc_new)
-        auto_summary = summarize_diff(diff)
-    else:
-        diff = None
-        auto_summary = f"initial snapshot ({len(doc_new.get('features', []))} features, {len(doc_new.get('components', []))} components)"
+        if prev_doc is not None:
+            diff = diff_documents(prev_doc, doc_new)
+            auto_summary = summarize_diff(diff)
+        else:
+            diff = None
+            auto_summary = f"initial snapshot ({len(doc_new.get('features', []))} features, {len(doc_new.get('components', []))} components)"
 
-    commit_msg = message or f"[{author}] {p.name}: {auto_summary}"
+        commit_msg = message or f"[{author}] {p.name}: {auto_summary}"
 
-    meta = {
-        "file_name": p.name,
-        "author": author,
-        "timestamp": datetime.now().isoformat(timespec="seconds"),
-        "feature_count": len(doc_new.get("features", [])),
-        "component_count": len(doc_new.get("components", [])),
-        "blobs": sorted(blob_rel_names),
-        "summary": auto_summary,
-    }
-    meta_file.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        meta = {
+            "file_name": p.name,
+            "author": author,
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "feature_count": len(doc_new.get("features", [])),
+            "component_count": len(doc_new.get("components", [])),
+            "blobs": sorted(blob_rel_names),
+            "summary": auto_summary,
+        }
+        meta_file.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-    _run_git(hist_dir, ["add", "--", rel_dir])
-    st = _run_git(hist_dir, ["status", "--porcelain", "--", rel_dir])
-    if not st.stdout.strip():
-        return None
+        _run_git(hist_dir, ["add", "--", rel_dir])
+        st = _run_git(hist_dir, ["status", "--porcelain", "--", rel_dir])
+        if not st.stdout.strip():
+            return None
 
-    _run_git(hist_dir, ["commit", "-q", "-m", commit_msg])
-    rev = _run_git(hist_dir, ["rev-parse", "HEAD"]).stdout.strip()
-    return {
-        "rev": rev,
-        "short_rev": rev[:8],
-        "author": author,
-        "file": p.name,
-        "message": commit_msg,
-        "summary": auto_summary,
-        "diff": diff,
-    }
+        _run_git(hist_dir, ["commit", "-q", "-m", commit_msg])
+        rev = _run_git(hist_dir, ["rev-parse", "HEAD"]).stdout.strip()
+        return {
+            "rev": rev,
+            "short_rev": rev[:8],
+            "author": author,
+            "file": p.name,
+            "message": commit_msg,
+            "summary": auto_summary,
+            "diff": diff,
+        }
 
 
 def init_and_commit_all(target_dir: Path, *, author: str = "init") -> List[Dict[str, Any]]:
@@ -473,9 +537,12 @@ def checkout_design(
     *,
     out_path: Optional[Path] = None,
     auto_save_current: bool = True,
+    hist_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Losslessly reconstruct a valid `.sc` file from any commit `rev` in `.sc_history/`.
 
+    - Resolves `rev` (including relative refs like `HEAD~1`) BEFORE auto-committing the
+      live file so relative refs are never shifted by the `pre-restore` commit!
     - When restoring in place (`out_path is None`), automatically commits the current on-disk
       `.sc` file FIRST (`author="pre-restore"`) so even a restore can never lose progress!
     - Re-packs `document.json` + `container.json` + all referenced deduplicated `blobs/*`.
@@ -484,17 +551,19 @@ def checkout_design(
     p = Path(sc_path).resolve()
     target = Path(out_path).resolve() if out_path is not None else p
     in_place = (target == p)
-    hist_dir = history_dir_for(p)
+    root_dir = Path(hist_root).resolve() if hist_root is not None else p.parent
+    hist_dir = history_dir_for(root_dir)
     if not (hist_dir / ".git").exists():
-        raise FileNotFoundError(f"No .sc_history store found in {p.parent}")
+        raise FileNotFoundError(f"No .sc_history store found in {root_dir}")
+
+    # CRITICAL: Resolve `rev` BEFORE pre-restore commit advances HEAD!
+    rel_dir = _design_rel_dir(p, hist_root=hist_root)
+    full_rev = _run_git(hist_dir, ["rev-parse", rev]).stdout.strip()
+    short_rev = full_rev[:8]
 
     pre_commit = None
     if in_place and auto_save_current and p.exists():
-        pre_commit = commit_design(p, author="pre-restore")
-
-    rel_dir = _design_rel_dir(p)
-    full_rev = _run_git(hist_dir, ["rev-parse", rev]).stdout.strip()
-    short_rev = full_rev[:8]
+        pre_commit = commit_design(p, author="pre-restore", hist_root=hist_root)
 
     doc_bytes = _git_read_bytes(hist_dir, full_rev, f"{rel_dir}/document.json")
     cont_bytes = _git_read_bytes(hist_dir, full_rev, f"{rel_dir}/container.json")
@@ -531,6 +600,7 @@ def checkout_design(
             p,
             author="restore",
             message=f"[restore] {p.name}: restored from {short_rev} ({meta.get('summary', '')})",
+            hist_root=hist_root,
         )
 
     return {
@@ -619,7 +689,7 @@ def watch_directory(
     if once:
         for p in _discover_sc_files(base, recursive=recursive):
             if _is_valid_sc_zip(p):
-                res = commit_design(p, author="human")
+                res = commit_design(p, author="human", hist_root=base if recursive else None)
                 if res is not None:
                     committed_all.append(res)
                     if verbose:
@@ -633,7 +703,7 @@ def watch_directory(
             sig = (st.st_mtime_ns, st.st_size)
             seen_stat[p] = sig
             if _is_valid_sc_zip(p):
-                res = commit_design(p, author="human")
+                res = commit_design(p, author="human", hist_root=base if recursive else None)
                 if res is not None:
                     committed_all.append(res)
                     if verbose:
@@ -669,7 +739,7 @@ def watch_directory(
                     continue
 
                 try:
-                    res = commit_design(p, author="human")
+                    res = commit_design(p, author="human", hist_root=base if recursive else None)
                     seen_stat[p] = sig
                     pending_since.pop(p, None)
                     if res is not None:

@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
 
-from antigravity_cad import sc_client as SC
+from . import sc_client as SC
 
 VISIBLE_DIM_TYPES = frozenset({
     "distance_x",
@@ -138,16 +138,27 @@ def audit_sketch_hygiene(
         curves = sk.get("curves", [])
         cons = sk.get("constraints", [])
 
-        bad_fixed = [p["id"] for p in pts if p.get("fixed") and p.get("id") != "origin" and not p.get("link")]
+        bad_fixed = [
+            p["id"]
+            for p in pts
+            if p.get("fixed") and str(p.get("id")) not in ("origin", "0") and not p.get("link")
+        ]
         proj_pts = [p["id"] for p in pts if p.get("link")]
         proj_curves = [c["id"] for c in curves if c.get("link")]
         dims = [c for c in cons if c.get("type") in VISIBLE_DIM_TYPES]
-        orig_dims = [c for c in dims if c.get("a") == 0 or c.get("b") == 0 or c.get("p") == 0]
+        orig_dims = [
+            c
+            for c in dims
+            if str(c.get("a")) in ("0", "origin")
+            or str(c.get("b")) in ("0", "origin")
+            or str(c.get("p")) in ("0", "origin")
+        ]
         local_or_edge_dims = len(dims) - len(orig_dims)
 
         ev = dof_by_id.get(fid, {})
         dof = ev.get("dof")
         status = ev.get("status")
+        is_suppressed = bool(feat.get("suppressed", False))
         is_proc = skip_procedural_gears and _is_procedural_tooth_sketch(sname, len(pts), min_pts=procedural_min_pts)
 
         c_rec = per_comp.setdefault(cname, {
@@ -203,13 +214,27 @@ def audit_sketch_hygiene(
 
         reasons: List[str] = []
         if bad_fixed:
-            reasons.append(f"BAD_FIX={len(bad_fixed)}({','.join(bad_fixed[:4])})")
-        if dof is not None and int(dof) != 0:
-            c_rec["nonzero_dof_sketches"] += 1
-            reasons.append(f"DOF={dof}")
-        if status is not None and str(status) != "solved":
-            c_rec["bad_status_sketches"] += 1
-            reasons.append(f"STATUS={status}")
+            reasons.append(f"BAD_FIX={len(bad_fixed)}({','.join(str(x) for x in bad_fixed[:4])})")
+        if run_eval and not is_suppressed:
+            if dof is None:
+                c_rec["nonzero_dof_sketches"] += 1
+                reasons.append("MISSING_EVAL_DOF")
+            elif int(dof) != 0:
+                c_rec["nonzero_dof_sketches"] += 1
+                reasons.append(f"DOF={dof}")
+            if status is None:
+                c_rec["bad_status_sketches"] += 1
+                reasons.append("MISSING_EVAL_STATUS")
+            elif str(status) != "solved":
+                c_rec["bad_status_sketches"] += 1
+                reasons.append(f"STATUS={status}")
+        else:
+            if dof is not None and int(dof) != 0:
+                c_rec["nonzero_dof_sketches"] += 1
+                reasons.append(f"DOF={dof}")
+            if status is not None and str(status) != "solved":
+                c_rec["bad_status_sketches"] += 1
+                reasons.append(f"STATUS={status}")
         if len(dims) == 0 and len(proj_curves) == 0:
             c_rec["zero_dim_no_proj_sketches"] += 1
             reasons.append("ZERO_DIMS_AND_NO_PROJ")
@@ -234,6 +259,7 @@ def audit_sketch_hygiene(
             })
 
     tot_audited = sum(v["sketches_audited"] for v in per_comp.values())
+    tot_proc_skipped = sum(v["procedural_sketches_skipped"] for v in per_comp.values())
     tot_bad_fix = sum(v["bad_fixed_pts"] for v in per_comp.values())
     tot_nonzero_dof = sum(v["nonzero_dof_sketches"] for v in per_comp.values())
     tot_dims = sum(v["visible_dims"] for v in per_comp.values())
@@ -243,14 +269,17 @@ def audit_sketch_hygiene(
     tot_custom_planes = len(custom_plane_offenders)
 
     tot_axis_custom = sum(v["axis_aligned_custom_planes"] for v in per_comp.values())
-    passed = (len(offenders) == 0) and (len(custom_plane_offenders) == 0)
+    unverified_zero = (tot_audited == 0 and tot_proc_skipped == 0)
+    passed = (len(offenders) == 0) and (len(custom_plane_offenders) == 0) and (not unverified_zero)
     report: Dict[str, Any] = {
         "sc_path": str(sc_path),
         "pass": passed,
+        "unverified": unverified_zero or (not run_eval and eval_data is None),
         "elapsed_s": round(time.time() - t0, 2),
         "summary": {
             "components_audited": len(per_comp),
             "sketches_audited": tot_audited,
+            "procedural_sketches_skipped": tot_proc_skipped,
             "offending_sketches": len(offenders),
             "bad_fixed_pts": tot_bad_fix,
             "nonzero_dof_sketches": tot_nonzero_dof,

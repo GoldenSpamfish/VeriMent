@@ -1,0 +1,3711 @@
+# Veriment Canonical Electrical Connector & Termination Catalog
+# Datasheet-grounded ratings, wire gauge ranges, insulation OD limits, contact resistance,
+# IP ratings, locking mechanisms, and KiCad symbol/footprint hints.
+# Domain-agnostic single source of truth shared by env_core.connectors, env_core.electronics_lib,
+# harness power checks, and KiCad PCB adapters.
+
+version: "1.0"
+
+connectors:
+  # ==========================================================================
+  # POWER DC (High-Current Battery, Bus, Power Distribution)
+  # ==========================================================================
+  xt30:
+    label: "Amass XT30"
+    category: power_dc
+    aliases: ["xt30", "xt-30", "xt30u", "xt30pw", "amass_xt30"]
+    pitch_mm: 5.0
+    rated_current_a: 15.0
+    peak_current_a: 30.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.70
+    awg_min: 16
+    awg_max: 20
+    wire_od_max_mm: 3.2
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: solder
+    part_pattern: "XT30U"
+    size_mm: [10.2, 5.2]
+    kicad_footprint_hint: "Connector_AMASS:AMASS_XT30U-M_1x02_P5.0mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Amass XT30U Datasheet (CE/UL, 2mm gold bullet)"
+    typical_uses: ["Compact 3S-6S LiPo power", "Small UAV/robotics DC distribution", "15A auxiliary rails"]
+
+  xt60:
+    label: "Amass XT60"
+    category: power_dc
+    aliases: ["xt60", "xt-60", "xt60h", "xt60u", "xt60pw", "amass_xt60"]
+    pitch_mm: 7.2
+    rated_current_a: 30.0
+    peak_current_a: 60.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.50
+    awg_min: 10
+    awg_max: 16
+    wire_od_max_mm: 4.8
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: solder
+    part_pattern: "XT60H"
+    size_mm: [16.0, 8.1]
+    kicad_footprint_hint: "Connector_AMASS:AMASS_XT60-M_1x02_P7.20mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Amass XT60H / XT60U Datasheet (3.5mm gold bullet)"
+    typical_uses: ["Main battery DC disconnect", "24V-48V robotics power bus", "30A continuous power feeds"]
+
+  xt90:
+    label: "Amass XT90"
+    category: power_dc
+    aliases: ["xt90", "xt-90", "xt90h", "amass_xt90"]
+    pitch_mm: 11.0
+    rated_current_a: 45.0
+    peak_current_a: 90.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.30
+    awg_min: 8
+    awg_max: 12
+    wire_od_max_mm: 6.5
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: solder
+    part_pattern: "XT90H"
+    size_mm: [21.5, 10.5]
+    kicad_footprint_hint: "Connector_AMASS:AMASS_XT90-M_1x02_P11.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Amass XT90H / XT90PB Datasheet (4.5mm gold bullet, 11.0mm PCB pin pitch)"
+    typical_uses: ["High-power 6S-12S packs", "Heavy mobile robot traction bus", "45A+ continuous feeds"]
+
+  xt90_s:
+    label: "Amass XT90-S Anti-Spark"
+    category: power_dc
+    aliases: ["xt90-s", "xt90s", "xt90_s", "xt90-antispark"]
+    pitch_mm: 11.0
+    rated_current_a: 45.0
+    peak_current_a: 90.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.35
+    awg_min: 8
+    awg_max: 12
+    wire_od_max_mm: 6.5
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: solder
+    part_pattern: "XT90-S"
+    size_mm: [21.5, 10.5]
+    kicad_footprint_hint: "Connector_AMASS:AMASS_XT90-M_1x02_P11.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Amass XT90-S Datasheet (integrated 5.1 Ohm pre-charge resistor)"
+    typical_uses: ["High-capacitance 6S-14S ESC/bus pre-charge", "Anti-spark main battery plug"]
+
+  as150:
+    label: "Amass AS150 Anti-Spark (7mm)"
+    category: power_dc
+    aliases: ["as150", "as-150", "amass_as150"]
+    pitch_mm: null
+    rated_current_a: 70.0
+    peak_current_a: 150.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.20
+    awg_min: 6
+    awg_max: 10
+    wire_od_max_mm: 8.5
+    rows: 1
+    pin_counts: [1, 2]
+    default_pins: 1
+    poles_dc: 1
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: solder
+    part_pattern: "AS150"
+    size_mm: [14.0, 14.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-6sqmm_1x01_D3.6mm_OD5.5mm"
+    kicad_symbol_hint: "Connector:Conn_01x01_Pin"
+    source: "Amass AS150 Datasheet (7mm anti-spark bullet)"
+    typical_uses: ["Heavy-lift UAV 12S-14S propulsion", "High-current EV/ROV main disconnect"]
+
+  ec5:
+    label: "EC5 (5mm Bullet)"
+    category: power_dc
+    aliases: ["ec5", "ec-5", "ic5"]
+    pitch_mm: 9.0
+    rated_current_a: 60.0
+    peak_current_a: 120.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.35
+    awg_min: 8
+    awg_max: 12
+    wire_od_max_mm: 6.2
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: solder
+    part_pattern: "EC5"
+    size_mm: [19.5, 9.8]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-4sqmm_1x02_P9.0mm_D2.8mm_OD4.6mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "E-flite / Spektrum EC5 5mm Bullet Specification"
+    typical_uses: ["High-discharge LiPo packs", "60A continuous traction/propulsion feeds"]
+
+  mr30:
+    label: "Amass MR30 (3-Phase)"
+    category: power_dc
+    aliases: ["mr30", "mr-30", "amass_mr30"]
+    pitch_mm: 4.0
+    rated_current_a: 15.0
+    peak_current_a: 30.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.80
+    awg_min: 16
+    awg_max: 20
+    wire_od_max_mm: 3.0
+    rows: 1
+    pin_counts: [3]
+    default_pins: 3
+    poles_dc: 3
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: solder
+    part_pattern: "MR30"
+    size_mm: [14.5, 5.2]
+    kicad_footprint_hint: "Connector_AMASS:AMASS_MR30-M_1x03_P4.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x03_Pin"
+    source: "Amass MR30 Datasheet (3x 2mm bullet)"
+    typical_uses: ["Compact 3-phase BLDC motor disconnect", "Quick-swap ESC phase harness"]
+
+  mt60:
+    label: "Amass MT60 (3-Phase)"
+    category: power_dc
+    aliases: ["mt60", "mt-60", "amass_mt60"]
+    pitch_mm: 6.5
+    rated_current_a: 30.0
+    peak_current_a: 60.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.50
+    awg_min: 12
+    awg_max: 16
+    wire_od_max_mm: 4.5
+    rows: 1
+    pin_counts: [3]
+    default_pins: 3
+    poles_dc: 3
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: solder
+    part_pattern: "MT60"
+    size_mm: [17.0, 15.5]
+    kicad_footprint_hint: "Connector_AMASS:AMASS_MT60-M_1x03_P6.5mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x03_Pin"
+    source: "Amass MT60 Datasheet (3x 3.5mm bullet)"
+    typical_uses: ["30A-60A 3-phase BLDC thruster/motor disconnect"]
+
+  anderson_pp15:
+    label: "Anderson Powerpole PP15"
+    category: power_dc
+    aliases: ["anderson-pp15", "anderson_pp15", "pp15", "powerpole-15"]
+    pitch_mm: 7.92
+    rated_current_a: 15.0
+    peak_current_a: 25.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.875
+    awg_min: 16
+    awg_max: 20
+    wire_od_max_mm: 4.45
+    rows: 1
+    pin_counts: [1, 2, 3, 4]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: crimp
+    part_pattern: "1327/1332"
+    size_mm: [15.8, 7.9]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x02_P7.92mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Anderson Power Products PP15/30/45 Datasheet"
+    typical_uses: ["12V-48V modular DC distribution", "Amateur radio / bench power", "Genderless battery taps"]
+
+  anderson_pp30:
+    label: "Anderson Powerpole PP30"
+    category: power_dc
+    aliases: ["anderson-pp30", "anderson_pp30", "pp30", "powerpole-30"]
+    pitch_mm: 7.92
+    rated_current_a: 30.0
+    peak_current_a: 45.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.60
+    awg_min: 12
+    awg_max: 16
+    wire_od_max_mm: 4.45
+    rows: 1
+    pin_counts: [1, 2, 3, 4]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: crimp
+    part_pattern: "1327/1331"
+    size_mm: [15.8, 7.9]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-2.5sqmm_1x02_P7.92mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Anderson Power Products PP15/30/45 Datasheet"
+    typical_uses: ["30A DC field power", "Solar & bench distribution", "Mobile robot charging"]
+
+  anderson_pp45:
+    label: "Anderson Powerpole PP45"
+    category: power_dc
+    aliases: ["anderson-pp45", "anderson_pp45", "pp45", "powerpole-45", "powerpole"]
+    pitch_mm: 7.92
+    rated_current_a: 45.0
+    peak_current_a: 60.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.525
+    awg_min: 10
+    awg_max: 14
+    wire_od_max_mm: 4.45
+    rows: 1
+    pin_counts: [1, 2, 3, 4]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: crimp
+    part_pattern: "1327/261G2"
+    size_mm: [15.8, 7.9]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-4sqmm_1x02_P7.92mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Anderson Power Products PP15/30/45 Datasheet (261G2 open-barrel)"
+    typical_uses: ["45A genderless DC power bus", "Robotics battery quick-disconnect"]
+
+  anderson_sb50:
+    label: "Anderson SB50"
+    category: power_dc
+    aliases: ["anderson-sb50", "anderson_sb50", "sb50"]
+    pitch_mm: 15.8
+    rated_current_a: 50.0
+    peak_current_a: 120.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.20
+    awg_min: 6
+    awg_max: 12
+    wire_od_max_mm: 11.2
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: crimp
+    part_pattern: "992/5900"
+    size_mm: [36.5, 16.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-10sqmm_1x02_P15.8mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Anderson Power Products SB50 Datasheet (UL 1977, 120A w/ 6 AWG)"
+    typical_uses: ["AGV/UGV traction battery disconnect", "Industrial 48V charger interface"]
+
+  anderson_sb175:
+    label: "Anderson SB175"
+    category: power_dc
+    aliases: ["anderson-sb175", "anderson_sb175", "sb175"]
+    pitch_mm: 24.5
+    rated_current_a: 175.0
+    peak_current_a: 280.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.10
+    awg_min: 1
+    awg_max: 4
+    wire_od_max_mm: 19.0
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: crimp
+    part_pattern: "940/1382"
+    size_mm: [55.6, 25.4]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-50sqmm_1x02_P24.5mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Anderson Power Products SB175 Datasheet"
+    typical_uses: ["Forklift / heavy EV battery packs", "175A+ inverter disconnects"]
+
+  molex_minifit_jr:
+    label: "Molex Mini-Fit Jr"
+    category: power_dc
+    aliases: ["mini-fit", "minifit", "molex-minifit", "molex_minifit_jr", "molex-5557"]
+    pitch_mm: 4.2
+    rated_current_a: 9.0
+    peak_current_a: 13.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 10.0
+    awg_min: 16
+    awg_max: 24
+    wire_od_max_mm: 3.1
+    rows: 2
+    pin_counts: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "39-01-2{n:02d}0"
+    amps_by_awg: {16: 9.0, 18: 9.0, 20: 7.0, 22: 5.0, 24: 4.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_Mini-Fit_Jr_5566-04A_2x02_P4.20mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x02_Odd_Even"
+    source: "Molex 5557 / 5556 Product Specification PS-5556-001"
+    typical_uses: ["ATX/PC/industrial PSU power", "24V-48V medium-power board-to-wire", "Heated beds & actuators"]
+
+  molex_microfit_30:
+    label: "Molex Micro-Fit 3.0"
+    category: power_dc
+    aliases: ["micro-fit", "microfit", "molex-microfit", "molex_microfit_30", "molex-43025"]
+    pitch_mm: 3.0
+    rated_current_a: 5.0
+    peak_current_a: 8.5
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 10.0
+    awg_min: 18
+    awg_max: 30
+    wire_od_max_mm: 1.85
+    rows: 2
+    pin_counts: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "43025-{n:02d}00"
+    amps_by_awg: {18: 8.5, 20: 6.5, 22: 5.0, 24: 4.0, 26: 3.0, 28: 2.5, 30: 2.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_Micro-Fit_3.0_43045-0412_2x02_P3.00mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x02_Odd_Even"
+    source: "Molex 43025 / 43030 Product Specification PS-43045"
+    typical_uses: ["Compact 5A-8.5A DC power harnesses", "3D printer/robotics toolhead umbilicals", "Mixed power+CAN harnesses"]
+
+  molex_microfit_30_single:
+    label: "Molex Micro-Fit 3.0, one row"
+    category: power_dc
+    aliases: ["micro-fit-row", "microfit-1r", "molex_microfit_30_single", "molex-43645"]
+    pitch_mm: 3.0
+    rated_current_a: 5.0
+    peak_current_a: 8.5
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 10.0
+    awg_min: 18
+    awg_max: 30
+    wire_od_max_mm: 1.85
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    default_pins: 2
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "43645-{n:02d}00"
+    amps_by_awg: {18: 8.5, 20: 6.5, 22: 5.0, 24: 4.0, 26: 3.0, 28: 2.5, 30: 2.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_Micro-Fit_3.0_43650-0200_1x02_P3.00mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Molex 43645 / 43030 Product Specification PS-43045"
+    typical_uses: ["Single-row 24V heater/fan/auxiliary feeds", "Low-profile latched board-edge DC"]
+
+  molex_nanofit:
+    label: "Molex Nano-Fit"
+    category: power_dc
+    aliases: ["nano-fit", "nanofit", "molex-nanofit", "molex_nanofit", "molex-105307"]
+    pitch_mm: 2.5
+    rated_current_a: 6.5
+    peak_current_a: 8.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 20
+    awg_max: 26
+    wire_od_max_mm: 1.57
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8]
+    default_pins: 2
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 25
+    termination: crimp
+    part_pattern: "105307-12{n:02d}"
+    amps_by_awg: {20: 8.0, 22: 6.5, 24: 5.0, 26: 4.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_Nano-Fit_105309-xx02_1x02_P2.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Molex Nano-Fit Product Specification PS-105300-100"
+    typical_uses: ["High-density 2.5mm pitch power (2x JST-XH current)", "Compact embedded DC inputs"]
+
+  molex_megafit:
+    label: "Molex Mega-Fit"
+    category: power_dc
+    aliases: ["mega-fit", "megafit", "molex-megafit", "molex_megafit", "molex-171692"]
+    pitch_mm: 5.7
+    rated_current_a: 23.0
+    peak_current_a: 23.5
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 6.0
+    awg_min: 12
+    awg_max: 16
+    wire_od_max_mm: 3.65
+    rows: 2
+    pin_counts: [2, 4, 6, 8, 10, 12]
+    default_pins: 2
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 25
+    termination: crimp
+    part_pattern: "171692-01{n:02d}"
+    amps_by_awg: {12: 23.0, 14: 17.0, 16: 13.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_Mega-Fit_76829-0102_2x01_P5.70mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Molex Mega-Fit Product Specification PS-76823-100"
+    typical_uses: ["High-current PCB power headers (23A/circuit)", "48V server & industrial robotics power"]
+
+  molex_sabre:
+    label: "Molex Sabre"
+    category: power_dc
+    aliases: ["molex-sabre", "molex_sabre", "sabre"]
+    pitch_mm: 7.5
+    rated_current_a: 18.0
+    peak_current_a: 18.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 10.0
+    awg_min: 14
+    awg_max: 18
+    wire_od_max_mm: 4.57
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 8]
+    default_pins: 2
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 25
+    termination: crimp
+    part_pattern: "44441-20{n:02d}"
+    amps_by_awg: {14: 18.0, 16: 14.0, 18: 11.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_Sabre_43160-xx02_1x02_P7.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Molex Sabre 44441 Product Specification PS-44441-9999"
+    typical_uses: ["18A single-row power & AC/DC appliance harnesses", "TPA-locked motor power"]
+
+  dc_barrel_5521:
+    label: "DC Barrel Jack 5.5x2.1 mm"
+    category: power_dc
+    aliases: ["dc-barrel", "barrel-5521", "dc_barrel_5521", "pj-002a"]
+    pitch_mm: null
+    rated_current_a: 5.0
+    peak_current_a: 5.0
+    rated_voltage_v: 24.0
+    contact_resistance_mohm: 30.0
+    awg_min: 18
+    awg_max: 24
+    wire_od_max_mm: 4.5
+    rows: 1
+    pin_counts: [2, 3]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 5000
+    termination: solder
+    part_pattern: "PJ-002A"
+    size_mm: [9.0, 11.0]
+    kicad_footprint_hint: "Connector_BarrelJack:BarrelJack_CUI_PJ-002A_Horizontal"
+    kicad_symbol_hint: "Connector:Barrel_Jack_Switch"
+    source: "CUI Devices PJ-002A / PJ-002AH Datasheet"
+    typical_uses: ["12V-24V wall-wart DC adapter input", "Bench electronics power"]
+
+  iec_c14:
+    label: "IEC 60320 C14 Mains Inlet"
+    category: power_dc
+    aliases: ["iec-c14", "iec_c14", "c14", "ac-inlet"]
+    pitch_mm: 14.0
+    rated_current_a: 10.0
+    peak_current_a: 15.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 15.0
+    awg_min: 14
+    awg_max: 18
+    wire_od_max_mm: 4.5
+    rows: 1
+    pin_counts: [3]
+    default_pins: 3
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: crimp
+    part_pattern: "IEC-C14"
+    size_mm: [27.5, 20.0]
+    kicad_footprint_hint: null
+    kicad_symbol_hint: "Connector:Conn_01x03_Pin"
+    source: "IEC 60320-1 C14 Standard (10A ENEC / 15A UL @ 250VAC)"
+    typical_uses: ["120V/230V AC mains power inlet", "Bench PSU & 3D printer AC entry"]
+
+  # ==========================================================================
+  # WIRE-TO-BOARD (JST, Molex, Hirose Signal & Low-Power Harnesses)
+  # ==========================================================================
+  jst_sh:
+    label: "JST SH (1.0 mm)"
+    category: wire_to_board
+    aliases: ["jst-sh", "jst_sh", "sh", "qwiic", "stemma-qt"]
+    pitch_mm: 1.0
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 50.0
+    contact_resistance_mohm: 20.0
+    awg_min: 28
+    awg_max: 32
+    wire_od_max_mm: 0.8
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "SHR-{n:02d}V-S-B"
+    amps_by_awg: {28: 1.0, 30: 0.8, 32: 0.5}
+    kicad_footprint_hint: "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "JST eSH Datasheet (1.0mm pitch, 1.0A/50V)"
+    typical_uses: ["Qwiic / STEMMA QT 4-pin I2C sensors", "Ultra-compact UART/SPI/debug harnesses"]
+
+  jst_gh:
+    label: "JST GH (1.25 mm)"
+    category: wire_to_board
+    aliases: ["jst-gh", "jst_gh", "gh", "dronecode"]
+    pitch_mm: 1.25
+    rated_current_a: 1.0
+    peak_current_a: 1.25
+    rated_voltage_v: 50.0
+    contact_resistance_mohm: 30.0
+    awg_min: 26
+    awg_max: 30
+    wire_od_max_mm: 1.0
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "GHR-{n:02d}V-S"
+    amps_by_awg: {26: 1.0, 28: 1.0, 30: 0.8}
+    kicad_footprint_hint: "Connector_JST:JST_GH_SM04B-GHS-TB_1x04-1MP_P1.25mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "JST eGH Datasheet (1.25mm pitch positive-lock, Pixhawk standard)"
+    typical_uses: ["Pixhawk/Dronecode telemetry, GPS, CAN, I2C", "Vibration-resistant UAV/robotics signal buses"]
+
+  jst_zh:
+    label: "JST ZH (1.5 mm)"
+    category: wire_to_board
+    aliases: ["jst-zh", "jst_zh", "zh"]
+    pitch_mm: 1.5
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 50.0
+    contact_resistance_mohm: 20.0
+    awg_min: 26
+    awg_max: 32
+    wire_od_max_mm: 1.1
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "ZHR-{n}"
+    amps_by_awg: {26: 1.0, 28: 1.0, 30: 0.7, 32: 0.5}
+    kicad_footprint_hint: "Connector_JST:JST_ZH_B4B-ZR_1x04_P1.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "JST eZH Datasheet (1.5mm pitch)"
+    typical_uses: ["Compact 1.5mm board-to-wire sensors", "Small enclosures & encoders"]
+
+  jst_ph:
+    label: "JST PH"
+    category: wire_to_board
+    aliases: ["jst-ph", "jst_ph", "ph", "ph2.0"]
+    pitch_mm: 2.0
+    rated_current_a: 2.0
+    peak_current_a: 2.0
+    rated_voltage_v: 100.0
+    contact_resistance_mohm: 10.0
+    awg_min: 24
+    awg_max: 32
+    wire_od_max_mm: 1.5
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "PHR-{n}"
+    amps_by_awg: {24: 2.0, 26: 2.0, 28: 1.5, 30: 1.0, 32: 0.7}
+    kicad_footprint_hint: "Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "JST ePH Datasheet (2.0mm pitch, 2A/100V)"
+    typical_uses: ["1S LiPo battery packs", "NEMA 17 stepper motor housings (6-pin)", "Internal logic harnesses"]
+
+  jst_xh:
+    label: "JST XH"
+    category: wire_to_board
+    aliases: ["jst-xh", "jst_xh", "xh", "xh2.54"]
+    pitch_mm: 2.5
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 30
+    wire_od_max_mm: 1.9
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "XHP-{n}"
+    amps_by_awg: {22: 3.0, 24: 3.0, 26: 2.0, 28: 1.5, 30: 1.0}
+    kicad_footprint_hint: "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "JST eXH Datasheet (2.5mm pitch, 3A/250V)"
+    typical_uses: ["LiPo balance leads", "3D printer steppers/fans/endstops/thermistors", "General 3A wire-to-board"]
+
+  jst_eh:
+    label: "JST EH (2.5 mm Low-Profile)"
+    category: wire_to_board
+    aliases: ["jst-eh", "jst_eh", "eh"]
+    pitch_mm: 2.5
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 32
+    wire_od_max_mm: 1.9
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "EHR-{n}"
+    amps_by_awg: {22: 3.0, 24: 3.0, 26: 2.0, 28: 1.5, 30: 1.0, 32: 0.7}
+    kicad_footprint_hint: "Connector_JST:JST_EH_B4B-EH-A_1x04_P2.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "JST eEH Datasheet (2.5mm pitch, 8.1mm mated height)"
+    typical_uses: ["Low-profile 2.5mm board-to-wire", "Compact sensor & controller modules"]
+
+  jst_vh:
+    label: "JST VH (3.96 mm Power)"
+    category: wire_to_board
+    aliases: ["jst-vh", "jst_vh", "vh", "vh3.96"]
+    pitch_mm: 3.96
+    rated_current_a: 10.0
+    peak_current_a: 10.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 16
+    awg_max: 22
+    wire_od_max_mm: 3.0
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10]
+    default_pins: 2
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "VHR-{n}N"
+    amps_by_awg: {16: 10.0, 18: 7.0, 20: 5.0, 22: 3.5}
+    kicad_footprint_hint: "Connector_JST:JST_VH_B2P-VH_1x02_P3.96mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "JST eVH Datasheet (3.96mm pitch, 10A @ 16 AWG)"
+    typical_uses: ["10A PCB power inputs", "Mean Well PSU DC outputs", "Heater & solenoid feeds"]
+
+  jst_pa:
+    label: "JST PA (2.0 mm Latched)"
+    category: wire_to_board
+    aliases: ["jst-pa", "jst_pa", "pa"]
+    pitch_mm: 2.0
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 1.5
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "PAP-{n:02d}V-S"
+    amps_by_awg: {22: 3.0, 24: 3.0, 26: 2.0, 28: 1.5}
+    kicad_footprint_hint: "Connector_JST:JST_PA_B04B-PASK_1x04_P2.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "JST ePA Datasheet (2.0mm pitch positive lock, 3A/250V)"
+    typical_uses: ["Vibration-proof 2.0mm replacement for JST-PH", "Robotics encoders & fans"]
+
+  jst_sm:
+    label: "JST SM (2.5 mm Wire-to-Wire)"
+    category: wire_to_board
+    aliases: ["jst-sm", "jst_sm", "sm"]
+    pitch_mm: 2.5
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 1.7
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 18]
+    default_pins: 3
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "SMR-{n:02d}V-B"
+    amps_by_awg: {22: 3.0, 24: 3.0, 26: 2.0, 28: 1.5}
+    kicad_footprint_hint: "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x03_Pin"
+    source: "JST eSM Datasheet (2.5mm inline wire-to-wire)"
+    typical_uses: ["Addressable LED strips", "Inline sensor/fan disconnects", "Wire-to-wire signal junctions"]
+
+  molex_picoblade:
+    label: "Molex PicoBlade (1.25 mm)"
+    category: wire_to_board
+    aliases: ["molex-picoblade", "picoblade", "molex_picoblade", "molex-51021"]
+    pitch_mm: 1.25
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 125.0
+    contact_resistance_mohm: 20.0
+    awg_min: 26
+    awg_max: 32
+    wire_od_max_mm: 1.05
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "51021-{n:02d}00"
+    amps_by_awg: {26: 1.0, 28: 1.0, 30: 0.8, 32: 0.5}
+    kicad_footprint_hint: "Connector_Molex:Molex_PicoBlade_53261-0471_1x04-1MP_P1.25mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex 51021 / 53261 Product Specification PS-51021-024"
+    typical_uses: ["Compact embedded UART/I2C", "Camera & gimbal harnesses", "Low-profile consumer/robotics boards"]
+
+  molex_picolock:
+    label: "Molex Pico-Lock (1.5 mm)"
+    category: wire_to_board
+    aliases: ["molex-picolock", "picolock", "molex_picolock", "pico-lock"]
+    pitch_mm: 1.5
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 150.0
+    contact_resistance_mohm: 20.0
+    awg_min: 24
+    awg_max: 32
+    wire_od_max_mm: 1.1
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 10, 12]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "504051-{n:02d}01"
+    amps_by_awg: {24: 3.0, 26: 2.5, 28: 2.0, 30: 1.2, 32: 0.8}
+    kicad_footprint_hint: "Connector_Molex:Molex_Pico-Lock_504050-0491_1x04-1MP_P1.50mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex Pico-Lock 504051 Product Specification PS-504051-001"
+    typical_uses: ["Ultra-low-profile 3A latched power/signal", "Compact drones & wearable enclosures"]
+
+  molex_clikmate_15:
+    label: "Molex CLIK-Mate (1.5 mm)"
+    category: wire_to_board
+    aliases: ["molex-clikmate", "clikmate", "clik-mate", "molex_clikmate_15"]
+    pitch_mm: 1.5
+    rated_current_a: 2.0
+    peak_current_a: 2.0
+    rated_voltage_v: 100.0
+    contact_resistance_mohm: 20.0
+    awg_min: 24
+    awg_max: 28
+    wire_od_max_mm: 1.1
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "502578-{n:02d}00"
+    amps_by_awg: {24: 2.0, 26: 1.5, 28: 1.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_CLIK-Mate_502584-0470_1x04-1MP_P1.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex 502578 CLIK-Mate 1.5mm Product Specification"
+    typical_uses: ["Audible-click latched industrial/automotive interior harnesses", "Display & sensor boards"]
+
+  molex_kk_254:
+    label: "Molex KK 254 (2.54 mm)"
+    category: wire_to_board
+    aliases: ["molex-kk254", "kk254", "molex_kk_254", "kk-254", "molex-22-01"]
+    pitch_mm: 2.54
+    rated_current_a: 4.0
+    peak_current_a: 4.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 20.0
+    awg_min: 22
+    awg_max: 30
+    wire_od_max_mm: 1.57
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 25
+    termination: crimp
+    part_pattern: "22-01-2{n:02d}7"
+    amps_by_awg: {22: 4.0, 24: 3.0, 26: 2.0, 28: 1.5, 30: 1.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_KK-254_AE-6410-04A_1x04_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex KK 254 Product Specification PS-10-07"
+    typical_uses: ["Classic 0.1 inch friction-ramp board headers", "PWM PC fans", "Industrial control boards"]
+
+  molex_sl_254:
+    label: "Molex SL (2.54 mm Latched)"
+    category: wire_to_board
+    aliases: ["molex-sl", "molex_sl_254", "sl-254", "molex-70066"]
+    pitch_mm: 2.54
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 15.0
+    awg_min: 22
+    awg_max: 30
+    wire_od_max_mm: 1.63
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "50-57-94{n:02d}"
+    amps_by_awg: {22: 3.0, 24: 2.5, 26: 2.0, 28: 1.5, 30: 1.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_SL_171971-0004_1x04_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex SL 70066/50-57-94xx Product Specification PS-70400"
+    typical_uses: ["Latched 0.1 inch wire-to-board & wire-to-wire", "Rugged DuPont upgrade"]
+
+  hirose_df13:
+    label: "Hirose DF13 (1.25 mm)"
+    category: wire_to_board
+    aliases: ["hirose-df13", "df13", "hirose_df13"]
+    pitch_mm: 1.25
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 150.0
+    contact_resistance_mohm: 30.0
+    awg_min: 26
+    awg_max: 32
+    wire_od_max_mm: 0.9
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15]
+    default_pins: 6
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "DF13-{n}S-1.25C"
+    amps_by_awg: {26: 1.0, 28: 1.0, 30: 0.8, 32: 0.5}
+    kicad_footprint_hint: "Connector_Hirose:Hirose_DF13-06P-1.25DSA_1x06_P1.25mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x06_Pin"
+    source: "Hirose DF13 Series Datasheet"
+    typical_uses: ["Legacy Pixhawk 1 / APM telemetry & GPS", "Compact miniature instrumentation"]
+
+  hirose_df14:
+    label: "Hirose DF14 (1.25 mm Low-Profile)"
+    category: wire_to_board
+    aliases: ["hirose-df14", "df14", "hirose_df14"]
+    pitch_mm: 1.25
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 150.0
+    contact_resistance_mohm: 30.0
+    awg_min: 26
+    awg_max: 32
+    wire_od_max_mm: 0.9
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30]
+    default_pins: 6
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "DF14-{n}S-1.25C"
+    amps_by_awg: {26: 1.0, 28: 1.0, 30: 0.8, 32: 0.5}
+    kicad_footprint_hint: "Connector_Hirose:Hirose_DF14-06P-1.25H_1x06-1MP_P1.25mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x06_Pin"
+    source: "Hirose DF14 Series Datasheet (2.5mm profile)"
+    typical_uses: ["LCD backlight/LVDS low-profile wire-to-board", "Slim embedded assemblies"]
+
+  # ==========================================================================
+  # BOARD-TO-BOARD, HEADERS, DEBUG, FPC/FFC
+  # ==========================================================================
+  pin_header_254_1r:
+    label: "2.54 mm Pin Header (1-Row)"
+    category: board_to_board
+    aliases: ["pin-header-254", "pin_header_254_1r", "header-254", "dupont-1r"]
+    pitch_mm: 2.54
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 20.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 1.6
+    rows: 1
+    pin_counts: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 40]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "Header-1x{n}-2.54"
+    kicad_footprint_hint: "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Standard 0.025 in square post 2.54mm header (Amphenol/Samtec TSW)"
+    typical_uses: ["Prototyping headers", "UART/I2C/SPI debug pins", "Jumpers & servos"]
+
+  pin_header_254_2r:
+    label: "2.54 mm Pin Header (2-Row)"
+    category: board_to_board
+    aliases: ["pin-header-254-2r", "pin_header_254_2r", "header-254-2r", "gpio-40"]
+    pitch_mm: 2.54
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 20.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 1.6
+    rows: 2
+    pin_counts: [4, 6, 8, 10, 12, 14, 16, 20, 26, 30, 34, 40]
+    default_pins: 10
+    poles_dc: 2
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: idc
+    part_pattern: "Header-2x{n}-2.54"
+    kicad_footprint_hint: "Connector_PinHeader_2.54mm:PinHeader_2x05_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x05_Odd_Even"
+    source: "Standard 2.54mm dual-row header (Raspberry Pi 40-pin / IDC ribbon)"
+    typical_uses: ["Raspberry Pi / SBC 40-pin GPIO", "IDC flat ribbon cables", "ISP 2x3 programming"]
+
+  pin_header_200:
+    label: "2.00 mm Pin Header"
+    category: board_to_board
+    aliases: ["pin-header-200", "pin_header_200", "header-200"]
+    pitch_mm: 2.0
+    rated_current_a: 2.0
+    peak_current_a: 2.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 20.0
+    awg_min: 24
+    awg_max: 30
+    wire_od_max_mm: 1.3
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 8, 10, 12, 16, 20]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "Header-1x{n}-2.00"
+    kicad_footprint_hint: "Connector_PinHeader_2.00mm:PinHeader_1x04_P2.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Samtec TMM / Standard 2.00mm Pin Header Datasheet"
+    typical_uses: ["Compact board-to-board mezzanines", "Space-constrained headers"]
+
+  pin_header_127:
+    label: "1.27 mm Fine-Pitch Header"
+    category: board_to_board
+    aliases: ["pin-header-127", "pin_header_127", "header-127"]
+    pitch_mm: 1.27
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 100.0
+    contact_resistance_mohm: 20.0
+    awg_min: 28
+    awg_max: 32
+    wire_od_max_mm: 0.9
+    rows: 2
+    pin_counts: [4, 6, 8, 10, 12, 14, 16, 20]
+    default_pins: 10
+    poles_dc: 2
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: idc
+    part_pattern: "Header-1.27-{n}"
+    kicad_footprint_hint: "Connector_PinHeader_1.27mm:PinHeader_2x05_P1.27mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x05_Odd_Even"
+    source: "Samtec FTSH 1.27mm Micro Header Datasheet"
+    typical_uses: ["Fine-pitch debug headers", "Compact mezzanine links"]
+
+  swd_10:
+    label: "ARM Cortex SWD 10-Pin (1.27 mm)"
+    category: board_to_board
+    aliases: ["swd-10", "swd_10", "cortex-debug-10", "jtag-10"]
+    pitch_mm: 1.27
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 100.0
+    contact_resistance_mohm: 20.0
+    awg_min: 28
+    awg_max: 30
+    wire_od_max_mm: 0.8
+    rows: 2
+    pin_counts: [10]
+    default_pins: 10
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: idc
+    part_pattern: "FTSH-105-01-L-DV-K"
+    size_mm: [12.7, 5.5]
+    kicad_footprint_hint: "Connector_PinHeader_1.27mm:PinHeader_2x05_P1.27mm_Vertical_SMD"
+    kicad_symbol_hint: "Connector:Conn_ARM_JTAG_SWD_10"
+    source: "ARM CoreSight 10-Pin Specification / Samtec FTSH-105"
+    typical_uses: ["STM32/RP2040/nRF52 SWD debug & flashing", "J-Link / ST-Link programmer interface"]
+
+  jtag_20:
+    label: "ARM JTAG 20-Pin (2.54 mm)"
+    category: board_to_board
+    aliases: ["jtag-20", "jtag_20", "arm-jtag-20"]
+    pitch_mm: 2.54
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 100.0
+    contact_resistance_mohm: 20.0
+    awg_min: 26
+    awg_max: 28
+    wire_od_max_mm: 1.2
+    rows: 2
+    pin_counts: [20]
+    default_pins: 20
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: idc
+    part_pattern: "IDC-2x10-2.54"
+    size_mm: [33.0, 9.0]
+    kicad_footprint_hint: "Connector_IDC:IDC-Header_2x10_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_ARM_JTAG_SWD_20"
+    source: "ARM Standard 20-Pin 0.1 inch Box Header Specification"
+    typical_uses: ["Full JTAG + ETM trace debug", "Dev-kit programming interface"]
+
+  dupont_254:
+    label: "DuPont 2.54 mm Housing"
+    category: board_to_board
+    aliases: ["dupont", "dupont-254", "dupont_254", "mini-pv", "servo-3pin"]
+    pitch_mm: 2.54
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 20.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 1.6
+    rows: 1
+    pin_counts: [1, 2, 3, 4, 5, 6, 8, 10]
+    default_pins: 3
+    poles_dc: 2
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "DUPONT-1x{n}"
+    amps_by_awg: {22: 3.0, 24: 2.5, 26: 2.0, 28: 1.5}
+    kicad_footprint_hint: "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x03_Pin"
+    source: "Amphenol Mini-PV / Standard 2.54mm Crimp Housing Specification"
+    typical_uses: ["RC servo 3-pin leads", "Prototyping jumpers", "Low-cost bench harnesses"]
+
+  fpc_05:
+    label: "FPC/FFC ZIF 0.5 mm"
+    category: board_to_board
+    aliases: ["fpc-05", "fpc_05", "ffc-05", "csi-15", "mipi-fpc"]
+    pitch_mm: 0.5
+    rated_current_a: 0.5
+    peak_current_a: 0.5
+    rated_voltage_v: 50.0
+    contact_resistance_mohm: 40.0
+    awg_min: 30
+    awg_max: 36
+    wire_od_max_mm: 0.3
+    rows: 1
+    pin_counts: [4, 6, 8, 10, 12, 15, 16, 20, 22, 24, 30, 40, 50]
+    default_pins: 15
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 20
+    termination: smt
+    part_pattern: "FH12-{n}S-0.5SH"
+    kicad_footprint_hint: "Connector_FFC-FPC:Hirose_FH12-15S-0.5SH_1x15-1MP_P0.50mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x15_Pin"
+    source: "Hirose FH12 / Molex Easy-On 0.5mm FPC Datasheet"
+    typical_uses: ["MIPI CSI/DSI camera & display ribbons", "High-density flex interconnects"]
+
+  fpc_10:
+    label: "FPC/FFC ZIF 1.0 mm"
+    category: board_to_board
+    aliases: ["fpc-10", "fpc_10", "ffc-10"]
+    pitch_mm: 1.0
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 50.0
+    contact_resistance_mohm: 30.0
+    awg_min: 28
+    awg_max: 34
+    wire_od_max_mm: 0.3
+    rows: 1
+    pin_counts: [4, 6, 8, 10, 12, 15, 16, 20, 24, 30]
+    default_pins: 10
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 20
+    termination: smt
+    part_pattern: "FH12-{n}S-1SH"
+    kicad_footprint_hint: "Connector_FFC-FPC:Hirose_FH12-10S-1SH_1x10-1MP_P1.00mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x10_Pin"
+    source: "Hirose FH12 1.0mm FPC Datasheet"
+    typical_uses: ["Raspberry Pi 15-pin CSI camera", "Medium-pitch flat flex jumpers"]
+
+  hirose_df40:
+    label: "Hirose DF40 Mezzanine (0.4 mm)"
+    category: board_to_board
+    aliases: ["hirose-df40", "df40", "hirose_df40", "cm4-df40"]
+    pitch_mm: 0.4
+    rated_current_a: 0.3
+    peak_current_a: 0.3
+    rated_voltage_v: 30.0
+    contact_resistance_mohm: 90.0
+    awg_min: 34
+    awg_max: 36
+    wire_od_max_mm: null
+    rows: 2
+    pin_counts: [20, 30, 40, 50, 60, 80, 100]
+    default_pins: 100
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: smt
+    part_pattern: "DF40C-{n}DS-0.4V"
+    kicad_footprint_hint: "Connector_Hirose:Hirose_DF40C-100DS-0.4V_2x50_P0.40mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x50_Odd_Even"
+    source: "Hirose DF40 Series Datasheet (Raspberry Pi CM4/CM5 carrier standard)"
+    typical_uses: ["Raspberry Pi CM4/CM5 carrier board", "High-speed stacked mezzanine PCBs"]
+
+  gpio_3par:
+    label: "3-Pin GPIO/Servo Parallel Header"
+    category: board_to_board
+    aliases: ["gpio-3par", "gpio_3par", "servo-bank", "3pin-gpio"]
+    pitch_mm: 2.54
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 50.0
+    contact_resistance_mohm: 20.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 1.6
+    rows: 3
+    pin_counts: [3, 6, 9, 12, 18, 24]
+    default_pins: 3
+    poles_dc: 2
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "GPIO-3x{n}"
+    kicad_footprint_hint: "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x03_Pin"
+    source: "Standard 2.54mm S/V/G 3-row PWM/GPIO header convention"
+    typical_uses: ["Flight controller / robotics PWM servo banks (SIG/5V/GND)", "Endstop 3-wire ports"]
+
+  idc_box_254:
+    label: "Shrouded IDC Box Header (2.54 mm)"
+    category: board_to_board
+    aliases: ["idc-box", "idc-254", "idc_box_254", "box-header"]
+    pitch_mm: 2.54
+    rated_current_a: 1.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 20.0
+    awg_min: 26
+    awg_max: 28
+    wire_od_max_mm: 1.2
+    rows: 2
+    pin_counts: [6, 8, 10, 14, 16, 20, 26, 34, 40]
+    default_pins: 10
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: idc
+    part_pattern: "IDC-BOX-2x{n}"
+    kicad_footprint_hint: "Connector_IDC:IDC-Header_2x05_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x05_Odd_Even"
+    source: "Amphenol / 3M 2.54mm Shrouded IDC Header Datasheet"
+    typical_uses: ["Keyed flat ribbon cables", "LCD EXP1/EXP2 panels", "Eurorack power"]
+
+  # ==========================================================================
+  # AUTOMOTIVE & SEALED HARNESS CONNECTORS (IP67/IP68/IP69K)
+  # ==========================================================================
+  deutsch_dt:
+    label: "TE Deutsch DT (Size 16)"
+    category: automotive_sealed
+    aliases: ["deutsch-dt", "deutsch_dt", "dt04", "dt06"]
+    pitch_mm: 4.45
+    rated_current_a: 13.0
+    peak_current_a: 18.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 5.0
+    awg_min: 14
+    awg_max: 20
+    wire_od_max_mm: 3.68
+    rows: 2
+    pin_counts: [2, 3, 4, 6, 8, 12]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "DT06-{n}S"
+    amps_by_awg: {14: 13.0, 16: 13.0, 18: 10.0, 20: 7.5}
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x04_P4.45mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "TE Connectivity Deutsch DT Series Datasheet (Size 16 solid/stamped contacts)"
+    typical_uses: ["Off-road / heavy-duty UGV power & CAN harnesses", "Weatherproof vehicle bulkheads"]
+
+  deutsch_dtm:
+    label: "TE Deutsch DTM (Size 20)"
+    category: automotive_sealed
+    aliases: ["deutsch-dtm", "deutsch_dtm", "dtm04", "dtm06"]
+    pitch_mm: 4.19
+    rated_current_a: 7.5
+    peak_current_a: 10.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 8.0
+    awg_min: 16
+    awg_max: 22
+    wire_od_max_mm: 3.05
+    rows: 2
+    pin_counts: [2, 3, 4, 6, 8, 12]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "DTM06-{n}S"
+    amps_by_awg: {16: 7.5, 18: 7.5, 20: 7.5, 22: 5.0}
+    kicad_footprint_hint: "Connector_Wire:SolderWire-0.75sqmm_1x04_P4.19mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "TE Connectivity Deutsch DTM Series Datasheet (Size 20 contacts)"
+    typical_uses: ["Sealed automotive/robotics sensors & CAN bus", "Low-current outdoor enclosures"]
+
+  deutsch_dtp:
+    label: "TE Deutsch DTP (Size 12)"
+    category: automotive_sealed
+    aliases: ["deutsch-dtp", "deutsch_dtp", "dtp04", "dtp06"]
+    pitch_mm: 6.71
+    rated_current_a: 25.0
+    peak_current_a: 35.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 3.0
+    awg_min: 10
+    awg_max: 14
+    wire_od_max_mm: 4.32
+    rows: 1
+    pin_counts: [2, 4]
+    default_pins: 2
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "DTP06-{n}S"
+    amps_by_awg: {10: 25.0, 12: 25.0, 14: 18.0}
+    kicad_footprint_hint: "Connector_Wire:SolderWire-4sqmm_1x02_P6.71mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "TE Connectivity Deutsch DTP Series Datasheet (Size 12 contacts, 25A)"
+    typical_uses: ["Sealed 25A outdoor DC power feeds", "Actuator & winch motor power"]
+
+  amphenol_at:
+    label: "Amphenol Sine AT (DT-Compatible)"
+    category: automotive_sealed
+    aliases: ["amphenol-at", "amphenol_at", "at06", "at04"]
+    pitch_mm: 4.45
+    rated_current_a: 13.0
+    peak_current_a: 18.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 5.0
+    awg_min: 14
+    awg_max: 20
+    wire_od_max_mm: 3.68
+    rows: 2
+    pin_counts: [2, 3, 4, 6, 8, 12]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "AT06-{n}S"
+    amps_by_awg: {14: 13.0, 16: 13.0, 18: 10.0, 20: 7.5}
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x04_P4.45mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Amphenol Sine Systems AT Series Datasheet (IP68/IP69K)"
+    typical_uses: ["Drop-in Deutsch DT compatible sealed harnesses", "Agricultural & marine field robotics"]
+
+  amphenol_atm:
+    label: "Amphenol Sine ATM (DTM-Compatible)"
+    category: automotive_sealed
+    aliases: ["amphenol-atm", "amphenol_atm", "atm06", "atm04"]
+    pitch_mm: 4.19
+    rated_current_a: 7.5
+    peak_current_a: 10.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 8.0
+    awg_min: 16
+    awg_max: 22
+    wire_od_max_mm: 3.05
+    rows: 2
+    pin_counts: [2, 3, 4, 6, 8, 12]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "ATM06-{n}S"
+    amps_by_awg: {16: 7.5, 18: 7.5, 20: 7.5, 22: 5.0}
+    kicad_footprint_hint: "Connector_Wire:SolderWire-0.75sqmm_1x04_P4.19mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Amphenol Sine Systems ATM Series Datasheet"
+    typical_uses: ["Compact sealed sensor & telemetry cables", "Deutsch DTM drop-in equivalent"]
+
+  te_superseal_15:
+    label: "TE AMP Superseal 1.5"
+    category: automotive_sealed
+    aliases: ["superseal", "te-superseal", "te_superseal_15", "amp-superseal"]
+    pitch_mm: 6.0
+    rated_current_a: 14.0
+    peak_current_a: 18.0
+    rated_voltage_v: 24.0
+    contact_resistance_mohm: 10.0
+    awg_min: 15
+    awg_max: 20
+    wire_od_max_mm: 3.3
+    rows: 1
+    pin_counts: [1, 2, 3, 4, 5, 6]
+    default_pins: 3
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP67
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "282080-{n}"
+    amps_by_awg: {16: 14.0, 18: 11.0, 20: 8.0}
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x03_P6.0mm"
+    kicad_symbol_hint: "Connector:Conn_01x03_Pin"
+    source: "TE Connectivity AMP Superseal 1.5mm Product Spec 108-20090"
+    typical_uses: ["Automotive under-hood sensors & valves", "IP67 single-row inline harnesses"]
+
+  molex_mx150:
+    label: "Molex MX150 Sealed"
+    category: automotive_sealed
+    aliases: ["mx150", "molex-mx150", "molex_mx150"]
+    pitch_mm: 3.5
+    rated_current_a: 22.0
+    peak_current_a: 22.0
+    rated_voltage_v: 14.0
+    contact_resistance_mohm: 10.0
+    awg_min: 14
+    awg_max: 22
+    wire_od_max_mm: 2.69
+    rows: 2
+    pin_counts: [2, 3, 4, 6, 8, 10, 12, 16, 20]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 25
+    termination: crimp
+    part_pattern: "33472-{n:02d}01"
+    amps_by_awg: {14: 22.0, 16: 18.0, 18: 14.0, 20: 10.0, 22: 7.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_MX150_33472-0401_2x02_P3.50mm"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x02_Odd_Even"
+    source: "Molex MX150 Sealed Product Spec PS-33472-000 (USCAR-2, IP67/IP6K9K)"
+    typical_uses: ["High-density sealed vehicle power/signal", "Mat-sealed outdoor robotics bulkheads"]
+
+  # ==========================================================================
+  # CIRCULAR, WATERPROOF, INDUSTRIAL & SUBSEA CONNECTORS
+  # ==========================================================================
+  bluerobotics_wetlink_m10:
+    label: "Blue Robotics WetLink Penetrator M10"
+    category: circular_waterproof
+    aliases: ["wetlink-m10", "wetlink", "bluerobotics_wetlink_m10", "wlp-m10"]
+    pitch_mm: null
+    rated_current_a: 45.0
+    peak_current_a: 60.0
+    rated_voltage_v: 300.0
+    contact_resistance_mohm: 0.0
+    awg_min: 10
+    awg_max: 26
+    wire_od_max_mm: 9.5
+    rows: 1
+    pin_counts: [1, 2, 3, 4, 6, 8]
+    default_pins: 2
+    poles_dc: 2
+    locking: threaded
+    polarized: false
+    ip_rating: IP68
+    mating_cycles: 10
+    termination: fixed
+    part_pattern: "WLP-M10"
+    size_mm: [18.0, 18.0]
+    kicad_footprint_hint: "MountingHole:MountingHole_10mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Blue Robotics WetLink Penetrator M10 Technical Reference (950m depth rating)"
+    typical_uses: ["Subsea pressure-housing cable feedthrough", "Thruster/tether bulkhead sealing"]
+
+  bluerobotics_cobalt:
+    label: "Blue Robotics Cobalt Bulkhead"
+    category: circular_waterproof
+    aliases: ["cobalt", "bluerobotics-cobalt", "bluerobotics_cobalt"]
+    pitch_mm: 2.5
+    rated_current_a: 5.0
+    peak_current_a: 10.0
+    rated_voltage_v: 48.0
+    contact_resistance_mohm: 15.0
+    awg_min: 18
+    awg_max: 26
+    wire_od_max_mm: 7.5
+    rows: 1
+    pin_counts: [6, 8]
+    default_pins: 8
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "COBALT-8P"
+    size_mm: [22.0, 22.0]
+    kicad_footprint_hint: "Connector_PinHeader_2.54mm:PinHeader_1x08_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x08_Pin"
+    source: "Blue Robotics Cobalt Series Subsea Connector Datasheet (300m)"
+    typical_uses: ["Dry-mate subsea tether/sonar/camera disconnect", "Marine ROV external payload ports"]
+
+  subconn_micro_circular:
+    label: "MacArtney SubConn Micro Circular"
+    category: circular_waterproof
+    aliases: ["subconn", "subconn-micro", "subconn_micro_circular", "mcil", "mcbh"]
+    pitch_mm: 3.0
+    rated_current_a: 10.0
+    peak_current_a: 15.0
+    rated_voltage_v: 300.0
+    contact_resistance_mohm: 10.0
+    awg_min: 16
+    awg_max: 20
+    wire_od_max_mm: 10.0
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 8]
+    default_pins: 4
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "MCBH{n}M"
+    size_mm: [22.0, 22.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-0.75sqmm_1x04_P3.0mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "MacArtney SubConn Micro Circular Datasheet (600 bar / 6000m wet-mate)"
+    typical_uses: ["Wet-mate subsea instruments & thrusters", "Oceanographic pressure vessels"]
+
+  binder_m8:
+    label: "IEC M8 Circular Sensor"
+    category: circular_waterproof
+    aliases: ["binder-m8", "m8", "binder_m8", "iec-m8"]
+    pitch_mm: 2.5
+    rated_current_a: 4.0
+    peak_current_a: 4.0
+    rated_voltage_v: 60.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 26
+    wire_od_max_mm: 5.0
+    rows: 1
+    pin_counts: [3, 4, 5, 6, 8]
+    default_pins: 4
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP67
+    mating_cycles: 100
+    termination: solder
+    part_pattern: "M8-{n}P"
+    size_mm: [10.0, 10.0]
+    kicad_footprint_hint: "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "IEC 61076-2-104 / Binder Series 718 M8 Datasheet (IP67/IP68)"
+    typical_uses: ["Industrial proximity/photoelectric sensors", "Compact IP67 field I/O"]
+
+  binder_m12_a:
+    label: "IEC M12 A-Coded Circular"
+    category: circular_waterproof
+    aliases: ["binder-m12", "m12", "m12-a", "binder_m12_a", "iec-m12"]
+    pitch_mm: 3.5
+    rated_current_a: 4.0
+    peak_current_a: 4.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 18
+    awg_max: 24
+    wire_od_max_mm: 8.0
+    rows: 1
+    pin_counts: [3, 4, 5, 8, 12]
+    default_pins: 5
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 100
+    termination: screw
+    part_pattern: "M12-A-{n}P"
+    size_mm: [15.0, 15.0]
+    kicad_footprint_hint: null
+    kicad_symbol_hint: "Connector:Conn_01x05_Pin"
+    source: "IEC 61076-2-101 / Binder Series 713 M12-A Datasheet (4A 4/5p, 2A 8p)"
+    typical_uses: ["CANopen / DeviceNet / NMEA 2000", "24V industrial sensors & actuators", "IP67/68 robotics ports"]
+
+  binder_m12_d:
+    label: "IEC M12 D-Coded Ethernet"
+    category: circular_waterproof
+    aliases: ["m12-d", "binder-m12-d", "binder_m12_d", "m12-ethernet"]
+    pitch_mm: 3.5
+    rated_current_a: 4.0
+    peak_current_a: 4.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 26
+    wire_od_max_mm: 7.0
+    rows: 1
+    pin_counts: [4]
+    default_pins: 4
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "M12-D-4P"
+    size_mm: [15.0, 15.0]
+    kicad_footprint_hint: null
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "IEC 61076-2-101 / Binder Series 825 M12-D Datasheet (100BASE-TX Cat5e)"
+    typical_uses: ["Industrial 100M Ethernet / Profinet / EtherCAT", "IP67 LiDAR & vision cameras"]
+
+  weipu_sp13:
+    label: "Weipu SP13 Waterproof Circular"
+    category: circular_waterproof
+    aliases: ["weipu-sp13", "sp13", "weipu_sp13"]
+    pitch_mm: 3.0
+    rated_current_a: 13.0
+    peak_current_a: 15.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 5.0
+    awg_min: 14
+    awg_max: 22
+    wire_od_max_mm: 6.5
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 9]
+    default_pins: 4
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "SP1310/P{n}"
+    amps_by_awg: {14: 13.0, 16: 10.0, 18: 7.0, 20: 5.0, 22: 3.0}
+    size_mm: [18.0, 18.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x04_P3.0mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Weipu SP13 Datasheet (13mm panel cutout, IP68, 13A@2p / 5A@4-7p)"
+    typical_uses: ["Outdoor enclosure power & signal bulkheads", "Compact IP68 robotics panel connectors"]
+
+  weipu_sp21:
+    label: "Weipu SP21 Waterproof Circular"
+    category: circular_waterproof
+    aliases: ["weipu-sp21", "sp21", "weipu_sp21"]
+    pitch_mm: 4.5
+    rated_current_a: 30.0
+    peak_current_a: 35.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 2.0
+    awg_min: 10
+    awg_max: 20
+    wire_od_max_mm: 12.0
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 7, 9, 12]
+    default_pins: 2
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "SP2110/P{n}"
+    amps_by_awg: {10: 30.0, 12: 25.0, 14: 18.0, 16: 13.0, 18: 10.0, 20: 5.0}
+    size_mm: [26.0, 26.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-4sqmm_1x02_P4.5mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Weipu SP21 Datasheet (21mm panel cutout, IP68, 30A@2-3p / 15A@4-5p)"
+    typical_uses: ["30A weatherproof DC battery/charger bulkheads", "Heavy-duty outdoor motor panels"]
+
+  gx12:
+    label: "GX12 Aviation Circular"
+    category: circular_waterproof
+    aliases: ["gx12", "gx-12"]
+    pitch_mm: 3.0
+    rated_current_a: 5.0
+    peak_current_a: 5.0
+    rated_voltage_v: 125.0
+    contact_resistance_mohm: 10.0
+    awg_min: 18
+    awg_max: 24
+    wire_od_max_mm: 5.0
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7]
+    default_pins: 4
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP40
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "GX12-{n}P"
+    size_mm: [14.0, 14.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-0.75sqmm_1x04_P3.0mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Standard GX12 (12mm cutout) Aviation Connector Specification"
+    typical_uses: ["Dry enclosure panel interconnects", "Stepper/limit-switch CNC panels"]
+
+  gx16:
+    label: "GX16 Aviation Circular"
+    category: circular_waterproof
+    aliases: ["gx16", "gx-16"]
+    pitch_mm: 3.5
+    rated_current_a: 7.0
+    peak_current_a: 10.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 5.0
+    awg_min: 16
+    awg_max: 22
+    wire_od_max_mm: 7.5
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10]
+    default_pins: 4
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP40
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "GX16-{n}P"
+    size_mm: [18.0, 18.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x04_P3.5mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Standard GX16 (16mm cutout) Aviation Connector Specification (7A@2-4p, 5A@5-10p)"
+    typical_uses: ["CNC router stepper & spindle panels", "Bench supply & test-rig bulkheads"]
+
+  gx20:
+    label: "GX20 Aviation Circular"
+    category: circular_waterproof
+    aliases: ["gx20", "gx-20"]
+    pitch_mm: 4.5
+    rated_current_a: 15.0
+    peak_current_a: 20.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 5.0
+    awg_min: 14
+    awg_max: 20
+    wire_od_max_mm: 10.0
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12]
+    default_pins: 4
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP40
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "GX20-{n}P"
+    size_mm: [22.0, 22.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-2.5sqmm_1x04_P4.5mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Standard GX20 (20mm cutout) Aviation Connector Specification (15A@2-3p, 10A@4-5p)"
+    typical_uses: ["CNC 2.2kW spindle power", "15A panel-mount control boxes"]
+
+  # ==========================================================================
+  # TERMINAL BLOCKS, LEVER NUTS, RING LUGS & SPADES
+  # ==========================================================================
+  wago_221_412:
+    label: "WAGO 221-41x Compact Lever (4 mm²)"
+    category: terminal_block
+    aliases: ["wago-221", "wago-221-412", "wago_221_412", "wago-221-413", "wago-221-415", "lever"]
+    pitch_mm: 5.5
+    rated_current_a: 20.0
+    peak_current_a: 32.0
+    rated_voltage_v: 450.0
+    contact_resistance_mohm: 3.0
+    awg_min: 12
+    awg_max: 24
+    wire_od_max_mm: 4.5
+    rows: 1
+    pin_counts: [2, 3, 5]
+    default_pins: 2
+    poles_dc: 1
+    locking: lever
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: strip
+    part_pattern: "221-41{n}"
+    kicad_footprint_hint: "TerminalBlock_WAGO:TerminalBlock_WAGO_221-412_1x02_P5.50mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "WAGO 221-412/413/415 Datasheet (UL 20A 600V / IEC 32A 450V, 24-12 AWG)"
+    typical_uses: ["Tool-free AC/DC power splicing", "Rapid bench & cabinet bus branching"]
+
+  wago_221_612:
+    label: "WAGO 221-61x Heavy Lever (6 mm²)"
+    category: terminal_block
+    aliases: ["wago-221-612", "wago_221_612", "wago-221-613", "wago-221-615", "wago-6mm"]
+    pitch_mm: 7.5
+    rated_current_a: 30.0
+    peak_current_a: 41.0
+    rated_voltage_v: 450.0
+    contact_resistance_mohm: 2.0
+    awg_min: 10
+    awg_max: 20
+    wire_od_max_mm: 6.0
+    rows: 1
+    pin_counts: [2, 3, 5]
+    default_pins: 2
+    poles_dc: 1
+    locking: lever
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: strip
+    part_pattern: "221-61{n}"
+    kicad_footprint_hint: "TerminalBlock_WAGO:TerminalBlock_WAGO_221-612_1x02_P7.50mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "WAGO 221-612/613/615 Datasheet (UL 30A 600V / IEC 41A 450V, 20-10 AWG)"
+    typical_uses: ["30A tool-free 10 AWG bus splicing", "High-current cabinet distribution"]
+
+  phoenix_mstb_508:
+    label: "Phoenix Contact MSTB 5.08 mm Pluggable"
+    category: terminal_block
+    aliases: ["phoenix-508", "phoenix-mstb", "phoenix_mstb_508", "mstb-508", "combicon-508"]
+    pitch_mm: 5.08
+    rated_current_a: 12.0
+    peak_current_a: 15.0
+    rated_voltage_v: 320.0
+    contact_resistance_mohm: 5.0
+    awg_min: 12
+    awg_max: 24
+    wire_od_max_mm: 3.5
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16]
+    default_pins: 2
+    poles_dc: 2
+    locking: screw_clamp
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: ferrule
+    part_pattern: "MSTB 2,5/{n}-ST-5,08"
+    kicad_footprint_hint: "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MSTBA-2,5-2-G-5.08_1x02_P5.08mm_Horizontal"
+    kicad_symbol_hint: "Connector:Screw_Terminal_01x02"
+    source: "Phoenix Contact MSTB 2,5/..-ST-5,08 Datasheet (12A IEC / 15A UL, 2.5 mm²)"
+    typical_uses: ["Industrial 24V power & solenoid PCB inputs", "Pluggable field-serviceable terminals"]
+
+  phoenix_mc_381:
+    label: "Phoenix Contact MC 3.81 mm Pluggable"
+    category: terminal_block
+    aliases: ["phoenix-381", "phoenix-mc", "phoenix_mc_381", "mc-381", "combicon-381"]
+    pitch_mm: 3.81
+    rated_current_a: 8.0
+    peak_current_a: 8.0
+    rated_voltage_v: 160.0
+    contact_resistance_mohm: 5.0
+    awg_min: 16
+    awg_max: 28
+    wire_od_max_mm: 2.5
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16]
+    default_pins: 4
+    poles_dc: 2
+    locking: screw_clamp
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: ferrule
+    part_pattern: "MC 1,5/{n}-ST-3,81"
+    kicad_footprint_hint: "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MC-1,5-4-G-3.81_1x04_P3.81mm_Horizontal"
+    kicad_symbol_hint: "Connector:Screw_Terminal_01x04"
+    source: "Phoenix Contact MC 1,5/..-ST-3,81 Datasheet (8A, 1.5 mm²)"
+    typical_uses: ["Compact industrial PLC I/O", "RS-485/CAN/24V sensor pluggable headers"]
+
+  phoenix_mkds_15:
+    label: "Phoenix Contact MKDS 1.5 (5.08 mm PCB Screw)"
+    category: terminal_block
+    aliases: ["mkds-15", "mkds-508", "phoenix-mkds-15", "phoenix_mkds_15"]
+    pitch_mm: 5.08
+    rated_current_a: 15.0
+    peak_current_a: 15.0
+    rated_voltage_v: 300.0
+    contact_resistance_mohm: 5.0
+    awg_min: 14
+    awg_max: 26
+    wire_od_max_mm: 3.2
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16]
+    default_pins: 2
+    poles_dc: 2
+    locking: screw_clamp
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: ferrule
+    part_pattern: "MKDS 1,5/{n}-5,08"
+    kicad_footprint_hint: "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal"
+    kicad_symbol_hint: "Connector:Screw_Terminal_01x02"
+    source: "Phoenix Contact MKDS 1,5/..-5,08 Datasheet (15A UL / 17.5A IEC, 14-26 AWG)"
+    typical_uses: ["PCB 5.08mm fixed screw terminal blocks", "12V-48V 15A power inputs"]
+
+  degson_kf301:
+    label: "Degson KF301 5.0 mm Screw Terminal"
+    category: terminal_block
+    aliases: ["kf301", "degson-kf301", "degson_kf301", "screw-500"]
+    pitch_mm: 5.0
+    rated_current_a: 16.0
+    peak_current_a: 16.0
+    rated_voltage_v: 300.0
+    contact_resistance_mohm: 10.0
+    awg_min: 14
+    awg_max: 22
+    wire_od_max_mm: 3.2
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 8, 10, 12]
+    default_pins: 2
+    poles_dc: 2
+    locking: screw_clamp
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: ferrule
+    part_pattern: "KF301-{n}P"
+    kicad_footprint_hint: "TerminalBlock:TerminalBlock_bornier-2_P5.08mm"
+    kicad_symbol_hint: "Connector:Screw_Terminal_01x02"
+    source: "Degson KF301 / Rising-Clamp 5.0mm PCB Screw Terminal Datasheet"
+    typical_uses: ["Low-cost PCB DC power & relay outputs", "Prototyping & 3D printer board terminals"]
+
+  screw_barrier_terminal:
+    label: "Generic Barrier / Screw Terminal Strip"
+    category: terminal_block
+    aliases: ["screw", "barrier-terminal", "screw-terminal"]
+    pitch_mm: 9.5
+    rated_current_a: 30.0
+    peak_current_a: 30.0
+    rated_voltage_v: 300.0
+    contact_resistance_mohm: 5.0
+    awg_min: 8
+    awg_max: 30
+    wire_od_max_mm: 6.0
+    rows: 1
+    pin_counts: [1, 2, 3, 4, 5, 6, 8, 10, 12]
+    default_pins: 2
+    poles_dc: 2
+    locking: screw_clamp
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: ferrule
+    part_pattern: "BARRIER-{n}P"
+    kicad_footprint_hint: null
+    kicad_symbol_hint: "Connector:Screw_Terminal_01x02"
+    source: "UL 1059 30A Barrier Screw Terminal Strip Baseline"
+    typical_uses: ["Panel-mount 30A barrier distribution strips", "Generic chassis screw terminals"]
+
+  ring_lug_m4:
+    label: "M4 Crimp Ring Lug"
+    category: terminal_block
+    aliases: ["ring-lug-m4", "ring_lug_m4", "lug-m4", "stud-m4"]
+    pitch_mm: null
+    rated_current_a: 30.0
+    peak_current_a: 50.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.5
+    awg_min: 10
+    awg_max: 22
+    wire_od_max_mm: 5.5
+    rows: 1
+    pin_counts: [1]
+    default_pins: 1
+    poles_dc: 1
+    locking: bolted
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "RING-M4"
+    size_mm: [8.0, 8.0]
+    kicad_footprint_hint: "MountingHole:MountingHole_4.3mm_M4_Pad"
+    kicad_symbol_hint: "Connector:Conn_01x01_Pin"
+    source: "TE PIDG / Molex InsulKrimp M4 Ring Terminal (UL 486A/B)"
+    typical_uses: ["PSU screw terminals (Mean Well)", "Chassis ground bonding", "DIN distribution blocks"]
+
+  ring_lug_m6:
+    label: "M6 Crimp Ring Lug"
+    category: terminal_block
+    aliases: ["ring-lug-m6", "ring_lug_m6", "lug-m6", "stud-m6"]
+    pitch_mm: null
+    rated_current_a: 80.0
+    peak_current_a: 150.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.25
+    awg_min: 4
+    awg_max: 14
+    wire_od_max_mm: 10.0
+    rows: 1
+    pin_counts: [1]
+    default_pins: 1
+    poles_dc: 1
+    locking: bolted
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "RING-M6"
+    size_mm: [12.0, 12.0]
+    kicad_footprint_hint: "MountingHole:MountingHole_6.4mm_M6_Pad"
+    kicad_symbol_hint: "Connector:Conn_01x01_Pin"
+    source: "TE Solistrand / Panduit M6 Heavy-Duty Ring Lug (UL 486A/B)"
+    typical_uses: ["MIDI fuse holders", "Battery busbars & shunts", "48V/80A power posts"]
+
+  ring_lug_m8:
+    label: "M8 Heavy Crimp Ring Lug"
+    category: terminal_block
+    aliases: ["ring-lug-m8", "ring_lug_m8", "lug-m8", "stud-m8"]
+    pitch_mm: null
+    rated_current_a: 175.0
+    peak_current_a: 350.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.15
+    awg_min: 0
+    awg_max: 10
+    wire_od_max_mm: 16.0
+    rows: 1
+    pin_counts: [1]
+    default_pins: 1
+    poles_dc: 1
+    locking: bolted
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "RING-M8"
+    size_mm: [16.0, 16.0]
+    kicad_footprint_hint: "MountingHole:MountingHole_8.4mm_M8_Pad"
+    kicad_symbol_hint: "Connector:Conn_01x01_Pin"
+    source: "Panduit / Burndy M8 Seamless Copper Compression Lug (UL 486A/B)"
+    typical_uses: ["MEGA fuse studs", "High-current LiFePO4 battery busbars", "Inverter & contactor lugs"]
+
+  spade_63:
+    label: "6.3 mm (0.250 in) Faston Spade"
+    category: terminal_block
+    aliases: ["spade", "spade-63", "spade_63", "faston-250", "quick-disconnect"]
+    pitch_mm: null
+    rated_current_a: 15.0
+    peak_current_a: 20.0
+    rated_voltage_v: 300.0
+    contact_resistance_mohm: 2.0
+    awg_min: 10
+    awg_max: 22
+    wire_od_max_mm: 5.0
+    rows: 1
+    pin_counts: [1]
+    default_pins: 1
+    poles_dc: 1
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "FASTON-250"
+    size_mm: [10.0, 7.0]
+    kicad_footprint_hint: "Connector:FASTON_6.35x0.81mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x01_Pin"
+    source: "TE Connectivity FASTON 250 Series (6.35x0.81mm) Datasheet"
+    typical_uses: ["AC rocker switches & IEC inlets", "Automotive relays & SLA batteries", "15A-20A quick-disconnect tabs"]
+
+  # ==========================================================================
+  # COMMS, DATA & RF CONNECTORS
+  # ==========================================================================
+  usb_c:
+    label: "USB Type-C Receptacle (3A HRO TYPE-C-31-M-12)"
+    category: comms_data_rf
+    aliases: ["usb-c", "usb_c", "usbc", "type-c"]
+    pitch_mm: 0.5
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 20.0
+    contact_resistance_mohm: 40.0
+    awg_min: 20
+    awg_max: 32
+    wire_od_max_mm: 5.0
+    rows: 2
+    pin_counts: [16, 24]
+    default_pins: 16
+    poles_dc: 2
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: smt
+    part_pattern: "TYPE-C-31-M-12"
+    size_mm: [9.0, 3.2]
+    kicad_footprint_hint: "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12"
+    kicad_symbol_hint: "Connector:USB_C_Receptacle_USB2.0_16P"
+    source: "HRO TYPE-C-31-M-12 Datasheet (3A VBUS max, 20V USB-PD 60W)"
+    typical_uses: ["USB 2.0 device port", "USB-PD 5V-20V up to 3A power input", "MCU flashing & console"]
+
+  usb_c_5a:
+    label: "USB Type-C 5A EPR Receptacle"
+    category: comms_data_rf
+    aliases: ["usb-c-5a", "usb-c-epr", "usb_c_5a"]
+    pitch_mm: 0.5
+    rated_current_a: 5.0
+    peak_current_a: 5.0
+    rated_voltage_v: 48.0
+    contact_resistance_mohm: 40.0
+    awg_min: 20
+    awg_max: 32
+    wire_od_max_mm: 5.0
+    rows: 2
+    pin_counts: [16, 24]
+    default_pins: 24
+    poles_dc: 2
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: smt
+    part_pattern: "GCT-USB4105"
+    size_mm: [9.0, 3.2]
+    kicad_footprint_hint: "Connector_USB:USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal"
+    kicad_symbol_hint: "Connector:USB_C_Receptacle_USB2.0_16P"
+    source: "USB Type-C Rev 2.1 / GCT USB4105 Datasheet (5A VBUS, 20V-48V EPR PD)"
+    typical_uses: ["USB-PD 100W-240W EPR power input", "High-current Type-C charging ports"]
+
+  usb_a:
+    label: "USB Type-A"
+    category: comms_data_rf
+    aliases: ["usb-a", "usb_a", "usba"]
+    pitch_mm: 2.0
+    rated_current_a: 2.5
+    peak_current_a: 3.0
+    rated_voltage_v: 5.0
+    contact_resistance_mohm: 30.0
+    awg_min: 20
+    awg_max: 30
+    wire_od_max_mm: 5.0
+    rows: 1
+    pin_counts: [4, 9]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1500
+    termination: fixed
+    part_pattern: "USB-A"
+    size_mm: [16.0, 8.0]
+    kicad_footprint_hint: "Connector_USB:USB_A_Molex_67643_Horizontal"
+    kicad_symbol_hint: "Connector:USB_A"
+    source: "USB 2.0 / 3.0 Standard-A Specification"
+    typical_uses: ["Host USB ports on SBCs", "Peripheral & dongle connectivity"]
+
+  usb_b:
+    label: "USB Type-B"
+    category: comms_data_rf
+    aliases: ["usb-b", "usb_b", "usbb"]
+    pitch_mm: 2.5
+    rated_current_a: 1.5
+    peak_current_a: 1.5
+    rated_voltage_v: 5.0
+    contact_resistance_mohm: 30.0
+    awg_min: 20
+    awg_max: 30
+    wire_od_max_mm: 5.0
+    rows: 2
+    pin_counts: [4]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1500
+    termination: fixed
+    part_pattern: "USB-B"
+    size_mm: [12.0, 11.0]
+    kicad_footprint_hint: "Connector_USB:USB_B_OST_USB-B1HSxx_Horizontal"
+    kicad_symbol_hint: "Connector:USB_B"
+    source: "USB 2.0 Standard-B Specification"
+    typical_uses: ["Rugged industrial/printer USB device ports", "Bench instruments"]
+
+  usb_micro:
+    label: "USB Micro-B"
+    category: comms_data_rf
+    aliases: ["usb-micro", "usb_micro", "micro-usb", "microusb"]
+    pitch_mm: 0.65
+    rated_current_a: 1.8
+    peak_current_a: 3.0
+    rated_voltage_v: 5.0
+    contact_resistance_mohm: 30.0
+    awg_min: 22
+    awg_max: 30
+    wire_od_max_mm: 4.0
+    rows: 1
+    pin_counts: [5]
+    default_pins: 5
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: smt
+    part_pattern: "10118194-0001LF"
+    size_mm: [7.5, 2.7]
+    kicad_footprint_hint: "Connector_USB:USB_Micro-B_Amphenol_10118194_Horizontal"
+    kicad_symbol_hint: "Connector:USB_B_Micro"
+    source: "USB Micro-B Specification (1.8A VBUS pins 1&5)"
+    typical_uses: ["Legacy dev boards (Pico, Teensy, RPi Zero)", "Compact 5V USB device ports"]
+
+  rj45_poe:
+    label: "RJ45 8P8C Ethernet / PoE"
+    category: comms_data_rf
+    aliases: ["rj45", "rj45-poe", "rj45_poe", "8p8c", "ethernet"]
+    pitch_mm: 1.27
+    rated_current_a: 1.5
+    peak_current_a: 1.5
+    rated_voltage_v: 57.0
+    contact_resistance_mohm: 20.0
+    awg_min: 22
+    awg_max: 26
+    wire_od_max_mm: 6.5
+    rows: 1
+    pin_counts: [8]
+    default_pins: 8
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 750
+    termination: idc
+    part_pattern: "RJ45-8P8C"
+    size_mm: [16.0, 13.5]
+    kicad_footprint_hint: "Connector_RJ:RJ45_Hanrun_HR911105A_Horizontal"
+    kicad_symbol_hint: "Connector:RJ45_Shielded"
+    source: "IEEE 802.3af/at/bt & IEC 60603-7 8P8C Specification"
+    typical_uses: ["10/100/1000M Ethernet", "PoE / PoE+ up to 57V", "RS-485/CAN over Cat5e"]
+
+  db9:
+    label: "DE-9 / DB9 D-Sub"
+    category: comms_data_rf
+    aliases: ["db9", "de9", "de-9", "dsub-9", "rs232"]
+    pitch_mm: 2.77
+    rated_current_a: 5.0
+    peak_current_a: 5.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 15.0
+    awg_min: 20
+    awg_max: 26
+    wire_od_max_mm: 2.0
+    rows: 2
+    pin_counts: [9]
+    default_pins: 9
+    poles_dc: 2
+    locking: screw_clamp
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "DE-9"
+    size_mm: [30.8, 12.6]
+    kicad_footprint_hint: "Connector_Dsub:DSUB-9_Male_Horizontal_P2.77x2.84mm_EdgePinOffset4.94mm"
+    kicad_symbol_hint: "Connector:DB9_Male"
+    source: "IEC 60807-2 / CiA 303-1 CANopen DE-9 Specification"
+    typical_uses: ["CiA 303-1 industrial CAN bus", "RS-232 / RS-485 serial ports", "Encoder feedback"]
+
+  sma:
+    label: "SMA 50 Ohm RF Coaxial"
+    category: comms_data_rf
+    aliases: ["sma", "rp-sma", "sma-50"]
+    pitch_mm: null
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 335.0
+    contact_resistance_mohm: 3.0
+    awg_min: 18
+    awg_max: 30
+    wire_od_max_mm: 5.0
+    rows: 1
+    pin_counts: [1, 2]
+    default_pins: 2
+    poles_dc: 1
+    locking: threaded
+    polarized: false
+    ip_rating: IP67
+    mating_cycles: 500
+    termination: crimp
+    part_pattern: "SMA-50"
+    size_mm: [8.0, 8.0]
+    kicad_footprint_hint: "Connector_Coaxial:SMA_Amphenol_132289_EdgeMount"
+    kicad_symbol_hint: "Connector:Conn_Coaxial"
+    source: "MIL-STD-348 / IEC 61169-15 SMA 50 Ohm (DC-18 GHz)"
+    typical_uses: ["GNSS/GPS, LoRa, Wi-Fi, 5.8GHz FPV antennas", "RF test ports"]
+
+  u_fl:
+    label: "Hirose U.FL / IPEX MHF1 RF"
+    category: comms_data_rf
+    aliases: ["u-fl", "ufl", "u.fl", "u_fl", "ipex", "mhf1"]
+    pitch_mm: null
+    rated_current_a: 0.5
+    peak_current_a: 0.5
+    rated_voltage_v: 60.0
+    contact_resistance_mohm: 20.0
+    awg_min: 30
+    awg_max: 36
+    wire_od_max_mm: 1.37
+    rows: 1
+    pin_counts: [1, 2]
+    default_pins: 2
+    poles_dc: 1
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: smt
+    part_pattern: "U.FL-R-SMT-1"
+    size_mm: [3.0, 3.0]
+    kicad_footprint_hint: "Connector_Coaxial:U.FL_Hirose_U.FL-R-SMT-1_Vertical"
+    kicad_symbol_hint: "Connector:Conn_Coaxial"
+    source: "Hirose U.FL Series Datasheet (DC-6 GHz, 30 mating cycles max)"
+    typical_uses: ["On-PCB Wi-Fi/BLE/LTE/GNSS coax pigtails", "Miniature RF modules"]
+
+  mmcx:
+    label: "MMCX 50 Ohm Snap-On RF"
+    category: comms_data_rf
+    aliases: ["mmcx", "mmcx-50"]
+    pitch_mm: null
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 170.0
+    contact_resistance_mohm: 5.0
+    awg_min: 24
+    awg_max: 32
+    wire_od_max_mm: 2.8
+    rows: 1
+    pin_counts: [1, 2]
+    default_pins: 2
+    poles_dc: 1
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 500
+    termination: smt
+    part_pattern: "MMCX-50"
+    size_mm: [4.5, 4.5]
+    kicad_footprint_hint: "Connector_Coaxial:MMCX_Molex_73415-1471_Vertical"
+    kicad_symbol_hint: "Connector:Conn_Coaxial"
+    source: "CECC 22340 / Molex MMCX 50 Ohm Datasheet (DC-6 GHz, 500 cycles)"
+    typical_uses: ["Rugged UAV video/telemetry transmitters (durable upgrade over U.FL)"]
+
+  bnc:
+    label: "BNC 50/75 Ohm Bayonet Coaxial"
+    category: comms_data_rf
+    aliases: ["bnc", "bnc-50", "bnc-75"]
+    pitch_mm: null
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 3.0
+    awg_min: 18
+    awg_max: 28
+    wire_od_max_mm: 6.5
+    rows: 1
+    pin_counts: [1, 2]
+    default_pins: 2
+    poles_dc: 1
+    locking: bayonet
+    polarized: false
+    ip_rating: IP54
+    mating_cycles: 500
+    termination: crimp
+    part_pattern: "BNC-50"
+    size_mm: [14.5, 14.5]
+    kicad_footprint_hint: "Connector_Coaxial:BNC_Amphenol_B6252HB-NPP3G-50_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_Coaxial"
+    source: "IEC 61169-8 / Amphenol BNC Datasheet (DC-4 GHz)"
+    typical_uses: ["Oscilloscope/DAQ test leads", "Analog video & precision sensor probes"]
+
+  # ==========================================================================
+  # FUSE HOLDERS & CIRCUIT PROTECTION
+  # ==========================================================================
+  fuse_midi:
+    label: "Littelfuse MIDI / AMI Bolt-Down Fuse"
+    category: fuse_holder
+    aliases: ["midi-fuse", "fuse-midi", "fuse_midi", "ami-fuse", "midi_fuse"]
+    pitch_mm: 30.0
+    rated_current_a: 150.0
+    peak_current_a: 200.0
+    rated_voltage_v: 58.0
+    contact_resistance_mohm: 1.0
+    awg_min: 4
+    awg_max: 12
+    wire_od_max_mm: 10.0
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 1
+    locking: bolted
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "0498-MIDI"
+    size_mm: [41.0, 12.0]
+    kicad_footprint_hint: "Fuse:Fuseholder_Bolted_Littelfuse_MIDI"
+    kicad_symbol_hint: "Device:Fuse"
+    source: "Littelfuse MIDI 498 / 58V BF1 Datasheet (30A-200A, M5/M6 studs)"
+    typical_uses: ["Main 12V-48V LiPo/LiFePO4 battery fuse (30A-150A)", "EV/ROV traction bus protection"]
+
+  fuse_mega:
+    label: "Littelfuse MEGA / AMG Bolt-Down Fuse"
+    category: fuse_holder
+    aliases: ["mega-fuse", "fuse-mega", "fuse_mega", "amg-fuse"]
+    pitch_mm: 50.8
+    rated_current_a: 300.0
+    peak_current_a: 500.0
+    rated_voltage_v: 70.0
+    contact_resistance_mohm: 0.4
+    awg_min: 0
+    awg_max: 6
+    wire_od_max_mm: 16.0
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 1
+    locking: bolted
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "0298-MEGA"
+    size_mm: [68.6, 19.0]
+    kicad_footprint_hint: "Fuse:Fuseholder_Bolted_Littelfuse_MEGA"
+    kicad_symbol_hint: "Device:Fuse"
+    source: "Littelfuse MEGA 298 / 70V SF51 Datasheet (100A-500A, M8 studs)"
+    typical_uses: ["High-current 100A-500A battery main fuse", "Inverter & heavy traction protection"]
+
+  fuse_ato:
+    label: "ATO / ATC Standard Blade Fuse Holder"
+    category: fuse_holder
+    aliases: ["ato-blade", "ato-fuse", "atc-fuse", "fuse-ato", "fuse_ato", "blade-fuse"]
+    pitch_mm: 10.9
+    rated_current_a: 30.0
+    peak_current_a: 40.0
+    rated_voltage_v: 58.0
+    contact_resistance_mohm: 3.0
+    awg_min: 10
+    awg_max: 18
+    wire_od_max_mm: 4.5
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 1
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "ATO-HOLDER"
+    size_mm: [19.1, 5.1]
+    kicad_footprint_hint: "Fuse:Fuseholder_Blade_ATO_Keystone_3522"
+    kicad_symbol_hint: "Device:Fuse"
+    source: "Littelfuse ATO 257 / 287 (32V/58V, 1A-40A) Datasheet"
+    typical_uses: ["12V-48V branch circuit protection (1A-30A)", "Automotive/robotics fuse blocks"]
+
+  fuse_mini_blade:
+    label: "MINI Automotive Blade Fuse Holder"
+    category: fuse_holder
+    aliases: ["mini-blade", "mini-fuse", "fuse-mini", "fuse_mini_blade", "atm-fuse"]
+    pitch_mm: 7.4
+    rated_current_a: 20.0
+    peak_current_a: 30.0
+    rated_voltage_v: 58.0
+    contact_resistance_mohm: 4.0
+    awg_min: 12
+    awg_max: 20
+    wire_od_max_mm: 3.5
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 1
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "MINI-HOLDER"
+    size_mm: [10.9, 3.8]
+    kicad_footprint_hint: "Fuse:Fuseholder_Blade_Mini_Keystone_3568"
+    kicad_symbol_hint: "Device:Fuse"
+    source: "Littelfuse MINI 297 / 58V Datasheet (2A-30A)"
+    typical_uses: ["Compact PCB & inline branch fuses (2A-20A)", "3D printer / robotics power boards"]
+
+  fuse_micro2:
+    label: "MICRO2 Sub-Miniature Blade Fuse"
+    category: fuse_holder
+    aliases: ["micro2", "fuse-micro2", "fuse_micro2"]
+    pitch_mm: 5.0
+    rated_current_a: 20.0
+    peak_current_a: 30.0
+    rated_voltage_v: 32.0
+    contact_resistance_mohm: 5.0
+    awg_min: 14
+    awg_max: 22
+    wire_od_max_mm: 3.0
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 1
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: smt
+    part_pattern: "MICRO2"
+    size_mm: [9.1, 3.8]
+    kicad_footprint_hint: "Fuse:Fuseholder_Blade_Mini_Keystone_3568"
+    kicad_symbol_hint: "Device:Fuse"
+    source: "Littelfuse MICRO2 0327 Datasheet (5A-30A, 32V)"
+    typical_uses: ["High-density automotive & embedded fuse panels"]
+
+  fuse_5x20:
+    label: "5x20 mm Glass/Ceramic Cartridge Fuse"
+    category: fuse_holder
+    aliases: ["fuse-5x20", "5x20", "fuse_5x20", "cartridge-fuse"]
+    pitch_mm: 22.5
+    rated_current_a: 10.0
+    peak_current_a: 15.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 15.0
+    awg_min: 16
+    awg_max: 24
+    wire_od_max_mm: 3.0
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 1
+    locking: spring_clip
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: fixed
+    part_pattern: "5x20mm-HOLDER"
+    size_mm: [24.0, 8.5]
+    kicad_footprint_hint: "Fuse:Fuseholder_Cylinder-5x20mm_Schurter_0031_8201_Horizontal_Open"
+    kicad_symbol_hint: "Device:Fuse"
+    source: "IEC 60127-2 / Littelfuse 215/217 5x20mm Datasheet (250VAC)"
+    typical_uses: ["AC mains inlet protection", "Bench power supply & laboratory electronics"]
+
+  fuse_smd_1206:
+    label: "SMD 1206 Chip Fuse / PTC Resettable"
+    category: fuse_holder
+    aliases: ["fuse-smd-1206", "smd-1206-fuse", "fuse_smd_1206", "ptc-1206"]
+    pitch_mm: 3.2
+    rated_current_a: 5.0
+    peak_current_a: 8.0
+    rated_voltage_v: 63.0
+    contact_resistance_mohm: 30.0
+    awg_min: 20
+    awg_max: 32
+    wire_od_max_mm: null
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 1
+    locking: none
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 1
+    termination: smt
+    part_pattern: "0466-1206"
+    size_mm: [3.2, 1.6]
+    kicad_footprint_hint: "Fuse:Fuse_1206_3216Metric"
+    kicad_symbol_hint: "Device:Fuse"
+    source: "Littelfuse 466 Series 1206 Fast-Acting SMD Fuse Datasheet (0.5A-8A, 32-63V)"
+    typical_uses: ["On-PCB USB/CAN/5V/12V rail branch protection", "Compact SMD overcurrent protection"]
+
+  # ==========================================================================
+  # BARE TERMINATIONS, SOLDER & INLINE SPLICES
+  # ==========================================================================
+  solder_joint:
+    label: "Solder Joint / Solder Sleeve"
+    category: terminal_block
+    aliases: ["solder", "solder-joint", "solder_joint", "solder_splice"]
+    pitch_mm: null
+    rated_current_a: 30.0
+    peak_current_a: 60.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.2
+    awg_min: 8
+    awg_max: 34
+    wire_od_max_mm: null
+    rows: 1
+    pin_counts: [1, 2, 3, 4]
+    default_pins: 1
+    poles_dc: 1
+    locking: none
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 1
+    termination: solder
+    part_pattern: ""
+    kicad_footprint_hint: "Connector_Wire:SolderWire-0.5sqmm_1x01_D0.9mm_OD2.1mm"
+    kicad_symbol_hint: "Connector:Conn_01x01_Pin"
+    source: "IPC J-STD-001 / NASA-STD-8739.4 Wire Solder Joint Standard"
+    typical_uses: ["Direct PCB solder pads", "Permanent inline heat-shrink splices"]
+
+  penetrator_splice:
+    label: "Potted / Adhesive-Lined Penetrator Splice"
+    category: circular_waterproof
+    aliases: ["penetrator-splice", "penetrator_splice", "potted-splice", "butt-splice-sealed"]
+    pitch_mm: null
+    rated_current_a: 30.0
+    peak_current_a: 50.0
+    rated_voltage_v: 300.0
+    contact_resistance_mohm: 0.5
+    awg_min: 10
+    awg_max: 24
+    wire_od_max_mm: 8.0
+    rows: 1
+    pin_counts: [1, 2, 3, 4]
+    default_pins: 2
+    poles_dc: 2
+    locking: none
+    polarized: false
+    ip_rating: IP68
+    mating_cycles: 1
+    termination: crimp
+    part_pattern: "SPLICE-IP68"
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x02_P4.0mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "TE Raychem DuraSeal / Marine Adhesive-Lined Crimp Butt Splice Spec"
+    typical_uses: ["Waterproof inline thruster/cable splices", "Permanent subsea or outdoor repairs"]
+
+  # Additional widely used families to ensure full breadth (75+ catalog depth)
+  molex_kk_396:
+    label: "Molex KK 396 (3.96 mm)"
+    category: wire_to_board
+    aliases: ["molex-kk396", "kk396", "molex_kk_396", "kk-396"]
+    pitch_mm: 3.96
+    rated_current_a: 7.0
+    peak_current_a: 7.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 18
+    awg_max: 26
+    wire_od_max_mm: 2.79
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 8, 10, 12]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 25
+    termination: crimp
+    part_pattern: "09-50-80{n:02d}"
+    amps_by_awg: {18: 7.0, 20: 5.5, 22: 4.5, 24: 3.5, 26: 2.5}
+    kicad_footprint_hint: "Connector_Molex:Molex_KK-396_A-41791-0004_1x04_P3.96mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex KK 396 Product Specification PS-08-50"
+    typical_uses: ["7A board power headers", "Classic industrial power distribution"]
+
+  jst_jwpf:
+    label: "JST JWPF Waterproof (2.0 mm)"
+    category: automotive_sealed
+    aliases: ["jst-jwpf", "jwpf", "jst_jwpf"]
+    pitch_mm: 2.0
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 100.0
+    contact_resistance_mohm: 15.0
+    awg_min: 22
+    awg_max: 26
+    wire_od_max_mm: 1.7
+    rows: 1
+    pin_counts: [2, 3, 4, 6, 8]
+    default_pins: 2
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP67
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "0{n}R-JWPF-VSLE-S"
+    amps_by_awg: {22: 3.0, 24: 2.5, 26: 2.0}
+    kicad_footprint_hint: "Connector_JST:JST_JWPF_B02B-JWPF-SK-R_1x02_P2.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "JST eJWPF Datasheet (2.0mm pitch IP67 waterproof, 3A/100V)"
+    typical_uses: ["Ultra-compact IP67 sensor/LED disconnects", "Small outdoor robotics"]
+
+  jst_rcy:
+    label: "JST RCY / BEC (2.5 mm)"
+    category: wire_to_board
+    aliases: ["jst-rcy", "jst-bec", "bec", "jst_rcy"]
+    pitch_mm: 2.5
+    rated_current_a: 3.0
+    peak_current_a: 5.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 1.8
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "SYR-02T"
+    size_mm: [6.0, 3.8]
+    kicad_footprint_hint: "Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "JST eRCY Datasheet (2.5mm pitch 2-pin red battery/BEC plug)"
+    typical_uses: ["Small 2S-3S receiver/BEC power feeds", "Cooling fans & auxiliary LEDs"]
+
+  molex_picospox:
+    label: "Molex Pico-SPOX (1.5 mm)"
+    category: wire_to_board
+    aliases: ["molex-picospox", "picospox", "molex_picospox"]
+    pitch_mm: 1.5
+    rated_current_a: 2.5
+    peak_current_a: 2.5
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 20.0
+    awg_min: 24
+    awg_max: 30
+    wire_od_max_mm: 1.1
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "87439-{n:02d}00"
+    amps_by_awg: {24: 2.5, 26: 2.0, 28: 1.5, 30: 1.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_Pico-SPOX_87437-0443_1x04_P1.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex Pico-SPOX 87439 Product Specification PS-87437-001"
+    typical_uses: ["Compact 2.5A 1.5mm board-to-wire", "Embedded power & displays"]
+
+  molex_spo_250:
+    label: "Molex SPOX (2.50 mm)"
+    category: wire_to_board
+    aliases: ["molex-spox", "spox", "molex_spo_250"]
+    pitch_mm: 2.5
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 1.9
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 10, 12]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "5264-{n:02d}A"
+    kicad_footprint_hint: "Connector_Molex:Molex_SPOX_5267-04A_1x04_P2.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex SPOX 5264 Product Specification"
+    typical_uses: ["Spring-box contact 2.5mm wire-to-board"]
+
+  molex_clikmate_20:
+    label: "Molex CLIK-Mate (2.0 mm)"
+    category: wire_to_board
+    aliases: ["molex-clikmate-20", "clikmate-20", "molex_clikmate_20"]
+    pitch_mm: 2.0
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 20.0
+    awg_min: 22
+    awg_max: 26
+    wire_od_max_mm: 1.5
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "502439-{n:02d}00"
+    amps_by_awg: {22: 3.0, 24: 2.5, 26: 2.0}
+    kicad_footprint_hint: "Connector_Molex:Molex_CLIK-Mate_502443-0470_1x04-1MP_P2.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex 502439 CLIK-Mate 2.0mm Product Specification"
+    typical_uses: ["Rugged 3A latched 2.0mm robotics & automotive interior harnesses"]
+
+  te_mate_n_lok:
+    label: "TE Universal MATE-N-LOK (6.35 mm)"
+    category: power_dc
+    aliases: ["mate-n-lok", "te-mate-n-lok", "te_mate_n_lok"]
+    pitch_mm: 6.35
+    rated_current_a: 19.0
+    peak_current_a: 19.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 5.0
+    awg_min: 14
+    awg_max: 24
+    wire_od_max_mm: 5.08
+    rows: 2
+    pin_counts: [2, 3, 4, 6, 9, 12, 15]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "350779-1"
+    amps_by_awg: {14: 19.0, 16: 15.0, 18: 12.0, 20: 9.0, 22: 7.0, 24: 5.0}
+    kicad_footprint_hint: "Connector_TE-Connectivity:TE_MATE-N-LOK_350779-1_1x04_P6.35mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "TE Connectivity Universal MATE-N-LOK Spec 108-1031"
+    typical_uses: ["Industrial AC/DC machinery power", "Panel-mount 600V interconnects"]
+
+  deans_t_plug:
+    label: "Deans Ultra T-Plug"
+    category: power_dc
+    aliases: ["deans", "t-plug", "deans_t_plug", "deans-t"]
+    pitch_mm: 6.0
+    rated_current_a: 40.0
+    peak_current_a: 75.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.60
+    awg_min: 10
+    awg_max: 16
+    wire_od_max_mm: 4.5
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "DEANS-T"
+    size_mm: [14.5, 8.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-2.5sqmm_1x02_P6.0mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "W.S. Deans Ultra Plug Specification"
+    typical_uses: ["Legacy RC/robotics LiPo packs", "Compact 40A DC power"]
+
+  xt30_pw_ra:
+    label: "Amass XT30PW Right-Angle PCB"
+    category: power_dc
+    aliases: ["xt30pw-ra", "xt30_pw_ra", "xt30-ra"]
+    pitch_mm: 5.0
+    rated_current_a: 15.0
+    peak_current_a: 30.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.70
+    awg_min: 16
+    awg_max: 20
+    wire_od_max_mm: 3.2
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: fixed
+    part_pattern: "XT30PW-M"
+    size_mm: [10.2, 5.2]
+    kicad_footprint_hint: "Connector_AMASS:AMASS_XT30PW-M_1x02_P5.0mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Amass XT30PW Horizontal Board-Edge Datasheet"
+    typical_uses: ["Low-profile PCB edge 15A DC input"]
+
+  xt60_pw_ra:
+    label: "Amass XT60PW Right-Angle PCB"
+    category: power_dc
+    aliases: ["xt60pw-ra", "xt60_pw_ra", "xt60-ra"]
+    pitch_mm: 7.2
+    rated_current_a: 30.0
+    peak_current_a: 60.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 0.50
+    awg_min: 10
+    awg_max: 16
+    wire_od_max_mm: 4.8
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 1000
+    termination: fixed
+    part_pattern: "XT60PW-M"
+    size_mm: [16.0, 8.1]
+    kicad_footprint_hint: "Connector_AMASS:AMASS_XT60PW-M_1x02_P7.20mm_Horizontal"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Amass XT60PW Horizontal Board-Edge Datasheet"
+    typical_uses: ["Board-edge 30A battery/PSU input"]
+
+  dc_barrel_5525:
+    label: "DC Barrel Jack 5.5x2.5 mm"
+    category: power_dc
+    aliases: ["barrel-5525", "dc_barrel_5525", "pj-002b"]
+    pitch_mm: null
+    rated_current_a: 5.0
+    peak_current_a: 7.5
+    rated_voltage_v: 24.0
+    contact_resistance_mohm: 30.0
+    awg_min: 16
+    awg_max: 24
+    wire_od_max_mm: 5.0
+    rows: 1
+    pin_counts: [2, 3]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 5000
+    termination: solder
+    part_pattern: "PJ-002B"
+    size_mm: [9.0, 11.0]
+    kicad_footprint_hint: "Connector_BarrelJack:BarrelJack_CUI_PJ-002B_Horizontal"
+    kicad_symbol_hint: "Connector:Barrel_Jack_Switch"
+    source: "CUI Devices PJ-002B / PJ-002BH Datasheet"
+    typical_uses: ["19V-24V laptop/high-current adapter input"]
+
+  neutrik_speakon_nl4:
+    label: "Neutrik speakON NL4 High-Current Circular"
+    category: circular_waterproof
+    aliases: ["speakon", "nl4", "neutrik-nl4", "neutrik_speakon_nl4"]
+    pitch_mm: null
+    rated_current_a: 30.0
+    peak_current_a: 40.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 2.0
+    awg_min: 10
+    awg_max: 16
+    wire_od_max_mm: 12.0
+    rows: 1
+    pin_counts: [4]
+    default_pins: 4
+    poles_dc: 2
+    locking: bayonet
+    polarized: true
+    ip_rating: IP54
+    mating_cycles: 5000
+    termination: screw
+    part_pattern: "NL4FX"
+    size_mm: [26.0, 26.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-4sqmm_1x04_P5.0mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Neutrik speakON NL4FX / NL4MP Datasheet (30A-40A RMS, touch-proof)"
+    typical_uses: ["Touch-proof 30A-40A motor/actuator quick-disconnects", "High-power test rigs"]
+
+  lemo_0b:
+    label: "LEMO 0B Push-Pull Circular"
+    category: circular_waterproof
+    aliases: ["lemo-0b", "lemo_0b", "lemo"]
+    pitch_mm: 1.8
+    rated_current_a: 4.5
+    peak_current_a: 8.0
+    rated_voltage_v: 200.0
+    contact_resistance_mohm: 6.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 5.2
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 9]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP50
+    mating_cycles: 5000
+    termination: solder
+    part_pattern: "FGG.0B.30{n}.CLAD"
+    size_mm: [9.5, 9.5]
+    kicad_footprint_hint: "Connector_PinHeader_2.00mm:PinHeader_1x04_P2.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "LEMO B-Series Size 0B Datasheet (push-pull self-latching, 5000 cycles)"
+    typical_uses: ["Precision instrumentation, robotics arms & medical sensors", "Shielded high-cycle ports"]
+
+  phoenix_pt_350:
+    label: "Phoenix Contact PT 3.5 mm PCB Screw Block"
+    category: terminal_block
+    aliases: ["phoenix-350", "pt-350", "phoenix_pt_350", "screw-350"]
+    pitch_mm: 3.5
+    rated_current_a: 13.5
+    peak_current_a: 17.5
+    rated_voltage_v: 200.0
+    contact_resistance_mohm: 5.0
+    awg_min: 16
+    awg_max: 26
+    wire_od_max_mm: 2.4
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 8, 10, 12]
+    default_pins: 2
+    poles_dc: 2
+    locking: screw_clamp
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: ferrule
+    part_pattern: "PT 1,5/{n}-3,5-H"
+    kicad_footprint_hint: "TerminalBlock_Phoenix:TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal"
+    kicad_symbol_hint: "Connector:Screw_Terminal_01x02"
+    source: "Phoenix Contact PT 1,5/..-3,5-H Datasheet (17.5A IEC / 10A UL)"
+    typical_uses: ["Compact 3.5mm PCB wire entry", "Sensor & low-voltage control blocks"]
+
+  din_terminal_uk5n:
+    label: "DIN Rail Feed-Through Terminal Block (4 mm²)"
+    category: terminal_block
+    aliases: ["din-terminal", "uk5n", "din_terminal_uk5n", "din-tb"]
+    pitch_mm: 6.2
+    rated_current_a: 32.0
+    peak_current_a: 41.0
+    rated_voltage_v: 800.0
+    contact_resistance_mohm: 2.0
+    awg_min: 10
+    awg_max: 24
+    wire_od_max_mm: 4.5
+    rows: 1
+    pin_counts: [1, 2]
+    default_pins: 2
+    poles_dc: 1
+    locking: screw_clamp
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: ferrule
+    part_pattern: "UT-4"
+    size_mm: [6.2, 47.7]
+    kicad_footprint_hint: "TerminalBlock:TerminalBlock_bornier-2_P5.08mm"
+    kicad_symbol_hint: "Connector:Screw_Terminal_01x02"
+    source: "Phoenix Contact UT 4 / UK 5 N DIN-Rail Terminal Block Datasheet (IEC 60947-7-1)"
+    typical_uses: ["TS35 DIN-rail control cabinets", "Industrial 24V/AC distribution buses"]
+
+  anderson_sb120:
+    label: "Anderson SB120"
+    category: power_dc
+    aliases: ["anderson-sb120", "anderson_sb120", "sb120"]
+    pitch_mm: 21.0
+    rated_current_a: 120.0
+    peak_current_a: 240.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 0.14
+    awg_min: 2
+    awg_max: 6
+    wire_od_max_mm: 14.6
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: crimp
+    part_pattern: "6810G1/1319"
+    size_mm: [44.5, 20.8]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-25sqmm_1x02_P21.0mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "Anderson Power Products SB120 Datasheet (UL 1977)"
+    typical_uses: ["120A battery bank & charger disconnect"]
+
+  deutsch_hd30:
+    label: "TE Deutsch HD30 Heavy Circular"
+    category: automotive_sealed
+    aliases: ["deutsch-hd30", "hd30", "deutsch_hd30"]
+    pitch_mm: 5.0
+    rated_current_a: 25.0
+    peak_current_a: 60.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 3.0
+    awg_min: 8
+    awg_max: 20
+    wire_od_max_mm: 5.0
+    rows: 1
+    pin_counts: [6, 9, 14, 19, 21, 23, 31]
+    default_pins: 9
+    poles_dc: 2
+    locking: bayonet
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "HD36-18-{n}SN"
+    size_mm: [36.0, 36.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x09_P5.0mm"
+    kicad_symbol_hint: "Connector:Conn_01x09_Pin"
+    source: "TE Connectivity Deutsch HD30 Metal-Shell Bayonet Circular Datasheet"
+    typical_uses: ["Heavy off-highway & autonomous vehicle firewall bulkheads"]
+
+  micro_sd_slot:
+    label: "MicroSD Card Push-Push Slot"
+    category: comms_data_rf
+    aliases: ["microsd", "micro-sd", "micro_sd_slot", "tf-card"]
+    pitch_mm: 1.1
+    rated_current_a: 0.5
+    peak_current_a: 0.5
+    rated_voltage_v: 3.6
+    contact_resistance_mohm: 100.0
+    awg_min: 30
+    awg_max: 36
+    wire_od_max_mm: null
+    rows: 1
+    pin_counts: [8, 9]
+    default_pins: 9
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: smt
+    part_pattern: "DM3AT-SF-PEJM5"
+    size_mm: [14.6, 15.0]
+    kicad_footprint_hint: "Connector_Card:microSD_HC_Hirose_DM3AT-SF-PEJM5"
+    kicad_symbol_hint: "Connector:Micro_SD_Card_Det"
+    source: "Hirose DM3AT / Molex 503182 MicroSD Card Connector Datasheet"
+    typical_uses: ["Black-box telemetry logging", "Firmware & OS storage"]
+
+  hdmi_micro:
+    label: "Micro-HDMI Type-D Receptacle"
+    category: comms_data_rf
+    aliases: ["micro-hdmi", "hdmi-d", "hdmi_micro"]
+    pitch_mm: 0.4
+    rated_current_a: 0.5
+    peak_current_a: 0.5
+    rated_voltage_v: 5.0
+    contact_resistance_mohm: 50.0
+    awg_min: 30
+    awg_max: 36
+    wire_od_max_mm: null
+    rows: 2
+    pin_counts: [19]
+    default_pins: 19
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 5000
+    termination: smt
+    part_pattern: "HDMI-D-19P"
+    size_mm: [6.4, 2.8]
+    kicad_footprint_hint: "Connector_HDMI:HDMI_Micro_D_Molex_46765-0001"
+    kicad_symbol_hint: "Connector:HDMI_D"
+    source: "HDMI 1.4/2.0 Type-D Micro Receptacle Specification"
+    typical_uses: ["Compact SBC video output (Raspberry Pi 4/5)"]
+
+  can_ix_industrial:
+    label: "Hirose ix Industrial (IEC 61076-3-124)"
+    category: comms_data_rf
+    aliases: ["ix-industrial", "hirose-ix", "can_ix_industrial"]
+    pitch_mm: 1.0
+    rated_current_a: 1.5
+    peak_current_a: 3.0
+    rated_voltage_v: 50.0
+    contact_resistance_mohm: 30.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 7.0
+    rows: 2
+    pin_counts: [10]
+    default_pins: 10
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 5000
+    termination: idc
+    part_pattern: "IX40G-A-10S"
+    size_mm: [11.0, 7.0]
+    kicad_footprint_hint: "Connector_Hirose:Hirose_IX40G-A-10S-CV_2x05_P1.00mm_Horizontal"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x05_Odd_Even"
+    source: "Hirose ix Industrial IEC 61076-3-124 Datasheet (Cat6A 10GbE, 70% smaller than RJ45)"
+    typical_uses: ["High-vibration industrial Ethernet & robotics actuators", "Compact PoE"]
+
+  tag_connect_tc2030:
+    label: "Tag-Connect TC2030 6-Pin Pogo Footprint"
+    category: board_to_board
+    aliases: ["tag-connect", "tc2030", "tag_connect_tc2030", "swd-pogo"]
+    pitch_mm: 1.27
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 50.0
+    contact_resistance_mohm: 50.0
+    awg_min: 28
+    awg_max: 30
+    wire_od_max_mm: null
+    rows: 2
+    pin_counts: [6]
+    default_pins: 6
+    poles_dc: 2
+    locking: spring_clip
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 10000
+    termination: smt
+    part_pattern: "TC2030-IDC-NL"
+    size_mm: [8.0, 3.0]
+    kicad_footprint_hint: "Connector:Tag-Connect_TC2030-IDC-NL_2x03_P1.27mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x03_Odd_Even"
+    source: "Tag-Connect TC2030-CTX / TC2030-IDC-NL Datasheet (zero BOM cost on PCB)"
+    typical_uses: ["Production SWD/JTAG/UART flashing without populated header", "Compact sealed PCBs"]
+
+  qma_rf:
+    label: "QMA Quick-Lock 50 Ohm RF"
+    category: comms_data_rf
+    aliases: ["qma", "qma-50", "qma_rf"]
+    pitch_mm: null
+    rated_current_a: 1.0
+    peak_current_a: 1.0
+    rated_voltage_v: 335.0
+    contact_resistance_mohm: 3.0
+    awg_min: 18
+    awg_max: 30
+    wire_od_max_mm: 5.0
+    rows: 1
+    pin_counts: [1, 2]
+    default_pins: 2
+    poles_dc: 1
+    locking: positive_latch
+    polarized: false
+    ip_rating: IP67
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "QMA-50"
+    size_mm: [9.0, 9.0]
+    kicad_footprint_hint: "Connector_Coaxial:SMA_Amphenol_132289_EdgeMount"
+    kicad_symbol_hint: "Connector:Conn_Coaxial"
+    source: "Huber+Suhner / Amphenol QMA Quick-Lock RF Datasheet (DC-18 GHz)"
+    typical_uses: ["Tool-free snap-on SMA replacement for tight RF enclosures"]
+
+  wago_221_2411:
+    label: "WAGO 221-2411 Inline Lever Splice"
+    category: terminal_block
+    aliases: ["wago-221-2411", "wago-inline", "wago_221_2411"]
+    pitch_mm: null
+    rated_current_a: 20.0
+    peak_current_a: 32.0
+    rated_voltage_v: 450.0
+    contact_resistance_mohm: 3.0
+    awg_min: 12
+    awg_max: 20
+    wire_od_max_mm: 4.5
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 1
+    locking: lever
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: strip
+    part_pattern: "221-2411"
+    size_mm: [35.5, 8.1]
+    kicad_footprint_hint: "TerminalBlock_WAGO:TerminalBlock_WAGO_221-412_1x02_P5.50mm"
+    kicad_symbol_hint: "Connector:Conn_01x02_Pin"
+    source: "WAGO 221-2411 Inline Splicing Connector Datasheet (20A UL / 32A IEC)"
+    typical_uses: ["Slim inline wire-to-wire repairs & extensions"]
+
+  fuse_jcase:
+    label: "Littelfuse JCASE Cartridge Fuse (20A-60A)"
+    category: fuse_holder
+    aliases: ["jcase", "fuse-jcase", "fuse_jcase"]
+    pitch_mm: 8.2
+    rated_current_a: 60.0
+    peak_current_a: 60.0
+    rated_voltage_v: 58.0
+    contact_resistance_mohm: 2.0
+    awg_min: 8
+    awg_max: 14
+    wire_od_max_mm: 6.0
+    rows: 1
+    pin_counts: [2]
+    default_pins: 2
+    poles_dc: 1
+    locking: friction
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "0495-JCASE"
+    size_mm: [14.1, 12.0]
+    kicad_footprint_hint: "Fuse:Fuseholder_Blade_ATO_Keystone_3522"
+    kicad_symbol_hint: "Device:Fuse"
+    source: "Littelfuse JCASE 495 Series Datasheet (20A-60A, 32V/58V)"
+    typical_uses: ["High-inrush motor & blower branch protection (30A-60A)"]
+
+  molex_ultra_fit:
+    label: "Molex Ultra-Fit (3.5 mm Power)"
+    category: power_dc
+    aliases: ["ultra-fit", "ultrafit", "molex-ultrafit", "molex_ultra_fit"]
+    pitch_mm: 3.5
+    rated_current_a: 14.0
+    peak_current_a: 14.0
+    rated_voltage_v: 600.0
+    contact_resistance_mohm: 8.0
+    awg_min: 16
+    awg_max: 22
+    wire_od_max_mm: 2.35
+    rows: 2
+    pin_counts: [2, 4, 6, 8, 10, 12, 14, 16]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 25
+    termination: crimp
+    part_pattern: "172258-11{n:02d}"
+    amps_by_awg: {16: 14.0, 18: 11.0, 20: 8.5, 22: 6.5}
+    kicad_footprint_hint: "Connector_Molex:Molex_Ultra-Fit_172298-1104_2x02_P3.50mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x02_Odd_Even"
+    source: "Molex Ultra-Fit Product Specification PS-172323-0001 (14A/circuit @ 3.5mm pitch)"
+    typical_uses: ["Compact 14A/pin alternative to Mini-Fit Jr", "High-density 24V/48V distribution"]
+
+  molex_kk_508:
+    label: "Molex KK 508 (5.08 mm)"
+    category: power_dc
+    aliases: ["molex-kk508", "kk508", "molex_kk_508"]
+    pitch_mm: 5.08
+    rated_current_a: 7.0
+    peak_current_a: 10.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 18
+    awg_max: 24
+    wire_od_max_mm: 2.79
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6]
+    default_pins: 4
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 25
+    termination: crimp
+    part_pattern: "09-50-70{n:02d}"
+    kicad_footprint_hint: "Connector_Molex:Molex_KK-508_A-41791-0004_1x04_P5.08mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Molex KK 508 Product Specification"
+    typical_uses: ["Legacy 5.08mm power headers (PC peripheral / industrial drives)"]
+
+  jst_xa:
+    label: "JST XA (2.5 mm Latched)"
+    category: wire_to_board
+    aliases: ["jst-xa", "jst_xa", "xa"]
+    pitch_mm: 2.5
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 20
+    awg_max: 28
+    wire_od_max_mm: 1.9
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "XAP-{n:02d}V-1"
+    amps_by_awg: {20: 3.0, 22: 3.0, 24: 2.5, 26: 2.0, 28: 1.5}
+    kicad_footprint_hint: "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "JST eXA Datasheet (2.5mm pitch positive-lock upgrade to JST-XH)"
+    typical_uses: ["Vibration-proof 2.5mm latched wire-to-board", "High-reliability motors & sensors"]
+
+  hirose_df11:
+    label: "Hirose DF11 Dual-Row (2.0 mm)"
+    category: wire_to_board
+    aliases: ["hirose-df11", "df11", "hirose_df11"]
+    pitch_mm: 2.0
+    rated_current_a: 2.0
+    peak_current_a: 2.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 30.0
+    awg_min: 22
+    awg_max: 30
+    wire_od_max_mm: 1.45
+    rows: 2
+    pin_counts: [4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
+    default_pins: 10
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "DF11-{n}DS-2C"
+    amps_by_awg: {22: 2.0, 24: 1.8, 26: 1.5, 28: 1.0, 30: 0.5}
+    kicad_footprint_hint: "Connector_Hirose:Hirose_DF11-10DP-2DSA_2x05_P2.00mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x05_Odd_Even"
+    source: "Hirose DF11 Series Datasheet (2.0mm dual-row wire-to-board)"
+    typical_uses: ["Compact high-pin-count robot controller I/O bundles", "Internal multi-signal harnesses"]
+
+  jst_phd:
+    label: "JST PHD Dual-Row (2.0 mm)"
+    category: wire_to_board
+    aliases: ["jst-phd", "phd", "jst_phd"]
+    pitch_mm: 2.0
+    rated_current_a: 3.0
+    peak_current_a: 3.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 28
+    wire_od_max_mm: 1.5
+    rows: 2
+    pin_counts: [8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 34]
+    default_pins: 10
+    poles_dc: 2
+    locking: friction
+    polarized: true
+    ip_rating: IP20
+    mating_cycles: 30
+    termination: crimp
+    part_pattern: "PHDR-{n:02d}VS"
+    amps_by_awg: {22: 3.0, 24: 2.5, 26: 2.0, 28: 1.5}
+    kicad_footprint_hint: "Connector_JST:JST_PHD_B10B-PHDSS_2x05_P2.00mm_Vertical"
+    kicad_symbol_hint: "Connector_Generic:Conn_02x05_Odd_Even"
+    source: "JST ePHD Datasheet (2.0mm dual-row high-density wire-to-board)"
+    typical_uses: ["Multi-channel analog/digital board-to-wire looms"]
+
+  amphenol_ms5015:
+    label: "MIL-DTL-5015 Threaded Circular"
+    category: circular_waterproof
+    aliases: ["mil-5015", "ms5015", "amphenol_ms5015", "amphenol-5015"]
+    pitch_mm: 4.5
+    rated_current_a: 13.0
+    peak_current_a: 23.0
+    rated_voltage_v: 500.0
+    contact_resistance_mohm: 4.0
+    awg_min: 12
+    awg_max: 20
+    wire_od_max_mm: 14.0
+    rows: 1
+    pin_counts: [2, 3, 4, 6, 7, 10, 14, 19]
+    default_pins: 4
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP67
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "MS3106A-14S-{n}S"
+    size_mm: [28.0, 28.0]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x04_P4.5mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "MIL-DTL-5015 / Amphenol Industrial 97/5015 Series Datasheet"
+    typical_uses: ["Heavy industrial CNC servo motors", "Rugged aerospace/ground-support harnesses"]
+
+  phoenix_pt_508_spring:
+    label: "Phoenix Contact SPT 5.08 mm Push-In Spring"
+    category: terminal_block
+    aliases: ["phoenix-spt", "spt-508", "phoenix_pt_508_spring", "push-in-508"]
+    pitch_mm: 5.08
+    rated_current_a: 24.0
+    peak_current_a: 24.0
+    rated_voltage_v: 400.0
+    contact_resistance_mohm: 3.0
+    awg_min: 14
+    awg_max: 24
+    wire_od_max_mm: 3.6
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 8, 10, 12]
+    default_pins: 2
+    poles_dc: 2
+    locking: spring_clip
+    polarized: false
+    ip_rating: IP20
+    mating_cycles: 100
+    termination: ferrule
+    part_pattern: "SPT 2,5/{n}-H-5,0"
+    kicad_footprint_hint: "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-3-2-5.08_1x02_P5.08mm_Horizontal"
+    kicad_symbol_hint: "Connector:Screw_Terminal_01x02"
+    source: "Phoenix Contact SPT 2,5/..-H-5,0 Datasheet (24A IEC / 20A UL, vibration-proof push-in)"
+    typical_uses: ["Vibration-proof 24A PCB terminals (no loosening screws)", "Industrial controllers"]
+
+  weipu_sa12:
+    label: "Weipu SA12 Push-Pull Waterproof"
+    category: circular_waterproof
+    aliases: ["weipu-sa12", "sa12", "weipu_sa12"]
+    pitch_mm: 2.5
+    rated_current_a: 5.0
+    peak_current_a: 10.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 5.0
+    awg_min: 16
+    awg_max: 24
+    wire_od_max_mm: 6.5
+    rows: 1
+    pin_counts: [2, 3, 4, 5, 6, 7, 9]
+    default_pins: 4
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP67
+    mating_cycles: 500
+    termination: solder
+    part_pattern: "SA1210/P{n}"
+    size_mm: [14.5, 14.5]
+    kicad_footprint_hint: "Connector_Wire:SolderWire-0.75sqmm_1x04_P2.5mm"
+    kicad_symbol_hint: "Connector:Conn_01x04_Pin"
+    source: "Weipu SA12 Anodized Aluminum Push-Pull IP67 Datasheet"
+    typical_uses: ["Compact anodized IP67 quick-release sensor & telemetry ports"]
+
+  te_ampseal_16:
+    label: "TE AMPSEAL 16 Sealed"
+    category: automotive_sealed
+    aliases: ["ampseal", "ampseal-16", "te_ampseal_16"]
+    pitch_mm: 4.5
+    rated_current_a: 13.0
+    peak_current_a: 13.0
+    rated_voltage_v: 250.0
+    contact_resistance_mohm: 5.0
+    awg_min: 14
+    awg_max: 20
+    wire_od_max_mm: 3.3
+    rows: 2
+    pin_counts: [2, 3, 4, 6, 8, 12]
+    default_pins: 6
+    poles_dc: 2
+    locking: positive_latch
+    polarized: true
+    ip_rating: IP67
+    mating_cycles: 50
+    termination: crimp
+    part_pattern: "776433-1"
+    kicad_footprint_hint: "Connector_Wire:SolderWire-1.5sqmm_1x06_P4.5mm"
+    kicad_symbol_hint: "Connector:Conn_01x06_Pin"
+    source: "TE Connectivity AMPSEAL 16 Product Spec 108-2184"
+    typical_uses: ["Heavy off-road & industrial engine/ECU sealed harnesses"]
+
+  can_m12_x:
+    label: "IEC M12 X-Coded Gigabit Ethernet"
+    category: circular_waterproof
+    aliases: ["m12-x", "binder-m12-x", "can_m12_x", "m12-gigabit"]
+    pitch_mm: 2.0
+    rated_current_a: 0.5
+    peak_current_a: 0.5
+    rated_voltage_v: 60.0
+    contact_resistance_mohm: 10.0
+    awg_min: 22
+    awg_max: 26
+    wire_od_max_mm: 8.5
+    rows: 1
+    pin_counts: [8]
+    default_pins: 8
+    poles_dc: 2
+    locking: threaded
+    polarized: true
+    ip_rating: IP68
+    mating_cycles: 100
+    termination: crimp
+    part_pattern: "M12-X-8P"
+    size_mm: [15.0, 15.0]
+    kicad_footprint_hint: "Connector_PinHeader_2.00mm:PinHeader_2x04_P2.00mm_Vertical"
+    kicad_symbol_hint: "Connector:Conn_01x08_Pin"
+    source: "IEC 61076-2-109 M12 X-Coded Cat6A (10 Gbps / PoE+) Datasheet"
+    typical_uses: ["IP68 Gigabit/10GbE cameras, 3D LiDAR & autonomous robotics backbones"]

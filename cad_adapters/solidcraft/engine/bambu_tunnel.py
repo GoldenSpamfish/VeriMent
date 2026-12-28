@@ -220,6 +220,8 @@ class BambuTunnelSession:
             self._ssl.close()
         except OSError:
             pass
+        with self._rx_cv:
+            self._rx_cv.notify_all()
 
     def _next_frame_seq(self) -> int:
         s = self._frame_seq
@@ -285,6 +287,8 @@ class BambuTunnelSession:
                                 return None, binary
                             if isinstance(obj, dict):
                                 return obj, binary
+                if self._stop.is_set():
+                    break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
@@ -297,24 +301,45 @@ class BambuTunnelSession:
 
     def _recv_loop(self) -> None:
         self._ssl.settimeout(0.5)
-        while not self._stop.is_set():
-            try:
-                data = self._ssl.recv(65536)
-            except (ssl.SSLWantReadError, BlockingIOError, socket.timeout):
-                continue
-            except OSError as exc:
-                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+        raw_rx = bytearray()
+        try:
+            while not self._stop.is_set():
+                try:
+                    data = self._ssl.recv(65536)
+                except (ssl.SSLWantReadError, BlockingIOError, socket.timeout):
                     continue
-                if not self._stop.is_set():
-                    self._emit(f"<< recv error: {exc}")
-                break
-            if not data:
-                self._stop.set()
-                break
+                except OSError as exc:
+                    if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                        continue
+                    if not self._stop.is_set():
+                        self._emit(f"<< recv error: {exc}")
+                    break
+                if not data:
+                    self._stop.set()
+                    break
+                # Always accumulate and parse whole length-prefixed frames so unsolicited traffic
+                # outside `_sync_recv()` never splits a frame mid-header and desynchronizes `_rx_buf`!
+                raw_rx.extend(data)
+                while len(raw_rx) >= 16:
+                    pl = struct.unpack_from("<I", raw_rx, 0)[0]
+                    if pl > 64 * 1024 * 1024:
+                        # Guard against corrupt stream framing
+                        self._emit(f"<< bogus tunnel frame length {pl}; closing")
+                        self._stop.set()
+                        break
+                    frame_len = 16 + pl
+                    if len(raw_rx) < frame_len:
+                        break
+                    frame = bytes(raw_rx[:frame_len])
+                    del raw_rx[:frame_len]
+                    with self._rx_cv:
+                        if self._sync_depth > 0:
+                            self._rx_buf.extend(frame)
+                            self._rx_cv.notify_all()
+        finally:
+            self._stop.set()
             with self._rx_cv:
-                if self._sync_depth > 0:
-                    self._rx_buf.extend(data)
-                    self._rx_cv.notify_all()
+                self._rx_cv.notify_all()
 
     def handshake(self, username: str, access_code: str, *, settle_timeout: float = 2.0) -> None:
         """Perform the two-stage login + CTRL setup handshake."""
@@ -455,9 +480,13 @@ def connect_tunnel_6000(
     """Open, handshake, and start a live `BambuTunnelSession` on port 6000."""
     ssl_sock = connect_tls_6000(host, port=port, serial=serial, timeout=timeout)
     session = BambuTunnelSession(ssl_sock, quiet=quiet)
-    session.handshake(username, access_code)
-    session.start()
-    return session
+    try:
+        session.handshake(username, access_code)
+        session.start()
+        return session
+    except Exception:
+        session.close()
+        raise
 
 
 def upload_tunnel_6000(

@@ -2,7 +2,7 @@
 # Stored in your personal Veriment workspace (`software_stacks/zephyr_freertos.yaml`).
 
 firmwares:
-  zephyr_freertos:
+  zephyr:
     name: "Zephyr RTOS / FreeRTOS Real-Time Embedded Stack"
     sitl_engine: "mcu_sim"
     stock_frames: [custom]

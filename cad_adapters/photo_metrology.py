@@ -141,9 +141,13 @@ def solve_photo(
     if caliper_scale is None:
         caliper_scale = load_user_caliper_scale(1.0)
     spec = json.loads(resolved_spec.read_text(encoding="utf-8"))
-    img = cv2.imread(str(img_path))
-    if img is None:
+    img_p = Path(img_path)
+    if not img_p.exists():
         raise FileNotFoundError(f"Could not read image: {img_path}")
+    raw_bytes = np.fromfile(str(img_p), dtype=np.uint8)
+    img = cv2.imdecode(raw_bytes, cv2.IMREAD_COLOR) if raw_bytes.size else None
+    if img is None:
+        raise FileNotFoundError(f"Could not decode image: {img_path}")
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     h, w = gray.shape[:2]
 
@@ -203,6 +207,11 @@ def solve_photo(
         w, h,
         K_init=camera_matrix,
     )
+    if rvec is None or tvec is None:
+        raise RuntimeError(
+            f"solvePnP failed to recover a valid 6-DOF camera pose for {img_path} "
+            f"(using {len(obj_pts)} detected 3D correspondences)."
+        )
     R_cw, _ = cv2.Rodrigues(rvec)  # World -> Camera
     R_wc = R_cw.T                  # Camera -> World
     cam_pos_w = (-R_wc @ tvec).flatten()
@@ -242,7 +251,8 @@ def solve_photo(
         if fid not in mk_map:
             continue
         st_ids_seen.append(fid)
-        s = 9.0 * caliper_scale  # 18.0 mm marker half-size
+        st_marker_mm = float(fp.get("marker_mm", st_spec.get("marker_mm", 18.0)))
+        s = (st_marker_mm / 2.0) * caliper_scale
         c0 = np.array(fp["center_xyz"], dtype=np.float64) * caliper_scale
         ua = np.array(fp["u_axis"], dtype=np.float64)
         va = np.array(fp["v_axis"], dtype=np.float64)
@@ -304,11 +314,38 @@ def triangulate_multiview(observations: Sequence[Tuple[Dict[str, Any], Tuple[flo
         A.append(v * P[2] - P[1])
     _, _, Vt = np.linalg.svd(np.array(A, dtype=np.float64))
     X_h = Vt[-1]
+    if abs(float(X_h[3])) < 1e-12:
+        raise RuntimeError("Degenerate multiview triangulation (homogeneous scale ~ 0; rays may be parallel).")
     X = X_h[:3] / X_h[3]
+
+    # Nonlinear reprojection-error refinement via SciPy least_squares when available
+    try:
+        from scipy.optimize import least_squares
+
+        def _residuals(x_vec: np.ndarray) -> np.ndarray:
+            xh = np.append(x_vec, 1.0)
+            res = []
+            for P, (u, v) in zip(Ps, uvs):
+                p = P @ xh
+                denom = float(p[2])
+                if abs(denom) < 1e-12:
+                    res.extend([1e6, 1e6])
+                else:
+                    res.extend([float(p[0]) / denom - u, float(p[1]) / denom - v])
+            return np.asarray(res, dtype=np.float64)
+
+        opt = least_squares(_residuals, X, method="lm", max_nfev=60)
+        if opt.success and np.all(np.isfinite(opt.x)):
+            X = opt.x
+    except Exception:
+        pass
+
     errs = []
     for P, (u, v) in zip(Ps, uvs):
         p = P @ np.append(X, 1.0)
-        pu, pv = p[0] / p[2], p[1] / p[2]
+        if abs(float(p[2])) < 1e-12:
+            raise RuntimeError("Degenerate camera projection (depth ~ 0) during triangulation error evaluation.")
+        pu, pv = float(p[0]) / float(p[2]), float(p[1]) / float(p[2])
         errs.append(math.hypot(pu - u, pv - v))
     return {
         "xyz_world_mm": [round(float(c), 3) for c in X],

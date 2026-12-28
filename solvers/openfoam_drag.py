@@ -36,6 +36,7 @@ import numpy as np
 import trimesh
 
 from env_core.backends import probe_backends, run_in_docker
+from env_core.plot_style import apply_veriment_plot_style
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
 
@@ -51,12 +52,33 @@ def _safe_patch_name(name: str) -> str:
     return f"hull_{clean}" if not clean.startswith("hull_") else clean
 
 
+def _factor_procs_3d(n_procs: int) -> Tuple[int, int, int]:
+    """Factor `n_procs` into a balanced `(nx, ny, nz)` decomposition for OpenFOAM `simple` method."""
+    n = max(1, int(n_procs))
+    best = (n, 1, 1)
+    best_score = n + 2
+    for nx in range(1, int(round(n ** (1.0 / 3.0))) + 2):
+        if n % nx != 0:
+            continue
+        rem = n // nx
+        for ny in range(1, int(math.isqrt(rem)) + 1):
+            if rem % ny != 0:
+                continue
+            nz = rem // ny
+            dims = sorted((nx, ny, nz), reverse=True)
+            score = dims[0] + dims[1] + dims[2]
+            if score < best_score:
+                best_score = score
+                best = (dims[0], dims[1], dims[2])
+    return best
+
+
 def _compute_projected_frontal_area_m2(
     mesh: trimesh.Trimesh,
     flow_axis: int = 0,
     resolution: int = 320,
 ) -> float:
-    """Compute exact projected silhouette area perpendicular to `flow_axis` via triangle rasterization."""
+    """Compute exact projected silhouette area perpendicular to `flow_axis` via fast rasterization."""
     verts = np.asarray(mesh.vertices, dtype=np.float64)
     faces = np.asarray(mesh.faces, dtype=np.int64)
     if len(faces) == 0:
@@ -72,34 +94,53 @@ def _compute_projected_frontal_area_m2(
     px = span / float(resolution)
     nu = max(8, int(math.ceil(du / px)) + 2)
     nv = max(8, int(math.ceil(dv / px)) + 2)
-    grid = np.zeros((nv, nu), dtype=bool)
 
     tri_u = (u[faces] - u_min) / px
     tri_v = (v[faces] - v_min) / px
 
-    # Vectorized bounding-box scan per triangle (fast for up to ~250k tris)
-    for k in range(len(faces)):
-        u0, u1, u2 = tri_u[k]
-        v0, v1, v2 = tri_v[k]
-        iu0 = max(0, int(math.floor(min(u0, u1, u2))))
-        iu1 = min(nu - 1, int(math.ceil(max(u0, u1, u2))))
-        iv0 = max(0, int(math.floor(min(v0, v1, v2))))
-        iv1 = min(nv - 1, int(math.ceil(max(v0, v1, v2))))
-        if iu1 < iu0 or iv1 < iv0:
-            continue
-        denom = (v1 - v2) * (u0 - u2) + (u2 - u1) * (v0 - v2)
-        if abs(denom) < 1e-12:
-            continue
-        us = np.arange(iu0, iu1 + 1, dtype=np.float64) + 0.5
-        vs = np.arange(iv0, iv1 + 1, dtype=np.float64) + 0.5
-        uu, vv = np.meshgrid(us, vs)
-        w0 = ((v1 - v2) * (uu - u2) + (u2 - u1) * (vv - v2)) / denom
-        w1 = ((v2 - v0) * (uu - u2) + (u0 - u2) * (vv - v2)) / denom
-        w2 = 1.0 - w0 - w1
-        inside = (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6)
-        grid[iv0 : iv1 + 1, iu0 : iu1 + 1] |= inside
+    # Vectorized pre-filter skipping zero-area projected triangles (edge-on to flow_axis)
+    area2 = np.abs(
+        (tri_u[:, 1] - tri_u[:, 0]) * (tri_v[:, 2] - tri_v[:, 0])
+        - (tri_u[:, 2] - tri_u[:, 0]) * (tri_v[:, 1] - tri_v[:, 0])
+    )
+    valid = area2 > 1e-6
+    if not np.any(valid):
+        return 0.0
+    tu = tri_u[valid]
+    tv = tri_v[valid]
 
-    return float(np.count_nonzero(grid)) * (px * px)
+    # Fast C-backed PIL polygon rasterization (<50 ms even on 250k triangles!)
+    try:
+        from PIL import Image, ImageDraw
+
+        img = Image.new("1", (nu, nv), 0)
+        draw = ImageDraw.Draw(img)
+        coords_arr = np.stack([tu, tv], axis=2).tolist()
+        for poly in coords_arr:
+            draw.polygon([(poly[0][0], poly[0][1]), (poly[1][0], poly[1][1]), (poly[2][0], poly[2][1])], fill=1)
+        return float(np.count_nonzero(np.asarray(img, dtype=bool))) * (px * px)
+    except Exception:
+        grid = np.zeros((nv, nu), dtype=bool)
+        for k in range(len(tu)):
+            u0, u1, u2 = tu[k]
+            v0, v1, v2 = tv[k]
+            iu0 = max(0, int(math.floor(min(u0, u1, u2))))
+            iu1 = min(nu - 1, int(math.ceil(max(u0, u1, u2))))
+            iv0 = max(0, int(math.floor(min(v0, v1, v2))))
+            iv1 = min(nv - 1, int(math.ceil(max(v0, v1, v2))))
+            if iu1 < iu0 or iv1 < iv0:
+                continue
+            denom = (v1 - v2) * (u0 - u2) + (u2 - u1) * (v0 - v2)
+            if abs(denom) < 1e-12:
+                continue
+            us = np.arange(iu0, iu1 + 1, dtype=np.float64) + 0.5
+            vs = np.arange(iv0, iv1 + 1, dtype=np.float64) + 0.5
+            uu, vv = np.meshgrid(us, vs)
+            w0 = ((v1 - v2) * (uu - u2) + (u2 - u1) * (vv - v2)) / denom
+            w1 = ((v2 - v0) * (uu - u2) + (u0 - u2) * (vv - v2)) / denom
+            w2 = 1.0 - w0 - w1
+            grid[iv0 : iv1 + 1, iu0 : iu1 + 1] |= (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6)
+        return float(np.count_nonzero(grid)) * (px * px)
 
 
 def _normalize_mesh_to_meters(mesh: trimesh.Trimesh, unit: str = "auto") -> Tuple[trimesh.Trimesh, float]:
@@ -132,16 +173,22 @@ def _prepare_component_stls(
     _, scale = _normalize_mesh_to_meters(combined_raw, unit=unit)
 
     patch_stls: Dict[str, Path] = {}
+    used_pnames: set[str] = set()
     scaled_meshes: List[trimesh.Trimesh] = []
     for comp_name, raw_m in components.items():
-        pname = _safe_patch_name(comp_name)
+        base_pname = _safe_patch_name(comp_name)
+        pname = base_pname
+        suffix_idx = 2
+        while pname in used_pnames:
+            pname = f"{base_pname}_{suffix_idx}"
+            suffix_idx += 1
+        used_pnames.add(pname)
         m = raw_m.copy()
         if scale != 1.0:
             m.apply_scale(scale)
         # Ensure clean ASCII STL with explicit solid name matching patch name
         stl_path = stl_out_dir / f"{pname}.stl"
         ascii_bytes = trimesh.exchange.stl.export_stl_ascii(m)
-        # Replace default solid header with explicit patch name
         lines = ascii_bytes.splitlines()
         if lines and lines[0].startswith("solid"):
             lines[0] = f"solid {pname}"
@@ -960,7 +1007,7 @@ def parse_residuals(log_path: Path):
     return res
 
 def parse_checkmesh(log_path: Path):
-    info = {"cells": 0, "max_non_ortho": 0.0, "max_skewness": 0.0, "mesh_ok": False}
+    info = {"cells": 0, "max_non_ortho": 0.0, "max_skewness": 0.0, "failed_checks": -1, "mesh_ok": False}
     if not log_path.exists():
         return info
     txt = log_path.read_text(errors="ignore")
@@ -970,7 +1017,12 @@ def parse_checkmesh(log_path: Path):
     if m: info["max_non_ortho"] = float(m.group(1))
     m = re.search(r"Max skewness\s*=\s*([0-9.eE+\-]+)", txt)
     if m: info["max_skewness"] = float(m.group(1))
-    info["mesh_ok"] = ("Mesh OK." in txt)
+    m_fail = re.search(r"Failed\s+(\d+)\s+mesh\s+checks?", txt, flags=re.IGNORECASE)
+    if m_fail:
+        info["failed_checks"] = int(m_fail.group(1))
+    elif "Mesh OK." in txt:
+        info["failed_checks"] = 0
+    info["mesh_ok"] = ("Mesh OK." in txt) and (info["failed_checks"] == 0)
     return info
 
 def parse_yplus():
@@ -999,12 +1051,18 @@ def parse_yplus():
         "mean": round(float(np.mean([v[3] for v in vals])), 2),
     }
 
+def _strip_foam_comments(txt: str) -> str:
+    """Remove OpenFOAM C/C++ style `/* ... */` and `// ...` comments before dictionary parsing."""
+    txt = re.sub(r"/\*.*?\*/", "", txt, flags=re.S)
+    txt = re.sub(r"//[^\n]*", "", txt)
+    return txt
+
 # 4. Extract axial drag distribution dF_d/dx directly from reconstructed boundary face force & center fields!
 def parse_foam_patch_vectors(field_path: Path, target_patches):
     """Parse OpenFOAM ASCII volVectorField boundaryField nonuniform List<vector> for target patches."""
     if not field_path.exists():
         return {}
-    txt = field_path.read_text(errors="ignore")
+    txt = _strip_foam_comments(field_path.read_text(errors="ignore"))
     bf_idx = txt.find("boundaryField")
     if bf_idx < 0:
         return {}
@@ -1015,7 +1073,6 @@ def parse_foam_patch_vectors(field_path: Path, target_patches):
         if not m:
             continue
         start = m.end()
-        # Extract matching brace block
         depth = 1
         i = start
         while i < len(sub) and depth > 0:
@@ -1037,6 +1094,7 @@ def parse_foam_patch_vectors(field_path: Path, target_patches):
 latest = find_latest_time_dir(case_dir)
 axial_bins = []
 drag_hotspots = []
+force_field_scale_warning = None
 if latest is not None:
     c_vecs = parse_foam_patch_vectors(latest / "C", patches)
     f_vecs = parse_foam_patch_vectors(latest / "force", patches)
@@ -1051,10 +1109,16 @@ if latest is not None:
     if all_pts:
         pts = np.vstack(all_pts)
         fds = np.concatenate(all_fd)
-        # Check whether `force` field is total force (N) or force density: scale to match fd_tot cleanly!
+        # Validate wall force field sign and magnitude before rescaling to fd_tot
         raw_sum = float(np.sum(fds))
         if abs(raw_sum) > 1e-9:
-            fds = fds * (fd_tot / raw_sum)
+            if (raw_sum * fd_tot) <= 0.0:
+                force_field_scale_warning = f"Wall force field sum ({raw_sum:.3f} N) has opposite sign to integrated drag ({fd_tot:.3f} N); skipping blind sign flip."
+            else:
+                ratio_f = fd_tot / raw_sum
+                if abs(ratio_f - 1.0) > 0.15:
+                    force_field_scale_warning = f"Wall force field sum ({raw_sum:.3f} N) differs from integrated drag ({fd_tot:.3f} N) by {abs(ratio_f - 1.0)*100:.1f}%."
+                fds = fds * ratio_f
         xmin, xmax = float(pts[:, 0].min()), float(pts[:, 0].max())
         n_bins = 24
         edges = np.linspace(xmin, xmax, n_bins + 1)
@@ -1175,11 +1239,16 @@ def _brace_block(txt, start):
     return txt[start:i - 1]
 
 def parse_patch_scalars(field_path: Path, pname: str, n: int):
-    txt = field_path.read_text(errors="ignore")
-    m = re.search(rf"\b{re.escape(pname)}\s*\{{", txt[txt.find("boundaryField"):])
+    if not field_path.exists():
+        return None
+    txt = _strip_foam_comments(field_path.read_text(errors="ignore"))
+    bf_idx = txt.find("boundaryField")
+    if bf_idx < 0:
+        return None
+    m = re.search(rf"\b{re.escape(pname)}\s*\{{", txt[bf_idx:])
     if not m:
         return None
-    blk = _brace_block(txt, txt.find("boundaryField") + m.end())
+    blk = _brace_block(txt, bf_idx + m.end())
     ml = re.search(r"nonuniform\s+List<scalar>\s*\d+\s*\((.*?)\)\s*;", blk, re.S)
     if ml:
         return np.array(ml.group(1).split(), dtype=np.float64)
@@ -1191,22 +1260,44 @@ def parse_patch_scalars(field_path: Path, pname: str, n: int):
 def wall_cell_scalars(txt, pname, n):
     """Internal-field value of the cell that owns each face of patch `pname`."""
     mesh = case_dir / "constant" / "polyMesh"
-    mb = re.search(rf"\b{re.escape(pname)}\s*\{{", (mesh / "boundary").read_text(errors="ignore"))
+    bnd_path = mesh / "boundary"
+    own_path = mesh / "owner"
+    if not bnd_path.exists() or not own_path.exists():
+        return None
+    bnd_txt = _strip_foam_comments(bnd_path.read_text(errors="ignore"))
+    mb = re.search(rf"\b{re.escape(pname)}\s*\{{", bnd_txt)
     mi = re.search(r"internalField\s+nonuniform\s+List<scalar>\s*\d+\s*\((.*?)\)\s*;", txt, re.S)
     if not mb or not mi:
         return None
-    blk = _brace_block((mesh / "boundary").read_text(errors="ignore"), mb.end())
-    start = int(re.search(r"startFace\s+(\d+)", blk).group(1))
-    if int(re.search(r"nFaces\s+(\d+)", blk).group(1)) != n:
+    blk = _brace_block(bnd_txt, mb.end())
+    m_sf = re.search(r"startFace\s+(\d+)", blk)
+    m_nf = re.search(r"nFaces\s+(\d+)", blk)
+    if not m_sf or not m_nf:
         return None
-    own_txt = (mesh / "owner").read_text(errors="ignore")
-    mo = re.search(r"\n\s*\d+\s*\((.*?)\)", own_txt[own_txt.find("}"):], re.S)
+    start = int(m_sf.group(1))
+    if int(m_nf.group(1)) != n:
+        return None
+    own_txt = _strip_foam_comments(own_path.read_text(errors="ignore"))
+    # Skip FoamFile { ... } header block cleanly before locating the owner list
+    m_hdr = re.search(r"FoamFile\s*\{", own_txt)
+    search_from = 0
+    if m_hdr:
+        hdr_blk = _brace_block(own_txt, m_hdr.end())
+        search_from = m_hdr.end() + len(hdr_blk) + 1
+    mo = re.search(r"\b\d+\s*\((.*?)\)", own_txt[search_from:], re.S)
+    if not mo:
+        return None
     owner = np.array(mo.group(1).split(), dtype=np.int64)
-    return np.array(mi.group(1).split(), dtype=np.float64)[owner[start:start + n]]
+    if start + n > len(owner):
+        return None
+    internal_vals = np.array(mi.group(1).split(), dtype=np.float64)
+    return internal_vals[owner[start:start + n]]
 
 def parse_internal_vectors(field_path: Path):
-    txt = field_path.read_text(errors="ignore")
-    m = re.search(r"internalField\s+nonuniform\s+List<vector>\s*\d+\s*\((.*?)\n\)\s*;", txt, re.S)
+    if not field_path.exists():
+        return None
+    txt = _strip_foam_comments(field_path.read_text(errors="ignore"))
+    m = re.search(r"internalField\s+nonuniform\s+List<vector>\s*\d+\s*\((.*?)\)\s*;", txt, re.S)
     if not m:
         return None
     return np.array(m.group(1).replace("(", " ").replace(")", " ").split(), dtype=np.float64).reshape(-1, 3)
@@ -1250,6 +1341,7 @@ result = {
     "components": comp_breakdown,
     "axial_bins": axial_bins,
     "drag_hotspots": drag_hotspots,
+    "force_field_scale_warning": force_field_scale_warning,
     "slice_y0": slice_y0_stats,
     "slice_z0": slice_z0_stats,
     "history": {
@@ -1277,22 +1369,20 @@ def _render_cfd_diagnostics_plot(
     speed_mps: float,
     a_frontal_m2: float,
     rho: float,
+    flow_sign_x: int = -1,
     hull_mesh_m: Optional[trimesh.Trimesh] = None,
     scale_to_mm: float = 1000.0,
-) -> None:
-    """Render a crisp 4-panel OpenFOAM RANS drag & wake diagnostic figure."""
-    fig, axes = plt.subplots(2, 2, figsize=(14.4, 9.4), dpi=145)
-    fig.patch.set_facecolor("#0f172a")
-    for ax in axes.flat:
-        ax.set_facecolor("#1e293b")
-        ax.tick_params(colors="#cbd5e1", labelsize=8.3)
-        for sp in ax.spines.values():
-            sp.set_color("#334155")
-
+) -> List[Path]:
+    """Render clean single-chart Veriment light-theme OpenFOAM RANS diagnostic PNGs (1 chart per image)."""
     q_dyn = 0.5 * rho * speed_mps * speed_mps
     yc_m = float(summary["bounds_m"]["center"][1])
+    nose_lbl = "+X = Nose" if flow_sign_x < 0 else "-X = Nose"
+    axial_dir_lbl = "+X = Nose -> -X = Tail" if flow_sign_x < 0 else "-X = Nose -> +X = Tail"
+    out_dir = plot_path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    extra_plots: List[Path] = []
 
-    # Extract exact hull cross-section polygon at Y=yc_m for crisp NASA-style silhouette overlay
+    # Extract exact hull cross-section polygon at Y=yc_m for silhouette overlay
     hull_y0_polys: List[np.ndarray] = []
     if hull_mesh_m is not None:
         try:
@@ -1304,10 +1394,63 @@ def _render_cfd_diagnostics_plot(
         except Exception:
             pass
 
-    def _plot_slice(ax: Any, npz_file: Path, field_key: str, axis2: str, cmap: str, vmin: float, vmax: float, cbar_lbl: str, panel_title: str) -> None:
+    cd_val = summary["drag_total_N"] / max(q_dyn * a_frontal_m2, 1e-6)
+
+    # Primary Chart (plot_path): Per-Component Drag Waterfall OR RANS Convergence History (1 chart!)
+    fig_br, ax_br = plt.subplots(figsize=(7.6, 5.2), dpi=150)
+    pal = apply_veriment_plot_style(
+        fig_br,
+        ax_br,
+        theme="light",
+        grid_axis="x",
+        despine_top_right=True,
+    )
+    comps = summary.get("components", [])
+    if len(comps) > 1:
+        top_c = comps[:9]
+        names = [c["name"][:24] for c in top_c]
+        p_vals = np.array([float(c["drag_pressure_N"]) for c in top_c])
+        v_vals = np.array([float(c["drag_viscous_N"]) for c in top_c])
+        yy = np.arange(len(names))
+        ax_br.barh(yy, p_vals, color="#D97706", alpha=0.90, height=0.58, label="Pressure (Form/Wake)")
+        ax_br.barh(yy, v_vals, left=np.maximum(0.0, p_vals), color=pal["primary"], alpha=0.90, height=0.58, label="Viscous (Skin Friction)")
+        ax_br.set_yticks(yy)
+        ax_br.set_yticklabels(names, fontsize=9.0, color=pal["fg"])
+        ax_br.invert_yaxis()
+        ax_br.axvline(0.0, color=pal["spine"], lw=0.8)
+        max_bar = max([max(float(c["drag_total_N"]), float(c["drag_pressure_N"]), 0.0) for c in top_c] + [1.0])
+        min_bar = min([min(float(c["drag_total_N"]), float(c["drag_pressure_N"]), 0.0) for c in top_c] + [0.0])
+        ax_br.set_xlim(min_bar * 1.15 if min_bar < 0 else 0.0, max_bar * 1.38)
+        for i, c in enumerate(top_c):
+            x_txt = max(float(c["drag_total_N"]), float(c["drag_pressure_N"]), 0.0) + max_bar * 0.025
+            ax_br.text(x_txt, i, f"{c['drag_total_N']:.1f} N ({c['share_pct']:.0f}%)", va="center", color=pal["fg"], fontsize=8.4)
+        ax_br.set_xlabel("Drag Force Contribution (N)", color=pal["fg"], fontsize=10.0)
+        ax_br.set_title(
+            f"Drag Breakdown — {title[:32]}\n(Fd={summary['drag_total_N']:.1f} N, Cd={cd_val:.3f}, Form={summary['pressure_drag_share_pct']:.0f}%)",
+            color=pal["fg"], fontsize=11.0, fontweight="bold", pad=10,
+        )
+        ax_br.legend(frameon=True, facecolor=pal["ax_bg"], edgecolor=pal["grid"], fontsize=8.4, loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2)
+    else:
+        hist = summary.get("history", {})
+        it = np.array(hist.get("iter", []))
+        denom = max(q_dyn * a_frontal_m2, 1e-6)
+        ax_br.grid(True, axis="both", color=pal["grid"], lw=0.75)
+        ax_br.plot(it, np.array(hist.get("drag_total_N", [])) / denom, color=pal["tertiary"], lw=2.0, label=f"Total Cd ({summary['drag_total_N']/denom:.3f})")
+        ax_br.plot(it, np.array(hist.get("drag_pressure_N", [])) / denom, color="#D97706", lw=1.6, ls="--", label=f"Pressure Cd ({summary['drag_pressure_N']/denom:.3f})")
+        ax_br.plot(it, np.array(hist.get("drag_viscous_N", [])) / denom, color=pal["primary"], lw=1.5, ls=":", label=f"Viscous Cd ({summary['drag_viscous_N']/denom:.3f})")
+        ax_br.set_xlabel("SIMPLE Iteration", color=pal["fg"], fontsize=10.0)
+        ax_br.set_ylabel("Drag Coefficient Cd", color=pal["fg"], fontsize=10.0)
+        ax_br.set_title(
+            f"RANS Convergence — {title[:32]}\n(Fd={summary['drag_total_N']:.1f} N, Cd={cd_val:.3f}, Osc={summary['drag_oscillation_pct']:.2f}%)",
+            color=pal["fg"], fontsize=11.0, fontweight="bold", pad=10,
+        )
+        ax_br.legend(frameon=True, facecolor=pal["ax_bg"], edgecolor=pal["grid"], fontsize=8.6, loc="best")
+    fig_br.tight_layout()
+    fig_br.savefig(plot_path, facecolor=pal["fig_bg"], bbox_inches="tight")
+    plt.close(fig_br)
+
+    def _save_slice_png(out_png: Path, npz_file: Path, field_key: str, axis2: str, cmap: str, vmin: float, vmax: float, cbar_lbl: str, panel_title: str) -> None:
         if not npz_file.exists():
-            ax.text(0.5, 0.5, "Slice data unavailable", ha="center", va="center", color="#94a3b8", transform=ax.transAxes)
-            ax.set_title(panel_title, color="#f8fafc", fontsize=9.2, fontweight="bold")
             return
         with np.load(npz_file) as d:
             x = d["x"] * scale_to_mm
@@ -1316,6 +1459,16 @@ def _render_cfd_diagnostics_plot(
             u_str = d["u_stream_norm"]
         if len(x) < 12:
             return
+        fig_s, ax = plt.subplots(figsize=(7.6, 5.0), dpi=150)
+        pal_s = apply_veriment_plot_style(
+            fig_s,
+            ax,
+            theme="light",
+            title=panel_title,
+            xlabel=f"Axial X (mm, {nose_lbl})",
+            ylabel="Vertical Z (mm)" if axis2 == "z" else "Lateral Y (mm)",
+            grid_axis="both",
+        )
         tri = Triangulation(x, y2)
         pts_xy = np.column_stack([x, y2])
         e0 = np.linalg.norm(pts_xy[tri.triangles[:, 0]] - pts_xy[tri.triangles[:, 1]], axis=1)
@@ -1324,30 +1477,28 @@ def _render_cfd_diagnostics_plot(
         max_e = np.maximum(np.maximum(e0, e1), e2)
         med_e = float(np.median(max_e))
         tri.set_mask(max_e > max(med_e * 3.2, 22.0))
-
         cf = ax.tricontourf(tri, val, levels=28, cmap=cmap, vmin=vmin, vmax=vmax, extend="both")
-        # Highlight reverse-flow wake recirculation pocket (u_stream < 0) in bright magenta!
         if np.any(u_str < -0.02):
             try:
-                ax.tricontour(tri, u_str, levels=[0.0], colors=["#f472b6"], linewidths=1.5, linestyles="--")
+                ax.tricontour(tri, u_str, levels=[0.0], colors=["#DB2777"], linewidths=1.5, linestyles="--")
             except Exception:
                 pass
-        # Draw crisp CAD hull cross-section silhouette on top of slice
         if axis2 == "z" and hull_y0_polys:
             for poly in hull_y0_polys:
-                ax.fill(poly[:, 0], poly[:, 1], facecolor="#0f172a", edgecolor="#e2e8f0", lw=1.2, zorder=6)
-        cb = fig.colorbar(cf, ax=ax, fraction=0.040, pad=0.025, shrink=0.86)
-        cb.set_label(cbar_lbl, color="#e2e8f0", fontsize=7.8)
-        cb.ax.tick_params(colors="#cbd5e1", labelsize=7.4)
+                ax.fill(poly[:, 0], poly[:, 1], facecolor="#FFFFFF", edgecolor=pal_s["fg"], lw=1.2, zorder=6)
+        cb = fig_s.colorbar(cf, ax=ax, fraction=0.042, pad=0.03, shrink=0.88)
+        cb.set_label(cbar_lbl, color=pal_s["fg"], fontsize=8.8)
+        cb.ax.tick_params(colors=pal_s["fg"], labelsize=8.0)
         ax.set_aspect("equal", "box")
-        ax.set_xlabel("Axial X (mm, +X = Nose)", color="#e2e8f0", fontsize=8.4)
-        ax.set_ylabel("Vertical Z (mm)" if axis2 == "z" else "Lateral Y (mm)", color="#e2e8f0", fontsize=8.4)
-        ax.set_title(panel_title, color="#f8fafc", fontsize=9.2, fontweight="bold", pad=7)
+        fig_s.tight_layout()
+        fig_s.savefig(out_png, facecolor=pal_s["fig_bg"])
+        plt.close(fig_s)
+        extra_plots.append(out_png)
 
-    # Panel 1: Side Centerline (Y=0) Velocity Magnitude + Wake Recirculation
+    # Extra Chart 2: Velocity slice
     sy = summary.get("slice_y0") or {}
-    _plot_slice(
-        axes[0, 0],
+    _save_slice_png(
+        out_dir / "openfoam_cfd_velocity.png",
         work_out_dir / "sliceY0.npz",
         "umag_norm",
         "z",
@@ -1355,12 +1506,12 @@ def _render_cfd_diagnostics_plot(
         0.0,
         1.45,
         "|U| / U_inf",
-        f"Centerline (Y=0) Velocity |U|/U∞  (Wake={sy.get('wake_recirc_length_m', 0)*1000:.0f} mm)",
+        f"Centerline (Y=0) Velocity |U|/U∞ (Wake={sy.get('wake_recirc_length_m', 0)*1000:.0f} mm)",
     )
 
-    # Panel 2: Side Centerline (Y=0) Static Pressure Coefficient Cp
-    _plot_slice(
-        axes[0, 1],
+    # Extra Chart 3: Pressure Cp slice
+    _save_slice_png(
+        out_dir / "openfoam_cfd_pressure.png",
         work_out_dir / "sliceY0.npz",
         "cp",
         "z",
@@ -1371,24 +1522,30 @@ def _render_cfd_diagnostics_plot(
         "Centerline (Y=0) Pressure Cp (Red=Stag, Blue=Suction)",
     )
 
-    # Panel 3: Axial Drag Distribution dF_d/dx along hull X (mm)
-    ax_ax = axes[1, 0]
+    # Extra Chart 4: Axial Drag Distribution
     bins = summary.get("axial_bins", [])
     if bins:
+        axial_png = out_dir / "openfoam_cfd_axial_drag.png"
+        fig_ax, ax_ax = plt.subplots(figsize=(7.6, 4.8), dpi=150)
+        pal_a = apply_veriment_plot_style(
+            fig_ax,
+            ax_ax,
+            theme="light",
+            title="Axial Drag Distribution (Red=Drag Peak, Green=Recovery)",
+            xlabel=f"Hull Axial Station X (mm, {axial_dir_lbl})",
+            ylabel="Section Drag Force ΔFx (N)",
+            grid_axis="both",
+            despine_top_right=True,
+        )
         xs = np.array([b["x_mid_m"] * scale_to_mm for b in bins])
         dfs = np.array([b["drag_N"] for b in bins])
         w_mm = max(5.0, (bins[0]["x_end_m"] - bins[0]["x_start_m"]) * scale_to_mm * 0.85)
-        cols = ["#ef4444" if v > 0 else "#22c55e" for v in dfs]
-        ax_ax.bar(xs, dfs, width=w_mm, color=cols, alpha=0.88, edgecolor="#0f172a", lw=0.6)
-        ax_ax.axhline(0.0, color="#94a3b8", lw=0.9)
-        ax_ax.grid(True, color="#334155", alpha=0.45)
+        cols = ["#DC2626" if v > 0 else pal_a["tertiary"] for v in dfs]
+        ax_ax.bar(xs, dfs, width=w_mm, color=cols, alpha=0.88, edgecolor="none")
+        ax_ax.axhline(0.0, color=pal_a["spine"], lw=0.9)
         y_lo = min(0.0, float(dfs.min()) * 1.15)
-        y_hi = max(1.0, float(dfs.max()) * 1.28)
+        y_hi = max(1.0, float(dfs.max()) * 1.32)
         ax_ax.set_ylim(y_lo, y_hi)
-        ax_ax.set_xlabel("Hull Axial Station X (mm, +X = Nose → -X = Tail)", color="#e2e8f0", fontsize=8.4)
-        ax_ax.set_ylabel("Section Drag Force ΔFx (N)", color="#e2e8f0", fontsize=8.4)
-        ax_ax.set_title("Axial Drag Distribution (Red=Drag Peak, Green=Recovery)", color="#f8fafc", fontsize=9.2, fontweight="bold")
-        # Annotate top 2 axial drag peaks cleanly inside headroom (stagger if horizontally adjacent)
         top_idx = list(np.argsort(dfs)[::-1][:2])
         x_span = max(float(xs.max() - xs.min()), 1.0)
         for rank_k, idx in enumerate(top_idx):
@@ -1405,60 +1562,16 @@ def _render_cfd_diagnostics_plot(
                     textcoords="offset points",
                     ha="center",
                     va="bottom",
-                    color="#fca5a5",
-                    fontsize=7.5,
+                    color="#B91C1C",
+                    fontsize=8.0,
                     fontweight="bold",
                 )
-    else:
-        ax_ax.text(0.5, 0.5, "Axial wall force bins unavailable", ha="center", va="center", color="#94a3b8", transform=ax_ax.transAxes)
+        fig_ax.tight_layout()
+        fig_ax.savefig(axial_png, facecolor=pal_a["fig_bg"])
+        plt.close(fig_ax)
+        extra_plots.append(axial_png)
 
-    # Panel 4: Component Pressure vs Viscous Breakdown OR Convergence History
-    ax_br = axes[1, 1]
-    comps = summary.get("components", [])
-    if len(comps) > 1:
-        top_c = comps[:9]
-        names = [c["name"][:24] for c in top_c]
-        p_vals = np.array([c["drag_pressure_N"] for c in top_c])
-        v_vals = np.array([c["drag_viscous_N"] for c in top_c])
-        yy = np.arange(len(names))
-        ax_br.barh(yy, p_vals, color="#f97316", alpha=0.92, label="Pressure (Form/Wake) Drag")
-        ax_br.barh(yy, v_vals, left=np.maximum(0.0, p_vals), color="#38bdf8", alpha=0.92, label="Viscous (Skin Friction)")
-        ax_br.set_yticks(yy)
-        ax_br.set_yticklabels(names, fontsize=8.2)
-        ax_br.invert_yaxis()
-        ax_br.axvline(0.0, color="#94a3b8", lw=0.8)
-        ax_br.grid(True, axis="x", color="#334155", alpha=0.45)
-        for i, c in enumerate(top_c):
-            x_txt = max(c["drag_total_N"], c["drag_pressure_N"], 0.0) + max(0.2, 0.02 * abs(summary["drag_total_N"]))
-            ax_br.text(x_txt, i, f"{c['drag_total_N']:.1f} N ({c['share_pct']:.0f}%)", va="center", color="#f1f5f9", fontsize=8.0)
-        ax_br.set_xlabel("Drag Force Contribution (N)", color="#e2e8f0", fontsize=8.5)
-        ax_br.set_title(
-            f"Per-Component Drag Waterfall (Form={summary['pressure_drag_share_pct']:.0f}% / Viscous={summary['viscous_drag_share_pct']:.0f}%)",
-            color="#f8fafc", fontsize=9.4, fontweight="bold",
-        )
-        ax_br.legend(facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8.0, loc="lower right")
-    else:
-        # Single-body convergence history (Cd total / pressure / viscous)
-        hist = summary.get("history", {})
-        it = np.array(hist.get("iter", []))
-        denom = max(q_dyn * a_frontal_m2, 1e-6)
-        ax_br.plot(it, np.array(hist.get("drag_total_N", [])) / denom, color="#22c55e", lw=2.0, label=f"Total Cd ({summary['drag_total_N']/denom:.3f})")
-        ax_br.plot(it, np.array(hist.get("drag_pressure_N", [])) / denom, color="#f97316", lw=1.6, ls="--", label=f"Pressure Cd ({summary['drag_pressure_N']/denom:.3f})")
-        ax_br.plot(it, np.array(hist.get("drag_viscous_N", [])) / denom, color="#38bdf8", lw=1.5, ls=":", label=f"Viscous Cd ({summary['drag_viscous_N']/denom:.3f})")
-        ax_br.grid(True, color="#334155", alpha=0.45)
-        ax_br.set_xlabel("SIMPLE Iteration", color="#e2e8f0", fontsize=8.5)
-        ax_br.set_ylabel("Drag Coefficient Cd", color="#e2e8f0", fontsize=8.5)
-        ax_br.set_title(f"RANS Convergence History (Osc={summary['drag_oscillation_pct']:.2f}%, {summary['mesh'].get('cells', 0):,} cells)", color="#f8fafc", fontsize=9.4, fontweight="bold")
-        ax_br.legend(facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8.2)
-
-    cd_val = summary["drag_total_N"] / max(q_dyn * a_frontal_m2, 1e-6)
-    fig.suptitle(
-        f"{title[:52]}  |  U={speed_mps:.2f} m/s  |  Fd={summary['drag_total_N']:.1f} N (P={summary['drag_pressure_N']:.1f}, V={summary['drag_viscous_N']:.1f})  |  Cd={cd_val:.3f} (A={a_frontal_m2*1e4:.1f} cm²)",
-        color="#f8fafc", fontsize=9.8, fontweight="bold", y=0.985,
-    )
-    fig.tight_layout(rect=[0, 0, 1, 0.96])
-    fig.savefig(plot_path, facecolor=fig.get_facecolor())
-    plt.close(fig)
+    return extra_plots
 
 
 def _generate_drag_reduction_culprits(
@@ -1473,16 +1586,51 @@ def _generate_drag_reduction_culprits(
     """Turn raw OpenFOAM pressure/viscous/component/axial data into concrete CAD design recommendations."""
     culprits: List[Culprit] = []
 
+    mesh_info = summary.get("mesh") or {}
+    mesh_problems: List[str] = []
+    if "mesh_ok" in mesh_info and not mesh_info.get("mesh_ok", False):
+        mesh_problems.append("checkMesh did NOT report 'Mesh OK.'")
+    fc_cnt = mesh_info.get("failed_checks")
+    if fc_cnt is not None and int(fc_cnt) != 0:
+        mesh_problems.append(f"failed_checks={int(fc_cnt)} (must be 0)")
+    skew_v = float(mesh_info.get("max_skewness", 0.0))
+    if skew_v >= 4.0:
+        mesh_problems.append(f"max_skewness={skew_v:.2f} (>= 4.0)")
+    no_v = float(mesh_info.get("max_non_ortho", 0.0))
+    if no_v >= 70.0:
+        mesh_problems.append(f"max_non_ortho={no_v:.1f}° (>= 70.0°)")
+    if mesh_problems:
+        culprits.append(
+            Culprit(
+                entity="OpenFOAM_CheckMesh_Quality",
+                message=f"OpenFOAM checkMesh quality gate FAILED: {'; '.join(mesh_problems)}!",
+                severity=Status.FAIL,
+                suggested_fix="Fix sharp/non-manifold CAD slivers or tighten snappyHexMesh surface/layer controls until checkMesh reports 'Mesh OK.' with skewness < 4.0 and non-orthogonality < 70°.",
+            )
+        )
+
     if not converged:
+        diag = summary.get("convergence_diagnostics") or []
+        diag_str = f" [{'; '.join(diag)}]" if diag else ""
         culprits.append(
             Culprit(
                 entity="OpenFOAM_Convergence",
                 message=(
-                    f"RANS convergence guard tripped (drag_osc={summary['drag_oscillation_pct']:.2f}%, "
+                    f"RANS convergence guard tripped{diag_str} (drag_osc={summary['drag_oscillation_pct']:.2f}%, "
                     f"residuals={summary.get('residuals', {})}). Treat drag numbers as directional until mesh/iterations are refined."
                 ),
-                severity=Status.MARGINAL,
-                suggested_fix="Re-run with `mesh_level='standard'` or `'fine'` and >= 450 SIMPLE iterations.",
+                severity=Status.FAIL if mesh_problems else Status.MARGINAL,
+                suggested_fix="Re-run with `mesh_level='standard'` or `'fine'`, clean mesh quality, and >= 450 SIMPLE iterations.",
+            )
+        )
+
+    if summary.get("force_field_scale_warning"):
+        culprits.append(
+            Culprit(
+                entity="OpenFOAM_ForceField_Parity",
+                message=str(summary["force_field_scale_warning"]),
+                severity=Status.WARN,
+                suggested_fix="Inspect OpenFOAM boundary `force` field vs integrated `forces_total` output.",
             )
         )
 
@@ -1587,9 +1735,14 @@ def build_result_scene(
 
     ext = hull_mesh_m.extents
     span = float(ext.max())
-    verts, faces = trimesh.remesh.subdivide_to_size(
-        hull_mesh_m.vertices, hull_mesh_m.faces, max_edge=max(span / 60.0, 1e-5), max_iter=10
-    )
+    if len(hull_mesh_m.faces) < 40000:
+        area_budget_edge = math.sqrt(max(float(hull_mesh_m.area), 1e-6) / 40000.0)
+        eff_max_edge = max(span / 60.0, area_budget_edge, 1e-5)
+        verts, faces = trimesh.remesh.subdivide_to_size(
+            hull_mesh_m.vertices, hull_mesh_m.faces, max_edge=eff_max_edge, max_iter=4
+        )
+    else:
+        verts, faces = hull_mesh_m.vertices, hull_mesh_m.faces
     with np.load(work_out / "surface_cp.npz") as d:
         cp = interpolate_to_vertices(d["xyz"], d["cp"], verts)
     lines: List[Dict[str, Any]] = []
@@ -1702,6 +1855,7 @@ def run_openfoam_cfd(
         (host_dir / "post_process.py").write_text(_CONTAINER_POST_PY, encoding="utf-8")
 
         # Run inside container native /tmp ext4 filesystem (5-10x faster than NTFS 9p mount!)
+        dx_p, dy_p, dz_p = _factor_procs_3d(int(n_procs))
         run_sh = f"""#!/usr/bin/env bash
 set -euo pipefail
 export OMPI_ALLOW_RUN_AS_ROOT=1
@@ -1710,26 +1864,34 @@ export OMP_NUM_THREADS=1
 WORK=/tmp/ag_foam_run_$$
 rm -rf "$WORK"
 mkdir -p "$WORK" /workspace/out
-trap 'tail -n 15 "$(ls -t "$WORK"/log.* 2>/dev/null | head -1)" >&2 || true' ERR
+_on_err() {{
+  cp "$WORK"/log.checkMesh "$WORK"/log.simpleFoam "$WORK"/log.snappyHexMesh /workspace/out/ 2>/dev/null || true
+  last_log="$(ls -t "$WORK"/log.* 2>/dev/null | head -1 || true)"
+  if [ -n "$last_log" ] && [ -f "$last_log" ]; then
+    tail -n 20 "$last_log" >&2 || true
+  fi
+}}
+trap _on_err ERR
 cp -r /workspace/case/* "$WORK"/
 cd "$WORK"
-MPI="mpirun --allow-run-as-root --oversubscribe"
+MPI=(mpirun --allow-run-as-root --oversubscribe)
 if [ -d "${{WM_PROJECT_DIR:-/none}}/lib/dummy" ]; then
   # conda-forge's build: MPICH, with stand-ins for its parallel and splitting libraries that have to be swapped out
   export CONDA_PREFIX="$WM_PROJECT_DIR"; set +u; . "$WM_PROJECT_DIR/etc/conda/activate.d/openfoam_activate.sh"; set -u
-  MPI="mpirun -genv LD_PRELOAD $(ls "$WM_PROJECT_DIR"/lib/mpich*/libPstream.so | tail -1)"
-  sed -i 's/^method .*/method simple; simpleCoeffs {{ n ({int(n_procs)} 1 1); delta 0.001; }}/' system/decomposeParDict
+  PSTREAM_SO="$(ls "$WM_PROJECT_DIR"/lib/mpich*/libPstream.so | tail -1)"
+  MPI=(mpirun -genv LD_PRELOAD "$PSTREAM_SO")
+  sed -i 's/^method .*/method simple; simpleCoeffs {{ n ({dx_p} {dy_p} {dz_p}); delta 0.001; }}/' system/decomposeParDict
 fi
 blockMesh > log.blockMesh 2>&1
 surfaceFeatureExtract > log.surfaceFeatureExtract 2>&1
 snappyHexMesh -overwrite > log.snappyHexMesh 2>&1
 checkMesh > log.checkMesh 2>&1 || true
 decomposePar -force > log.decomposePar 2>&1
-$MPI -np {int(n_procs)} simpleFoam -parallel > log.simpleFoam 2>&1
+"${{MPI[@]}}" -np {int(n_procs)} simpleFoam -parallel > log.simpleFoam 2>&1
 reconstructPar -latestTime > log.reconstructPar 2>&1
 postProcess -func writeCellCentres -latestTime > log.cellCentres 2>&1 || true
 python3 /workspace/post_process.py "$WORK" /workspace/out
-cp log.checkMesh log.simpleFoam /workspace/out/ 2>/dev/null || true
+cp log.checkMesh log.simpleFoam log.snappyHexMesh /workspace/out/ 2>/dev/null || true
 rm -rf "$WORK"
 """
         (host_dir / "run_foam.sh").write_text(run_sh, encoding="utf-8", newline="\n")
@@ -1745,14 +1907,22 @@ rm -rf "$WORK"
             timeout=timeout,
             container_name=f"veriment_foam_{os.getpid()}",
         )
+        work_out = host_dir / "out"
+        # Persist diagnostic logs into out_dir BEFORE TemporaryDirectory is deleted!
+        for log_name in ("log.checkMesh", "log.simpleFoam", "log.snappyHexMesh"):
+            src_log = work_out / log_name
+            if src_log.exists():
+                shutil.copy2(src_log, out_dir / log_name)
         if proc.returncode != 0:
             err_tail = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-2500:]
-            # Also capture log.simpleFoam / log.snappyHexMesh if copied
             raise RuntimeError(f"OpenFOAM container run failed (RC={proc.returncode}):\n{err_tail}")
 
-        work_out = host_dir / "out"
         summary = json.loads((work_out / "foam_summary.json").read_text(encoding="utf-8"))
         compute.after(asked, float((summary.get("mesh") or {}).get("cells") or 0), time.perf_counter() - t_run)
+        if (out_dir / "log.checkMesh").exists():
+            summary["checkmesh_log_path"] = str(out_dir / "log.checkMesh")
+        if (out_dir / "log.simpleFoam").exists():
+            summary["simplefoam_log_path"] = str(out_dir / "log.simpleFoam")
         summary["ran_on"] = getattr(proc, "ran_on", "")
         summary["bounds_m"] = case_info["bounds_m"]
         summary["dims_m"] = case_info["dims_m"]
@@ -1783,17 +1953,46 @@ rm -rf "$WORK"
                 summary["drag_total_N"] / max(q_dyn * analytical_frontal_area_m2, 1e-6), 4
             )
 
-        # Strict convergence sanity check
+        # Strict convergence & checkMesh quality sanity check
         res = summary.get("residuals", {})
         res_p = float(res.get("p", 1.0))
         res_u = max(float(res.get("Ux", 1.0)), float(res.get("Uy", 0.0)), float(res.get("Uz", 0.0)))
         osc = float(summary.get("drag_oscillation_pct", 100.0))
-        cells = int(summary.get("mesh", {}).get("cells", 0))
-        converged = (cells > 1000) and (osc <= 8.0) and (res_p <= 0.05) and (res_u <= 0.02) and (summary["drag_total_N"] > 0)
+        mesh_info = summary.get("mesh", {}) or {}
+        cells = int(mesh_info.get("cells", 0))
+        mesh_ok = bool(mesh_info.get("mesh_ok", False))
+        failed_checks = int(mesh_info.get("failed_checks", 0 if mesh_ok else -1))
+        max_skew = float(mesh_info.get("max_skewness", 0.0))
+        max_non_ortho = float(mesh_info.get("max_non_ortho", 0.0))
+
+        conv_diags: List[str] = []
+        if not mesh_ok:
+            conv_diags.append("checkMesh did not report Mesh OK.")
+        if failed_checks != 0:
+            conv_diags.append(f"checkMesh failed_checks={failed_checks}")
+        if max_skew >= 4.0:
+            conv_diags.append(f"max_skewness={max_skew:.2f} >= 4.0")
+        if max_non_ortho >= 70.0:
+            conv_diags.append(f"max_non_ortho={max_non_ortho:.1f} >= 70.0")
+        if cells <= 1000:
+            conv_diags.append(f"cells={cells} <= 1000")
+        if osc > 8.0:
+            conv_diags.append(f"drag_osc={osc:.2f}% > 8.0%")
+        if res_p > 0.05:
+            conv_diags.append(f"res_p={res_p:.3e} > 0.05")
+        if res_u > 0.02:
+            conv_diags.append(f"res_u={res_u:.3e} > 0.02")
+        if summary["drag_total_N"] <= 0:
+            conv_diags.append(f"drag_total_N={summary['drag_total_N']} <= 0")
+
+        mesh_quality_ok = mesh_ok and (failed_checks == 0) and (max_skew < 4.0) and (max_non_ortho < 70.0)
+        converged = mesh_quality_ok and (len(conv_diags) == 0)
+        summary["mesh_quality_ok"] = bool(mesh_quality_ok)
         summary["converged"] = bool(converged)
+        summary["convergence_diagnostics"] = conv_diags
 
         plot_path = out_dir / "openfoam_cfd_drag.png"
-        _render_cfd_diagnostics_plot(
+        extra_plots = _render_cfd_diagnostics_plot(
             summary,
             work_out,
             plot_path,
@@ -1801,9 +2000,11 @@ rm -rf "$WORK"
             speed_mps=speed_mps,
             a_frontal_m2=a_frontal_m2,
             rho=rho,
+            flow_sign_x=flow_sign_x,
             hull_mesh_m=combined_m,
         )
         summary["plot_path"] = str(plot_path)
+        summary["extra_plot_paths"] = [str(p) for p in extra_plots]
 
         pre = _mesh_preset(mesh_level)
         summary["method"] = {
@@ -1913,12 +2114,18 @@ def build_cfd_grade_card(design: DesignIR, summary: Dict[str, Any]) -> GradeCard
         converged=converged,
     )
 
-    # Optionally recompute vehicle top speed if a project hydrodynamics plugin is loaded
+    # Deterministically load project hydrodynamics plugin (do not rely on sys.modules import order!)
     v_cfd_bare = None
     v_cfd_teth = None
+    req_cruise = float(design.requirements.get("min_cruise_speed_mps", 1.5))
     if design.fluids:
         import sys as _sys
 
+        if design.solver_plugins:
+            try:
+                REGISTRY.load_project_plugins(design)
+            except Exception:
+                pass
         hyd_mod = next(
             (
                 m for m in list(_sys.modules.values())
@@ -1941,6 +2148,18 @@ def build_cfd_grade_card(design: DesignIR, summary: Dict[str, Any]) -> GradeCard
             v_cfd_teth = float(v_grid[int(np.argmin(np.abs(t_avail - ((dq_cfd + dq_ext) * v_grid**2 + dl_x * v_grid))))])
             summary["revised_v_max_bare_mps"] = round(v_cfd_bare, 2)
             summary["revised_v_max_tethered_mps"] = round(v_cfd_teth, 2)
+            if v_cfd_teth < req_cruise:
+                culprits.append(
+                    Culprit(
+                        entity="CFD_Top_Speed_Deficit",
+                        message=(
+                            f"CFD-revised tethered top speed ({v_cfd_teth:.2f} m/s; bare {v_cfd_bare:.2f} m/s) "
+                            f"falls below required cruise speed ({req_cruise:.2f} m/s)!"
+                        ),
+                        severity=Status.FAIL,
+                        suggested_fix="Reduce hull frontal area / form drag (streamline top drag culprit parts) or increase propulsion thrust.",
+                    )
+                )
 
     has_fail = any(c.severity == Status.FAIL for c in culprits)
     has_marg = any(c.severity == Status.MARGINAL for c in culprits)
@@ -1955,7 +2174,6 @@ def build_cfd_grade_card(design: DesignIR, summary: Dict[str, Any]) -> GradeCard
         Metric("Mesh Cells / Drag Osc", f"{summary['mesh'].get('cells', 0):,} / {summary['drag_oscillation_pct']:.2f}%", "", "<= 8.0% osc", status=Status.PASS if converged else Status.MARGINAL),
     ]
     if v_cfd_teth is not None:
-        req_cruise = float(design.requirements.get("min_cruise_speed_mps", 1.5))
         metrics.append(
             Metric(
                 "CFD-Revised Top Speed (Teth / Bare)",
@@ -1991,7 +2209,8 @@ def build_cfd_grade_card(design: DesignIR, summary: Dict[str, Any]) -> GradeCard
         culprits=culprits,
         artifacts=[
             a for a in [
-                ArtifactRef("OpenFOAM RANS Flow, Pressure & Drag Breakdown", summary.get("plot_path", ""), "image") if summary.get("plot_path") else None,
+                ArtifactRef("OpenFOAM Drag Breakdown / Convergence", summary.get("plot_path", ""), "image") if summary.get("plot_path") else None,
+                *[ArtifactRef(f"OpenFOAM CFD Chart ({Path(ep).stem})", ep, "image") for ep in (summary.get("extra_plot_paths") or []) if ep],
                 ArtifactRef("OpenFOAM Drag Diagnostics JSON", summary.get("report_path", ""), "json") if summary.get("report_path") else None,
             ] if a is not None
         ],
@@ -1999,9 +2218,38 @@ def build_cfd_grade_card(design: DesignIR, summary: Dict[str, Any]) -> GradeCard
     )
 
 
+def _check_cached_cfd_freshness(design: DesignIR, cfd_cfg: Dict[str, Any], cached_report: Path) -> Optional[Culprit]:
+    """Return a FAIL Culprit if CAD or system.yaml is newer than cached OpenFOAM report."""
+    mech = design.mechanical or {}
+    sources: List[Path] = []
+    if design.manifest_path.exists():
+        sources.append(design.manifest_path)
+    for raw_rel in (cfd_cfg.get("hull_stl"), cfd_cfg.get("assembly_sc"), mech.get("assembly_sc")):
+        if raw_rel:
+            p = design.resolve_path(raw_rel)
+            if p.exists():
+                sources.append(p)
+    if isinstance(cfd_cfg.get("component_stls"), dict):
+        for rel_p in cfd_cfg["component_stls"].values():
+            p = design.resolve_path(rel_p)
+            if p.exists():
+                sources.append(p)
+    rep_mt = cached_report.stat().st_mtime
+    for src in sources:
+        lag = src.stat().st_mtime - rep_mt
+        if lag > 90.0:
+            return Culprit(
+                entity=f"StaleCFDReport:{cached_report.name}",
+                message=f"Cached OpenFOAM report `{cached_report.name}` is older than `{src.name}` by {lag / 60.0:.1f} min — re-run CFD!",
+                severity=Status.FAIL,
+                suggested_fix="Re-run OpenFOAM CFD (`env-cfd`) after editing CAD or system.yaml.",
+            )
+    return None
+
+
 @REGISTRY.register(
     solver_id="openfoam_drag",
-    check_ids=["rov.cfd_rans_drag"],
+    check_ids=["rov.cfd_rans_drag", "fluids.cfd_rans_drag"],
     tier=Tier.T2_HEAVY_SIM,
     requires_backend="tier2_container",
     description="Parallel OpenFOAM k-omega SST RANS drag, pressure/viscous split, per-component breakdown & wake diagnostics.",
@@ -2016,12 +2264,38 @@ def run_openfoam_drag_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
         if cached_report.exists():
             try:
                 summary = json.loads(cached_report.read_text(encoding="utf-8"))
+                if not isinstance(summary, dict):
+                    raise ValueError(f"Expected JSON object in `{cached_report.name}`, got {type(summary).__name__}")
                 summary.setdefault("report_path", str(cached_report))
                 if not summary.get("plot_path") and (out_dir / "openfoam_cfd_drag.png").exists():
                     summary["plot_path"] = str(out_dir / "openfoam_cfd_drag.png")
-                return [build_cfd_grade_card(design, summary)]
-            except Exception:
-                pass
+                card = build_cfd_grade_card(design, summary)
+                stale_culp = _check_cached_cfd_freshness(design, cfd_cfg, cached_report)
+                if stale_culp is not None:
+                    card.culprits.append(stale_culp)
+                    card.status = Status.FAIL
+                return [card]
+            except Exception as exc:
+                return [
+                    GradeCard(
+                        check_id="rov.cfd_rans_drag",
+                        title="High-Fidelity OpenFOAM RANS Drag & Wake Diagnostics",
+                        discipline="fluids",
+                        tier=Tier.T2_HEAVY_SIM,
+                        status=Status.FAIL,
+                        summary=f"Corrupt cached OpenFOAM report `{cached_report.name}`: {type(exc).__name__}: {exc}",
+                        solver="env.openfoam_drag",
+                        margin=-1.0,
+                        culprits=[
+                            Culprit(
+                                entity=f"CorruptCFDReport:{cached_report.name}",
+                                message=f"Failed to parse `{cached_report.name}`: {type(exc).__name__}: {exc}",
+                                severity=Status.FAIL,
+                                suggested_fix="Delete corrupt report and re-run OpenFOAM CFD.",
+                            )
+                        ],
+                    )
+                ]
         return []
 
     probes = probe_backends()
@@ -2055,13 +2329,19 @@ def run_openfoam_drag_solver(design: DesignIR, out_dir: Path) -> List[GradeCard]
         ]
 
     dims = fl.get("hull_dims_m", {})
+    is_subsea = (design.domain == "rov") or ("water_density_kg_m3" in fl)
+    default_rho = float(fl.get("water_density_kg_m3", 1025.0)) if is_subsea else float(fl.get("air_density_kg_m3", 1.225))
+    default_nu = 1.05e-6 if is_subsea else 1.5e-5
+    rho = float(cfd_cfg.get("rho_kg_m3", fl.get("fluid_density_kg_m3", default_rho)))
+    nu_kin = float(cfd_cfg.get("nu_kinematic", fl.get("nu_kinematic", default_nu)))
+
     summary = run_openfoam_cfd(
         components,
         out_dir,
         name=design.name,
         speed_mps=float(cfd_cfg.get("speed_mps", design.requirements.get("min_cruise_speed_mps", 2.0))),
-        rho=float(fl.get("water_density_kg_m3", 1025.0)),
-        nu_kinematic=float(cfd_cfg.get("nu_kinematic", 1.05e-6)),
+        rho=rho,
+        nu_kinematic=nu_kin,
         flow_sign_x=int(cfd_cfg.get("flow_sign_x", -1)),
         stl_unit=str(cfd_cfg.get("stl_unit", "auto")),
         mesh_level=str(cfd_cfg.get("mesh_level", "fast")),

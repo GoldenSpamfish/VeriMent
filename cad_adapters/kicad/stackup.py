@@ -1,17 +1,42 @@
 """Parametric PCB Stackup Presets, Physical Z-Coordinates & KiCad 10 Stackup Serialization.
 
 Provides factory-accurate physical layer thicknesses, dielectric constants (Er),
-loss tangents (tanD), copper foil roughness, and KiCad `(setup (stackup ...))`
-S-expression generation for 2-, 4-, and 6-layer boards (plus Rogers RF & Heavy-Cu).
+loss tangents (tanD), copper foil roughness, solder mask color palettes, and KiCad
+`(setup (stackup ...))` S-expression generation for 2-, 4-, and 6-layer boards
+(plus Rogers RF & Heavy-Cu).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 
 OZ_TO_MM = 0.035  # Standard 1 oz/ft^2 nominal finished thickness (35 um)
+
+SOLDER_MASK_COLORS: Dict[str, Tuple[Tuple[float, float, float], Tuple[float, float, float], str, str]] = {
+    # name_lower -> (board_rgb, copper_under_mask_rgb, board_hex, copper_hex)
+    "green": ((0.09, 0.33, 0.22), (0.12, 0.42, 0.29), "#14523a", "#1d6b4c"),
+    "matte green": ((0.08, 0.30, 0.20), (0.11, 0.38, 0.26), "#124b33", "#1b6143"),
+    "black": ((0.11, 0.12, 0.13), (0.18, 0.19, 0.21), "#1c1e21", "#2e3035"),
+    "matte black": ((0.10, 0.10, 0.11), (0.16, 0.17, 0.19), "#191a1c", "#292b30"),
+    "blue": ((0.08, 0.22, 0.46), (0.12, 0.31, 0.58), "#143875", "#1f4f94"),
+    "red": ((0.52, 0.11, 0.11), (0.64, 0.16, 0.15), "#851c1c", "#a32926"),
+    "white": ((0.88, 0.89, 0.87), (0.78, 0.80, 0.77), "#e0e3de", "#c7ccc4"),
+    "yellow": ((0.76, 0.58, 0.08), (0.85, 0.67, 0.14), "#c29414", "#d9ab24"),
+    "purple": ((0.27, 0.13, 0.38), (0.36, 0.19, 0.49), "#452161", "#5c307d"),
+}
+
+
+def solder_mask_palette(color_name: Optional[str]) -> Tuple[Tuple[float, float, float], Tuple[float, float, float], str, str]:
+    """Return `(board_rgb, copper_under_mask_rgb, board_hex, copper_hex)` for a KiCad solder mask color."""
+    key = (color_name or "").strip().lower()
+    if key in SOLDER_MASK_COLORS:
+        return SOLDER_MASK_COLORS[key]
+    for name, val in SOLDER_MASK_COLORS.items():
+        if name in key:
+            return val
+    return SOLDER_MASK_COLORS["green"]
 
 
 @dataclass(frozen=True)
@@ -38,6 +63,7 @@ class StackupSpec:
     layers: Tuple[StackupLayer, ...]
     copper_finish: str = "ENIG"
     board_thickness_nominal_mm: float = 1.6
+    mask_color: str = "Green"
 
     @property
     def copper_layers(self) -> List[StackupLayer]:
@@ -50,6 +76,13 @@ class StackupSpec:
     @property
     def total_thickness_mm(self) -> float:
         return sum(ly.thickness_mm for ly in self.layers if ly.kind in ("copper", "core", "prepreg"))
+
+    @property
+    def solder_mask_color(self) -> str:
+        for ly in self.layers:
+            if ly.kind == "mask" and ly.color:
+                return ly.color
+        return self.mask_color or "Green"
 
     def copper_z_spans_mm(self) -> Dict[str, Tuple[float, float]]:
         """Return `(z_top_surface_to_layer_top_mm, z_top_surface_to_layer_bot_mm)` for each copper layer.
@@ -68,24 +101,39 @@ class StackupSpec:
             z = z1
         return spans
 
-    def via_stub_length_mm(self, start_layer: str, end_layer: str, launch_layer: str = "F.Cu") -> float:
-        """Compute unused open via stub length (mm) for a through-hole via connecting `start_layer` <-> `end_layer`.
-
-        For a signal transitioning `F.Cu` -> `In2.Cu` on a 1.6 mm board, the stub extends
-        from `In2.Cu` all the way down to `B.Cu`.
-        """
+    def via_stubs_mm(self, start_layer: str, end_layer: str) -> Tuple[float, float]:
+        """Return `(top_stub_mm, bottom_stub_mm)` unused barrel lengths for a through-via connecting `start_layer` <-> `end_layer`."""
         spans = self.copper_z_spans_mm()
         if start_layer not in spans or end_layer not in spans:
-            return 0.0
+            return (0.0, 0.0)
         z_a0, z_a1 = spans[start_layer]
         z_b0, z_b1 = spans[end_layer]
         z_min = min(z_a0, z_b0)
         z_max = max(z_a1, z_b1)
         board_bot = max(v[1] for v in spans.values())
-        # Through-hole via runs 0 .. board_bot; unused tail is whichever side is NOT bridged
-        # In practice a transition connects top-most used copper to bottom-most used copper:
-        stub_top = z_min
-        stub_bot = max(0.0, board_bot - z_max)
+        return (max(0.0, z_min), max(0.0, board_bot - z_max))
+
+    def via_stub_length_mm(self, start_layer: str, end_layer: str, launch_layer: Optional[str] = None) -> float:
+        """Compute unused open via stub length (mm) for a through-hole via connecting `start_layer` <-> `end_layer`.
+
+        When `launch_layer` is provided and is an outer layer (`F.Cu` or `B.Cu`), returns the
+        stub extending past the destination layer toward the opposite outer face. For inner-to-inner
+        transitions, returns the longer of the top/bottom open stubs (which sets the lowest quarter-wave
+        resonance frequency), or if `launch_layer` is specified as one endpoint, accounts for the exit tail.
+        """
+        stub_top, stub_bot = self.via_stubs_mm(start_layer, end_layer)
+        if launch_layer:
+            spans = self.copper_z_spans_mm()
+            if launch_layer in spans and start_layer in spans and end_layer in spans:
+                other = end_layer if launch_layer == start_layer else (start_layer if launch_layer == end_layer else None)
+                if other is not None:
+                    z_launch = 0.5 * (spans[launch_layer][0] + spans[launch_layer][1])
+                    z_other = 0.5 * (spans[other][0] + spans[other][1])
+                    # Signal travels from launch -> other; open stub past `other` is on the far side,
+                    # plus if launch itself is an inner layer, there is also a stub behind launch.
+                    far_stub = stub_bot if z_other >= z_launch else stub_top
+                    near_stub = stub_top if z_other >= z_launch else stub_bot
+                    return max(far_stub, near_stub)
         return max(stub_top, stub_bot)
 
     def adjacent_dielectric(self, copper_layer: str, toward: str = "inner") -> Optional[StackupLayer]:
@@ -134,7 +182,6 @@ class StackupSpec:
 
         cands = [r for r in (_scan(1), _scan(-1)) if r is not None]
         if not cands:
-            # Fallback to any dielectric below/above
             d = self.adjacent_dielectric(signal_layer)
             if d is not None:
                 return ("GND", d.thickness_mm, d.er, d.tan_d)
@@ -142,9 +189,10 @@ class StackupSpec:
         return min(cands, key=lambda x: x[1])
 
     def to_kicad_sexpr_lines(self) -> List[str]:
-        """Emit native KiCad 10 `(stackup ...)` block lines for `.kicad_pcb` `(setup ...)`."""
+        """Emit native KiCad `(stackup ...)` block lines for `.kicad_pcb` `(setup ...)`."""
         lines = ["\t\t(stackup"]
         diel_idx = 1
+        default_mask = self.mask_color or "Green"
         for ly in self.layers:
             if ly.kind == "silk":
                 sname = "Top Silk Screen" if ly.name.startswith("F.") else "Bottom Silk Screen"
@@ -152,7 +200,7 @@ class StackupSpec:
                 continue
             if ly.kind == "mask":
                 tname = "Top Solder Mask" if ly.name.startswith("F.") else "Bottom Solder Mask"
-                col = ly.color or "Matte Black"
+                col = ly.color or default_mask
                 lines.append(
                     f'\t\t\t(layer "{ly.name}" (type "{tname}") (color "{col}") (thickness {ly.thickness_mm:.4f}) '
                     f'(material "Solder Resist") (epsilon_r {ly.er:.3f}) (loss_tangent {ly.tan_d:.4f}))'
@@ -177,22 +225,25 @@ class StackupSpec:
         ])
         return lines
 
-    def to_kicad_layers_dict(self) -> List[Tuple[int, str, str]]:
-        """Return KiCad copper layer declarations `(kicad_layer_id, name, type)`."""
+    def to_kicad_layers_dict(self, *, kicad_version: int = 7) -> List[Tuple[int, str, str]]:
+        """Return KiCad copper layer declarations `(kicad_layer_id, name, type)` preserving layer roles.
+
+        KiCad 7/8 format (`kicad_version <= 8`): `F.Cu=0`, `In1.Cu..In30.Cu=1..N-2`, `B.Cu=31`.
+        KiCad 9/10 format (`kicad_version >= 9`): `F.Cu=0`, `B.Cu=2` (for 2L) or even inner IDs `2, 4, ...`.
+        """
         cu = self.copper_layers
         n = len(cu)
         out: List[Tuple[int, str, str]] = []
         for idx, ly in enumerate(cu):
+            ltype = "power" if ly.role == "plane" else ("mixed" if ly.role == "mixed" else "signal")
             if idx == 0:
-                out.append((0, "F.Cu", "signal"))
+                out.append((0, ly.name, ltype))
             elif idx == n - 1:
-                out.append((31, "B.Cu", "signal"))
+                b_id = 31 if kicad_version <= 8 else (2 * idx)
+                out.append((b_id, ly.name, ltype))
             else:
-                kicad_id = 2 * idx if n <= 4 else (idx * 2)  # In1.Cu=2, In2.Cu=4, In3.Cu=6, In4.Cu=8 in KiCad 10
-                # Wait: KiCad 10 uses sequential inner IDs: F.Cu=0, In1.Cu=4? Actually KiCad uses 2,4,6,8 or 1..N!
-                # pcbnew handles SetCopperLayerCount(n) automatically; in S-expr In1.Cu=2, In2.Cu=4, In3.Cu=6, In4.Cu=8.
-                ltype = "power" if ly.role == "plane" else ("mixed" if ly.role == "mixed" else "signal")
-                out.append((idx * 2, ly.name, ltype))
+                in_id = idx if kicad_version <= 8 else (2 * idx)
+                out.append((in_id, ly.name, ltype))
         return out
 
 
@@ -200,8 +251,8 @@ class StackupSpec:
 # Factory & High-Speed / High-Power Stackup Presets
 # ==============================================================================
 
-def _make_mask(name: str, er: float = 3.5, thickness_mm: float = 0.020) -> StackupLayer:
-    return StackupLayer(name, "mask", thickness_mm, er=er, tan_d=0.025, material="Solder Resist")
+def _make_mask(name: str, er: float = 3.5, thickness_mm: float = 0.020, color: str = "Green") -> StackupLayer:
+    return StackupLayer(name, "mask", thickness_mm, er=er, tan_d=0.025, material="Solder Resist", color=color)
 
 
 STACKUP_PRESETS: Dict[str, StackupSpec] = {

@@ -28,16 +28,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import solve_ivp
 
+from env_core.plot_style import apply_veriment_plot_style, get_palette
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
-
-# Minimal Dark Engineering Style Guide constants
-_BG_CANVAS = "#121212"
-_BG_AXES = "#1a1a1a"
-_BORDER = "#333333"
-_TEXT = "#e5e5e5"
-_MUTED = "#a3a3a3"
-_ACCENT_ORANGE = "#f26c1d"
 
 
 def _compute_sector_u_ext(
@@ -58,9 +51,12 @@ def _compute_sector_u_ext(
     }:
         kind = "trapped_air_pocket"
 
-    # Explicit override always wins unless forced into trapped-air sensitivity mode
+    # Explicit override wins for bare_flushed, clamped to h_ext_base when operating in air!
     if not force_trapped_air and sector.get("h_ext_w_m2k") is not None and kind == "bare_flushed":
-        return max(float(sector["h_ext_w_m2k"]), 0.2), kind
+        h_val = float(sector["h_ext_w_m2k"])
+        if not is_liquid:
+            h_val = min(h_val, h_ext_base)
+        return max(h_val, 0.2), kind
 
     # Outer convective film on exterior of shroud/fairing/wall
     h_outer = float(sector.get("h_ext_w_m2k", h_ext_base))
@@ -172,13 +168,19 @@ def _resolve_wall_external_model(
     elif total_frac > 1.001:
         parsed = [(s, f / total_frac) for s, f in parsed]
 
-    # Optionally convert only top_air_trap_arc_deg if force_trapped_air is set and no explicit jacket sector exists
-    has_shroud_sector = any(
-        str(s.get("kind", "")).lower() in {
-            "cooling_jacket", "flushed_jacket", "stagnant_water_jacket", "free_flooded_shroud", "plastic_shroud"
-        }
-        for s, _ in parsed
+    # Implement physical `top_air_trap_arc_deg`: only the top crown of shrouded sectors can trap air bubbles
+    # (never trap air underneath the bottom hull if a sector is explicitly marked non-trapping or split by crown arc)
+    _TRAPPABLE_KINDS = {
+        "cooling_jacket", "flushed_jacket", "stagnant_water_jacket", "free_flooded_shroud", "plastic_shroud"
+    }
+    has_shroud_sector = any(str(s.get("kind", "")).lower() in _TRAPPABLE_KINDS for s, _ in parsed)
+    top_trap_arc_deg = tcfg.get("top_air_trap_arc_deg")
+    max_trap_frac = (
+        max(0.0, min(1.0, float(top_trap_arc_deg) / 360.0))
+        if top_trap_arc_deg is not None
+        else 1.0
     )
+    remaining_trap_frac = max_trap_frac
 
     breakdown: List[Dict[str, Any]] = []
     # Sector-parallel conductance through [wall_cond + external resistance] avoids over-crediting
@@ -188,23 +190,40 @@ def _resolve_wall_external_model(
     h_ext_weighted = 0.0
 
     for sec, frac in parsed:
-        trap_this = force_trapped_air and (
-            has_shroud_sector
-            or bool(sec.get("can_trap_air", False))
-            or str(sec.get("kind", "")).lower() != "bare_flushed"
+        skind = str(sec.get("kind", "bare_flushed")).strip().lower()
+        loc_tag = str(sec.get("location", "")).strip().lower()
+        explicit_cant_trap = (sec.get("can_trap_air") is False) or (loc_tag in ("bottom", "keel", "lower_hull"))
+        eligible_trap = (
+            force_trapped_air
+            and is_liquid
+            and not explicit_cant_trap
+            and (
+                skind in _TRAPPABLE_KINDS
+                or bool(sec.get("can_trap_air", False))
+                or (not has_shroud_sector and skind != "bare_flushed")
+            )
         )
-        u_ext, eff_kind = _compute_sector_u_ext(
-            sec, h_ext_base=h_ext_wall, is_liquid=is_liquid, force_trapped_air=trap_this
-        )
-        h_ext_weighted += frac * u_ext
-        u_wall_plus_ext = 1.0 / (r_wall_m2k_w + 1.0 / max(u_ext, 1e-5))
-        g_total_wall_amb += frac * u_wall_plus_ext * a_wall_out
-        breakdown.append({
-            "name": str(sec.get("name", eff_kind)),
-            "kind": eff_kind,
-            "area_fraction": round(frac, 3),
-            "u_ext_w_m2k": round(u_ext, 2),
-        })
+        if eligible_trap and remaining_trap_frac > 1e-6:
+            trap_frac = min(frac, remaining_trap_frac)
+            rem_frac = frac - trap_frac
+            remaining_trap_frac -= trap_frac
+            sub_parts = [(True, trap_frac)] + ([(False, rem_frac)] if rem_frac > 1e-6 else [])
+        else:
+            sub_parts = [(False, frac)]
+
+        for do_trap, sub_f in sub_parts:
+            u_ext, eff_kind = _compute_sector_u_ext(
+                sec, h_ext_base=h_ext_wall, is_liquid=is_liquid, force_trapped_air=do_trap
+            )
+            h_ext_weighted += sub_f * u_ext
+            u_wall_plus_ext = 1.0 / (r_wall_m2k_w + 1.0 / max(u_ext, 1e-5))
+            g_total_wall_amb += sub_f * u_wall_plus_ext * a_wall_out
+            breakdown.append({
+                "name": f"{sec.get('name', eff_kind)}" + (" [trapped air]" if do_trap and len(sub_parts) > 1 else ""),
+                "kind": eff_kind,
+                "area_fraction": round(sub_f, 3),
+                "u_ext_w_m2k": round(u_ext, 2),
+            })
 
     # Convert combined wall-to-ambient conductance back into external series resistance beyond r_wall_cond
     r_total_wall_amb = 1.0 / max(g_total_wall_amb, 1e-9)
@@ -416,24 +435,34 @@ def _simulate_thermal_case(
     if is_liquid is None:
         is_liquid = h_ext_wall >= 50.0
 
-    # Geometry of sealed cylindrical enclosure
-    r_in = float(tcfg.get("inner_radius_mm", 50.8)) / 1000.0
-    r_out = float(tcfg.get("outer_radius_mm", 57.15)) / 1000.0
-    length = float(tcfg.get("length_mm", 400.0)) / 1000.0
-    k_wall = float(tcfg.get("wall_k_w_mk", 0.19))
-    k_endcap = float(tcfg.get("endcap_k_w_mk", 167.0))
-    t_endcap = float(tcfg.get("endcap_thickness_mm", 14.0)) / 1000.0
+    duration_s = max(float(duration_s), 1.0)
+    k_wall = max(float(tcfg.get("wall_k_w_mk", 0.19)), 1e-4)
+    k_endcap = max(float(tcfg.get("endcap_k_w_mk", 167.0)), 1e-4)
+    t_endcap = max(float(tcfg.get("endcap_thickness_mm", 14.0)) / 1000.0, 1e-4)
     n_endcaps = max(1, int(tcfg.get("n_conductive_endcaps", 1)))
+    h_int = max(float(tcfg.get("h_internal_w_m2k", 7.5)), 0.1)
 
-    # Effective internal convection
-    h_int = float(tcfg.get("h_internal_w_m2k", 7.5))
-    a_wall_in = 2.0 * math.pi * r_in * length
-    a_wall_out = 2.0 * math.pi * r_out * length
-    a_endcap = n_endcaps * math.pi * (r_in ** 2)
+    # Geometry: honor generic `enclosure_outer_area_m2` + `wall_thickness_m` when provided without explicit cylinder dims
+    has_cyl_dims = any(k in tcfg for k in ("inner_radius_mm", "outer_radius_mm", "length_mm"))
+    if ("enclosure_outer_area_m2" in tcfg) and not has_cyl_dims:
+        a_wall_out = max(float(tcfg["enclosure_outer_area_m2"]), 1e-4)
+        wall_t_m = max(float(tcfg.get("wall_thickness_m", 0.004)), 1e-4)
+        a_wall_in = max(float(tcfg.get("enclosure_inner_area_m2", a_wall_out * 0.92)), 1e-4)
+        a_endcap = max(float(tcfg.get("endcap_area_m2", 0.15 * a_wall_out)), 1e-5)
+        r_wall_cond = wall_t_m / max(k_wall * a_wall_out, 1e-9)
+    else:
+        r_in = max(float(tcfg.get("inner_radius_mm", 50.8)) / 1000.0, 1e-4)
+        r_out = max(float(tcfg.get("outer_radius_mm", 57.15)) / 1000.0, r_in + 1e-4)
+        if "wall_thickness_m" in tcfg and "outer_radius_mm" not in tcfg:
+            r_out = r_in + max(float(tcfg["wall_thickness_m"]), 1e-4)
+        length = max(float(tcfg.get("length_mm", 400.0)) / 1000.0, 1e-4)
+        a_wall_in = 2.0 * math.pi * r_in * length
+        a_wall_out = 2.0 * math.pi * r_out * length
+        a_endcap = n_endcaps * math.pi * (r_in ** 2)
+        r_wall_cond = math.log(max(r_out / r_in, 1.0001)) / max(2.0 * math.pi * k_wall * length, 1e-9)
 
     # Thermal resistances (K/W)
     r_air_to_wall = 1.0 / max(h_int * a_wall_in, 1e-9)
-    r_wall_cond = math.log(max(r_out / r_in, 1.0001)) / max(2.0 * math.pi * k_wall * length, 1e-9)
     r_wall_to_amb, h_ext_wall_eff, wall_sectors_info = _resolve_wall_external_model(
         tcfg,
         h_ext_wall=h_ext_wall,
@@ -469,7 +498,6 @@ def _simulate_thermal_case(
         nm = str(item.get("name", "")).strip().lower()
         pw = float(item.get("power_w", 0.0))
         if nm and nm in bridged_names_lower:
-            # If the bridge itself omitted power_w, inherit it from heat_loads
             for b in bridges:
                 if b["name"].lower() == nm and b["power_w"] <= 0.0:
                     b["power_w"] = pw
@@ -484,12 +512,17 @@ def _simulate_thermal_case(
     q_to_air = q_unbridged_w * (1.0 - endcap_conduction_frac)
     q_to_cap = q_unbridged_w * endcap_conduction_frac
 
-    # Thermal capacitances (J/K): [T_air+sled, T_wall, T_endcap, T_bridge_0, ...]
-    c_air_sled = float(tcfg.get("internal_thermal_mass_j_k", 1150.0))
-    c_wall = float(tcfg.get("wall_thermal_mass_j_k", 1500.0))
-    c_cap = float(tcfg.get("endcap_thermal_mass_j_k", 300.0))
+    # Guard positive thermal capacitances (J/K): [T_air+sled, T_wall, T_endcap, T_bridge_0, ...]
+    c_air_sled = max(float(tcfg.get("internal_thermal_mass_j_k", 1150.0)), 1.0)
+    c_wall = max(float(tcfg.get("wall_thermal_mass_j_k", 1500.0)), 1.0)
+    c_cap = max(float(tcfg.get("endcap_thermal_mass_j_k", 300.0)), 1.0)
 
     n_br = len(bridges)
+    # Include inner half-wall / half-endcap conduction resistance in bridge sink path (SOL-26)
+    bridge_sink_r = [
+        b["r_bridge_k_w"] + (0.5 * r_wall_cond if b["sink"] == "wall" else 0.5 * r_cap_cond)
+        for b in bridges
+    ]
 
     def rhs(_t: float, y: np.ndarray) -> np.ndarray:
         t_air, t_wall, t_cap = y[0], y[1], y[2]
@@ -506,9 +539,9 @@ def _simulate_thermal_case(
         for idx, b in enumerate(bridges):
             t_comp = y[3 + idx]
             t_sink = t_wall if b["sink"] == "wall" else t_cap
-            q_cond = (t_comp - t_sink) / b["r_bridge_k_w"]
+            q_cond = (t_comp - t_sink) / max(bridge_sink_r[idx], 1e-5)
             q_leak = (t_comp - t_air) / b["r_to_air_k_w"]
-            dt_bridges[idx] = (b["power_w"] - q_cond - q_leak) / b["thermal_mass_j_k"]
+            dt_bridges[idx] = (b["power_w"] - q_cond - q_leak) / max(b["thermal_mass_j_k"], 1.0)
             q_br_to_air += q_leak
             if b["sink"] == "wall":
                 q_br_to_wall += q_cond
@@ -526,13 +559,19 @@ def _simulate_thermal_case(
     y0 = np.full(3 + n_br, ambient_c, dtype=np.float64)
     t_eval = np.linspace(0.0, duration_s, 181)
     sol = solve_ivp(rhs, (0.0, duration_s), y0, t_eval=t_eval, method="Radau")
+    if not sol.success or sol.y.shape[1] == 0:
+        raise RuntimeError(f"Thermal transient ODE solver failed: {sol.message}")
 
     t_air_end = float(sol.y[0, -1])
     t_wall_end = float(sol.y[1, -1])
     t_cap_end = float(sol.y[2, -1])
 
-    # Lumped unbridged IC hotspot estimate
-    hotspot_delta_c = float(tcfg.get("hottest_ic_delta_above_air_c", 22.0))
+    # Lumped unbridged IC hotspot scales to 0°C when unbridged power is 0 W (no phantom +22°C on unpowered enclosure!)
+    raw_hotspot_delta = float(tcfg.get("hottest_ic_delta_above_air_c", 22.0))
+    if q_unbridged_w <= 1e-6:
+        hotspot_delta_c = 0.0
+    else:
+        hotspot_delta_c = raw_hotspot_delta * min(1.0, q_unbridged_w / 10.0)
     t_lumped_hotspot_curve = sol.y[0] + hotspot_delta_c
     t_lumped_hotspot_end = t_air_end + hotspot_delta_c
 
@@ -546,7 +585,7 @@ def _simulate_thermal_case(
         t_end_case = float(t_node_curve[-1])
         t_end_junc = float(t_junc_curve[-1])
         t_sink_end = t_wall_end if b["sink"] == "wall" else t_cap_end
-        q_via_bridge = (t_end_case - t_sink_end) / b["r_bridge_k_w"]
+        q_via_bridge = (t_end_case - t_sink_end) / max(bridge_sink_r[idx], 1e-5)
         q_via_air = (t_end_case - t_air_end) / b["r_to_air_k_w"]
         bridge_pct = 100.0 * q_via_bridge / max(b["power_w"], 1e-6) if b["power_w"] > 0 else 0.0
         over_limit = t_end_junc > b["max_temp_c"]
@@ -605,6 +644,80 @@ def _simulate_thermal_case(
     }
 
 
+def _infer_thermal_medium(tcfg: Dict[str, Any], domain: str = "") -> Tuple[bool, str, float, float]:
+    """Infer `(is_liquid, medium_label, h_ext_wall, h_ext_endcap)` without forcing seawater onto air enclosures."""
+    med_str = str(tcfg.get("medium") or "").strip().lower()
+    if "is_liquid" in tcfg and tcfg["is_liquid"] is not None:
+        is_liq = bool(tcfg["is_liquid"])
+    elif med_str in ("air", "gas", "ambient_air", "dry_air", "forced_air", "natural_air"):
+        is_liq = False
+    elif med_str in ("water", "seawater", "freshwater", "liquid", "coolant", "submerged"):
+        is_liq = True
+    elif tcfg.get("h_ext_wall_w_m2k") is not None:
+        is_liq = float(tcfg["h_ext_wall_w_m2k"]) >= 50.0
+    elif domain.strip().lower() in ("rov", "subsea", "marine", "auv", "usv") or ("water_ambient_c" in tcfg and "ambient_c" not in tcfg and "enclosure_outer_area_m2" not in tcfg):
+        is_liq = True
+    elif "water_ambient_c" in tcfg and not tcfg.get("air_cooled", False):
+        # Respect legacy water_ambient_c-configured manifests unless air HTCs or air_cooled are set
+        is_liq = True
+    else:
+        is_liq = False
+
+    if is_liq:
+        h_wall = float(tcfg.get("h_ext_wall_w_m2k", 350.0))
+        h_cap = float(tcfg.get("h_ext_endcap_w_m2k", 450.0))
+        lbl = med_str.title() if med_str else "Submerged"
+    else:
+        h_wall = float(tcfg.get("h_ext_wall_w_m2k", tcfg.get("h_ext_wall_air_w_m2k", 8.5)))
+        h_cap = float(tcfg.get("h_ext_endcap_w_m2k", tcfg.get("h_ext_endcap_air_w_m2k", 10.0)))
+        lbl = med_str.replace("_", " ").title() if med_str else "Air-Cooled"
+    return is_liq, lbl, h_wall, h_cap
+
+
+def _plot_soak_curve(
+    out_png: Path,
+    res: Dict[str, Any],
+    *,
+    title: str,
+    max_ic_c: float,
+    max_air_c: float,
+    trapped_air_case: Optional[Dict[str, Any]] = None,
+    theme: str = "dark",
+) -> None:
+    pal = get_palette(theme)
+    fig, ax = plt.subplots(figsize=(6.8, 4.8), dpi=150)
+    apply_veriment_plot_style(
+        fig,
+        ax,
+        theme=theme,
+        title=title,
+        xlabel="Time (min)",
+        ylabel="Temperature (°C)",
+        grid_axis="both",
+        despine_top_right=True,
+    )
+    ax.plot(res["t_min"], res["t_hotspot_c"], color="#f26c1d", lw=2.2, label=f"Peak Hotspot ({res['final_hotspot_c']:.1f}°C)")
+    ax.plot(res["t_min"], res["t_air_c"], color=pal["primary"], lw=1.9, label=f"Internal Air ({res['final_air_c']:.1f}°C)")
+    ax.plot(res["t_min"], res["t_wall_c"], color=pal["muted"], lw=1.4, ls="--", label=f"Shell Wall ({res['final_wall_c']:.1f}°C)")
+    ax.plot(res["t_min"], res["t_cap_c"], color=pal["tertiary"], lw=1.4, ls=":", label=f"Endcap ({res['final_cap_c']:.1f}°C)")
+    if trapped_air_case is not None:
+        ax.plot(
+            trapped_air_case["t_min"],
+            trapped_air_case["t_hotspot_c"],
+            color="#ef4444",
+            lw=1.4,
+            ls="-.",
+            label=f"Trapped-Air Hotspot ({trapped_air_case['final_hotspot_c']:.1f}°C)",
+        )
+    ax.axhline(max_ic_c, color="#ef4444", ls="--", lw=1.2, alpha=0.88, label=f"IC Limit ({max_ic_c:.0f}°C)")
+    ax.axhline(max_air_c, color="#f2a93b", ls=":", lw=1.2, alpha=0.88, label=f"Air Limit ({max_air_c:.0f}°C)")
+    ax.legend(facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.0, loc="lower right")
+    fig.tight_layout()
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=150, facecolor=pal["fig_bg"])
+    plt.close(fig)
+
+
 @REGISTRY.register(
     solver_id="thermal_enclosure",
     check_ids=["elec.thermal_enclosure"],
@@ -619,40 +732,44 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     max_air_c = float(tcfg.get("max_internal_air_c", 60.0))
     max_ic_c = float(tcfg.get("max_hotspot_ic_c", 80.0))
     sled_hdt_c = float(tcfg.get("sled_hdt_c", 95.0))
-    water_amb_c = float(tcfg.get("water_ambient_c", 22.0))
-    air_amb_c = float(tcfg.get("bench_air_ambient_c", 25.0))
-    duration_s = float(tcfg.get("soak_duration_s", 3600.0))
-    h_wall_nom = float(tcfg.get("h_ext_wall_w_m2k", 350.0))
-    h_cap_nom = float(tcfg.get("h_ext_endcap_w_m2k", 450.0))
+    air_amb_c = float(tcfg.get("bench_air_ambient_c", tcfg.get("ambient_c", 25.0)))
+    duration_s = max(float(tcfg.get("soak_duration_s", 3600.0)), 1.0)
+
+    op_is_liquid, med_label, h_wall_nom, h_cap_nom = _infer_thermal_medium(tcfg, domain=design.domain)
+    op_amb_c = float(tcfg.get("water_ambient_c", 22.0)) if op_is_liquid else float(tcfg.get("ambient_c", air_amb_c))
 
     submerged = _simulate_thermal_case(
         tcfg,
-        ambient_c=water_amb_c,
+        ambient_c=op_amb_c,
         h_ext_wall=h_wall_nom,
         h_ext_endcap=h_cap_nom,
         duration_s=duration_s,
-        is_liquid=True,
-        force_trapped_air=False,
-    )
-    bench_air = _simulate_thermal_case(
-        tcfg,
-        ambient_c=air_amb_c,
-        h_ext_wall=float(tcfg.get("h_ext_wall_air_w_m2k", 8.5)),
-        h_ext_endcap=float(tcfg.get("h_ext_endcap_air_w_m2k", 10.0)),
-        duration_s=duration_s,
-        is_liquid=False,
+        is_liquid=op_is_liquid,
         force_trapped_air=False,
     )
 
-    # Automatic trapped-air sensitivity check when shrouded/faired sectors exist and top bleed vents are absent
+    # Bench-air secondary check only needed for liquid-cooled enclosures (skip duplicate for dry-air projects!)
+    bench_air: Optional[Dict[str, Any]] = None
+    if op_is_liquid:
+        bench_air = _simulate_thermal_case(
+            tcfg,
+            ambient_c=air_amb_c,
+            h_ext_wall=float(tcfg.get("h_ext_wall_air_w_m2k", 8.5)),
+            h_ext_endcap=float(tcfg.get("h_ext_endcap_air_w_m2k", 10.0)),
+            duration_s=duration_s,
+            is_liquid=False,
+            force_trapped_air=False,
+        )
+
+    # Automatic trapped-air sensitivity check applies ONLY to liquid-submerged shrouded/faired hulls
     has_wall_sectors = bool(tcfg.get("wall_sectors"))
     bleed_vents_val = tcfg.get("air_bleed_vents_present")
-    run_trap_check = bool(tcfg.get("trapped_air_check", False)) or (has_wall_sectors and bleed_vents_val is not True)
+    run_trap_check = op_is_liquid and (bool(tcfg.get("trapped_air_check", False)) or (has_wall_sectors and bleed_vents_val is not True))
     trapped_air_case: Optional[Dict[str, Any]] = None
     if run_trap_check and has_wall_sectors:
         trapped_air_case = _simulate_thermal_case(
             tcfg,
-            ambient_c=water_amb_c,
+            ambient_c=op_amb_c,
             h_ext_wall=h_wall_nom,
             h_ext_endcap=h_cap_nom,
             duration_s=duration_s,
@@ -664,22 +781,22 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     fail_triggered = False
     marginal_triggered = False
 
-    # 1. Check nominal submerged lumped air & hotspot limits
+    # 1. Check nominal operating medium lumped air & hotspot limits
     if submerged["final_hotspot_c"] > max_ic_c or submerged["final_air_c"] > max_air_c:
         fail_triggered = True
         culprits.append(
             Culprit(
-                entity="Sealed_Enclosure_Submerged",
+                entity="Sealed_Enclosure_Submerged" if op_is_liquid else "Sealed_Enclosure_AirCooled",
                 message=(
-                    f"Submerged in {water_amb_c:.0f}°C medium (h_wall_eff={submerged['h_ext_wall_eff_w_m2k']:.1f}, "
+                    f"In {op_amb_c:.0f}°C {med_label} medium (h_wall_eff={submerged['h_ext_wall_eff_w_m2k']:.1f}, "
                     f"h_cap_eff={submerged['h_ext_endcap_eff_w_m2k']:.1f} W/m²·K), internal air reaches "
                     f"{submerged['final_air_c']:.1f}°C (lim {max_air_c:.0f}°C) and hotspot reaches "
                     f"{submerged['final_hotspot_c']:.1f}°C (lim {max_ic_c:.0f}°C) at {submerged['q_total_w']:.1f} W!"
                 ),
                 severity=Status.FAIL,
                 suggested_fix=(
-                    "Expose more bare/flushed hull wall area, open bulkhead bay water-exchange vents, "
-                    "or add a low-resistance aluminum conduction bridge from high-heat power electronics to the metallic endcap/hull."
+                    "Expose more bare/flushed enclosure area, increase external heat-sink/airflow, "
+                    "or add a low-resistance aluminum conduction bridge from high-heat power electronics to the metallic housing."
                 ),
             )
         )
@@ -704,7 +821,30 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 )
             )
 
-    # 3. Trapped-air sensitivity audit on shrouded/faired hulls without top air-bleed vents
+    # 3. Sled HDT margin enforcement (SOL-26: wire into status & culprits instead of toothless metric!)
+    hdt_margin_c = sled_hdt_c - submerged["final_air_c"]
+    if hdt_margin_c < 5.0:
+        fail_triggered = True
+        culprits.append(
+            Culprit(
+                entity="Sled_HDT_Margin",
+                message=f"Internal air ({submerged['final_air_c']:.1f}°C) is within {hdt_margin_c:.1f}°C of polymer sled HDT ({sled_hdt_c:.0f}°C) — creep/softening risk!",
+                severity=Status.FAIL,
+                suggested_fix="Switch internal chassis/sled to higher-HDT material (e.g., ASA/PA-CF/aluminum) or reduce enclosure air temperature.",
+            )
+        )
+    elif hdt_margin_c < 20.0:
+        marginal_triggered = True
+        culprits.append(
+            Culprit(
+                entity="Sled_HDT_Margin",
+                message=f"Polymer sled HDT margin is only {hdt_margin_c:.1f}°C (< 20°C recommended; air={submerged['final_air_c']:.1f}°C vs HDT={sled_hdt_c:.0f}°C).",
+                severity=Status.WARN,
+                suggested_fix="Improve enclosure cooling or use a higher-HDT chassis polymer/metal.",
+            )
+        )
+
+    # 4. Trapped-air sensitivity audit on submerged shrouded/faired hulls without top air-bleed vents
     if trapped_air_case is not None:
         trap_bridge_fail = any(not b["passed"] for b in trapped_air_case["bridges"])
         trap_over = (
@@ -732,7 +872,7 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 )
             )
 
-    # 4. Enclosed bulkhead bay water-exchange warning
+    # 5. Enclosed bulkhead bay exchange warning
     bay_warn = submerged["endcap_bay"].get("warning")
     if bay_warn:
         marginal_triggered = True
@@ -741,34 +881,35 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 entity="Bulkhead_Endcap_Bay",
                 message=bay_warn,
                 severity=Status.WARN,
-                suggested_fix="Enlarge inlet/exhaust flood-vent openings around the bulkhead bay to >= 15–25% of bulkhead area for passive flushing.",
+                suggested_fix="Enlarge inlet/exhaust vent openings around the bulkhead bay to >= 15–25% of bulkhead area for passive flushing.",
             )
         )
 
-    # 5. Bench-air soak warning (operational advisory, not a submerged Gate-1 FAIL unless user sets bench_air_required: true)
-    bench_over = (
-        bench_air["final_hotspot_c"] > max_ic_c
-        or bench_air["final_air_c"] > max_air_c
-        or any(not b["passed"] for b in bench_air["bridges"])
-    )
-    if bench_over:
-        if bool(tcfg.get("bench_air_required", False)):
-            fail_triggered = True
-            b_sev = Status.FAIL
-        else:
-            marginal_triggered = True
-            b_sev = Status.MARGINAL
-        culprits.append(
-            Culprit(
-                entity="Sealed_Enclosure_BenchAir",
-                message=(
-                    f"Submerged operation status: air={submerged['final_air_c']:.1f}°C / hotspot={submerged['final_hotspot_c']:.1f}°C, "
-                    f"but sealed BENCH AIR soak reaches air={bench_air['final_air_c']:.1f}°C / hotspot={bench_air['final_hotspot_c']:.1f}°C within {duration_s/60.0:.0f} min!"
-                ),
-                severity=b_sev,
-                suggested_fix="Limit full-power sealed bench tests in still air to <15 min (or open enclosure / run external fan); strengthen thermal bridge to metallic endcap.",
-            )
+    # 6. Bench-air soak warning (for liquid-cooled enclosures only)
+    if bench_air is not None:
+        bench_over = (
+            bench_air["final_hotspot_c"] > max_ic_c
+            or bench_air["final_air_c"] > max_air_c
+            or any(not b["passed"] for b in bench_air["bridges"])
         )
+        if bench_over:
+            if bool(tcfg.get("bench_air_required", False)):
+                fail_triggered = True
+                b_sev = Status.FAIL
+            else:
+                marginal_triggered = True
+                b_sev = Status.MARGINAL
+            culprits.append(
+                Culprit(
+                    entity="Sealed_Enclosure_BenchAir",
+                    message=(
+                        f"Submerged operation status: air={submerged['final_air_c']:.1f}°C / hotspot={submerged['final_hotspot_c']:.1f}°C, "
+                        f"but sealed BENCH AIR soak reaches air={bench_air['final_air_c']:.1f}°C / hotspot={bench_air['final_hotspot_c']:.1f}°C within {duration_s/60.0:.0f} min!"
+                    ),
+                    severity=b_sev,
+                    suggested_fix="Limit full-power sealed bench tests in still air to <15 min (or open enclosure / run external fan); strengthen thermal bridge to metallic endcap.",
+                )
+            )
 
     if fail_triggered:
         status = Status.FAIL
@@ -777,77 +918,74 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     else:
         status = Status.PASS
 
-    # Plot transient soak curves in Minimal Dark Engineering Style (#121212 / #1a1a1a / #333333 + #f26c1d)
+    # Render standalone Veriment `plot_style` charts (strictly 1 chart per PNG!)
     out_dir.mkdir(parents=True, exist_ok=True)
+    theme = str(tcfg.get("plot_theme", "dark"))
+    pal = get_palette(theme)
+    artifacts: List[ArtifactRef] = []
+
     plot_path = out_dir / "thermal_enclosure_soak.png"
-    has_bridges = bool(submerged["bridges"])
-    n_panels = 3 if has_bridges else 2
-    fig, axes = plt.subplots(1, n_panels, figsize=(14.5 if has_bridges else 11.5, 4.4), dpi=140)
-    fig.patch.set_facecolor(_BG_CANVAS)
+    _plot_soak_curve(
+        plot_path,
+        submerged,
+        title=f"{med_label} Thermal Soak ({op_amb_c:.0f}°C, {submerged['q_total_w']:.1f} W)",
+        max_ic_c=max_ic_c,
+        max_air_c=max_air_c,
+        trapped_air_case=trapped_air_case,
+        theme=theme,
+    )
+    artifacts.append(ArtifactRef(f"{med_label} Transient Thermal Soak", str(plot_path), "image"))
 
-    ax1, ax2 = axes[0], axes[1]
-    panels = [
-        (ax1, submerged, f"Operating Medium Soak ({water_amb_c:.0f}°C, {submerged['q_total_w']:.1f} W)"),
-        (ax2, bench_air, f"Sealed Bench-Air Soak ({air_amb_c:.0f}°C Air, {bench_air['q_total_w']:.1f} W)"),
-    ]
-    for ax, res, title in panels:
-        ax.set_facecolor(_BG_AXES)
-        ax.tick_params(colors=_MUTED, labelsize=8.5)
-        for sp in ax.spines.values():
-            sp.set_color(_BORDER)
-        ax.plot(res["t_min"], res["t_hotspot_c"], color=_ACCENT_ORANGE, lw=2.2, label=f"Peak Hotspot ({res['final_hotspot_c']:.1f}°C)")
-        ax.plot(res["t_min"], res["t_air_c"], color="#60a5fa", lw=1.9, label=f"Internal Air ({res['final_air_c']:.1f}°C)")
-        ax.plot(res["t_min"], res["t_wall_c"], color="#9ca3af", lw=1.4, ls="--", label=f"Shell Wall ({res['final_wall_c']:.1f}°C)")
-        ax.plot(res["t_min"], res["t_cap_c"], color="#22c55e", lw=1.4, ls=":", label=f"Endcap ({res['final_cap_c']:.1f}°C)")
-        if ax is ax1 and trapped_air_case is not None:
-            ax.plot(
-                trapped_air_case["t_min"],
-                trapped_air_case["t_hotspot_c"],
-                color="#ef4444",
-                lw=1.4,
-                ls="-.",
-                label=f"Trapped-Air Hotspot ({trapped_air_case['final_hotspot_c']:.1f}°C)",
-            )
-        ax.axhline(max_ic_c, color="#ef4444", ls="--", lw=1.1, alpha=0.85, label=f"IC Limit ({max_ic_c:.0f}°C)")
-        ax.axhline(max_air_c, color="#eab308", ls=":", lw=1.1, alpha=0.85, label=f"Air Limit ({max_air_c:.0f}°C)")
-        ax.set_xlabel("Time (min)", color=_TEXT, fontsize=9)
-        ax.set_title(title, color=_TEXT, fontsize=9.6, fontweight="bold")
-        ax.grid(True, color=_BORDER, alpha=0.55)
-        ax.legend(facecolor=_BG_CANVAS, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=7.4, loc="lower right")
-    ax1.set_ylabel("Temperature (°C)", color=_TEXT, fontsize=9)
+    if bench_air is not None:
+        bench_png = out_dir / "thermal_enclosure_bench_air.png"
+        _plot_soak_curve(
+            bench_png,
+            bench_air,
+            title=f"Sealed Bench-Air Soak ({air_amb_c:.0f}°C Air, {bench_air['q_total_w']:.1f} W)",
+            max_ic_c=max_ic_c,
+            max_air_c=max_air_c,
+            theme=theme,
+        )
+        artifacts.append(ArtifactRef("Bench-Air Thermal Soak", str(bench_png), "image"))
 
-    if has_bridges:
-        ax3 = axes[2]
-        ax3.set_facecolor(_BG_AXES)
-        ax3.tick_params(colors=_MUTED, labelsize=8.2)
-        for sp in ax3.spines.values():
-            sp.set_color(_BORDER)
+    if submerged["bridges"]:
+        br_png = out_dir / "thermal_enclosure_bridges.png"
         brs = submerged["bridges"]
         y_pos = np.arange(len(brs))
-        names = [b["name"][:18] for b in brs]
+        names = [b["name"][:22] for b in brs]
         temps = [b["final_temp_c"] for b in brs]
         lims = [b["max_temp_c"] for b in brs]
-        bar_cols = [_ACCENT_ORANGE if b["passed"] else "#ef4444" for b in brs]
-        ax3.barh(y_pos, temps, color=bar_cols, height=0.55, edgecolor=_BORDER)
+        bar_cols = [pal["primary"] if b["passed"] else "#ef4444" for b in brs]
+        fig_b, ax_b = plt.subplots(figsize=(6.8, max(3.6, 0.55 * len(brs) + 1.6)), dpi=150)
+        apply_veriment_plot_style(
+            fig_b,
+            ax_b,
+            theme=theme,
+            title="Conduction Bridges (4-Stage Chain)",
+            xlabel="Final Junction/Case Temp (°C) | Red tick = Limit",
+            grid_axis="x",
+            despine_top_right=True,
+        )
+        ax_b.barh(y_pos, temps, color=bar_cols, height=0.55, edgecolor="none")
+        xmax_b = max(max(temps + lims) * 1.48, 100.0)
+        pad_b = xmax_b * 0.02
         for idx, (t_v, lim_v, b) in enumerate(zip(temps, lims, brs)):
-            ax3.plot([lim_v, lim_v], [idx - 0.35, idx + 0.35], color="#ef4444", lw=2.0)
-            ax3.text(t_v + 1.0, idx, f"{t_v:.1f}°C ({b['r_bridge_k_w']:.2f} K/W)", va="center", color=_TEXT, fontsize=7.5)
-        ax3.set_yticks(y_pos)
-        ax3.set_yticklabels(names, color=_TEXT, fontsize=8)
-        ax3.set_xlabel("Submerged Final Temp (°C) | Red tick = Limit", color=_TEXT, fontsize=8.5)
-        ax3.set_title("Conduction Bridges (4-Stage Chain)", color=_TEXT, fontsize=9.6, fontweight="bold")
-        ax3.set_xlim(0, max(max(temps + lims) * 1.28, 100.0))
-        ax3.grid(True, axis="x", color=_BORDER, alpha=0.55)
+            ax_b.plot([lim_v, lim_v], [idx - 0.35, idx + 0.35], color="#ef4444", lw=2.0)
+            ax_b.text(t_v + pad_b, idx, f"{t_v:.1f}°C ({b['r_bridge_k_w']:.2f} K/W)", va="center", ha="left", color=pal["fg"], fontsize=8.2)
+        ax_b.set_yticks(y_pos)
+        ax_b.set_yticklabels(names, color=pal["fg"], fontsize=8.8)
+        ax_b.invert_yaxis()
+        ax_b.set_xlim(0.0, xmax_b)
+        fig_b.tight_layout()
+        fig_b.savefig(br_png, dpi=150, facecolor=pal["fig_bg"])
+        plt.close(fig_b)
+        artifacts.append(ArtifactRef("Conduction Bridge Temperatures", str(br_png), "image"))
 
-    fig.tight_layout()
-    fig.savefig(plot_path, facecolor=fig.get_facecolor())
-    plt.close(fig)
-
-    margin_sub = (max_ic_c - submerged["final_hotspot_c"]) / max(max_ic_c - water_amb_c, 1.0)
+    margin_sub = (max_ic_c - submerged["final_hotspot_c"]) / max(max_ic_c - op_amb_c, 1.0)
     metrics = [
         Metric("Internal Power Load", submerged["q_total_w"], "W"),
         Metric(
-            "Submerged Air (Soak)",
+            f"{med_label} Air (Soak)",
             submerged["final_air_c"],
             "°C",
             f"<= {max_air_c:.0f}°C",
@@ -855,7 +993,7 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             Status.PASS if submerged["final_air_c"] <= max_air_c else Status.FAIL,
         ),
         Metric(
-            "Submerged Hotspot (Soak)",
+            f"{med_label} Hotspot (Soak)",
             submerged["final_hotspot_c"],
             "°C",
             f"<= {max_ic_c:.0f}°C",
@@ -867,23 +1005,28 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             f"{submerged['h_ext_wall_eff_w_m2k']:.1f} / {submerged['h_ext_endcap_eff_w_m2k']:.1f}",
             "W/m²·K",
         ),
-        Metric(
-            "Bench-Air Hotspot (Soak)",
-            bench_air["final_hotspot_c"],
-            "°C",
-            f"<= {max_ic_c:.0f}°C",
-            round((max_ic_c - bench_air["final_hotspot_c"]) / 50.0, 2),
-            Status.PASS if bench_air["final_hotspot_c"] <= max_ic_c else Status.MARGINAL,
-        ),
+    ]
+    if bench_air is not None:
+        metrics.append(
+            Metric(
+                "Bench-Air Hotspot (Soak)",
+                bench_air["final_hotspot_c"],
+                "°C",
+                f"<= {max_ic_c:.0f}°C",
+                round((max_ic_c - bench_air["final_hotspot_c"]) / 50.0, 2),
+                Status.PASS if bench_air["final_hotspot_c"] <= max_ic_c else Status.MARGINAL,
+            )
+        )
+    metrics.append(
         Metric(
             "Sled HDT Margin",
-            round(sled_hdt_c - submerged["final_air_c"], 1),
+            round(hdt_margin_c, 1),
             "°C",
             ">= 20°C",
-            round((sled_hdt_c - submerged["final_air_c"] - 20.0) / 20.0, 2),
-            Status.PASS if (sled_hdt_c - submerged["final_air_c"]) >= 20.0 else Status.WARN,
-        ),
-    ]
+            round((hdt_margin_c - 20.0) / 20.0, 2),
+            Status.FAIL if hdt_margin_c < 5.0 else (Status.WARN if hdt_margin_c < 20.0 else Status.PASS),
+        )
+    )
     if trapped_air_case is not None:
         trap_ok = (
             trapped_air_case["final_hotspot_c"] <= max_ic_c
@@ -923,6 +1066,11 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         if submerged["bridges"]
         else ""
     )
+    bench_txt = (
+        f" Bench Air -> Air {bench_air['final_air_c']:.1f}°C / Hotspot {bench_air['final_hotspot_c']:.1f}°C."
+        if bench_air is not None
+        else ""
+    )
     return [
         GradeCard(
             check_id="elec.thermal_enclosure",
@@ -931,22 +1079,23 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             tier=Tier.T0_ANALYTICAL,
             status=status,
             summary=(
-                f"Load={submerged['q_total_w']:.1f} W (h_eff={submerged['h_ext_wall_eff_w_m2k']:.0f}/{submerged['h_ext_endcap_eff_w_m2k']:.0f} W/m²K): "
-                f"Submerged -> Air {submerged['final_air_c']:.1f}°C / Hotspot {submerged['final_hotspot_c']:.1f}°C;"
-                f"{bridge_txt}{trap_txt} "
-                f"Bench Air -> Air {bench_air['final_air_c']:.1f}°C / Hotspot {bench_air['final_hotspot_c']:.1f}°C."
+                f"Load={submerged['q_total_w']:.1f} W ({med_label}, h_eff={submerged['h_ext_wall_eff_w_m2k']:.1f}/{submerged['h_ext_endcap_eff_w_m2k']:.1f} W/m²K): "
+                f"Air {submerged['final_air_c']:.1f}°C / Hotspot {submerged['final_hotspot_c']:.1f}°C;"
+                f"{bridge_txt}{trap_txt}{bench_txt}"
             ),
             solver="env.thermal_enclosure",
             margin=round(margin_sub, 2),
             confidence_note=(
-                f"Multi-node Radau RC ODE ({3 + len(submerged['bridges'])} nodes, "
+                f"Multi-node Radau RC ODE ({3 + len(submerged['bridges'])} nodes, medium={med_label}, "
                 f"{len(submerged['wall_sectors'])} wall sector(s), bay={submerged['endcap_bay']['exposure']}). "
                 f"Validate with bench resistor-in-enclosure soak coupon."
             ),
             metrics=metrics,
             culprits=culprits,
-            artifacts=[ArtifactRef("Transient Thermal Soak Curves", str(plot_path), "image")],
+            artifacts=artifacts,
             raw={
+                "medium": med_label,
+                "is_liquid": op_is_liquid,
                 "submerged": submerged,
                 "bench_air": bench_air,
                 "trapped_air_sensitivity": trapped_air_case,

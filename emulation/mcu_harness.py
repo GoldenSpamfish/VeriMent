@@ -117,7 +117,7 @@ class ReferencePrinterMCUController:
 
 
 def default_mechatronic_phases(target_temp_c: float = 110.0) -> List[MissionPhase]:
-    """Standard 4-phase closed-loop verification suite for Arduino / 3D-printer / mechatronic MCUs."""
+    """Standard 3-phase closed-loop verification suite for Arduino / 3D-printer / mechatronic MCUs."""
     return [
         MissionPhase(name="HOME_AXIS", duration_s=3.0, mode="HOME", commands={"target_temp_c": 25.0, "home_rate_hz": 3200.0}),
         MissionPhase(name="HEAT_SOAK", duration_s=90.0, mode="MOVE", commands={"target_temp_c": target_temp_c, "target_pos_mm": 120.0}),
@@ -148,12 +148,17 @@ def run_mcu_emulation_suite(
     frames = 0
     homed_ok = False
     peak_temp_c = float(obs.get("true_temp_c", 25.0))
-    settle_err_c = 999.0
+    settle_err_c: Optional[float] = None
     fault_shutdown_ok = False
+    has_home_phase = any(ph.mode.upper() == "HOME" for ph in seq)
+    has_thermal_phase = any(ph.mode.upper() == "MOVE" and "target_temp_c" in ph.commands for ph in seq)
+    has_fault_phase = any(bool(ph.fault and ph.fault.get("name")) for ph in seq)
 
     for ph in seq:
         if ph.fault and ph.fault.get("name"):
             pl.inject_fault(str(ph.fault["name"]), ph.fault)
+            # Refresh observation immediately so step 0 sees the injected fault without 1-tick lag
+            obs = pl.state_snapshot()
         n_steps = max(1, int(round(ph.duration_s / dt_s)))
         for s_idx in range(n_steps):
             bus.gpio_in["endstop_min"] = bool(obs.get("endstop_min", False))
@@ -186,12 +191,13 @@ def run_mcu_emulation_suite(
                 history.append(row)
         phases_done.append(ph.name)
 
-    if not homed_ok:
-        culprits.append(Culprit("MCU_Homing", "Linear axis failed to reach min endstop during HOME_AXIS.", Status.FAIL))
-    if settle_err_c > 5.0:
-        culprits.append(Culprit("MCU_Thermal_PID", f"Heater steady-state error {settle_err_c:.1f} °C > 5.0 °C.", Status.FAIL))
-    if not fault_shutdown_ok:
-        culprits.append(Culprit("MCU_Safety_Watchdog", "Firmware failed to kill heater PWM on thermistor open-circuit fault!", Status.FAIL))
+    eff_settle_err_c = 0.0 if settle_err_c is None else float(settle_err_c)
+    if has_home_phase and not homed_ok:
+        culprits.append(Culprit("MCU_Homing", "Linear axis failed to reach min endstop during HOME phase.", Status.FAIL))
+    if has_thermal_phase and (settle_err_c is None or settle_err_c > 5.0):
+        culprits.append(Culprit("MCU_Thermal_PID", f"Heater steady-state error {eff_settle_err_c:.1f} °C > 5.0 °C.", Status.FAIL))
+    if has_fault_phase and not fault_shutdown_ok:
+        culprits.append(Culprit("MCU_Safety_Watchdog", "Firmware failed to kill heater PWM on injected fault!", Status.FAIL))
     if obs.get("overtravel_fault"):
         culprits.append(Culprit("MCU_Overtravel", "Stepper axis drove beyond mechanical travel envelope!", Status.FAIL))
 
@@ -202,16 +208,37 @@ def run_mcu_emulation_suite(
             history,
             out_dir / "mcu_emulation_verification.png",
             title=f"Virtual MCU Emulation ({target_name})",
-            subtitle=f"Homed={homed_ok} | SettleErr={settle_err_c:.1f}°C | FaultTrip={fault_shutdown_ok}",
+            subtitle=f"Homed={homed_ok if has_home_phase else 'N/A'} | SettleErr={eff_settle_err_c:.1f}°C | FaultTrip={fault_shutdown_ok if has_fault_phase else 'N/A'}",
         )
         artifacts.append(("Virtual MCU Closed-Loop Telemetry", str(plot_p), "image"))
 
     passed = len(culprits) == 0
     metrics = [
         Metric("Emulation Lockstep Steps", frames, "steps"),
-        Metric("Axis Homing Verified", "PASS" if homed_ok else "FAIL", "", "PASS", 1.0 if homed_ok else -1.0, Status.PASS if homed_ok else Status.FAIL),
-        Metric("Thermal Settle Error", round(settle_err_c, 2), "°C", "<= 5.0 °C", round(5.0 - settle_err_c, 2), Status.PASS if settle_err_c <= 5.0 else Status.FAIL),
-        Metric("Fault Watchdog Cutoff", "PASS" if fault_shutdown_ok else "FAIL", "", "PASS", 1.0 if fault_shutdown_ok else -1.0, Status.PASS if fault_shutdown_ok else Status.FAIL),
+        Metric(
+            "Axis Homing Verified",
+            ("PASS" if homed_ok else "FAIL") if has_home_phase else "N/A",
+            "",
+            "PASS" if has_home_phase else "",
+            (1.0 if homed_ok else -1.0) if has_home_phase else 0.0,
+            (Status.PASS if homed_ok else Status.FAIL) if has_home_phase else Status.PASS,
+        ),
+        Metric(
+            "Thermal Settle Error",
+            round(eff_settle_err_c, 2),
+            "°C",
+            "<= 5.0 °C" if has_thermal_phase else "",
+            round(5.0 - eff_settle_err_c, 2) if has_thermal_phase else 0.0,
+            (Status.PASS if eff_settle_err_c <= 5.0 else Status.FAIL) if has_thermal_phase else Status.PASS,
+        ),
+        Metric(
+            "Fault Watchdog Cutoff",
+            ("PASS" if fault_shutdown_ok else "FAIL") if has_fault_phase else "N/A",
+            "",
+            "PASS" if has_fault_phase else "",
+            (1.0 if fault_shutdown_ok else -1.0) if has_fault_phase else 0.0,
+            (Status.PASS if fault_shutdown_ok else Status.FAIL) if has_fault_phase else Status.PASS,
+        ),
     ]
     return EmulationResult(
         passed=passed,
@@ -222,11 +249,12 @@ def run_mcu_emulation_suite(
         phases_completed=phases_done,
         summary=(
             f"Virtual MCU emulation ({frames} steps, {len(phases_done)} phases): "
-            f"Homed={'YES' if homed_ok else 'NO'}, thermal settle err={settle_err_c:.1f}°C, "
-            f"thermistor-open safety trip={'PASS' if fault_shutdown_ok else 'FAIL'}."
+            f"Homed={'YES' if homed_ok else ('NO' if has_home_phase else 'N/A')}, "
+            f"thermal settle err={eff_settle_err_c:.1f}°C, "
+            f"fault safety trip={'PASS' if fault_shutdown_ok else ('FAIL' if has_fault_phase else 'N/A')}."
         ),
         metrics=metrics,
         culprits=culprits,
         artifacts=artifacts,
-        raw={"homed_ok": homed_ok, "settle_err_c": round(settle_err_c, 2), "fault_shutdown_ok": fault_shutdown_ok, "peak_temp_c": round(peak_temp_c, 2)},
+        raw={"homed_ok": homed_ok, "settle_err_c": round(eff_settle_err_c, 2), "fault_shutdown_ok": fault_shutdown_ok, "peak_temp_c": round(peak_temp_c, 2)},
     )

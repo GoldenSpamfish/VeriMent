@@ -18,6 +18,7 @@ Provides:
 from __future__ import annotations
 
 import base64
+import copy
 from datetime import datetime, timezone
 import gzip
 import json
@@ -159,6 +160,19 @@ def _safe_read_json(path: Path) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    last_exc: Optional[OSError] = None
+    for attempt in range(6):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            last_exc = exc
+            time.sleep(0.004 * (attempt + 1))
+    if last_exc is not None:
+        raise last_exc
+
+
 def _read_small_json_cached(path: Path, st: Optional[os.stat_result] = None) -> Optional[Dict[str, Any]]:
     """Stat-validated cache strictly for tiny metadata JSONs (<=16 KiB; never 3D meshes)."""
     try:
@@ -172,14 +186,14 @@ def _read_small_json_cached(path: Path, st: Optional[os.stat_result] = None) -> 
         with _META_CACHE_LOCK:
             hit = _META_CACHE.get(key)
             if hit is not None and hit[0] == mtime_ns and hit[1] == size:
-                return dict(hit[2])
+                return copy.deepcopy(hit[2])
     doc = _safe_read_json(path)
     if doc is not None and size <= 16_384:
         with _META_CACHE_LOCK:
             if len(_META_CACHE) >= _META_CACHE_MAX:
                 _META_CACHE.clear()
-            _META_CACHE[key] = (mtime_ns, size, doc)
-        return dict(doc)
+            _META_CACHE[key] = (mtime_ns, size, copy.deepcopy(doc))
+        return copy.deepcopy(doc)
     return doc
 
 
@@ -189,6 +203,25 @@ def resolve_veriment_home() -> Path:
     if override:
         return Path(override).expanduser().resolve()
     return (Path.home() / ".veriment").resolve()
+
+
+_LIVE_DIR_CACHE_LOCK = threading.Lock()
+_LIVE_DIR_CACHE: Dict[str, Tuple[int, Path]] = {}
+
+
+def _git_marker_mtime(root: Path) -> int:
+    cur = root
+    for _ in range(8):
+        g = cur / ".git"
+        try:
+            if g.exists():
+                return int(g.stat().st_mtime_ns)
+        except OSError:
+            pass
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return -1
 
 
 def resolve_project_live_dir(project_root: str | Path, *, create: bool = True) -> Path:
@@ -203,6 +236,17 @@ def resolve_project_live_dir(project_root: str | Path, *, create: bool = True) -
     if root.is_file():
         root = root.parent
 
+    cache_key = os.path.normcase(str(root))
+    git_mt = _git_marker_mtime(root) if root.exists() else -2
+    with _LIVE_DIR_CACHE_LOCK:
+        hit = _LIVE_DIR_CACHE.get(cache_key)
+        if hit is not None and hit[0] == git_mt:
+            resolved_dir = hit[1]
+            if create:
+                resolved_dir.mkdir(parents=True, exist_ok=True)
+            return resolved_dir
+
+    resolved_dir: Optional[Path] = None
     if root.exists():
         git_exe = shutil.which("git")
         if git_exe:
@@ -223,17 +267,22 @@ def resolve_project_live_dir(project_root: str | Path, *, create: bool = True) -
                         else:
                             common_path = common_path.resolve()
                         if common_path.exists():
-                            live_dir = (common_path / "veriment_live").resolve()
-                            if create:
-                                live_dir.mkdir(parents=True, exist_ok=True)
-                            return live_dir
+                            resolved_dir = (common_path / "veriment_live").resolve()
             except (OSError, subprocess.TimeoutExpired):
                 pass
 
-    fallback = (root / ".veriment" / "live").resolve()
+    if resolved_dir is None:
+        resolved_dir = (root / ".veriment" / "live").resolve()
+
+    if root.exists():
+        with _LIVE_DIR_CACHE_LOCK:
+            if len(_LIVE_DIR_CACHE) >= 256:
+                _LIVE_DIR_CACHE.clear()
+            _LIVE_DIR_CACHE[cache_key] = (git_mt, resolved_dir)
+
     if create:
-        fallback.mkdir(parents=True, exist_ok=True)
-    return fallback
+        resolved_dir.mkdir(parents=True, exist_ok=True)
+    return resolved_dir
 
 
 _REGISTRY_LOCK = threading.Lock()
@@ -526,14 +575,17 @@ def load_or_cache_stl_npz(stl_path: str | Path) -> trimesh.Trimesh:
     except Exception:
         pass
     mesh = trimesh.load(str(p), force="mesh")
+    tmp_npz = npz_p.parent / f".{npz_p.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
     try:
-        np.savez(
-            npz_p,
-            v=np.asarray(mesh.vertices, dtype=np.float32),
-            f=np.asarray(mesh.faces, dtype=np.uint32),
-        )
+        with open(tmp_npz, "wb") as fh:
+            np.savez(
+                fh,
+                v=np.asarray(mesh.vertices, dtype=np.float32),
+                f=np.asarray(mesh.faces, dtype=np.uint32),
+            )
+        _replace_with_retry(tmp_npz, npz_p)
     except Exception:
-        pass
+        tmp_npz.unlink(missing_ok=True)
     return mesh
 
 
@@ -590,16 +642,19 @@ def cache_viewer_lod_meshes(
             rebuilt.append(k)
 
     if rebuilt or not cp.is_file():
+        tmp_cp = cp.parent / f".{cp.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
         try:
             cp.parent.mkdir(parents=True, exist_ok=True)
             arrays: Dict[str, np.ndarray] = {}
             for k, m in out.items():
                 arrays[f"{k}__v"] = np.asarray(m.vertices, dtype=np.float32)
                 arrays[f"{k}__f"] = np.asarray(m.faces, dtype=np.uint32)
-            np.savez(cp, **arrays)
-            meta_p.write_text(json.dumps(curr_fp, indent=2), encoding="utf-8")
+            with open(tmp_cp, "wb") as fh:
+                np.savez(fh, **arrays)
+            _replace_with_retry(tmp_cp, cp)
+            _atomic_write_json(meta_p, curr_fp)
         except Exception:
-            pass
+            tmp_cp.unlink(missing_ok=True)
 
     stats = {
         "cached_bodies": len(cached_lod),
@@ -764,6 +819,7 @@ def build_fea_scene(
     readout: Optional[Sequence[Dict[str, Any]]] = None,
     method: Optional[Dict[str, str]] = None,
     hand: Optional[Sequence[Dict[str, Any]]] = None,
+    compress: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Build a solid shaded 3D FEA Setup + Result scene from indexed surface triangles.
 
@@ -787,6 +843,7 @@ def build_fea_scene(
     bmin = surf_pos.min(axis=0)
     bmax = surf_pos.max(axis=0)
     span = float(np.max(bmax - bmin)) if len(surf_pos) else 100.0
+    use_gz = bool(compress) if compress is not None else (len(surf_pos) >= 2000)
 
     body: Dict[str, Any] = {
         "name": str(part_name),
@@ -794,9 +851,15 @@ def build_fea_scene(
         "alpha": 1.0,
         "show_edges": True,
         "edge_angle_deg": 32,
-        "positions_b64": _f32_b64(surf_pos),
-        "normals_b64": _f32_b64(surf_nrm),
-        "indices_b64": _u32_b64(compact_tris.ravel()),
+        **({
+            "positions_gz_b64": _f32_gz_b64(surf_pos),
+            "normals_gz_b64": _f32_gz_b64(surf_nrm),
+            "indices_gz_b64": _u32_gz_b64(compact_tris.ravel()),
+        } if use_gz else {
+            "positions_b64": _f32_b64(surf_pos),
+            "normals_b64": _f32_b64(surf_nrm),
+            "indices_b64": _u32_b64(compact_tris.ravel()),
+        }),
     }
 
     has_result = False
@@ -810,7 +873,7 @@ def build_fea_scene(
             "cmap": "inferno",
             "vmin": 0.0,
             "vmax": round(hi, 3),
-            "values_b64": _f32_b64(vm_surf),
+            ("values_gz_b64" if use_gz else "values_b64"): (_f32_gz_b64(vm_surf) if use_gz else _f32_b64(vm_surf)),
         }
         if stress_limit_mpa is not None:
             body["result_field"]["limit"] = float(stress_limit_mpa)
@@ -819,16 +882,17 @@ def build_fea_scene(
         disp_surf = np.asarray(disp_mm[uniq_nodes], dtype=np.float32)
         u_max = float(np.max(np.linalg.norm(disp_surf, axis=1))) if len(disp_surf) else 0.0
         exag = min(200.0, max(1.0, (0.12 * span) / max(u_max, 1e-6))) if u_max > 1e-7 else 0.0
-        body["disp_b64"] = _f32_b64(disp_surf)
+        body["disp_gz_b64" if use_gz else "disp_b64"] = _f32_gz_b64(disp_surf) if use_gz else _f32_b64(disp_surf)
         body["default_disp_scale"] = round(float(exag), 1)
         if has_result:
+            disp_mag = np.linalg.norm(disp_surf, axis=1)
             defl: Dict[str, Any] = {
                 "name": "Deflection",
                 "unit": "mm",
                 "cmap": "viridis",
                 "vmin": 0.0,
                 "vmax": max(u_max, 1e-9),
-                "values_b64": _f32_b64(np.linalg.norm(disp_surf, axis=1)),
+                ("values_gz_b64" if use_gz else "values_b64"): (_f32_gz_b64(disp_mag) if use_gz else _f32_b64(disp_mag)),
             }
             if deflection_limit_mm is not None:
                 defl["limit"] = float(deflection_limit_mm)
@@ -1165,29 +1229,38 @@ def build_cfd_scene(
     readout: Optional[Sequence[Dict[str, Any]]] = None,
     method: Optional[Dict[str, str]] = None,
     hand: Optional[Sequence[Dict[str, Any]]] = None,
+    compress: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Build a 3D CFD Setup (domain + inlet arrows) & Result (surface Cp + streamlines) scene."""
     verts = np.asarray(hull_mesh.vertices, dtype=np.float32)
     faces = np.asarray(hull_mesh.faces, dtype=np.uint32)
     nrms = np.asarray(hull_mesh.vertex_normals, dtype=np.float32)
+    use_gz = bool(compress) if compress is not None else (len(verts) >= 2000)
 
     body: Dict[str, Any] = {
         "name": part_name,
         "color_rgb": [0.72, 0.76, 0.82],
         "alpha": 1.0,
         "show_edges": False,
-        "positions_b64": _f32_b64(verts),
-        "normals_b64": _f32_b64(nrms),
-        "indices_b64": _u32_b64(faces.ravel()),
+        **({
+            "positions_gz_b64": _f32_gz_b64(verts),
+            "normals_gz_b64": _f32_gz_b64(nrms),
+            "indices_gz_b64": _u32_gz_b64(faces.ravel()),
+        } if use_gz else {
+            "positions_b64": _f32_b64(verts),
+            "normals_b64": _f32_b64(nrms),
+            "indices_b64": _u32_b64(faces.ravel()),
+        }),
     }
     if cp_vertices is not None and len(cp_vertices) == len(verts):
+        cp_arr = np.nan_to_num(np.asarray(cp_vertices, dtype=np.float32))
         body["result_field"] = {
             "name": "Surface Pressure Cp",
             "unit": "Cp",
             "cmap": "coolwarm",
             "vmin": -1.0,
             "vmax": 1.0,
-            "values_b64": _f32_b64(np.nan_to_num(np.asarray(cp_vertices, dtype=np.float32))),
+            ("values_gz_b64" if use_gz else "values_b64"): (_f32_gz_b64(cp_arr) if use_gz else _f32_b64(cp_arr)),
         }
 
     dmin = np.asarray(domain_min, dtype=np.float64)
@@ -1383,13 +1456,14 @@ def build_pcb_thermal_scene(
         used, inv_f = np.unique(faces.ravel(), return_inverse=True)
         faces, verts, vals = inv_f.reshape(-1, 3), verts[used], vals[used]
         normals = np.asarray(trimesh.Trimesh(verts, faces, process=False).vertex_normals, dtype=np.float32)
+        use_gz = len(verts) >= 2000
         fld: Dict[str, Any] = {
             "name": "Temperature",
             "unit": "°C",
             "cmap": "inferno",
             "vmin": float(t_amb_c),
             "vmax": max(t_max, float(t_amb_c) + 1.0),
-            "values_b64": _f32_b64(vals),
+            ("values_gz_b64" if use_gz else "values_b64"): (_f32_gz_b64(vals) if use_gz else _f32_b64(vals)),
         }
         if temp_limit_c is not None:
             fld["limit"] = float(temp_limit_c)
@@ -1400,9 +1474,15 @@ def build_pcb_thermal_scene(
                 "alpha": 1.0,
                 "show_edges": True,
                 "edge_angle_deg": 60,
-                "positions_b64": _f32_b64(verts),
-                "normals_b64": _f32_b64(normals),
-                "indices_b64": _u32_b64(faces.ravel()),
+                **({
+                    "positions_gz_b64": _f32_gz_b64(verts),
+                    "normals_gz_b64": _f32_gz_b64(normals),
+                    "indices_gz_b64": _u32_gz_b64(faces.ravel()),
+                } if use_gz else {
+                    "positions_b64": _f32_b64(verts),
+                    "normals_b64": _f32_b64(normals),
+                    "indices_b64": _u32_b64(faces.ravel()),
+                }),
                 "explode_dir": [0.0, 0.0, 1.0 - 2.0 * li / max(len(names) - 1, 1)],
                 "result_field": fld,
             }
@@ -1439,6 +1519,20 @@ def build_pcb_thermal_scene(
 # 2. Live Session Streaming Hub (Atomic File Channel for Open Side Pane)
 # ==============================================================================
 
+_HUB_LOCKS_META = threading.Lock()
+_HUB_LOCKS: Dict[str, threading.RLock] = {}
+
+
+def _hub_lock_for(live_dir: Path) -> threading.RLock:
+    key = os.path.normcase(str(live_dir.resolve()))
+    with _HUB_LOCKS_META:
+        lk = _HUB_LOCKS.get(key)
+        if lk is None:
+            lk = threading.RLock()
+            _HUB_LOCKS[key] = lk
+        return lk
+
+
 class LiveSessionHub:
     """Atomic file-backed publisher/reader feeding the live `veriment_review` side pane."""
 
@@ -1450,13 +1544,12 @@ class LiveSessionHub:
         self.images_dir.mkdir(parents=True, exist_ok=True)
         self.state_path = self.live_dir / "live_state.json"
         self.control_path = self.live_dir / "live_control.json"
+        self._lock = _hub_lock_for(self.live_dir)
 
     def _load_state_raw(self) -> Dict[str, Any]:
-        if self.state_path.is_file():
-            try:
-                return json.loads(self.state_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+        doc = _safe_read_json(self.state_path)
+        if doc is not None:
+            return doc
         return {
             "seq": 0,
             "updated_at_utc": _utc_now_iso(),
@@ -1475,19 +1568,20 @@ class LiveSessionHub:
         return state
 
     def start_session(self, title: str, *, project: str = "", reset_slides: bool = True) -> Dict[str, Any]:
-        st = self._load_state_raw()
-        st["session_title"] = str(title)
-        st["project"] = str(project)
-        st["status"] = "running"
-        if reset_slides:
-            st["slides"] = []
-            st["active_slide_id"] = None
-            st["phase_log"] = []
-        st["phase_log"].append(
-            {"ts": _utc_now_iso(), "solver": "session", "phase": "started", "detail": str(title)}
-        )
-        st["phase_log"] = st["phase_log"][-16:]
-        return self._save_state_raw(st)
+        with self._lock:
+            st = self._load_state_raw()
+            st["session_title"] = str(title)
+            st["project"] = str(project)
+            st["status"] = "running"
+            if reset_slides:
+                st["slides"] = []
+                st["active_slide_id"] = None
+                st["phase_log"] = []
+            st["phase_log"].append(
+                {"ts": _utc_now_iso(), "solver": "session", "phase": "started", "detail": str(title)}
+            )
+            st["phase_log"] = st["phase_log"][-16:]
+            return self._save_state_raw(st)
 
     def publish_phase(
         self,
@@ -1497,14 +1591,15 @@ class LiveSessionHub:
         detail: str = "",
         status: str = "running",
     ) -> Dict[str, Any]:
-        st = self._load_state_raw()
-        st["status"] = status
-        st["phase_log"] = list(st.get("phase_log") or [])
-        st["phase_log"].append(
-            {"ts": _utc_now_iso(), "solver": str(solver), "phase": str(phase), "detail": str(detail)}
-        )
-        st["phase_log"] = st["phase_log"][-16:]
-        return self._save_state_raw(st)
+        with self._lock:
+            st = self._load_state_raw()
+            st["status"] = status
+            st["phase_log"] = list(st.get("phase_log") or [])
+            st["phase_log"].append(
+                {"ts": _utc_now_iso(), "solver": str(solver), "phase": str(phase), "detail": str(detail)}
+            )
+            st["phase_log"] = st["phase_log"][-16:]
+            return self._save_state_raw(st)
 
     def publish_scene3d(
         self,
@@ -1530,34 +1625,35 @@ class LiveSessionHub:
             scene_path=scene_path,
         )
 
-        st = self._load_state_raw()
-        st["status"] = status
-        slides = [s for s in (st.get("slides") or []) if s.get("id") != sid]
-        entry = {
-            "id": sid,
-            "label": str(label),
-            "type": "scene3d",
-            "scene_id": sid,
-            "kind": str(scene_copy.get("kind", "cad")),
-            "caption": str(scene_copy.get("caption", "")),
-            "badge": str(badge),
-            "updated_at_utc": _utc_now_iso(),
-        }
-        slides.append(entry)
-        st["slides"] = slides
-        if select or not st.get("active_slide_id"):
-            st["active_slide_id"] = sid
-        st["phase_log"] = list(st.get("phase_log") or [])
-        st["phase_log"].append(
-            {
-                "ts": _utc_now_iso(),
-                "solver": str(scene_copy.get("kind", "3d")),
-                "phase": badge or label,
-                "detail": str(scene_copy.get("caption", ""))[:120],
+        with self._lock:
+            st = self._load_state_raw()
+            st["status"] = status
+            slides = [s for s in (st.get("slides") or []) if s.get("id") != sid]
+            entry = {
+                "id": sid,
+                "label": str(label),
+                "type": "scene3d",
+                "scene_id": sid,
+                "kind": str(scene_copy.get("kind", "cad")),
+                "caption": str(scene_copy.get("caption", "")),
+                "badge": str(badge),
+                "updated_at_utc": _utc_now_iso(),
             }
-        )
-        st["phase_log"] = st["phase_log"][-16:]
-        return self._save_state_raw(st)
+            slides.append(entry)
+            st["slides"] = slides
+            if select or not st.get("active_slide_id"):
+                st["active_slide_id"] = sid
+            st["phase_log"] = list(st.get("phase_log") or [])
+            st["phase_log"].append(
+                {
+                    "ts": _utc_now_iso(),
+                    "solver": str(scene_copy.get("kind", "3d")),
+                    "phase": badge or label,
+                    "detail": str(scene_copy.get("caption", ""))[:120],
+                }
+            )
+            st["phase_log"] = st["phase_log"][-16:]
+            return self._save_state_raw(st)
 
     def publish_image2d(
         self,
@@ -1598,36 +1694,35 @@ class LiveSessionHub:
 
         _atomic_write_json(self.images_dir / f"{sid}.json", payload_2d)
 
-        st = self._load_state_raw()
-        st["status"] = status
-        slides = [s for s in (st.get("slides") or []) if s.get("id") != sid]
-        slides.append(
-            {
-                "id": sid,
-                "label": str(label),
-                "type": "img_live",
-                "scene_id": sid,
-                "caption": str(caption),
-                "badge": str(badge),
-                "updated_at_utc": _utc_now_iso(),
-            }
-        )
-        st["slides"] = slides
-        if select or not st.get("active_slide_id"):
-            st["active_slide_id"] = sid
-        st["phase_log"] = list(st.get("phase_log") or [])
-        st["phase_log"].append(
-            {"ts": _utc_now_iso(), "solver": "2d", "phase": badge or label, "detail": str(caption)[:120]}
-        )
-        st["phase_log"] = st["phase_log"][-16:]
-        return self._save_state_raw(st)
+        with self._lock:
+            st = self._load_state_raw()
+            st["status"] = status
+            slides = [s for s in (st.get("slides") or []) if s.get("id") != sid]
+            slides.append(
+                {
+                    "id": sid,
+                    "label": str(label),
+                    "type": "img_live",
+                    "scene_id": sid,
+                    "caption": str(caption),
+                    "badge": str(badge),
+                    "updated_at_utc": _utc_now_iso(),
+                }
+            )
+            st["slides"] = slides
+            if select or not st.get("active_slide_id"):
+                st["active_slide_id"] = sid
+            st["phase_log"] = list(st.get("phase_log") or [])
+            st["phase_log"].append(
+                {"ts": _utc_now_iso(), "solver": "2d", "phase": badge or label, "detail": str(caption)[:120]}
+            )
+            st["phase_log"] = st["phase_log"][-16:]
+            return self._save_state_raw(st)
 
     def read_control(self) -> Dict[str, Any]:
-        if self.control_path.is_file():
-            try:
-                return json.loads(self.control_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+        doc = _safe_read_json(self.control_path)
+        if doc is not None:
+            return doc
         return {"pause_at_setup": False, "setup_action": None, "setup_scene_id": None}
 
     def set_control(
@@ -1637,16 +1732,17 @@ class LiveSessionHub:
         setup_action: Optional[str] = None,
         setup_scene_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        ctrl = self.read_control()
-        if pause_at_setup is not None:
-            ctrl["pause_at_setup"] = bool(pause_at_setup)
-        if setup_action is not None:
-            ctrl["setup_action"] = str(setup_action)
-        if setup_scene_id is not None:
-            ctrl["setup_scene_id"] = str(setup_scene_id)
-        ctrl["updated_at_utc"] = _utc_now_iso()
-        _atomic_write_json(self.control_path, ctrl)
-        return ctrl
+        with self._lock:
+            ctrl = self.read_control()
+            if pause_at_setup is not None:
+                ctrl["pause_at_setup"] = bool(pause_at_setup)
+            if setup_action is not None:
+                ctrl["setup_action"] = str(setup_action)
+            if setup_scene_id is not None:
+                ctrl["setup_scene_id"] = str(setup_scene_id)
+            ctrl["updated_at_utc"] = _utc_now_iso()
+            _atomic_write_json(self.control_path, ctrl)
+            return ctrl
 
     def read_state(self, *, since_seq: Optional[int] = None) -> Dict[str, Any]:
         st = self._load_state_raw()
@@ -1665,10 +1761,9 @@ class LiveSessionHub:
             return None
         for p in (self.scenes_dir / f"{aid}.json", self.images_dir / f"{aid}.json"):
             if p.is_file():
-                try:
-                    return json.loads(p.read_text(encoding="utf-8"))
-                except Exception:
-                    return None
+                doc = _safe_read_json(p)
+                if doc is not None:
+                    return doc
         return None
 
     def wait_if_setup_paused(self, scene_id: str, *, timeout_s: float = 180.0, poll_s: float = 0.4) -> str:
@@ -2232,33 +2327,131 @@ def read_project_heartbeat(live_dir: str | Path) -> Dict[str, Any]:
         except OSError:
             pass
 
-    # 5. canvas2d/ & steer/ stat-only scan
-    for sub in ("canvas2d", "steer"):
-        sdir = ld / sub
-        if sdir.is_dir():
-            try:
-                with os.scandir(sdir) as it:
-                    for ent in it:
-                        if not (ent.is_file() and ent.name.endswith(".json") and not ent.name.startswith(".")):
-                            continue
+    # 5. canvas2d/ & steer/ stat-only scan (deduplicate canvas2d .meta.json sidecars to match snapshot!)
+    cdir = ld / "canvas2d"
+    if cdir.is_dir():
+        try:
+            seen_c2d: set[str] = set()
+            with os.scandir(cdir) as it:
+                for ent in it:
+                    if not (ent.is_file() and ent.name.endswith(".json") and not ent.name.startswith(".")):
+                        continue
+                    stem = ent.name[:-10] if ent.name.endswith(".meta.json") else ent.name[:-5]
+                    if stem not in seen_c2d:
+                        seen_c2d.add(stem)
                         file_count += 1
+                    try:
+                        mt = ent.stat().st_mtime
+                        if mt > max_mtime:
+                            max_mtime = mt
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    steer_dir = ld / "steer"
+    if steer_dir.is_dir():
+        try:
+            with os.scandir(steer_dir) as it:
+                for ent in it:
+                    if not (ent.is_file() and ent.name.endswith(".json") and not ent.name.startswith(".")):
+                        continue
+                    file_count += 1
+                    try:
+                        mt = ent.stat().st_mtime
+                        if mt > max_mtime:
+                            max_mtime = mt
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    # 6. Stat-only domain freshness for comments/, edits/, models/, and active waits (WB-38)
+    comments_mtime = 0.0
+    comments_count = 0
+    c_dir = ld / "comments"
+    if c_dir.is_dir():
+        try:
+            with os.scandir(c_dir) as it:
+                for ent in it:
+                    if ent.is_dir(follow_symlinks=False) and ent.name.isdigit():
+                        comments_count += 1
                         try:
                             mt = ent.stat().st_mtime
-                            if mt > max_mtime:
-                                max_mtime = mt
+                            if mt > comments_mtime:
+                                comments_mtime = mt
+                            ev_d = Path(ent.path) / "events"
+                            if ev_d.is_dir():
+                                ev_mt = ev_d.stat().st_mtime
+                                if ev_mt > comments_mtime:
+                                    comments_mtime = ev_mt
+                            ctx_f = Path(ent.path) / "context.json"
+                            if ctx_f.is_file():
+                                c_mt = ctx_f.stat().st_mtime
+                                if c_mt > comments_mtime:
+                                    comments_mtime = c_mt
                         except OSError:
                             pass
-            except OSError:
-                pass
+        except OSError:
+            pass
+
+    edits_mtime = 0.0
+    e_dir = ld / "edits"
+    if e_dir.is_dir():
+        try:
+            edits_mtime = e_dir.stat().st_mtime
+            with os.scandir(e_dir) as it:
+                for ent in it:
+                    if ent.is_file(follow_symlinks=False) and ent.name.endswith(".json"):
+                        try:
+                            mt = ent.stat().st_mtime
+                            if mt > edits_mtime:
+                                edits_mtime = mt
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+
+    models_mtime = 0.0
+    m_dir = ld / "models"
+    if m_dir.is_dir():
+        try:
+            models_mtime = m_dir.stat().st_mtime
+            with os.scandir(m_dir) as it:
+                for ent in it:
+                    if ent.is_file(follow_symlinks=False) and ent.name.endswith(".json"):
+                        try:
+                            mt = ent.stat().st_mtime
+                            if mt > models_mtime:
+                                models_mtime = mt
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+
+    try:
+        from env_core import waits as _waits
+
+        active_waits = len(_waits.active(ld))
+    except Exception:
+        active_waits = 0
 
     mtime_ms = int(round(max_mtime * 1000.0))
     seq = base_seq + file_count + (mtime_ms % 1_000_000_000)
+    domain_mtime_ms = int(round(max(max_mtime, comments_mtime, edits_mtime, models_mtime) * 1000.0))
+    domain_seq = seq + comments_count + active_waits + (domain_mtime_ms % 1_000_000_000)
     return {
         "seq": seq,
+        "domain_seq": domain_seq,
         "mtime": round(max_mtime, 6),
         "active_chats": active_chats,
         "open_fails": open_fails,
         "latest_scene_id": latest_scene_id,
+        "comments_count": comments_count,
+        "comments_mtime": round(comments_mtime, 6),
+        "edits_mtime": round(edits_mtime, 6),
+        "models_mtime": round(models_mtime, 6),
+        "active_waits": active_waits,
     }
 
 

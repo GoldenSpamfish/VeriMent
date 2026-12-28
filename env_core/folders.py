@@ -17,10 +17,14 @@ The guide in docs/FOLDERS.md is written from this file: `env-folders guide > doc
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import re
 import sys
+import threading
+import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+import uuid
 
 import yaml
 
@@ -151,12 +155,15 @@ def _n(n: int, one: str, many: str = "") -> str:
     return f"{n} {one if n == 1 else many or one + 's'}"
 
 
-def progress(root: Path) -> Dict[str, List[Dict[str, Any]]]:
+def progress(root: Path, g: Optional[Mapping[str, Any]] = None, b: Optional[Mapping[str, Any]] = None) -> Dict[str, List[Dict[str, Any]]]:
     """For each of the five: what has to be true before moving on, and whether it is."""
     from env_core import cad_model
 
     root = Path(root).resolve()
-    g, b = goals.load(root), blockouts.load(root)
+    if g is None:
+        g = goals.load(root)
+    if b is None:
+        b = blockouts.load(root, g=g)
     live = [o for o in b["options"] if o["state"] != "dropped"]
     ids = [r["id"] for r in b["rows"]]
     gaps = sum(1 for o in live for i in ids if o["scores"].get(i, {}).get("value") is None)
@@ -214,6 +221,8 @@ def following(d: Mapping[str, Any], g: Mapping[str, Any], b: Mapping[str, Any]) 
     if not g["rows"]:
         return turn("ai", "Talk the idea through and agree on what it has to do", "goals", "Let's talk my idea through. Say it back to me, ask what you need to know, and suggest the first requirements with env-goals.")
     if not all(ok("requirements")):
+        if not g["about"]:
+            return turn("you", "Say what you're making", "goals")
         n = sum(1 for r in g["rows"] if not r["agreed"])
         return turn("you", f"Check {_n(n, 'requirement')} your AI suggested" if n else "Lock the requirements when they're right", "goals")
     if not late or b["options"]:
@@ -245,7 +254,9 @@ def load(root: Path, found: Optional[Sequence[Mapping[str, Any]]] = None) -> Dic
 
     root = Path(root).resolve()
     out = place(root, views.load(root) if found is None else found)
-    todo = progress(root)
+    g = goals.load(root)
+    b = blockouts.load(root, g=g)
+    todo = progress(root, g=g, b=b)
     for f in out:
         f["steps"] = todo.get(f["id"], [])
         f["done"] = bool(f["steps"]) and all(s["ok"] for s in f["steps"])
@@ -254,7 +265,7 @@ def load(root: Path, found: Optional[Sequence[Mapping[str, Any]]] = None) -> Dic
     begun = max([i for i, f in enumerate(order) if any(s["ok"] for s in f["steps"])] or [0])  # the furthest one with something in it
     at = order[begun + 1 if order[begun]["done"] and begun + 1 < len(order) else begun]["id"]
     d = {"folders": out, "at": at, "colors": list(COLORS), "symbols": list(SYMBOLS)}
-    return {**d, "next": following(d, goals.load(root), blockouts.load(root))}
+    return {**d, "next": following(d, g, b)}
 
 
 def _save(root: Path, fs: Sequence[Mapping[str, Any]]) -> None:
@@ -272,7 +283,27 @@ def _save(root: Path, fs: Sequence[Mapping[str, Any]]) -> None:
         rows.append(r)
     head = "# The folders on the workbench's top bar. Change them there, or with env-folders. How they are used: env-folders guide\n"
     text = head + "".join("- " + yaml.safe_dump(r, default_flow_style=True, sort_keys=False, allow_unicode=True, width=9999).strip() + "\n" for r in rows)
-    (root / FILE).write_text(text, encoding="utf-8")
+    dst = root / FILE
+    tmp = dst.parent / f".{dst.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        last_exc: Optional[OSError] = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp, dst)
+                return
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.005 * (attempt + 1))
+        if last_exc is not None:
+            raise last_exc
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def change(root: Path, op: str, **a: Any) -> Dict[str, Any]:

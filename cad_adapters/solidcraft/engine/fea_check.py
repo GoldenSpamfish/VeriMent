@@ -40,15 +40,11 @@ import json
 import math
 import tempfile
 import time
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.collections import LineCollection, PolyCollection
-from matplotlib.colors import Normalize
 import numpy as np
 import scipy.ndimage as ndi
 import scipy.sparse as sp
@@ -56,7 +52,7 @@ import scipy.sparse.linalg as spla
 from scipy.spatial import cKDTree
 import trimesh
 
-from antigravity_cad import sc_client as SC
+from . import sc_client as SC
 
 
 # ==============================================================================
@@ -1296,7 +1292,17 @@ def _solve_linear_spd(K_sys: sp.csr_matrix, rhs: np.ndarray, x0: np.ndarray, n_n
         )
         return lu.solve(rhs)
     M = _build_block_jacobi_precond(K_sys, n_nodes)
-    u_sol, _ = spla.cg(K_sys, rhs, x0=x0, rtol=1e-5, maxiter=1500, M=M)
+    u_sol, info = spla.cg(K_sys, rhs, x0=x0, rtol=1e-5, maxiter=1500, M=M)
+    if info != 0:
+        # Retry with higher iteration budget before flagging unconverged solve
+        u_sol, info = spla.cg(K_sys, rhs, x0=u_sol, rtol=1e-4, maxiter=3000, M=M)
+        if info != 0:
+            warnings.warn(
+                f"fea_check PCG linear solver did not fully converge (info={info}, ndof={ndof}); "
+                f"results may be inaccurate!",
+                RuntimeWarning,
+                stacklevel=2,
+            )
     return u_sol
 
 
@@ -1584,7 +1590,7 @@ def _extract_rigid_silhouette_edges(
 
 
 def _render_shaded_voxels(
-    ax: plt.Axes,
+    ax: Any,
     nodes_xyz: np.ndarray,
     quads_nodes: np.ndarray,
     quads_normal: np.ndarray,
@@ -1602,6 +1608,10 @@ def _render_shaded_voxels(
     extra_top_headroom: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Blazing-fast (<0.15 s) orthographic painter's-algorithm shaded 3D voxel render."""
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection, PolyCollection
+    from matplotlib.colors import Normalize
+
     right, up, view = _view_basis(azim, elev)
     light = 0.65 * view + 0.45 * up + 0.30 * right
     light = light / np.linalg.norm(light)
@@ -1754,6 +1764,11 @@ def render_fea_heatmap_png(
     views_cfg: Dict[str, Dict[str, Any]],
 ) -> None:
     """Render high-contrast 4-panel FEA Stress / Deflection / Contact diagnostic PNG."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import Normalize
+
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1856,13 +1871,17 @@ def render_fea_heatmap_png(
         f"  {sname:<11s} dC={sv['delta_C_mm']:+.3f}mm |u|={sv['u_horn_mag_mm']:.3f}mm tilt={sv['pinion_tilt_deg']:.2f}deg"
         for sname, sv in report["delta_C_per_servo"].items()
     ]
+    mat_info = report.get("material", {})
+    mat_label = str(mat_info.get("name", "Material"))
+    yield_mpa = float(mat_info.get("yield_MPa", 45.0))
+    inter_mpa = float(mat_info.get("interlayer_yield_MPa", 28.0))
     kpi_txt = "\n".join([
         f"Rigid Normal Force : {c_kpi['N_total_N']:6.1f} N  (Seated: {c_kpi['N_total_seated_N']:.1f} N)",
         f"Inter-Body Seam    : {c_kpi['interbody_N_total_N']:6.1f} N",
         f"Contact Retention  : {c_kpi['contact_retention_pct']:5.1f}%  | Max Lift-Off: {c_kpi['max_liftoff_gap_mm']:.3f} mm",
-        f"Friction Slip SF   : {c_kpi['friction_slip_sf']:5.2f}x  (mu={report['mu_friction']:.2f}, Ft={c_kpi['F_tangential_rigid_N']:.1f} N)",
-        f"PETG p99 Stress    : {report['sigma_vm_p99_MPa']:5.1f} MPa (SF={report['safety_factor_p99']:.2f}x vs 45 MPa)",
-        f"FDM Z-Peel p99     : {report['sigma_z_interlayer_p99_MPa']:5.1f} MPa (vs 28 MPa interlayer)",
+        f"Friction Slip SF   : {c_kpi['friction_slip_sf']:5.2f}x  (mu={report['mu_friction']:.2f}, Ft_sc={c_kpi.get('F_tangential_scalar_N', c_kpi['F_tangential_rigid_N']):.1f} N)",
+        f"p99 Stress ({mat_label[:8]}) : {report['sigma_vm_p99_MPa']:5.1f} MPa (SF={report['safety_factor_p99']:.2f}x vs {yield_mpa:.0f} MPa)",
+        f"Z-Peel p99         : {report['sigma_z_interlayer_p99_MPa']:5.1f} MPa (vs {inter_mpa:.0f} MPa interlayer)",
         "Gear Mesh Deflections:",
         *dc_lines,
     ])
@@ -1908,7 +1927,7 @@ def render_fea_heatmap_png(
     fig.text(
         0.03, 0.918,
         f"Load: Torque={report['torque_Nm']:.2f} Nm (sign {report['worst_torque_sign']:+d}) + "
-        f"{report['bump_load_N']:.0f} N bump | PETG FDM Exy={report['material']['E_xy_MPa']:.0f} / "
+        f"{report['bump_load_N']:.0f} N bump | {mat_label} Exy={report['material']['E_xy_MPa']:.0f} / "
         f"Ez={report['material']['E_z_MPa']:.0f} MPa | Pitch={report['pitch_mm']:.1f} mm "
         f"({report['mesh_stats']['total_voxels']:,} Hex8, {report['mesh_stats']['total_dofs']:,} DOFs) | "
         f"Solve={report['timings_s']['total_s']:.1f}s",
@@ -1936,7 +1955,7 @@ def run_fea_analysis(
     torque_Nm: float = 1.0,
     torque_sign_mode: str = "worst",
     mu: float = 0.25,
-    fdm_z_factor: float = 0.70,
+    fdm_z_factor: Optional[float] = None,
     preload_scale: float = 1.0,
     bump_scale: float = 1.0,
     contact_tol_mm: float = 1.0,
@@ -1949,16 +1968,17 @@ def run_fea_analysis(
     t0 = time.perf_counter()
 
     def_names = list(loadcase["deformable_bodies"])
-    rig_names = list(loadcase["rigid_bodies"])
+    rig_names = list(loadcase.get("rigid_bodies") or [])
     meshes = load_sc_meshes(sc_path, def_names + rig_names, stl_cache_dir=stl_cache_dir)
     t_export = time.perf_counter() - t0
 
     def_meshes = {k: meshes[k] for k in def_names}
-    rigid_mesh = (
-        meshes[rig_names[0]]
-        if len(rig_names) == 1
-        else trimesh.util.concatenate([meshes[k] for k in rig_names])
-    )
+    if len(rig_names) == 0:
+        rigid_mesh = trimesh.Trimesh()
+    elif len(rig_names) == 1:
+        rigid_mesh = meshes[rig_names[0]]
+    else:
+        rigid_mesh = trimesh.util.concatenate([meshes[k] for k in rig_names])
 
     t1 = time.perf_counter()
     vmesh = build_multibody_voxel_mesh(def_meshes, pitch=pitch)
@@ -1974,8 +1994,11 @@ def run_fea_analysis(
     t3 = time.perf_counter()
     mat = dict(DEFAULT_MATERIAL)
     mat.update(loadcase.get("material", {}))
-    mat["fdm_z_factor"] = float(fdm_z_factor)
-    mat["E_z_MPa"] = float(mat["E_xy_MPa"]) * float(fdm_z_factor)
+    if fdm_z_factor is not None:
+        mat["fdm_z_factor"] = float(fdm_z_factor)
+    eff_fdm_z = float(mat.get("fdm_z_factor", DEFAULT_MATERIAL["fdm_z_factor"]))
+    mat["fdm_z_factor"] = eff_fdm_z
+    mat["E_z_MPa"] = float(mat["E_xy_MPa"]) * eff_fdm_z
 
     C = build_orthotropic_C(mat["E_xy_MPa"], mat["nu_xy"], mat["fdm_z_factor"])
     Ke, B_cent, B_gauss = hex8_stiffness_and_B(pitch, C)
@@ -2074,7 +2097,7 @@ def run_fea_analysis(
         dc_w = compute_servo_gear_deflections(vmesh, u_op_w, s_meta_w)
         vm_w = sig_w["vm_gauss_max"]
         N_tot_w = float(st_w["rc_Rn"].sum())
-        Ft_w = float(np.linalg.norm(st_w["rc_Rt_vec"].sum(axis=0)))
+        Ft_w_scalar = float(np.linalg.norm(st_w["rc_Rt_vec"], axis=1).sum())
         working_summary = {
             "torque_Nm": float(working_torque_Nm),
             "u_max_mm": round(float(np.linalg.norm(u_op_w.reshape(-1, 3), axis=1).max()), 4),
@@ -2084,7 +2107,7 @@ def run_fea_analysis(
             "sigma_vm_p99_MPa": round(float(np.percentile(vm_w, 99.0)), 2),
             "safety_factor_p99": round(mat["yield_MPa"] / max(float(np.percentile(vm_w, 99.0)), 1e-6), 2),
             "N_total_N": round(N_tot_w, 1),
-            "friction_slip_sf": round((mu * N_tot_w) / max(Ft_w, 1e-3), 2),
+            "friction_slip_sf": round(min((mu * N_tot_w) / max(Ft_w_scalar, 1e-3), 99.9), 2),
         }
 
     t_solve = time.perf_counter() - t3
@@ -2117,7 +2140,9 @@ def run_fea_analysis(
     N_seated = float(state_seated["rc_Rn"].sum())
     Ft_net = float(np.linalg.norm(state_loaded["rc_Rt_vec"].sum(axis=0)))
     Ft_scalar = float(np.linalg.norm(state_loaded["rc_Rt_vec"], axis=1).sum())
-    friction_sf = (mu * N_total) / max(Ft_net, 1e-3)
+    # Use scalar tangential sum `Ft_scalar` (NOT vector sum `Ft_net`) so opposing torsional
+    # shear couples never cancel out to a false 99.9x friction SF while actively slipping!
+    friction_sf = (mu * N_total) / max(Ft_scalar, 1e-3)
     slip_pct = (100.0 * int(state_loaded["rc_slip"].sum()) / max(n_loaded_act, 1)) if n_loaded_act > 0 else 100.0
     # Newton's 3rd Law global force-balance audit: ||F_ext_net + R_rigid_net + R_bolt_rigid_net||
     # (For deformable-to-deformable bolts, f_pre and K_bolt @ u_oper sum identically to 0!)
@@ -2134,8 +2159,9 @@ def run_fea_analysis(
     clamp_u_max_mm = float(u_oper_mag[rc.nodes].max()) if rc.nodes.size > 0 else u_max_mm
     clamp_slip_or_liftoff = bool(
         (clamp_u_max_mm > 1.5)
-        or (N_total < 1.0)
-        or (friction_sf < 1.0 and clamp_u_max_mm > 0.3)
+        or (rc.nodes.size > 0 and N_total < 1.0)
+        or (friction_sf < 1.0 and (clamp_u_max_mm > 0.15 or slip_pct >= 50.0))
+        or (slip_pct >= 75.0 and clamp_u_max_mm > 0.10)
         or (u_max_mm > 2.0 and retention_pct < 50.0)
     )
     excessive_deflection = bool(u_max_mm > 2.0)
@@ -2254,7 +2280,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--working-torque", type=float, default=0.3, help="Secondary working torque in N*m (default: 0.3; set -1 to skip)")
     ap.add_argument("--sign", choices=("worst", "pos", "neg"), default="worst", help="Gear tangential load sign (default: worst of +/-)")
     ap.add_argument("--mu", type=float, default=0.25, help="Coulomb friction coefficient polymer-on-metal (default: 0.25)")
-    ap.add_argument("--fdm-z", type=float, default=0.70, help="FDM Z-layer stiffness anisotropy factor Ez/Exy (default: 0.70)")
+    ap.add_argument("--fdm-z", type=float, default=None, help="Override FDM Z-layer stiffness anisotropy factor Ez/Exy (default: loadcase material or 0.70)")
     ap.add_argument("--preload-scale", type=float, default=1.0, help="Scale factor on bolt preloads (0.0 = unclamped test!)")
     ap.add_argument("--bump-scale", type=float, default=1.0, help="Scale factor on lateral bump loads (default: 1.0)")
     ap.add_argument("--contact-tol", type=float, default=1.0, help="Rigid contact capture tolerance in mm (default: 1.0)")
@@ -2329,6 +2355,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"  Working ({w['torque_Nm']} Nm): u_max={w['u_max_mm']:.4f} mm | "
             f"dC_max={w['delta_C_max_mm']:.4f} mm | VM_p99={w['sigma_vm_p99_MPa']:.2f} MPa (SF={w['safety_factor_p99']:.2f}x)"
         )
+    if report.get("clamp_slip_or_liftoff") or float(report.get("safety_factor_p99", 0.0)) < 1.0:
+        return 1
     return 0
 
 

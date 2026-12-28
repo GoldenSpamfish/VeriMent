@@ -359,7 +359,7 @@ def capture_camera_frame_rtsps(
         "-q:v", "2",
         str(out_jpg),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if res.returncode != 0 or not out_jpg.exists() or out_jpg.stat().st_size == 0:
         err = (res.stderr or "").replace(access_code, "***").replace(ip, "<printer-ip>")
         raise RuntimeError(f"RTSPS camera capture failed (rc={res.returncode}): {err[-400:]}")
@@ -667,7 +667,8 @@ def start_print_mqtt(
         except Exception:
             return
         pr = payload.get("print", {})
-        if pr.get("command") == "project_file" or str(pr.get("sequence_id", "")) == seq_id:
+        rep_seq = str(pr.get("sequence_id", "")).strip()
+        if (rep_seq == seq_id) or (pr.get("command") == "project_file" and not rep_seq):
             reply.update(pr)
             got_reply.set()
 
@@ -917,6 +918,7 @@ def paint_3mf_supports(
     Preserves all 3MF namespaces and non-model ZIP entries without optional geometry deps.
     """
     import numpy as np
+    import warnings
 
     in_path = pathlib.Path(input_3mf)
     out_path = pathlib.Path(output_3mf)
@@ -924,126 +926,144 @@ def paint_3mf_supports(
         raise FileNotFoundError(f"Input 3MF not found: {in_path}")
 
     p_ns = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path"
-    obj_world_xf: Dict[Tuple[str, str], np.ndarray] = {}
+    obj_world_xfs: Dict[Tuple[str, str], List[np.ndarray]] = {}
 
-    with zipfile.ZipFile(in_path, "r") as zin:
-        names = zin.namelist()
-        main_model = "3D/3dmodel.model"
-        if main_model in names:
-            main_root = ET.fromstring(zin.read(main_model))
-            item_xfs: Dict[str, List[np.ndarray]] = {}
-            for item in main_root.iter():
-                if _local_tag(item.tag) == "item":
-                    oid = str(item.attrib.get("objectid", "")).strip()
-                    if oid:
-                        item_xfs.setdefault(oid, []).append(_parse_3mf_transform(item.attrib.get("transform")))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=".paint3mf_", suffix=".3mf", dir=str(out_path.parent))
+    os.close(tmp_fd)
+    tmp_path = pathlib.Path(tmp_name)
 
-            for obj in main_root.iter():
-                if _local_tag(obj.tag) != "object":
-                    continue
-                parent_id = str(obj.attrib.get("id", "")).strip()
-                base_xfs = item_xfs.get(parent_id) or [np.eye(4, dtype=np.float64)]
-                comp_list = [c for c in obj.iter() if _local_tag(c.tag) == "component"]
-                if not comp_list and parent_id:
-                    obj_world_xf[(main_model, parent_id)] = base_xfs[0]
-                for comp in comp_list:
-                    c_path = (comp.attrib.get(p_ns) or comp.attrib.get("path") or main_model).lstrip("/")
-                    c_oid = str(comp.attrib.get("objectid", "")).strip()
-                    c_xf = _parse_3mf_transform(comp.attrib.get("transform"))
-                    if c_oid:
-                        obj_world_xf[(c_path, c_oid)] = c_xf @ base_xfs[0]
+    try:
+        with zipfile.ZipFile(in_path, "r") as zin:
+            names = zin.namelist()
+            main_model = "3D/3dmodel.model"
+            if main_model in names:
+                main_root = ET.fromstring(zin.read(main_model))
+                item_xfs: Dict[str, List[np.ndarray]] = {}
+                for item in main_root.iter():
+                    if _local_tag(item.tag) == "item":
+                        oid = str(item.attrib.get("objectid", "")).strip()
+                        if oid:
+                            item_xfs.setdefault(oid, []).append(_parse_3mf_transform(item.attrib.get("transform")))
 
-        models_scanned = 0
-        total_triangles = 0
-        painted_triangles = 0
-
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-            for name in names:
-                raw = zin.read(name)
-                if not name.lower().endswith(".model"):
-                    zout.writestr(name, raw)
-                    continue
-
-                models_scanned += 1
-                _register_xml_namespaces(raw)
-                root = ET.fromstring(raw)
-
-                for obj in root.iter():
+                for obj in main_root.iter():
                     if _local_tag(obj.tag) != "object":
                         continue
-                    oid = str(obj.attrib.get("id", "")).strip()
-                    xf = obj_world_xf.get((name, oid))
-                    if xf is None:
-                        xf = obj_world_xf.get((main_model, oid))
-                    if xf is None:
-                        xf = np.eye(4, dtype=np.float64)
-                    rot = xf[:3, :3]
-                    trans = xf[3, :3]
-
-                    for elem in obj.iter():
-                        if _local_tag(elem.tag) != "mesh":
-                            continue
-                        verts_el = next((ch for ch in elem if _local_tag(ch.tag) == "vertices"), None)
-                        tris_el = next((ch for ch in elem if _local_tag(ch.tag) == "triangles"), None)
-                        if verts_el is None or tris_el is None:
-                            continue
-                        verts = np.array(
-                            [
-                                [
-                                    float(v.attrib["x"]),
-                                    float(v.attrib["y"]),
-                                    float(v.attrib["z"]),
-                                ]
-                                for v in verts_el
-                                if _local_tag(v.tag) == "vertex"
-                            ],
-                            dtype=np.float64,
+                    parent_id = str(obj.attrib.get("id", "")).strip()
+                    base_xfs = item_xfs.get(parent_id) or [np.eye(4, dtype=np.float64)]
+                    if len(base_xfs) > 1:
+                        warnings.warn(
+                            f"paint_3mf_supports: object {parent_id!r} has {len(base_xfs)} build-plate instances; "
+                            "support painting evaluates all instance transforms against regions.",
+                            RuntimeWarning,
+                            stacklevel=2,
                         )
-                        if len(verts) == 0:
+                    comp_list = [c for c in obj.iter() if _local_tag(c.tag) == "component"]
+                    if not comp_list and parent_id:
+                        obj_world_xfs[(main_model, parent_id)] = list(base_xfs)
+                    for comp in comp_list:
+                        c_path = (comp.attrib.get(p_ns) or comp.attrib.get("path") or main_model).lstrip("/")
+                        c_oid = str(comp.attrib.get("objectid", "")).strip()
+                        c_xf = _parse_3mf_transform(comp.attrib.get("transform"))
+                        if c_oid:
+                            obj_world_xfs[(c_path, c_oid)] = [c_xf @ bxf for bxf in base_xfs]
+
+            models_scanned = 0
+            total_triangles = 0
+            painted_triangles = 0
+
+            with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for name in names:
+                    raw = zin.read(name)
+                    if not name.lower().endswith(".model"):
+                        zout.writestr(name, raw)
+                        continue
+
+                    models_scanned += 1
+                    _register_xml_namespaces(raw)
+                    root = ET.fromstring(raw)
+
+                    for obj in root.iter():
+                        if _local_tag(obj.tag) != "object":
                             continue
-                        verts_w = verts @ rot + trans
+                        oid = str(obj.attrib.get("id", "")).strip()
+                        xfs = obj_world_xfs.get((name, oid)) or obj_world_xfs.get((main_model, oid)) or [np.eye(4, dtype=np.float64)]
 
-                        for tri in tris_el:
-                            if _local_tag(tri.tag) != "triangle":
+                        for elem in obj.iter():
+                            if _local_tag(elem.tag) != "mesh":
                                 continue
-                            total_triangles += 1
-                            i1 = int(tri.attrib["v1"])
-                            i2 = int(tri.attrib["v2"])
-                            i3 = int(tri.attrib["v3"])
-                            p1, p2, p3 = verts_w[i1], verts_w[i2], verts_w[i3]
-                            n = np.cross(p2 - p1, p3 - p1)
-                            n_norm = float(np.linalg.norm(n))
-                            if n_norm <= 1e-12:
+                            verts_el = next((ch for ch in elem if _local_tag(ch.tag) == "vertices"), None)
+                            tris_el = next((ch for ch in elem if _local_tag(ch.tag) == "triangles"), None)
+                            if verts_el is None or tris_el is None:
                                 continue
-                            n_unit = n / n_norm
-                            centroid = (p1 + p2 + p3) / 3.0
+                            verts = np.array(
+                                [
+                                    [
+                                        float(v.attrib["x"]),
+                                        float(v.attrib["y"]),
+                                        float(v.attrib["z"]),
+                                    ]
+                                    for v in verts_el
+                                    if _local_tag(v.tag) == "vertex"
+                                ],
+                                dtype=np.float64,
+                            )
+                            if len(verts) == 0:
+                                continue
+                            verts_w_list = [verts @ xf[:3, :3] + xf[3, :3] for xf in xfs]
 
-                            if float(n_unit[2]) > max_normal_z or float(centroid[2]) < min_z_mm:
-                                continue
-                            if regions is not None:
-                                in_any = False
-                                cx, cy, cz = float(centroid[0]), float(centroid[1]), float(centroid[2])
-                                for box in regions:
-                                    if (
-                                        cx >= float(box.get("xmin", float("-inf")))
-                                        and cx <= float(box.get("xmax", float("inf")))
-                                        and cy >= float(box.get("ymin", float("-inf")))
-                                        and cy <= float(box.get("ymax", float("inf")))
-                                        and cz >= float(box.get("zmin", float("-inf")))
-                                        and cz <= float(box.get("zmax", float("inf")))
-                                    ):
-                                        in_any = True
-                                        break
-                                if not in_any:
+                            for tri in tris_el:
+                                if _local_tag(tri.tag) != "triangle":
                                     continue
-                            if predicate is not None and not bool(predicate(centroid.tolist(), n_unit.tolist(), name)):
-                                continue
+                                total_triangles += 1
+                                i1 = int(tri.attrib["v1"])
+                                i2 = int(tri.attrib["v2"])
+                                i3 = int(tri.attrib["v3"])
+                                should_paint = False
+                                for verts_w in verts_w_list:
+                                    p1, p2, p3 = verts_w[i1], verts_w[i2], verts_w[i3]
+                                    n = np.cross(p2 - p1, p3 - p1)
+                                    n_norm = float(np.linalg.norm(n))
+                                    if n_norm <= 1e-12:
+                                        continue
+                                    n_unit = n / n_norm
+                                    centroid = (p1 + p2 + p3) / 3.0
 
-                            tri.set("paint_supports", str(paint_value))
-                            painted_triangles += 1
+                                    if float(n_unit[2]) > max_normal_z or float(centroid[2]) < min_z_mm:
+                                        continue
+                                    if regions is not None:
+                                        in_any = False
+                                        cx, cy, cz = float(centroid[0]), float(centroid[1]), float(centroid[2])
+                                        for box in regions:
+                                            if (
+                                                cx >= float(box.get("xmin", float("-inf")))
+                                                and cx <= float(box.get("xmax", float("inf")))
+                                                and cy >= float(box.get("ymin", float("-inf")))
+                                                and cy <= float(box.get("ymax", float("inf")))
+                                                and cz >= float(box.get("zmin", float("-inf")))
+                                                and cz <= float(box.get("zmax", float("inf")))
+                                            ):
+                                                in_any = True
+                                                break
+                                        if not in_any:
+                                            continue
+                                    if predicate is not None and not bool(predicate(centroid.tolist(), n_unit.tolist(), name)):
+                                        continue
+                                    should_paint = True
+                                    break
 
-                zout.writestr(name, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+                                if should_paint:
+                                    tri.set("paint_supports", str(paint_value))
+                                    painted_triangles += 1
+
+                    zout.writestr(name, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+        os.replace(tmp_path, out_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
     return {
         "input_3mf": str(in_path),
@@ -1071,6 +1091,7 @@ def slice_for_bambu(
     support_interface_layers: int = 2,
     support_z_distance: float = 0.0,
     wipe_tower_xy: Optional[Tuple[float, float]] = None,
+    timeout: int = 300,
 ) -> pathlib.Path:
     """Slice an `.stl`, `.3mf`, or `.sc` (optionally isolating `body`) using Bambu Studio CLI.
 
@@ -1141,9 +1162,9 @@ def slice_for_bambu(
         tdp = pathlib.Path(td)
         stl_to_slice = input_path
         if input_path.suffix.lower() == ".sc":
-            from antigravity_cad import sc_client as SC
+            from . import sc_client as SC
 
-            stl_to_slice = tdp / f"{body or input_path.stem}.stl"
+            stl_to_slice = tdp / f"{SC.sanitize_filename(body or input_path.stem)}.stl"
             cmds = []
             if body:
                 ev = SC.eval_design(input_path)
@@ -1180,9 +1201,16 @@ def slice_for_bambu(
             "--export-3mf", out_3mf.name,
             str(stl_to_slice),
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        except TypeError:
+            res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError(f"Bambu Studio CLI slice failed (rc={res.returncode}): {res.stderr[-600:]}")
+        if not out_3mf.exists() or out_3mf.stat().st_size == 0:
+            raise RuntimeError(
+                f"Bambu Studio CLI returned rc=0 but produced no output 3MF at {out_3mf}: {res.stderr[-400:]}"
+            )
 
     if model_id and out_3mf.exists():
         patch_gcode_3mf_model_id(out_3mf, model_id)

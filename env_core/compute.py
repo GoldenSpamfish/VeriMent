@@ -11,8 +11,10 @@ one from measurements on a 2-core cloud session. The steps for each way to get m
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
+import sys
 from typing import Any, Dict, List, Optional, Sequence
 
 from env_core import waits
@@ -92,6 +94,11 @@ def largest(kind: str, memory_gb: float) -> int:
 
 
 def advise(kind: str, size: float, at: Optional[Dict[str, Any]] = None, steps: int = STEPS) -> Dict[str, Any]:
+    if kind not in MEMORY:
+        raise ValueError(f"Unknown compute kind {kind!r}; expected one of {', '.join(sorted(MEMORY))}.")
+    size = float(size)
+    if size <= 0.0:
+        raise ValueError(f"{WORD[kind]} size must be positive, got {size}.")
     at = at or where()
     base, each, power = MEMORY[kind]
     need = base + each * (size / 1e6) ** power
@@ -99,11 +106,12 @@ def advise(kind: str, size: float, at: Optional[Dict[str, Any]] = None, steps: i
     t = g["s"] if g else 0.0
     if g and not g["sure"]:
         t *= 2 / min(max(at["cores"], 1), 16)  # the first guess is for 2 cores
-    have = at["memory_gb"]
+    have = float(at["memory_gb"] or 0.0)
     fits = not have or need <= have * 0.85
     never = bool(have) and need > have * 1.3  # the estimate is rough, so only a clear miss stops the run
     n = f"{size / 1e6:.1f} million" if size >= 1e6 else f"{round(size, -3):,.0f}" if size >= 2000 else f"{size:,.0f}"
-    say = f"About {n} {WORD[kind]}: {waits.words(t)} and {need:.1f} GB on {at['name']} ({at['cores']} cores, {have:.0f} GB)."
+    mem_txt = f"{have:.0f} GB" if have > 0 else "unknown RAM"
+    say = f"About {n} {WORD[kind]}: {waits.words(t)} and {need:.1f} GB on {at['name']} ({at['cores']} cores, {mem_txt})."
     if never:
         say += f" That doesn't fit. Use a coarser mesh (up to about {largest(kind, have):,} {WORD[kind]}), or a bigger computer: {GUIDE}"
     elif not fits:
@@ -134,6 +142,10 @@ def after(a: Dict[str, Any], size: float, took: float) -> None:
 
 def fea_nodes(volume_mm3: float, mesh_mm: float, order: int = 2) -> float:
     """Nodes in a tetrahedral mesh of this volume. Thin walls and small holes add more."""
+    if float(mesh_mm) <= 0.0:
+        raise ValueError(f"mesh_mm must be positive, got {mesh_mm}.")
+    if float(volume_mm3) < 0.0:
+        raise ValueError(f"volume_mm3 must be non-negative, got {volume_mm3}.")
     return volume_mm3 / mesh_mm**3 * (NODES2 if order == 2 else NODES2 / 7.5)
 
 
@@ -169,22 +181,37 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="env-compute", description="What this computer can simulate, and how to use a bigger one.")
     ap.add_argument("--nodes", type=float, help="Ask about a stress run of this many nodes")
     ap.add_argument("--cells", type=float, help="Ask about an airflow run of this many cells")
+    ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     a = ap.parse_args(argv)
     try:
-        asked = [(k, v) for k, v in (("fea", a.nodes), ("cfd", a.cells)) if v]
-        for k, v in asked:
-            print(advise(k, v)["say"])
+        asked = [(k, v) for k, v in (("fea", a.nodes), ("cfd", a.cells)) if v is not None]
         if asked:
+            advices = [advise(k, v) for k, v in asked]
+            if a.json:
+                print(json.dumps(advices[0] if len(advices) == 1 else {"estimates": advices}, indent=2))
+            else:
+                for adv in advices:
+                    print(adv["say"])
             return 0
         s = state()
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except machines.MachineError as exc:
-        print(exc)
+        if a.json:
+            print(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            print(exc)
         return 1
+    if a.json:
+        print(json.dumps(s, indent=2))
+        return 0
     rows: List[Dict[str, Any]] = [{**s["here"], "ready": True, "why": ""}, *s["machines"]]
     for r in rows:
         mark = "*" if s["use"] == (machines.HERE if r["name"] == "this computer" else r["name"]) else " "
         if r["ready"]:
-            print(f"{mark} {r['name']:16} {r['cores']} cores, {r['memory_gb']:.0f} GB{', ' + r['gpu'] if r.get('gpu') else ''}. Stress up to about {r['fits']['fea']:,} nodes, airflow up to about {r['fits']['cfd']:,} cells")
+            mem_txt = f"{r['memory_gb']:.0f} GB" if r.get("memory_gb") else "unknown RAM"
+            print(f"{mark} {r['name']:16} {r['cores']} cores, {mem_txt}{', ' + r['gpu'] if r.get('gpu') else ''}. Stress up to about {r['fits']['fea']:,} nodes, airflow up to about {r['fits']['cfd']:,} cells")
         else:
             print(f"{mark} {r['name']:16} NOT READY: {r['why']}")
     print(f"\n* is where heavy runs go. To use a bigger computer:\n  env-machines add big --ssh you@address\n  env-machines setup big\n  env-machines use big\nThe steps, and what to do from a chat in the browser: {GUIDE}")

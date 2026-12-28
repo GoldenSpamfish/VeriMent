@@ -27,10 +27,12 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 
 REVIEW_APP_BUDGET_BYTES = 1_048_576  # 1 MiB strict MCP App budget
+TELEMETRY_MAX_BYTES = 5 * 1024 * 1024  # Rotate perf_telemetry.jsonl at 5 MiB
 
 _CREATED_DIRS: set[str] = set()
 _HANDLE_LOCK = threading.Lock()
 _OPEN_HANDLES: Dict[str, Any] = {}
+_WRITE_COUNTS: Dict[str, int] = {}
 _CACHED_DEFAULT_ENV: Optional[str] = None
 _CACHED_DEFAULT_PATH: Optional[Path] = None
 
@@ -78,6 +80,28 @@ def close_telemetry(telemetry_path: Optional[str | Path] = None) -> None:
 atexit.register(close_telemetry)
 
 
+def _rotate_if_oversized(path: Path) -> None:
+    """Rotate telemetry JSONL to `.1.jsonl` when it exceeds `TELEMETRY_MAX_BYTES`."""
+    try:
+        if not path.is_file() or path.stat().st_size < TELEMETRY_MAX_BYTES:
+            return
+    except OSError:
+        return
+    key = str(path)
+    fh = _OPEN_HANDLES.pop(key, None)
+    if fh is not None:
+        try:
+            fh.flush()
+            fh.close()
+        except Exception:
+            pass
+    backup = path.with_name(f"{path.stem}.1{path.suffix}")
+    try:
+        os.replace(path, backup)
+    except OSError:
+        pass
+
+
 def _get_open_handle(path: Path) -> Any:
     key = str(path)
     fh = _OPEN_HANDLES.get(key)
@@ -87,6 +111,7 @@ def _get_open_handle(path: Path) -> Any:
     if parent_str not in _CREATED_DIRS:
         path.parent.mkdir(parents=True, exist_ok=True)
         _CREATED_DIRS.add(parent_str)
+    _rotate_if_oversized(path)
     fh = open(path, "a", encoding="utf-8", buffering=1)
     _OPEN_HANDLES[key] = fh
     return fh
@@ -119,12 +144,22 @@ def record_perf(
             rec["meta"] = meta
         line = json.dumps(rec, ensure_ascii=False, separators=(",", ":"), default=str) + "\n"
         with _HANDLE_LOCK:
+            key = str(p)
+            cnt = _WRITE_COUNTS.get(key, 0) + 1
+            _WRITE_COUNTS[key] = cnt
+            if cnt % 256 == 0:
+                _rotate_if_oversized(p)
             fh = _get_open_handle(p)
             try:
                 fh.write(line)
             except Exception:
-                # Reopen once if handle was invalidated externally
-                _OPEN_HANDLES.pop(str(p), None)
+                # Close and discard stale handle before reopening once
+                stale = _OPEN_HANDLES.pop(key, None)
+                if stale is not None:
+                    try:
+                        stale.close()
+                    except Exception:
+                        pass
                 fh = _get_open_handle(p)
                 fh.write(line)
         return True
@@ -418,6 +453,34 @@ def run_benchmarks(
             "budget": REVIEW_APP_BUDGET_BYTES,
             "passed": html_bytes < REVIEW_APP_BUDGET_BYTES,
             "detail": f"{html_bytes / 1024.0:.1f} KiB / {REVIEW_APP_BUDGET_BYTES / 1024.0:.0f} KiB ({t4['elapsed_ms']:.1f}ms)",
+        }
+    )
+
+    # 5. Lifecycle hook PostToolUse read-only fast-path latency regression gate (<= 50 ms)
+    import tempfile as _tf
+    from env_core import agent_hooks as _ah
+
+    with _tf.TemporaryDirectory(prefix="veriment_bench_hook_") as td:
+        td_p = Path(td)
+        (td_p / "system.yaml").write_text("project:\n  id: bench\n  name: Bench\n", encoding="utf-8")
+        (td_p / ".git").mkdir()
+        payload = {"cwd": str(td_p), "conversationId": "bench", "toolCall": {"name": "read_file", "args": {"Path": "system.yaml"}}}
+        # Warm one call then measure 20-call average
+        _ah.run_hook_event("post-tool", "antigravity", payload)
+        with timed_stage("bench.hook_post_tool_read", telemetry_path=telemetry_path) as t5:
+            for _ in range(20):
+                _ah.run_hook_event("post-tool", "antigravity", payload)
+        avg_hook_ms = t5["elapsed_ms"] / 20.0
+    budget_5 = 50.0
+    results.append(
+        {
+            "id": "hook_post_tool_read",
+            "label": "agent_hooks post-tool fast path (avg)",
+            "metric_value": round(avg_hook_ms, 3),
+            "unit": "ms",
+            "budget": budget_5,
+            "passed": avg_hook_ms <= budget_5,
+            "detail": f"20x avg={avg_hook_ms:.3f}ms total={t5['elapsed_ms']:.2f}ms",
         }
     )
 

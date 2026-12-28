@@ -1,0 +1,355 @@
+# Veriment PCB Design Standards, IPC Tables, Fab Capabilities & Verification Checklists
+# Domain-agnostic engineering reference used by env_core.electronics_lib and KiCad checks.
+
+version: "1.0"
+
+# ============================================================================
+# IPC-2221B Table 6-1: Electrical Conductor Spacing (Clearance / Creepage)
+# All values in millimeters (mm) for peak AC or DC voltage between conductors.
+# ============================================================================
+ipc2221b_clearance_creepage:
+  source: "IPC-2221B Generic Standard on Printed Board Design, Table 6-1"
+  bands:
+    - max_v: 15
+      B1_internal_mm: 0.05
+      B2_external_uncoated_sea_mm: 0.10
+      B3_external_uncoated_alt_mm: 0.10
+      B4_external_soldermask_mm: 0.05
+      A5_external_conformal_mm: 0.13
+      A6_component_leads_uncoated_mm: 0.13
+      A7_component_leads_conformal_mm: 0.13
+    - max_v: 30
+      B1_internal_mm: 0.05
+      B2_external_uncoated_sea_mm: 0.10
+      B3_external_uncoated_alt_mm: 0.10
+      B4_external_soldermask_mm: 0.05
+      A5_external_conformal_mm: 0.13
+      A6_component_leads_uncoated_mm: 0.25
+      A7_component_leads_conformal_mm: 0.13
+    - max_v: 50
+      B1_internal_mm: 0.10
+      B2_external_uncoated_sea_mm: 0.60
+      B3_external_uncoated_alt_mm: 0.60
+      B4_external_soldermask_mm: 0.13
+      A5_external_conformal_mm: 0.13
+      A6_component_leads_uncoated_mm: 0.40
+      A7_component_leads_conformal_mm: 0.13
+    - max_v: 100
+      B1_internal_mm: 0.10
+      B2_external_uncoated_sea_mm: 0.60
+      B3_external_uncoated_alt_mm: 1.50
+      B4_external_soldermask_mm: 0.13
+      A5_external_conformal_mm: 0.13
+      A6_component_leads_uncoated_mm: 0.50
+      A7_component_leads_conformal_mm: 0.13
+    - max_v: 150
+      B1_internal_mm: 0.20
+      B2_external_uncoated_sea_mm: 0.60
+      B3_external_uncoated_alt_mm: 3.20
+      B4_external_soldermask_mm: 0.40
+      A5_external_conformal_mm: 0.40
+      A6_component_leads_uncoated_mm: 0.80
+      A7_component_leads_conformal_mm: 0.40
+    - max_v: 170
+      B1_internal_mm: 0.20
+      B2_external_uncoated_sea_mm: 1.25
+      B3_external_uncoated_alt_mm: 3.20
+      B4_external_soldermask_mm: 0.40
+      A5_external_conformal_mm: 0.40
+      A6_component_leads_uncoated_mm: 0.80
+      A7_component_leads_conformal_mm: 0.40
+    - max_v: 250
+      B1_internal_mm: 0.20
+      B2_external_uncoated_sea_mm: 1.25
+      B3_external_uncoated_alt_mm: 6.40
+      B4_external_soldermask_mm: 0.40
+      A5_external_conformal_mm: 0.40
+      A6_component_leads_uncoated_mm: 0.80
+      A7_component_leads_conformal_mm: 0.40
+    - max_v: 300
+      B1_internal_mm: 0.20
+      B2_external_uncoated_sea_mm: 1.25
+      B3_external_uncoated_alt_mm: 12.50
+      B4_external_soldermask_mm: 0.40
+      A5_external_conformal_mm: 0.40
+      A6_component_leads_uncoated_mm: 0.80
+      A7_component_leads_conformal_mm: 0.80
+    - max_v: 500
+      B1_internal_mm: 0.25
+      B2_external_uncoated_sea_mm: 2.50
+      B3_external_uncoated_alt_mm: 12.50
+      B4_external_soldermask_mm: 0.80
+      A5_external_conformal_mm: 0.80
+      A6_component_leads_uncoated_mm: 1.50
+      A7_component_leads_conformal_mm: 0.80
+  above_500v_per_v_mm:
+    B1_internal_mm: 0.0025
+    B2_external_uncoated_sea_mm: 0.0050
+    B3_external_uncoated_alt_mm: 0.0250
+    B4_external_soldermask_mm: 0.00305
+    A5_external_conformal_mm: 0.00305
+    A6_component_leads_uncoated_mm: 0.00305
+    A7_component_leads_conformal_mm: 0.00305
+  iec62368_creepage_notes:
+    pollution_degree_2_fr4_cti_175: "For mains AC (250 Vrms / 354 Vpk) reinforced insulation on standard FR-4 (Material Group IIIa/IIIb), use >= 5.0-6.4 mm creepage and >= 4.0 mm clearance or milled slots."
+    altitude_threshold_m: 3050.0
+
+# ============================================================================
+# IPC-2152 Standard for Determining Current Carrying Capacity in Printed Board Design
+# Universal chart power-law fit: I = k * (delta_T ^ b) * (A_mil2 ^ c)
+# where A_mil2 = (width_mm * copper_thickness_mm) / (0.0254 ^ 2).
+# ============================================================================
+ipc2152_ampacity:
+  source: "IPC-2152 (2009) Universal Chart 5-1/5-2 & Plane Proximity Modifiers (1.6 mm FR-4, still air)"
+  copper_thickness_mm_per_oz: 0.035
+  copper_resistivity_ohm_m_20c: 1.724e-8
+  copper_tempco_per_c: 0.00393
+  universal_fit:
+    k_external_no_plane: 0.0647
+    b_temp_exp: 0.4281
+    c_area_exp: 0.6732
+    internal_multiplier_no_plane: 0.80
+    plane_proximity_multiplier: 1.38
+    via_barrel_multiplier: 0.82
+    default_via_plating_um: 25.0
+    min_via_plating_um_class2: 20.0
+  # Reference verification points (1 oz copper = 35 um, delta_T = 10 C, external, no plane)
+  reference_points_1oz_10c:
+    - {width_mm: 0.25, area_mil2: 13.56, ampacity_a: 1.00}
+    - {width_mm: 0.50, area_mil2: 27.13, ampacity_a: 1.60}
+    - {width_mm: 1.00, area_mil2: 54.25, ampacity_a: 2.55}
+    - {width_mm: 2.00, area_mil2: 108.50, ampacity_a: 4.07}
+    - {width_mm: 3.00, area_mil2: 162.75, ampacity_a: 5.35}
+    - {width_mm: 5.00, area_mil2: 271.25, ampacity_a: 7.54}
+
+# ============================================================================
+# Fab-House DFM Capability Profiles (Standard Low-Cost Tiers)
+# ============================================================================
+fab_profiles:
+  jlcpcb_2layer_standard:
+    name: "JLCPCB 2-Layer Standard (1 oz / 2 oz)"
+    layers: 2
+    min_trace_mm: 0.127
+    min_space_mm: 0.127
+    min_trace_2oz_mm: 0.203
+    min_space_2oz_mm: 0.203
+    min_drill_mm: 0.30
+    min_via_drill_mm: 0.30
+    min_via_pad_mm: 0.45
+    min_annular_ring_mm: 0.13
+    min_pth_annular_ring_mm: 0.15
+    min_silkscreen_width_mm: 0.153
+    min_silkscreen_height_mm: 1.00
+    min_soldermask_bridge_mm: 0.10
+    min_soldermask_expansion_mm: 0.05
+    edge_to_copper_mm: 0.30
+    edge_to_vcut_mm: 0.40
+    copper_weights_oz: [1.0, 2.0]
+    board_thickness_mm: [0.6, 0.8, 1.0, 1.2, 1.6, 2.0]
+    surface_finishes: ["HASL(with lead)", "LeadFree HASL", "ENIG"]
+    controlled_impedance: false
+    source: "JLCPCB Capabilities 2-Layer Standard (2025)"
+
+  jlcpcb_4layer_standard:
+    name: "JLCPCB 4-Layer Standard (JLC04161H-7628 / 3313)"
+    layers: 4
+    min_trace_mm: 0.090
+    min_space_mm: 0.090
+    min_trace_2oz_mm: 0.152
+    min_space_2oz_mm: 0.152
+    min_drill_mm: 0.20
+    min_via_drill_mm: 0.20
+    min_via_pad_mm: 0.40
+    min_annular_ring_mm: 0.10
+    min_pth_annular_ring_mm: 0.13
+    min_silkscreen_width_mm: 0.153
+    min_silkscreen_height_mm: 1.00
+    min_soldermask_bridge_mm: 0.10
+    min_soldermask_expansion_mm: 0.05
+    edge_to_copper_mm: 0.30
+    edge_to_vcut_mm: 0.40
+    copper_weights_oz: [1.0, 2.0]
+    inner_copper_weights_oz: [0.5, 1.0, 2.0]
+    board_thickness_mm: [0.8, 1.0, 1.2, 1.6, 2.0]
+    surface_finishes: ["HASL(with lead)", "LeadFree HASL", "ENIG"]
+    controlled_impedance: true
+    source: "JLCPCB Capabilities 4-Layer Standard (JLC04161H-7628/3313)"
+
+  jlcpcb_6layer:
+    name: "JLCPCB 6-Layer Standard (ENIG + Via-in-Pad POFV Free)"
+    layers: 6
+    min_trace_mm: 0.090
+    min_space_mm: 0.090
+    min_trace_2oz_mm: 0.152
+    min_space_2oz_mm: 0.152
+    min_drill_mm: 0.15
+    min_via_drill_mm: 0.15
+    min_via_pad_mm: 0.30
+    min_annular_ring_mm: 0.075
+    min_pth_annular_ring_mm: 0.13
+    min_silkscreen_width_mm: 0.153
+    min_silkscreen_height_mm: 1.00
+    min_soldermask_bridge_mm: 0.08
+    min_soldermask_expansion_mm: 0.05
+    edge_to_copper_mm: 0.30
+    edge_to_vcut_mm: 0.40
+    copper_weights_oz: [1.0, 2.0]
+    inner_copper_weights_oz: [0.5, 1.0]
+    board_thickness_mm: [1.0, 1.2, 1.6, 2.0]
+    surface_finishes: ["ENIG"]
+    controlled_impedance: true
+    via_in_pad_pofv: true
+    source: "JLCPCB Capabilities 6-Layer Standard (JLC06161H-3313)"
+
+  pcbway_standard:
+    name: "PCBWay Standard 2-6 Layer FR-4"
+    layers: 4
+    min_trace_mm: 0.102
+    min_space_mm: 0.102
+    min_trace_2oz_mm: 0.152
+    min_space_2oz_mm: 0.152
+    min_drill_mm: 0.20
+    min_via_drill_mm: 0.20
+    min_via_pad_mm: 0.45
+    min_annular_ring_mm: 0.125
+    min_pth_annular_ring_mm: 0.15
+    min_silkscreen_width_mm: 0.15
+    min_silkscreen_height_mm: 0.80
+    min_soldermask_bridge_mm: 0.10
+    min_soldermask_expansion_mm: 0.05
+    edge_to_copper_mm: 0.30
+    edge_to_vcut_mm: 0.40
+    copper_weights_oz: [1.0, 2.0, 3.0]
+    board_thickness_mm: [0.6, 0.8, 1.0, 1.2, 1.6, 2.0]
+    surface_finishes: ["HASL with lead", "HASL lead free", "ENIG", "OSP"]
+    controlled_impedance: true
+    source: "PCBWay Standard PCB Capabilities (4/4 mil tier)"
+
+  oshpark_2layer:
+    name: "OSH Park 2-Layer Prototype (FR-4 1 oz ENIG)"
+    layers: 2
+    min_trace_mm: 0.152
+    min_space_mm: 0.152
+    min_drill_mm: 0.254
+    min_via_drill_mm: 0.254
+    min_via_pad_mm: 0.457
+    min_annular_ring_mm: 0.102
+    min_pth_annular_ring_mm: 0.127
+    min_silkscreen_width_mm: 0.127
+    min_silkscreen_height_mm: 0.80
+    min_soldermask_bridge_mm: 0.10
+    min_soldermask_expansion_mm: 0.05
+    edge_to_copper_mm: 0.381
+    copper_weights_oz: [1.0]
+    board_thickness_mm: [1.6, 0.8]
+    surface_finishes: ["ENIG"]
+    controlled_impedance: false
+    source: "OSH Park 2-Layer Design Rules (6 mil trace/space, 10 mil drill)"
+
+  oshpark_4layer:
+    name: "OSH Park 4-Layer Prototype (FR408HR ENIG)"
+    layers: 4
+    min_trace_mm: 0.127
+    min_space_mm: 0.127
+    min_drill_mm: 0.254
+    min_via_drill_mm: 0.254
+    min_via_pad_mm: 0.457
+    min_annular_ring_mm: 0.102
+    min_pth_annular_ring_mm: 0.127
+    min_silkscreen_width_mm: 0.127
+    min_silkscreen_height_mm: 0.80
+    min_soldermask_bridge_mm: 0.10
+    min_soldermask_expansion_mm: 0.05
+    edge_to_copper_mm: 0.381
+    copper_weights_oz: [1.0]
+    inner_copper_weights_oz: [0.5]
+    board_thickness_mm: [1.6]
+    surface_finishes: ["ENIG"]
+    controlled_impedance: true
+    source: "OSH Park 4-Layer Design Rules (5 mil trace/space, 10 mil drill, FR408HR)"
+
+# ============================================================================
+# SMD & Component Electrical / Thermal Derating Guidelines
+# ============================================================================
+derating_guidelines:
+  mlcc_ceramic_capacitor:
+    voltage_derating_ratio: 0.50
+    note: "Rate MLCC voltage >= 2x max DC bus (e.g. 50V cap on 24V rail) to prevent X7R/X5R DC-bias capacitance collapse (50-80% loss near Vrated)."
+    preferred_dielectrics: ["C0G/NP0 (timing/RF/filters)", "X7R (power decoupling)", "X5R (high-uF bulk with >=2x V rating)"]
+  electrolytic_capacitor:
+    voltage_derating_ratio: 0.75
+    ripple_current_derating_ratio: 0.80
+    temp_margin_c: 20.0
+    note: "Each 10 C below rated temperature roughly doubles electrolytic lifetime (Arrhenius rule). Prefer 105 C low-ESR or polymer caps near buck/ESC stages."
+  smd_resistor:
+    power_derating_ratio: 0.50
+    voltage_derating_ratio: 0.75
+    working_voltage_max_v: {"0402": 50.0, "0603": 75.0, "0805": 150.0, "1206": 200.0, "2512": 200.0}
+    power_rating_w: {"0402": 0.0625, "0603": 0.10, "0805": 0.125, "1206": 0.25, "2512": 1.0}
+  mosfet:
+    vds_derating_ratio: 0.75
+    vgs_derating_ratio: 0.80
+    id_thermal_derating_ratio: 0.55
+    tj_max_design_c: 115.0
+    note: "Size Vds >= 1.33x peak bus (1.5-2x on inductive/motor loads for switching spikes). Compute I^2 * Rds_on(Tj=100C) * Rtheta_JA, never trust 25 C package-limited Id."
+  tvs_and_esd_diode:
+    v_rwm_min_ratio: 1.10
+    note: "Reverse standoff voltage V_RWM must exceed max steady-state rail (incl. full battery charge) by >=10%, while clamping voltage V_C stays below downstream IC abs max."
+  inductor:
+    isat_min_ratio: 1.30
+    irms_min_ratio: 1.20
+    note: "Select Isat >= 1.3x worst-case peak inductor current (Iout_max + 0.5 * delta_I_L) at operating temperature."
+  ldo_and_regulator:
+    tj_max_design_c: 110.0
+    note: "Check P_diss = (Vin_max - Vout) * Iout_max * Rtheta_JA + Ta <= Tj_design. Switch to a buck converter when P_diss > 0.5-1.0 W."
+
+# ============================================================================
+# Standard Schematic & Layout Verification Checklists
+# ============================================================================
+schematic_checklists:
+  usb_c_sink_5v:
+    title: "USB-C 5V Sink / UFP Compliance"
+    checks:
+      - "Connect CC1 (A5) to GND via a dedicated 5.1 kOhm 1% resistor."
+      - "Connect CC2 (B5) to GND via a SECOND dedicated 5.1 kOhm 1% resistor (never tie CC1 and CC2 together to one resistor—breaks E-marked C-to-C cables!)."
+      - "Place low-capacitance ESD protection (< 1 pF, e.g., USBLC6-2SC6) on D+/D- and VBUS within 5 mm of the receptacle."
+      - "Route D+/D- as a 90 Ohm differential pair with length match <= 1.5 mm."
+      - "Ensure VBUS bulk capacitance <= 10 uF (USB spec inrush limit) unless soft-start/eFuse is present."
+  i2c_bus:
+    title: "I2C Bus Integrity"
+    checks:
+      - "Include pull-up resistors (typically 2.2 kOhm to 4.7 kOhm for 400 kHz Fast Mode, 4.7 kOhm to 10 kOhm for 100 kHz) on BOTH SDA and SCL to the bus logic rail."
+      - "Ensure only one set of pull-ups dominates (watch out for breakout modules with built-in 10 kOhm pull-ups in parallel)."
+      - "Verify no 7-bit I2C address collisions across all devices sharing the bus."
+      - "Add bidirectional level shifter (BSS138 / TXS0102) or isolator (ISO1540) when mixing voltage domains."
+  can_bus:
+    title: "CAN / CAN-FD Physical Layer (ISO 11898-2)"
+    checks:
+      - "Place 120 Ohm termination (or split termination: two 60.4 Ohm 1% resistors with 4.7 nF/50V cap to GND) at BOTH physical ends of the trunk—never on intermediate drop nodes."
+      - "Include low-capacitance CAN TVS diode (PESD1CAN / NUP2105L / SM712) at the connector."
+      - "Route CANH/CANL as a 120 Ohm differential pair; keep stub length < 0.3 m at 1 Mbps."
+      - "Verify transceiver logic I/O (VIO) matches MCU 3.3V domain (or use 3.3V-native SN65HVD230 / TJA1051T/3)."
+  rs485_bus:
+    title: "RS-485 Differential Bus"
+    checks:
+      - "Provide 120 Ohm switchable/jumpered termination across A/B at bus ends."
+      - "Provide fail-safe bias resistors (e.g. 560 Ohm-1 kOhm pull-up on A, pull-down on B) if transceiver is not internal fail-safe."
+      - "Use asymmetric TVS protection (SM712: -7V / +12V) matching RS-485 common-mode range."
+  power_decoupling:
+    title: "IC Power Supply Decoupling & Bulk Storage"
+    checks:
+      - "Place 100 nF X7R ceramic capacitor within <= 2-3 mm of every IC VDD/VCC pin pair, grounded directly via a short via to the GND plane."
+      - "Provide 4.7 uF to 22 uF local bulk capacitance per major IC / switching stage."
+      - "Keep buck converter hot-loop (input cap -> high-side/low-side FETs -> GND return) as tight as physically possible on a single layer."
+  esd_and_protection:
+    title: "External Interface & Power Entry Protection"
+    checks:
+      - "Add reverse-polarity protection (P-channel MOSFET or LM74700 ideal diode controller) on any user-pluggable DC power input."
+      - "Place unidirectional/bidirectional TVS diode on external power rails sized for load-dump or inductive flyback energy."
+      - "Place ESD diodes on all user-accessible buttons, connectors, and off-board sensor lines."
+  mcu_bringup:
+    title: "MCU Bring-Up & Debug Readiness"
+    checks:
+      - "Provide accessible SWD/JTAG/UART debug header (SWD-10 or Tag-Connect TC2030) including VTref, GND, SWDIO, SWCLK, and NRST."
+      - "Pull BOOT0/strap pins cleanly with 10 kOhm resistors to known states and provide a bootloader button/jumper."
+      - "Calculate crystal load capacitors C1 = C2 = 2 * (C_L - C_stray) with C_stray ~ 3-5 pF and place crystal within 5 mm of MCU pins."

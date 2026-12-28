@@ -1,13 +1,14 @@
 <style>
-:root{--s0:light-dark(#257de0,#338ced);--s1:light-dark(#f47230,#e76624);--s2:light-dark(#00b894,#00a888);--s3:light-dark(#6a4ce2,#9887ef)}
-body{padding:0;overflow:hidden}#w{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:100vh}#v{display:grid;grid-template-rows:minmax(0,1.25fr) minmax(0,1fr);min-width:0;min-height:0}
-#top,#bot{position:relative;min-height:0;min-width:0}#bot{border-top:1px solid var(--line)}svg{display:block;width:100%;height:100%}svg text{fill:var(--ink3);font-size:12px}svg text.s{fill:var(--ink)}
-.t{position:absolute;left:18px;top:12px;font-weight:600;pointer-events:none}#s{overflow:auto;padding:18px 20px 24px;border-left:1px solid var(--line);background:var(--panel)}#s h1{padding-right:84px}
-.seg{display:flex;gap:4px;margin:0 0 12px}.seg button{flex:1;padding:0 6px}.on{background:var(--pick);border-color:var(--accent)}
-.src{display:grid;grid-template-columns:14px 1fr auto;gap:2px 8px;width:100%;text-align:left;padding:8px 12px;margin:0 0 6px;align-items:center}.src i{width:12px;height:3px;border-radius:2px}.src b{font-weight:600}.src span{color:var(--ink3);grid-column:2/4}
-#tip{position:absolute;display:none;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:6px 10px;font-size:13px;white-space:nowrap;z-index:2}#tip b{font-weight:600}
-summary{cursor:pointer;color:var(--ink2);padding:6px 0}ul{margin:4px 0 10px;padding-left:18px;color:var(--ink2)}td{font-variant-numeric:tabular-nums}
-@media(max-width:760px){body{overflow:auto}#w{grid-template-columns:1fr;height:auto}#v{grid-template-rows:330px 260px}#s{border-left:0;border-top:1px solid var(--line);overflow:visible}}
+:root{--panel:#1e1e1e;--ink:#e6e6e6;--ink2:#c8c8c8;--ink3:#9ca3af;--line:#333333;--bad:#ef4444;--ok:#22c55e;--warn:#f59e0b;--accent:#38b6ff;--pick:#253347;--s0:light-dark(#257de0,#338ced);--s1:light-dark(#f47230,#e76624);--s2:light-dark(#00b894,#00a888);--s3:light-dark(#6a4ce2,#9887ef)}
+body{padding:0;overflow:hidden;color:var(--ink,#e6e6e6);background:var(--panel,#1e1e1e)}#w{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:100vh}#v{display:grid;grid-template-rows:minmax(0,1.25fr) minmax(0,1fr);min-width:0;min-height:0}
+#top,#bot{position:relative;min-height:0;min-width:0}#bot{border-top:1px solid var(--line,#333)}svg{display:block;width:100%;height:100%}svg text{fill:var(--ink3,#9ca3af);font-size:12px}svg text.s{fill:var(--ink,#e6e6e6)}
+.t{position:absolute;left:18px;top:12px;right:18px;font-weight:600;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#s{overflow:auto;padding:18px 20px 24px;border-left:1px solid var(--line,#333);background:var(--panel,#1e1e1e);min-width:0;overflow-wrap:anywhere}#s h1{padding-right:84px;overflow-wrap:anywhere}
+.seg{display:flex;gap:4px;margin:0 0 12px}.seg button{flex:1;padding:0 6px;min-width:0}.on{background:var(--pick,#253347);border-color:var(--accent,#38b6ff)}
+.src{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:2px 8px;width:100%;text-align:left;padding:8px 12px;margin:0 0 6px;align-items:center;min-width:0;overflow-wrap:anywhere}.src i{width:12px;height:3px;border-radius:2px}.src b{font-weight:600;min-width:0;overflow-wrap:anywhere}.src span{color:var(--ink3,#9ca3af);grid-column:2/4;overflow-wrap:anywhere}
+#tip{position:absolute;display:none;pointer-events:none;background:var(--panel,#1e1e1e);border:1px solid var(--line,#333);border-radius:7px;padding:6px 10px;font-size:13px;white-space:nowrap;z-index:2}#tip b{font-weight:600}
+summary{cursor:pointer;color:var(--ink2,#c8c8c8);padding:6px 0}ul{margin:4px 0 10px;padding-left:18px;color:var(--ink2,#c8c8c8)}#tab{width:100%;table-layout:fixed;overflow-wrap:anywhere}td,th{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ok{color:var(--ok,#22c55e)}.warn{color:var(--warn,#f59e0b)}.bad{color:var(--bad,#ef4444)}
+@media(max-width:760px){body{overflow:auto}#w{grid-template-columns:1fr;height:auto}#v{grid-template-rows:330px 260px}#s{border-left:0;border-top:1px solid var(--line,#333);overflow:visible}}
 </style>
 <div id="w"><div id="v"><div id="top"><div class="t" id="ct"></div><svg id="c" role="img"></svg><div id="tip"></div></div><div id="bot"><div class="t" id="bt"></div><svg id="b" role="img"></svg></div></div>
 <div id="s"><h1 id="h"></h1><p id="p"></p><div class="seg" id="view"></div><div class="seg" id="lim"></div><div id="list"></div><div id="knobs"></div>
@@ -17,45 +18,54 @@ const $=i=>document.getElementById(i),D=veriment.values.items.emissions,NS='http
 const S={view:'air',lim:'fcc',cable:D.cable_m,choke:0,rise:Object.fromEntries(D.sources.map(s=>[s.id,s.rise_ns])),on:null};
 const el=(t,a={},x)=>{const n=document.createElementNS(NS,t);for(const k in a)n.setAttribute(k,a[k]);if(x!=null)n.textContent=x;return n},h=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
 /* The same sums as solvers/emissions.py */
-const harmonic=(v,hz,d,tr,f)=>2*v*Math.min(Math.min(d,1-d),hz/(PI*f))*Math.min(1,1/(PI*f*tr));
+const harmonic=(v,hz,d,tr,f)=>2*v*Math.min(Math.max(0,Math.min(d,1-d)),hz/(PI*Math.max(f,1)))*Math.min(1,1/(PI*Math.max(f,1)*Math.max(tr,1e-15)));
 function level(s,f,r,cable,cb,rise,choke){const v=harmonic(s.volts,s.mhz*1e6,s.duty,rise*1e-9,f),w=2*PI*f;let vc=v,lp=0;
 if(!s.direct){const i=s.amps?harmonic(s.amps,s.mhz*1e6,s.duty,rise*1e-9,f):v*Math.min(w*s.load_f,1/50);vc=v*s.share+w*s.l_ret*i;lp=263e-16*f*f*s.loop_m2*i/r}
 const wave=C0/f;let e=1.1*vc/r*(cable<wave/4?Math.sin(2*PI*cable/wave):1);if(cb)e*=100/Math.hypot(100,1/(w*cb));return 20*Math.log10(Math.max((e*10**(-choke/20)+lp)/Math.SQRT2,1e-12)*1e6)}
 const limAt=(L,m)=>(L.steps.find(q=>m<=q[1])||L.steps[L.steps.length-1])[2],at=(s,m)=>level(s,m*1e6,D.limits[S.lim].r,S.cable,D.one_cable?D.c_board:0,S.rise[s.id],S.choke);
-const col=i=>`var(--s${i%4})`,F=[];for(let k=0;k<=240;k++)F.push(30*(1000/30)**(k/240));
-const low=s=>{let b={room:1e9};for(const m of F){if(m<s.mhz)continue;const room=limAt(D.limits[S.lim],m)-at(s,m);if(room<b.room)b={room,m}}return b};
-const say=r=>`${Math.abs(r).toFixed(0)} dB ${r>=0?'under':'over'}`,tone=r=>r>=6?'ok':r>=0?'warn':'bad';
+const col=i=>`var(--s${i%4})`,F=[];for(let k=0;k<=400;k++)F.push(30*(1000/30)**(k/400));
+const low=s=>{let b={room:Infinity,m:null};for(const m of F){if(m<s.mhz)continue;const room=limAt(D.limits[S.lim],m)-at(s,m);if(room<b.room)b={room,m}}return b};
+const say=r=>r==null||!isFinite(r)?'Out of band':`${Math.abs(r).toFixed(0)} dB ${r>=0?'under':'over'}`,tone=r=>r==null||!isFinite(r)?'ok':r>=6?'ok':r>=0?'warn':'bad';
 const mains=(m,avg)=>(m<.5?66-10*Math.log10(m/.15)/Math.log10(.5/.15):m<5?56:60)-(avg?10:0);
-function chart(){const g=$('c'),W=g.clientWidth,H=g.clientHeight;if(!W)return;g.replaceChildren();g.setAttribute('viewBox',`0 0 ${W} ${H}`);const air=S.view==='air',L=D.limits[S.lim],x0=air?30:.15,x1=air?1000:30,l=50,r=air?16:16,t=46,b=34;
-let all=[];const sets=air?D.sources.map((s,i)=>({n:s.name,id:s.id,c:col(i),p:F.filter(m=>m>=s.mhz).map(m=>[m,at(s,m)])})):[{n:'Before the filter',c:'var(--ink3)',p:D.supply.lines.map(q=>[q[0],q[1]])},{n:'At the supply cable',c:col(0),p:D.supply.lines.map(q=>[q[0],q[2]])}];
-sets.forEach(q=>q.p.forEach(z=>all.push(z[1])));const lim=air?L.steps.flatMap(q=>[[Math.max(q[0],30),q[2]],[q[1],q[2]]]):[.15,.2,.3,.4,.499,.5,4.99,5,30].map(m=>[m,mains(m,1)]);lim.forEach(q=>all.push(q[1]));
+function chart(){const g=$('c'),W=g.clientWidth,H=g.clientHeight;if(!W)return;g.replaceChildren();g.setAttribute('viewBox',`0 0 ${W} ${H}`);const air=S.view==='air',L=D.limits[S.lim],x0=air?30:.15,x1=air?1000:30,l=50,r=16,t=air?46:66,b=34;
+let all=[];const sets=air?D.sources.map((s,i)=>({n:s.name,id:s.id,c:col(i),p:F.filter(m=>m>=s.mhz).map(m=>[m,at(s,m)])})):[{n:'Before filter',c:'var(--ink3,#9ca3af)',p:D.supply.lines.map(q=>[q[0],q[1]])},{n:'Supply cable',c:col(0),p:D.supply.lines.map(q=>[q[0],q[2]])}];
+sets.forEach(q=>q.p.forEach(z=>all.push(z[1])));
+const limAvg=air?L.steps.flatMap(q=>[[Math.max(q[0],30),q[2]],[q[1],q[2]]]):[.15,.2,.3,.4,.499,.5,4.99,5,30].map(m=>[m,mains(m,1)]);
+const limQp=air?[]:[.15,.2,.3,.4,.499,.5,4.99,5,30].map(m=>[m,mains(m,0)]);
+limAvg.forEach(q=>all.push(q[1]));limQp.forEach(q=>all.push(q[1]));if(!all.length)all=[0,60];
 const y1=Math.ceil((Math.max(...all)+6)/20)*20,y0=Math.max(air?-20:-40,Math.floor(Math.min(...all)/20)*20),X=m=>l+(W-l-r)*Math.log(m/x0)/Math.log(x1/x0),Y=v=>t+(H-t-b)*(y1-Math.max(y0,Math.min(y1,v)))/(y1-y0);
-for(let v=y0;v<=y1;v+=20){g.append(el('line',{x1:l,x2:W-r,y1:Y(v),y2:Y(v),stroke:'var(--line)'}),el('text',{x:l-8,y:Y(v)+4,'text-anchor':'end'},v))}
+for(let v=y0;v<=y1;v+=20){g.append(el('line',{x1:l,x2:W-r,y1:Y(v),y2:Y(v),stroke:'var(--line,#333)'}),el('text',{x:l-8,y:Y(v)+4,'text-anchor':'end'},v))}
 for(const m of air?(W<520?[30,100,300,1000]:[30,50,100,200,500,1000]):W<520?[.15,1,5,30]:[.15,.5,1,5,10,30])g.append(el('text',{x:X(m),y:H-14,'text-anchor':m===x1?'end':m===x0?'start':'middle'},m>=1000?'1 GHz':m<1?m*1000+' kHz':m+' MHz'));
-const path=p=>p.map((q,i)=>(i?'L':'M')+X(q[0]).toFixed(1)+' '+Y(q[1]).toFixed(1)).join('');
-g.append(el('path',{d:path(lim),fill:'none',stroke:'var(--bad)','stroke-width':2,'stroke-dasharray':'6 4'}));const q0=air?480:12;g.append(el('text',{class:'s',x:X(q0),y:Y(air?limAt(L,q0):mains(q0,1))-8,'text-anchor':'middle'},air?'Limit':'Average limit'));
-for(const q of sets)g.append(el('path',{d:path(q.p),fill:'none',stroke:q.c,'stroke-width':S.on&&q.id===S.on?3:2,opacity:S.on&&q.id&&q.id!==S.on?.25:1,'stroke-linejoin':'round'}));
-if(!air){let y=t+4;for(const q of sets){g.append(el('line',{x1:W-160,x2:W-146,y1:y,y2:y,stroke:q.c,'stroke-width':3}),el('text',{class:'s',x:W-140,y:y+4},q.n));y+=18}}
-$('ct').textContent=air?`Field at ${L.r} m, dBµV/m`:'Noise on the 24 V cable, dBµV';g.setAttribute('aria-label',$('h').textContent);
-const bar=el('line',{y1:t,y2:H-b,stroke:'var(--ink3)',visibility:'hidden'});g.append(bar);
-g.onpointermove=e=>{const px=e.offsetX;if(px<l||px>W-r)return g.onpointerleave();const m=x0*(x1/x0)**((px-l)/(W-l-r));bar.setAttribute('x1',px);bar.setAttribute('x2',px);bar.setAttribute('visibility','visible');const T=$('tip');T.replaceChildren(h('b','',m<1?(m*1000).toFixed(0)+' kHz':m.toFixed(m<10?1:0)+' MHz'),h('div','',`Limit ${(air?limAt(L,m):mains(m,1)).toFixed(0)}`));
-for(const q of sets){const z=q.p.reduce((a,c)=>Math.abs(Math.log(c[0]/m))<Math.abs(Math.log(a[0]/m))?c:a);const d=h('div');const i=h('i');i.style.cssText=`display:inline-block;width:10px;height:3px;margin:0 6px 3px 0;background:${q.c}`;d.append(i,`${q.n} ${z[1].toFixed(0)}`);T.append(d)}
-T.style.display='block';T.style.left=Math.min(px+14,W-T.offsetWidth-8)+'px';T.style.top=Math.min(e.offsetY+12,H-T.offsetHeight-8)+'px'};g.onpointerleave=()=>{bar.setAttribute('visibility','hidden');$('tip').style.display='none'}}
-function board(){const g=$('b'),B=D.board,W=g.clientWidth||600,H=g.clientHeight||300,x9=B.ring.map(q=>q[0]),y9=B.ring.map(q=>q[1]),side=Math.max(...y9)-Math.min(...y9)>1.15*(Math.max(...x9)-Math.min(...x9))&&W>H,xs=side?y9.map(v=>-v):x9,ys=side?x9:y9,x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,k=Math.max(...ys)-y,sc=Math.min((W-36)/w,(H-60)/k),px=1/sc;
+const path=p=>p.length?p.map((q,i)=>(i?'L':'M')+X(q[0]).toFixed(1)+' '+Y(q[1]).toFixed(1)).join(''):'';
+g.append(el('path',{d:path(limAvg),fill:'none',stroke:'var(--bad,#ef4444)','stroke-width':2,'stroke-dasharray':'6 4'}));
+if(!air&&limQp.length){g.append(el('path',{d:path(limQp),fill:'none',stroke:'var(--warn,#f59e0b)','stroke-width':1.6,'stroke-dasharray':'3 3'}));g.append(el('text',{class:'s',x:X(12),y:Y(mains(12,0))-8,'text-anchor':'middle'},'QP limit'))}
+const q0=air?480:12;g.append(el('text',{class:'s',x:X(q0),y:Y(air?limAt(L,q0):mains(q0,1))-8,'text-anchor':'middle'},air?'Limit':'AVG limit'));
+for(const q of sets)if(q.p.length)g.append(el('path',{d:path(q.p),fill:'none',stroke:q.c,'stroke-width':S.on&&q.id===S.on?3:2,opacity:S.on&&q.id&&q.id!==S.on?.25:1,'stroke-linejoin':'round'}));
+if(!air){let lx=l;for(const q of sets){g.append(el('line',{x1:lx,x2:lx+14,y1:44,y2:44,stroke:q.c,'stroke-width':3}),el('text',{class:'s',x:lx+18,y:48},q.n));lx+=Math.min(130,Math.max(96,q.n.length*7.2+28))}}
+const supLbl=D.supply&&(D.supply.label||(D.supply.volts?`Noise on the ${D.supply.volts} V supply cable, dBµV`:'Noise on the supply cable, dBµV'));
+$('ct').textContent=air?`Field at ${L.r} m, dBµV/m`:supLbl;g.setAttribute('aria-label',$('h').textContent);
+const bar=el('line',{y1:t,y2:H-b,stroke:'var(--ink3,#9ca3af)',visibility:'hidden'});g.append(bar);
+g.onpointermove=e=>{const px=e.offsetX;if(px<l||px>W-r)return g.onpointerleave();const m=x0*(x1/x0)**((px-l)/(W-l-r));bar.setAttribute('x1',px);bar.setAttribute('x2',px);bar.setAttribute('visibility','visible');const T=$('tip');
+const limLine=air?`Limit ${limAt(L,m).toFixed(0)}`:`AVG ${mains(m,1).toFixed(0)} · QP ${mains(m,0).toFixed(0)}`;
+T.replaceChildren(h('b','',m<1?(m*1000).toFixed(0)+' kHz':m.toFixed(m<10?1:0)+' MHz'),h('div','',limLine));
+for(const q of sets){if(!q.p.length)continue;const z=q.p.reduce((a,c)=>Math.abs(Math.log(c[0]/m))<Math.abs(Math.log(a[0]/m))?c:a);const d=h('div');const i=h('i');i.style.cssText=`display:inline-block;width:10px;height:3px;margin:0 6px 3px 0;background:${q.c}`;d.append(i,`${q.n} ${z[1].toFixed(0)}`);T.append(d)}
+T.style.display='block';T.style.left=Math.max(8,Math.min(px+14,W-T.offsetWidth-8))+'px';T.style.top=Math.max(8,Math.min(e.offsetY+12,H-T.offsetHeight-8))+'px'};g.onpointerleave=()=>{bar.setAttribute('visibility','hidden');$('tip').style.display='none'}}
+function board(){const g=$('b'),B=D.board,W=g.clientWidth||600,H=g.clientHeight||300,x9=B.ring.map(q=>q[0]),y9=B.ring.map(q=>q[1]),side=Math.max(...y9)-Math.min(...y9)>1.15*(Math.max(...x9)-Math.min(...x9))&&W>H,xs=side?y9.map(v=>-v):x9,ys=side?x9:y9,x=Math.min(...xs),y=Math.min(...ys),w=Math.max(1e-3,Math.max(...xs)-x),k=Math.max(1e-3,Math.max(...ys)-y),sc=Math.min((W-36)/w,(H-60)/k),px=1/sc;
 const G=el('g',side?{transform:'rotate(90)'}:{});g.replaceChildren(G);g.setAttribute('viewBox',`${x-(W/sc-w)/2} ${y-42/sc} ${W/sc} ${H/sc}`);$('bt').textContent='Where it starts';g.setAttribute('aria-label','The board, with the copper of each noise source');
-G.append(el('polygon',{points:B.ring.join(' '),fill:'var(--panel)',stroke:'var(--ink3)','stroke-width':px}));for(const p of B.parts)G.append(el('rect',{x:p[1],y:p[2],width:p[3]-p[1],height:p[4]-p[2],fill:'none',stroke:'var(--line)','stroke-width':px}));
+G.append(el('polygon',{points:B.ring.join(' '),fill:'var(--panel,#1e1e1e)',stroke:'var(--ink3,#9ca3af)','stroke-width':px}));for(const p of B.parts)G.append(el('rect',{x:p[1],y:p[2],width:p[3]-p[1],height:p[4]-p[2],fill:'none',stroke:'var(--line,#333)','stroke-width':px}));
 D.sources.forEach((s,i)=>{const a=el('g',{opacity:S.on&&S.on!==s.id?.18:1,stroke:col(i),'stroke-linecap':'round',fill:'none',style:'cursor:pointer'});for(const q of s.lines)a.append(el('line',{x1:q[0],y1:q[1],x2:q[2],y2:q[3],'stroke-width':Math.max(q[4],2.5*px)}));
 for(const q of s.pads)a.append(el('rect',{x:q[0]-q[2]/2,y:q[1]-q[3]/2,width:q[2],height:q[3],fill:col(i),stroke:'none',transform:`rotate(${-q[4]} ${q[0]} ${q[1]})`}));if(s.path.length)a.append(el('polygon',{points:s.path.join(' '),'stroke-width':1.5*px,'stroke-dasharray':`${4*px} ${3*px}`}));a.onclick=()=>pick(s.id);G.append(a)})}
 const pick=i=>{S.on=S.on===i?null:i;draw()},seg=(n,o,k)=>{n.replaceChildren(...o.map(([v,t])=>{const b=h('button',S[k]===v?'on':'',t);b.setAttribute('aria-pressed',S[k]===v);b.onclick=()=>{S[k]=v;draw()};return b}))};
 function side(){const air=S.view==='air',all=D.sources.map(s=>[s,low(s)]),w=all.reduce((a,c)=>c[1].room<a[1].room?c:a);
 if(D.supply)seg($('view'),[['air','In the air'],['wire','On the supply cable']],'view');$('lim').hidden=!air;$('lim').style.display=air?'':'none';seg($('lim'),Object.entries(D.limits).map(([k,v])=>[k,v.name.split(',')[0]]),'lim');
 $('list').style.display=$('knobs').style.display=air?'':'none';
-if(!air){const r=D.supply.room_avg;$('h').textContent=`${say(r)} the average limit`;$('h').className=tone(r);$('p').textContent='The limit is for a mains plug. On a DC cable it is only a guide, because the supply’s own filter comes after it.'}
+if(!air){const rAvg=D.supply.room_avg,rQp=D.supply.room_qp;$('h').textContent=`${say(rAvg)} AVG (${say(rQp)} QP)`;$('h').className=tone(Math.min(rAvg,rQp!=null?rQp:rAvg));$('p').textContent='CISPR 32 Class B conducted limits (Average & Quasi-Peak). On a DC cable this is a conservative upper bound before any upstream supply filter.'}
+else if(!isFinite(w[1].room)||w[1].m==null){$('h').textContent='No in-band sources';$('h').className='ok';$('p').textContent='All configured sources sit above the 30 MHz–1 GHz evaluation band.'}
 else{$('h').textContent=`${say(w[1].room)} the limit`;$('h').className=tone(w[1].room);$('p').textContent=`Worst at ${w[1].m.toFixed(0)} MHz, from the ${w[0].name}. A high estimate, for these sources alone.`}
 $('list').replaceChildren(...all.map(([s,q],i)=>{const b=h('button','src'+(S.on===s.id?' on':''));const c=h('i');c.style.background=col(i);b.append(c,h('b','',s.name),h('b',tone(q.room),say(q.room)));if(s.fix)b.append(h('span','',s.fix));b.setAttribute('aria-pressed',S.on===s.id);b.onclick=()=>pick(s.id);return b}));
-$('tab').replaceChildren(...[['Source','Worst at','Level','Limit'],...all.map(([s,q])=>[s.name,q.m.toFixed(0)+' MHz',at(s,q.m).toFixed(0),limAt(D.limits[S.lim],q.m)])].map((r,i)=>{const t=h('tr');r.forEach(c=>t.append(h(i?'td':'th','',c)));return t}))}
+$('tab').replaceChildren(...[['Source','Worst at','Level','Limit'],...all.map(([s,q])=>q.m==null?[s.name,'—','—','—']:[s.name,q.m.toFixed(0)+' MHz',at(s,q.m).toFixed(0),limAt(D.limits[S.lim],q.m)])].map((r,i)=>{const t=h('tr');r.forEach(c=>t.append(h(i?'td':'th','',c)));return t}))}
 function knob(name,min,max,step,get,set,unit){const l=h('label'),o=h('output'),i=h('input');Object.assign(i,{type:'range',min,max,step,value:get()});const w=()=>o.textContent=get()+unit;i.oninput=()=>{set(+i.value);w();side();chart()};w();l.append(name+' ',o,i);$('knobs').append(l)}
-$('knobs').append(h('h2','','Try a change'));D.sources.forEach(s=>knob(`${s.name} edge time`,1,60,1,()=>S.rise[s.id],v=>S.rise[s.id]=v,' ns'));knob('Chokes on the cables',0,20,1,()=>S.choke,v=>S.choke=v,' dB');knob('Cable length',.2,3,.1,()=>S.cable,v=>S.cable=v,' m');
+$('knobs').append(h('h2','','Try a change'));D.sources.forEach(s=>{const rMin=Math.min(1,Math.max(0.1,s.rise_ns*0.5)),rMax=Math.max(60,Math.ceil(s.rise_ns*2)),rStep=rMin<1?0.1:1;knob(`${s.name} edge time`,rMin,rMax,rStep,()=>S.rise[s.id],v=>S.rise[s.id]=v,' ns')});knob('Chokes on the cables',0,20,1,()=>S.choke,v=>S.choke=v,' dB');const cMin=Math.min(0.2,Math.max(0.05,D.cable_m*0.5)),cMax=Math.max(3,Math.ceil(D.cable_m*2));knob('Cable length',cMin,cMax,.1,()=>S.cable,v=>S.cable=v,' m');
 $('as').replaceChildren(...D.assumed.map(x=>h('li','',x)));$('as').parentNode.hidden=!D.assumed.length;$('out').replaceChildren(...D.left_out.map(x=>h('li','',x)));
 const draw=()=>{side();chart();board()};draw();new ResizeObserver(()=>{chart();board()}).observe($('v'));
 </script>

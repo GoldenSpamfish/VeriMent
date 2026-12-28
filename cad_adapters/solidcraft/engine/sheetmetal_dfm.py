@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 import json
 import math
 import re
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -267,6 +268,39 @@ def _parse_float_tuple(s: str) -> np.ndarray:
     return np.array([float(x.strip()) for x in s.split(",") if x.strip()], dtype=float)
 
 
+def _split_step_statements(data_sec: str) -> List[str]:
+    """Split ISO-10303-21 DATA section on `;` outside single-quoted STEP strings (`'...'`)."""
+    stmts: List[str] = []
+    cur: List[str] = []
+    in_str = False
+    i = 0
+    n = len(data_sec)
+    while i < n:
+        ch = data_sec[i]
+        if in_str:
+            cur.append(ch)
+            if ch == "'":
+                # STEP escapes literal apostrophe as ''
+                if i + 1 < n and data_sec[i + 1] == "'":
+                    cur.append("'")
+                    i += 2
+                    continue
+                in_str = False
+        else:
+            if ch == "'":
+                in_str = True
+                cur.append(ch)
+            elif ch == ";":
+                stmts.append("".join(cur))
+                cur = []
+            else:
+                cur.append(ch)
+        i += 1
+    if cur:
+        stmts.append("".join(cur))
+    return stmts
+
+
 class StepBRep:
     """Analytical ISO-10303-21 STEP B-Rep extractor (exact planes, cylinders, circles, edge loops)."""
 
@@ -281,8 +315,8 @@ class StepBRep:
         data_sec = m.group(1)
 
         self.entities: Dict[int, Tuple[str, str]] = {}
-        # Parse each `#id = TYPE(args);` statement (handle complex entities `( ... )` gracefully)
-        for stmt in data_sec.split(";"):
+        # Parse each `#id = TYPE(args);` statement respecting single-quoted strings
+        for stmt in _split_step_statements(data_sec):
             stmt = stmt.strip()
             if not stmt or not stmt.startswith("#"):
                 continue
@@ -311,13 +345,57 @@ class StepBRep:
         self._ax_cache: Dict[int, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 
     def _detect_unit_scale(self, data_sec: str) -> float:
-        up = data_sec.upper()
-        if "INCH" in up:
-            return INCH_TO_MM
-        if "MILLI" in up and "METRE" in up:
-            return 1.0
-        if "SI_UNIT($,.METRE.)" in up:
-            return 1000.0
+        """Detect length unit scale to mm from actual STEP unit entities (never raw substring match!)."""
+        si_scale: Optional[float] = None
+        conv_scale: Optional[float] = None
+
+        for etype, eargs in self.entities.values():
+            if etype == "CONVERSION_BASED_UNIT":
+                m_cbu = re.match(r"\s*'([^']+)'", eargs)
+                if m_cbu:
+                    uname = m_cbu.group(1).strip().upper()
+                    if uname in ("INCH", "INCHES"):
+                        conv_scale = INCH_TO_MM
+                    elif uname in ("FOOT", "FEET"):
+                        conv_scale = 304.8
+            elif etype == "SI_UNIT":
+                up_a = eargs.upper().replace(" ", "")
+                if ".METRE." in up_a:
+                    if ".MILLI." in up_a:
+                        si_scale = 1.0
+                    elif ".CENTI." in up_a:
+                        si_scale = 10.0
+                    elif ".MICRO." in up_a:
+                        si_scale = 0.001
+                    elif "$,.METRE." in up_a or "*,.METRE." in up_a:
+                        si_scale = 1000.0
+            elif etype == "COMPLEX":
+                up_c = eargs.upper()
+                if "LENGTH_UNIT" in up_c:
+                    m_cbu = re.search(r"CONVERSION_BASED_UNIT\s*\(\s*'([^']+)'", up_c)
+                    if m_cbu:
+                        uname = m_cbu.group(1).strip()
+                        if uname in ("INCH", "INCHES"):
+                            conv_scale = INCH_TO_MM
+                        elif uname in ("FOOT", "FEET"):
+                            conv_scale = 304.8
+                    m_si = re.search(r"SI_UNIT\s*\(([^)]+)\)", up_c)
+                    if m_si:
+                        si_tok = m_si.group(1).replace(" ", "")
+                        if ".METRE." in si_tok:
+                            if ".MILLI." in si_tok:
+                                si_scale = 1.0
+                            elif ".CENTI." in si_tok:
+                                si_scale = 10.0
+                            elif ".MICRO." in si_tok:
+                                si_scale = 0.001
+                            elif "$,.METRE." in si_tok or "*,.METRE." in si_tok:
+                                si_scale = 1000.0
+
+        if conv_scale is not None:
+            return conv_scale
+        if si_scale is not None:
+            return si_scale
         return 1.0
 
     def point(self, eid: int) -> np.ndarray:
@@ -1161,12 +1239,18 @@ def audit_sendcutsend_sheetmetal(
                     f"Bend#{b['id']} base:flange ratio {ratio:.2f}:1 < {spec.min_base_flange_ratio:.1f}:1 SendCutSend min"
                 )
     if bends:
-        min_fl_all = min(r["min_formed_along_bend_mm"] for r in flange_reports)
-        ratios = [b.get("base_flange_ratio", 0.0) for b in bends]
-        add("S4", "Min Flange Height & 2:1 Ratio", "FAIL" if s4_bad else "PASS",
-            f"min formed={min_fl_all:.2f} mm ({min_fl_all/INCH_TO_MM:.3f}\"), ratio={min(ratios):.2f}:1",
-            f">= {spec.min_formed_flange_90_mm:.2f} mm ({spec.min_formed_flange_90_in:.3f}\") everywhere, >= {spec.min_base_flange_ratio:.1f}:1",
-            "; ".join(s4_bad) if s4_bad else "100% of bend length meets SendCutSend minimum formed flange height & 2:1 ratio.")
+        if flange_reports:
+            min_fl_all = min(r["min_formed_along_bend_mm"] for r in flange_reports)
+            ratios = [b.get("base_flange_ratio", 0.0) for b in bends]
+            add("S4", "Min Flange Height & 2:1 Ratio", "FAIL" if s4_bad else "PASS",
+                f"min formed={min_fl_all:.2f} mm ({min_fl_all/INCH_TO_MM:.3f}\"), ratio={min(ratios):.2f}:1",
+                f">= {spec.min_formed_flange_90_mm:.2f} mm ({spec.min_formed_flange_90_in:.3f}\") everywhere, >= {spec.min_base_flange_ratio:.1f}:1",
+                "; ".join(s4_bad) if s4_bad else "100% of bend length meets SendCutSend minimum formed flange height & 2:1 ratio.")
+        else:
+            add("S4", "Min Flange Height & 2:1 Ratio", "FAIL",
+                "0 matched flanges on bend(s)",
+                f">= {spec.min_formed_flange_90_mm:.2f} mm ({spec.min_formed_flange_90_in:.3f}\") everywhere",
+                "Detected bend cylinder(s) but could not match planar flanges to measure formed height.")
 
     # -------------------------------------------------------------------------
     # GATE S6: Through-Hole Perpendicularity, Laser Min & Tapping Pilot Check
@@ -1397,20 +1481,25 @@ def audit_sendcutsend_sheetmetal(
         "; ".join(s8_fail + s8_warn) if (s8_fail or s8_warn) else "All webs and tapped hole edge clearances exceed SendCutSend minimums.")
 
     # -------------------------------------------------------------------------
-    # OPTIONAL: EXACT ANALYTICAL FLAT-PATTERN UNFOLD + DXF EXPORT (Single-Bend)
+    # OPTIONAL: EXACT ANALYTICAL FLAT-PATTERN UNFOLD + DXF EXPORT (Flat or Single-Bend)
     # -------------------------------------------------------------------------
     unfolded_2d: Optional[Dict[str, Any]] = None
+    dxf_exported = False
     if len(bends) == 1 and len(bends[0]["flanges"]) == 2:
         unfolded_2d = _unfold_single_bend_to_2d(bends[0], through_holes, hole_reports, spec)
-        if export_dxf_path is not None:
-            write_sendcutsend_dxf(
-                export_dxf_path,
-                unfolded_2d["outer_segments"],
-                unfolded_2d["holes"],
-                unfolded_2d["bend_lines"],
-            )
-            if dxf_path is None:
-                dxf_path = export_dxf_path
+    elif len(bends) == 0 and flanges:
+        unfolded_2d = _project_flat_flange_to_2d(flanges[0], through_holes, hole_reports)
+
+    if export_dxf_path is not None and unfolded_2d is not None:
+        write_sendcutsend_dxf(
+            export_dxf_path,
+            unfolded_2d["outer_segments"],
+            unfolded_2d["holes"],
+            unfolded_2d["bend_lines"],
+        )
+        dxf_exported = True
+        if dxf_path is None:
+            dxf_path = export_dxf_path
 
     # -------------------------------------------------------------------------
     # GATE S9: 2D DXF Flat-Pattern Integrity & STEP<->DXF Equivalence
@@ -1439,6 +1528,7 @@ def audit_sendcutsend_sheetmetal(
         "counts": {"CRIT": n_crit, "FAIL": n_fail, "WARN": n_warn, "PASS": sum(1 for c in checks if c.status == "PASS")},
         "step_file": str(step_path),
         "dxf_file": str(dxf_path) if dxf_path else None,
+        "dxf_exported": dxf_exported,
         "material": spec.material,
         "thickness_in": spec.thickness_in,
         "thickness_mm": round(spec.thickness_mm, 3),
@@ -1478,6 +1568,84 @@ def audit_sendcutsend_sheetmetal(
         _render_preflight_sheet(Path(plot_path), unfolded_2d, report, spec)
 
     return report
+
+
+def _project_flat_flange_to_2d(
+    flange: Dict[str, Any],
+    through_holes: Sequence[Dict[str, Any]],
+    hole_reports: Sequence[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Project a flat (0-bend) sheet-metal flange directly into 2D SendCutSend DXF coordinates."""
+    fa = flange["face_a"]
+    u, v, _n = _build_local_frame(fa["surface"]["normal"])
+    orig = fa["surface"]["origin"]
+
+    def map_pt(p3: np.ndarray) -> np.ndarray:
+        return np.array([float(np.dot(p3 - orig, u)), float(np.dot(p3 - orig, v))], dtype=float)
+
+    outer_segs: List[Dict[str, Any]] = []
+    u_min, u_max = float("inf"), float("-inf")
+    v_min, v_max = float("inf"), float("-inf")
+    for edge in fa["outer_loop"]["edges"]:
+        p0_2 = map_pt(edge["p_start"])
+        p1_2 = map_pt(edge["p_end"])
+        u_min = min(u_min, p0_2[0], p1_2[0])
+        u_max = max(u_max, p0_2[0], p1_2[0])
+        v_min = min(v_min, p0_2[1], p1_2[1])
+        v_max = max(v_max, p0_2[1], p1_2[1])
+        if edge["type"] == "CIRCLE":
+            c2 = map_pt(edge["center"])
+            rad = edge["radius"]
+            a_s = math.degrees(math.atan2(p0_2[1] - c2[1], p0_2[0] - c2[0])) % 360.0
+            a_e = math.degrees(math.atan2(p1_2[1] - c2[1], p1_2[0] - c2[0])) % 360.0
+            if "p_mid" in edge:
+                pm2 = map_pt(edge["p_mid"])
+                a_m = math.degrees(math.atan2(pm2[1] - c2[1], pm2[0] - c2[0])) % 360.0
+                if ((a_m - a_s) % 360.0) <= ((a_e - a_s) % 360.0) + 1e-3:
+                    a0, a1 = a_s, a_e
+                else:
+                    a0, a1 = a_e, a_s
+            else:
+                ccw_span = (a_e - a_s) % 360.0
+                a0, a1 = (a_s, a_e) if ccw_span <= 180.0 else (a_e, a_s)
+            outer_segs.append({"type": "ARC", "center": c2, "radius": rad, "a0": a0, "a1": a1, "p0": p0_2, "p1": p1_2})
+        else:
+            outer_segs.append({"type": "LINE", "p0": p0_2, "p1": p1_2})
+
+    holes_2d: List[Dict[str, Any]] = []
+    fl_id = flange["id"]
+    for hi, h in enumerate(through_holes):
+        if h["flange_id"] != fl_id:
+            continue
+        hc2 = map_pt(h["center"])
+        holes_2d.append({
+            "id": hi,
+            "center": hc2,
+            "radius": h["radius_mm"],
+            "diameter_mm": h["diameter_mm"],
+            "tap_spec": hole_reports[hi]["tap_spec"],
+            "flat_dist_to_bend_edge_mm": 0.0,
+            "min_web_mm": hole_reports[hi].get("min_web_mm", 0.0),
+        })
+
+    u_shift = -u_min if math.isfinite(u_min) else 0.0
+    v_shift = -v_min if math.isfinite(v_min) else 0.0
+    for seg in outer_segs:
+        seg["p0"] = seg["p0"] + np.array([u_shift, v_shift])
+        seg["p1"] = seg["p1"] + np.array([u_shift, v_shift])
+        if seg["type"] == "ARC":
+            seg["center"] = seg["center"] + np.array([u_shift, v_shift])
+    for h in holes_2d:
+        h["center"] = h["center"] + np.array([u_shift, v_shift])
+
+    return {
+        "outer_segments": outer_segs,
+        "holes": holes_2d,
+        "bend_lines": [],
+        "bend_v": 0.0,
+        "width_mm": (u_max - u_min) if math.isfinite(u_min) else 0.0,
+        "length_mm": (v_max - v_min) if math.isfinite(v_min) else 0.0,
+    }
 
 
 def _unfold_single_bend_to_2d(
@@ -1715,7 +1883,7 @@ def _audit_dxf_file(
     }
     chk = CheckResult(
         "S9", "2D DXF Integrity & STEP Equivalence", "FAIL" if s9_bad else "PASS",
-        f"{len(cut_segs)} segs, {len(cut_circles)} holes, {len(bend_lines)} bends, {open_verts} open, Δ={dim_err:.3f}mm",
+        f"{len(cut_segs)} segs, {len(cut_circles)} holes, {len(bend_lines)} bends, {open_verts} open, d={dim_err:.3f}mm",
         "0 open contours, 0 duplicates, exact STEP flat-pattern match (<=0.20 mm)",
         "; ".join(s9_bad) if s9_bad else "Watertight closed DXF contour + dashed BEND layer matching unfolded STEP.",
     )
@@ -1854,6 +2022,16 @@ def _render_preflight_sheet(
 # =============================================================================
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    if hasattr(sys.stderr, "reconfigure"):
+        try:
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description="SendCutSend Sheet-Metal DFM Checker (Analytical STEP + DXF).")
     ap.add_argument("--step", required=True, type=Path, help="Input 3D sheet-metal STEP file (.step/.stp)")
     ap.add_argument("--material", default="5052 Aluminum", help='SendCutSend material (default: "5052 Aluminum")')
@@ -1896,7 +2074,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args.out.write_text(json.dumps(rep, indent=2), encoding="utf-8")
         print(f"Saved JSON report -> {args.out}")
     if args.export_dxf is not None:
-        print(f"Exported SendCutSend flat DXF -> {args.export_dxf}")
+        if rep.get("dxf_exported") and Path(args.export_dxf).exists():
+            print(f"Exported SendCutSend flat DXF -> {args.export_dxf}")
+        else:
+            print(
+                f"[WARN] Flat DXF was NOT written to {args.export_dxf} "
+                f"(unfolding supports 0-bend flat or 1-bend parts; detected {len(rep.get('bends', []))} bend(s)).",
+                file=sys.stderr,
+            )
     if args.plot is not None:
         print(f"Rendered pre-flight drawing -> {args.plot}")
 

@@ -28,9 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
-import subprocess
-import tempfile
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -42,6 +40,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 import trimesh
 
+from env_core.plot_style import apply_veriment_plot_style, get_palette
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
 from env_core.stl_cache import (
@@ -49,6 +48,8 @@ from env_core.stl_cache import (
     file_content_sha256,
     find_solidcraft_cli,
     get_cached_sc_stls,
+    load_cached_sc_meshes,
+    sc_dependency_sha256,
 )
 
 DEFAULT_IGNORE_PREFIXES: Tuple[str, ...] = (
@@ -184,6 +185,89 @@ def _bridged_ceilings(mesh: trimesh.Trimesh, ceil: np.ndarray, height: np.ndarra
     return out
 
 
+def _sanitize_filename_token(name: str) -> str:
+    """Sanitize a CAD body name so it is always a safe Windows/POSIX filename stem."""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(name or "body")).strip(" .")
+    return cleaned or "body"
+
+
+def _build_tri_spatial_grid(
+    tri_min: np.ndarray,
+    tri_max: np.ndarray,
+    cell_size: float,
+    max_cells_per_tri: int = 64,
+) -> Tuple[np.ndarray, float, Dict[Tuple[int, int, int], np.ndarray], np.ndarray]:
+    """Partition triangle AABBs into a 3D uniform spatial hash plus an overflow array for huge triangles.
+
+    Avoids the `max_tri_r` O(N_rays * N_tris) blowup when a CAD STL has large planar faces.
+    """
+    if len(tri_min) == 0:
+        return np.zeros(3, dtype=np.float64), max(float(cell_size), 1.0), {}, np.zeros(0, dtype=np.int64)
+
+    origin = tri_min.min(axis=0)
+    cs = max(float(cell_size), 1.0)
+    c_lo = np.floor((tri_min - origin) / cs).astype(np.int64)
+    c_hi = np.floor((tri_max - origin) / cs).astype(np.int64)
+    spans = (c_hi - c_lo) + 1
+    n_cells = spans[:, 0] * spans[:, 1] * spans[:, 2]
+
+    large_idx = np.flatnonzero(n_cells > max_cells_per_tri).astype(np.int64)
+    small_idx = np.flatnonzero(n_cells <= max_cells_per_tri).astype(np.int64)
+
+    buckets: Dict[Tuple[int, int, int], List[int]] = {}
+    for ti in small_idx:
+        ix0, iy0, iz0 = int(c_lo[ti, 0]), int(c_lo[ti, 1]), int(c_lo[ti, 2])
+        ix1, iy1, iz1 = int(c_hi[ti, 0]), int(c_hi[ti, 1]), int(c_hi[ti, 2])
+        t_int = int(ti)
+        for ix in range(ix0, ix1 + 1):
+            for iy in range(iy0, iy1 + 1):
+                for iz in range(iz0, iz1 + 1):
+                    key = (ix, iy, iz)
+                    lst = buckets.get(key)
+                    if lst is None:
+                        buckets[key] = [t_int]
+                    else:
+                        lst.append(t_int)
+
+    grid = {k: np.asarray(v, dtype=np.int64) for k, v in buckets.items()}
+    return origin, cs, grid, large_idx
+
+
+def _empty_mesh_result(body_name: str, pol: Dict[str, Any]) -> Dict[str, Any]:
+    non_fdm = is_non_fdm_part(body_name, str(pol.get("_source_file", "")), pol)
+    return {
+        "body": body_name,
+        "status": "FAIL",
+        "empty_mesh": True,
+        "watertight": False,
+        "triangles": 0,
+        "min_wall_mm": None,
+        "thin_samples": {
+            "crit_lt_mm": float(pol["crit_wall_mm"]),
+            "fail_lt_mm": float(pol["fail_wall_mm"]),
+            "warn_lt_mm": float(pol["warn_wall_mm"]),
+            "crit_count": 0,
+            "fail_count": 0,
+            "warn_count": 0,
+        },
+        "thin_wall_hotspots": [],
+        "knife_edge_total_len_mm": 0.0,
+        "knife_edge_hotspots": [],
+        "exposed_sharp_total_len_mm": 0.0,
+        "major_sharp_edge_len_mm": 0.0,
+        "major_exposed_sharp_edges": [],
+        "flat_ceiling_area_mm2": 0.0,
+        "flat_ceiling_hotspots": [],
+        "steep_overhang_area_mm2": 0.0,
+        "bridge_area_mm2": 0.0,
+        "print_up": [round(float(v), 3) for v in (pol.get("_print_up") or (0.0, 0.0, 1.0))],
+        "print_direction_declared": bool(pol.get("_print_up")),
+        "supports_declared": False,
+        "process": "non_fdm_metal" if non_fdm else "fdm",
+        "flat_ceiling_exempted": bool(non_fdm and not pol.get("force_fdm_flat_ceiling", False)),
+    }
+
+
 def analyze_mesh(
     mesh: trimesh.Trimesh,
     body_name: str,
@@ -195,7 +279,12 @@ def analyze_mesh(
     if policy:
         pol.update(policy)
 
-    n_samples = int(pol["n_samples"])
+    if mesh is None or len(getattr(mesh, "faces", ())) == 0 or float(getattr(mesh, "area", 0.0)) <= 1e-9:
+        return _empty_mesh_result(body_name, pol)
+
+    base_samples = max(64, int(pol["n_samples"]))
+    # Scale surface sample count gently on large parts so localized thin ribs are never under-sampled
+    n_samples = min(24000, max(base_samples, int(float(mesh.area) / 20.0)))
     crit_mm = float(pol["crit_wall_mm"])
     fail_mm = float(pol["fail_wall_mm"])
     warn_mm = float(pol["warn_wall_mm"])
@@ -211,108 +300,120 @@ def analyze_mesh(
     sharp_warn_len = float(pol["sharp_corner_warn_len_mm"])
 
     # ------------------------------------------------------------------
-    # 1. Exact 3D Ray-Cast + Opposing-Normal Wall-Thickness Measurement
+    # 1. Exact 3D Spatial-Grid Ray-Cast Wall-Thickness Measurement
+    #    Casts inward normal rays for ALL samples (no lossy point-to-point
+    #    cone pre-screener that misses thin walls on large parts) using a
+    #    3D AABB spatial hash + large-triangle bucket (O(N_rays) average).
     # ------------------------------------------------------------------
     pts, fidx = trimesh.sample.sample_surface(mesh, n_samples, seed=42)
     normals = mesh.face_normals[fidx]
 
-    screen_r = warn_mm + 0.55
-    tree = cKDTree(pts)
-    pairs_list = tree.query_ball_point(pts, r=screen_r)
+    tris = np.asarray(mesh.triangles, dtype=np.float64)
+    tri_faces = np.asarray(mesh.faces, dtype=np.int64)
+    tri_normals = np.asarray(mesh.face_normals, dtype=np.float64)
+    v0_all = tris[:, 0, :]
+    e1_all = tris[:, 1, :] - v0_all
+    e2_all = tris[:, 2, :] - v0_all
+    tri_min = tris.min(axis=1)
+    tri_max = tris.max(axis=1)
 
-    cand_indices: List[int] = []
-    for i, nbrs in enumerate(pairs_list):
-        if len(nbrs) <= 1:
-            continue
-        j_arr = np.asarray(nbrs, dtype=np.int64)
-        j_arr = j_arr[j_arr != i]
-        ni = normals[i]
-        ndot = normals[j_arr] @ ni
-        opp = ndot < -0.50
-        if not np.any(opp):
-            continue
-        j_opp = j_arr[opp]
-        dv = pts[j_opp] - pts[i]
-        axial = -(dv @ ni)
-        valid = axial > 0.01
-        if not np.any(valid):
-            continue
-        dv = dv[valid]
-        axial = axial[valid]
-        dist = np.linalg.norm(dv, axis=1)
-        lat_sq = np.maximum(0.0, dist * dist - axial * axial)
-        in_cone = lat_sq <= (0.65 * axial) ** 2 + 0.04
-        if np.any(in_cone) and float(dist[in_cone].min()) < warn_mm + 0.25:
-            cand_indices.append(i)
+    ray_eps = 0.015
+    max_ray_len = warn_mm + 0.25
+    bbox_diag = float(np.linalg.norm(mesh.bounds[1] - mesh.bounds[0])) if mesh.bounds is not None else 100.0
+    cell_size = max(max_ray_len * 1.5, bbox_diag / 64.0, 2.0)
+    grid_origin, cell_sz, tri_grid, large_tris = _build_tri_spatial_grid(tri_min, tri_max, cell_size)
+    has_large = len(large_tris) > 0
+    large_min = tri_min[large_tris] if has_large else None
+    large_max = tri_max[large_tris] if has_large else None
 
     exact_t = np.full(len(pts), 999.0, dtype=np.float64)
-    if cand_indices:
-        tris = mesh.triangles
-        tri_cents = mesh.triangles_center
-        tri_faces = mesh.faces
-        tri_rad = np.linalg.norm(tris - tri_cents[:, None, :], axis=2).max(axis=1)
-        max_tri_r = float(tri_rad.max()) if len(tri_rad) else 2.0
-        tri_tree = cKDTree(tri_cents)
-        tri_normals = mesh.face_normals
-        e1_all = tris[:, 1] - tris[:, 0]
-        e2_all = tris[:, 2] - tris[:, 0]
-        v0_all = tris[:, 0]
-        ray_eps = 0.015
-        search_r = warn_mm + 0.8 + max_tri_r
 
-        for orig_i in cand_indices:
-            p0 = pts[orig_i]
-            src_face = int(fidx[orig_i])
-            src_verts = tri_faces[src_face]
-            d_vec = -normals[orig_i]
-            ro = p0 + ray_eps * d_vec
+    # Precompute ray start/end segment AABBs and grid cell spans in vectorized NumPy
+    d_vecs = -normals
+    ros = pts + ray_eps * d_vecs
+    r_ends = ros + max_ray_len * d_vecs
+    seg_min = np.minimum(ros, r_ends) - 1e-3
+    seg_max = np.maximum(ros, r_ends) + 1e-3
+    rc_lo = np.floor((seg_min - grid_origin) / cell_sz).astype(np.int64)
+    rc_hi = np.floor((seg_max - grid_origin) / cell_sz).astype(np.int64)
 
-            cand_tris = tri_tree.query_ball_point(p0 + 0.5 * warn_mm * d_vec, r=search_r)
-            if not cand_tris:
-                continue
-            ct = np.asarray(cand_tris, dtype=np.int64)
+    for orig_i in range(len(pts)):
+        ix0, iy0, iz0 = int(rc_lo[orig_i, 0]), int(rc_lo[orig_i, 1]), int(rc_lo[orig_i, 2])
+        ix1, iy1, iz1 = int(rc_hi[orig_i, 0]), int(rc_hi[orig_i, 1]), int(rc_hi[orig_i, 2])
+        parts_ct: List[np.ndarray] = []
+        if ix0 == ix1 and iy0 == iy1 and iz0 == iz1:
+            arr = tri_grid.get((ix0, iy0, iz0))
+            if arr is not None:
+                parts_ct.append(arr)
+        else:
+            for ix in range(ix0, ix1 + 1):
+                for iy in range(iy0, iy1 + 1):
+                    for iz in range(iz0, iz1 + 1):
+                        arr = tri_grid.get((ix, iy, iz))
+                        if arr is not None:
+                            parts_ct.append(arr)
+        if has_large:
+            smin = seg_min[orig_i]
+            smax = seg_max[orig_i]
+            lm = np.all((large_max >= smin) & (large_min <= smax), axis=1)
+            if np.any(lm):
+                parts_ct.append(large_tris[lm])
+        if not parts_ct:
+            continue
+        ct = parts_ct[0] if len(parts_ct) == 1 else np.unique(np.concatenate(parts_ct))
 
-            # Accept ONLY genuine opposing wall triangles (reject perpendicular/adjacent corner walls!)
-            nd = tri_normals[ct] @ d_vec
-            ct = ct[nd > opp_cos]
-            if len(ct) == 0:
-                continue
+        d_vec = d_vecs[orig_i]
+        # Accept ONLY genuine opposing wall triangles (reject perpendicular/adjacent corner walls)
+        nd = tri_normals[ct] @ d_vec
+        ct = ct[nd > opp_cos]
+        if len(ct) == 0:
+            continue
 
-            # Exclude source triangle or any triangle directly sharing a vertex with the source face
-            cf = tri_faces[ct]
-            shares_v = (
-                (cf[:, 0] == src_verts[0]) | (cf[:, 0] == src_verts[1]) | (cf[:, 0] == src_verts[2])
-                | (cf[:, 1] == src_verts[0]) | (cf[:, 1] == src_verts[1]) | (cf[:, 1] == src_verts[2])
-                | (cf[:, 2] == src_verts[0]) | (cf[:, 2] == src_verts[1]) | (cf[:, 2] == src_verts[2])
-            )
-            ct = ct[~shares_v]
-            if len(ct) == 0:
-                continue
+        # Coarse segment AABB filter before Möller–Trumbore
+        smin = seg_min[orig_i]
+        smax = seg_max[orig_i]
+        aabb_ok = np.all((tri_max[ct] >= smin) & (tri_min[ct] <= smax), axis=1)
+        ct = ct[aabb_ok]
+        if len(ct) == 0:
+            continue
 
-            e1 = e1_all[ct]
-            e2 = e2_all[ct]
-            h = np.cross(d_vec[None, :], e2)
-            a = np.einsum("ij,ij->i", e1, h)
-            ok = np.abs(a) > 1e-9
-            if not np.any(ok):
-                continue
-            ct, e1, e2, h, a = ct[ok], e1[ok], e2[ok], h[ok], a[ok]
-            f = 1.0 / a
-            s = ro[None, :] - v0_all[ct]
-            u = f * np.einsum("ij,ij->i", s, h)
-            ok2 = (u >= -1e-4) & (u <= 1.0 + 1e-4)
-            if not np.any(ok2):
-                continue
-            ct, e1, e2, s, f, u = ct[ok2], e1[ok2], e2[ok2], s[ok2], f[ok2], u[ok2]
-            q = np.cross(s, e1)
-            v = f * (q @ d_vec)
-            ok3 = (v >= -1e-4) & (u + v <= 1.0 + 1e-4)
-            if not np.any(ok3):
-                continue
-            t_hit = f[ok3] * np.einsum("ij,ij->i", e2[ok3], q[ok3])
-            t_pos = t_hit[t_hit > 0.0]
-            if len(t_pos):
-                exact_t[orig_i] = float(t_pos.min()) + ray_eps
+        # Exclude source triangle or any triangle directly sharing a vertex with the source face
+        src_verts = tri_faces[int(fidx[orig_i])]
+        cf = tri_faces[ct]
+        shares_v = (
+            (cf[:, 0] == src_verts[0]) | (cf[:, 0] == src_verts[1]) | (cf[:, 0] == src_verts[2])
+            | (cf[:, 1] == src_verts[0]) | (cf[:, 1] == src_verts[1]) | (cf[:, 1] == src_verts[2])
+            | (cf[:, 2] == src_verts[0]) | (cf[:, 2] == src_verts[1]) | (cf[:, 2] == src_verts[2])
+        )
+        ct = ct[~shares_v]
+        if len(ct) == 0:
+            continue
+
+        ro = ros[orig_i]
+        e1 = e1_all[ct]
+        e2 = e2_all[ct]
+        h = np.cross(d_vec[None, :], e2)
+        a = np.einsum("ij,ij->i", e1, h)
+        ok = np.abs(a) > 1e-9
+        if not np.any(ok):
+            continue
+        ct, e1, e2, h, a = ct[ok], e1[ok], e2[ok], h[ok], a[ok]
+        f = 1.0 / a
+        s = ro[None, :] - v0_all[ct]
+        u = f * np.einsum("ij,ij->i", s, h)
+        ok2 = (u >= -1e-4) & (u <= 1.0 + 1e-4)
+        if not np.any(ok2):
+            continue
+        ct, e1, e2, s, f, u = ct[ok2], e1[ok2], e2[ok2], s[ok2], f[ok2], u[ok2]
+        q = np.cross(s, e1)
+        v = f * (q @ d_vec)
+        ok3 = (v >= -1e-4) & (u + v <= 1.0 + 1e-4)
+        if not np.any(ok3):
+            continue
+        t_hit = f[ok3] * np.einsum("ij,ij->i", e2[ok3], q[ok3])
+        t_pos = t_hit[(t_hit > 0.0) & (t_hit <= max_ray_len)]
+        if len(t_pos):
+            exact_t[orig_i] = float(t_pos.min()) + ray_eps
 
     hit_mask = exact_t < 900.0
     crit_mask = hit_mask & (exact_t < crit_mm)
@@ -323,12 +424,18 @@ def analyze_mesh(
     # 2. Exact Mesh Dihedral Audit: Acute Knife-Edges & Sharp Corners
     # ------------------------------------------------------------------
     adj_edges = mesh.face_adjacency_edges
-    adj_angles_deg = np.degrees(mesh.face_adjacency_angles)
-    adj_convex = mesh.face_adjacency_convex
-    v0 = mesh.vertices[adj_edges[:, 0]]
-    v1 = mesh.vertices[adj_edges[:, 1]]
-    edge_lens = np.linalg.norm(v1 - v0, axis=1)
-    edge_mids = 0.5 * (v0 + v1)
+    if len(adj_edges) > 0:
+        adj_angles_deg = np.degrees(mesh.face_adjacency_angles)
+        adj_convex = mesh.face_adjacency_convex
+        v0 = mesh.vertices[adj_edges[:, 0]]
+        v1 = mesh.vertices[adj_edges[:, 1]]
+        edge_lens = np.linalg.norm(v1 - v0, axis=1)
+        edge_mids = 0.5 * (v0 + v1)
+    else:
+        adj_angles_deg = np.zeros(0, dtype=np.float64)
+        adj_convex = np.zeros(0, dtype=bool)
+        edge_lens = np.zeros(0, dtype=np.float64)
+        edge_mids = np.zeros((0, 3), dtype=np.float64)
 
     on_mate = _on_mating_plane(edge_mids, mating_planes)
 
@@ -497,50 +604,6 @@ def analyze_mesh(
     }
 
 
-def _find_solidcraft_cli() -> Optional[str]:
-    from env_core.stl_cache import find_solidcraft_cli
-    return find_solidcraft_cli()
-
-
-def _discover_sc_bodies(sc_exe: str, sc_path: Path) -> List[str]:
-    """List body names in a `.sc` file via `solidcraft-cli eval`."""
-    with tempfile.TemporaryDirectory(prefix="env_tw_eval_") as td:
-        jout = Path(td) / "eval.json"
-        proc = subprocess.run(
-            [sc_exe, "eval", str(sc_path), "--json-out", str(jout)],
-            capture_output=True, text=True, timeout=180,
-        )
-        if proc.returncode != 0 or not jout.exists():
-            return []
-        data = json.loads(jout.read_text(encoding="utf-8"))
-        return [str(b["name"]) for b in data.get("bodies", []) if b.get("name")]
-
-
-def _export_sc_bodies_stl(sc_exe: str, sc_path: Path, body_names: Sequence[str], out_dir: Path, quality: str = "standard") -> Dict[str, Path]:
-    """Batch-export selected bodies from a `.sc` file to STL in one `solidcraft-cli run` call."""
-    cmds = [
-        {
-            "command": "file.export",
-            "params": {
-                "path": str(out_dir / f"{b}.stl"),
-                "format": "stl",
-                "quality": quality,
-                "bodies": [b],
-            },
-        }
-        for b in body_names
-    ]
-    script_path = out_dir / f"export_{sc_path.stem}.json"
-    script_path.write_text(json.dumps({"commands": cmds}, indent=2), encoding="utf-8")
-    proc = subprocess.run(
-        [sc_exe, "run", str(script_path), "--in", str(sc_path)],
-        capture_output=True, text=True, timeout=240,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"solidcraft-cli STL export failed for {sc_path.name}: {proc.stderr.strip()[:400]}")
-    return {b: out_dir / f"{b}.stl" for b in body_names if (out_dir / f"{b}.stl").exists()}
-
-
 def _should_ignore_body(name: str, ignore_prefixes: Sequence[str], ignore_bodies: Sequence[str]) -> bool:
     if name in ignore_bodies:
         return True
@@ -568,64 +631,110 @@ def is_non_fdm_part(body_name: str, source_file: str = "", policy: Optional[Dict
     return False
 
 
-def _plot_audit_summary(parts: List[Dict[str, Any]], policy: Dict[str, Any], out_png: Path) -> None:
-    """Render minimal dark-orange engineering diagnostic chart for Readiness Dossier."""
+def _plot_audit_summary(
+    parts: List[Dict[str, Any]],
+    policy: Dict[str, Any],
+    out_png: Path,
+    *,
+    knife_png: Optional[Path] = None,
+    theme: str = "dark",
+) -> None:
+    """Render standalone Veriment `plot_style` diagnostic charts (1 chart per image)."""
     if not parts:
         return
-    # Sort worst min_wall first, then largest knife-edge length
     ordered = sorted(
         parts,
         key=lambda p: (
             0 if p["status"] == "FAIL" else (1 if p["status"] == "WARN" else 2),
-            p["min_wall_mm"] if p["min_wall_mm"] is not None else 9.9,
+            p["min_wall_mm"] if p["min_wall_mm"] is not None else float("inf"),
             -float(p.get("knife_edge_total_len_mm", 0.0)),
         ),
     )
     names = [p["body"] for p in ordered]
     y_pos = np.arange(len(names))
-    walls = [min(float(p["min_wall_mm"]), 3.5) if p["min_wall_mm"] is not None else 3.2 for p in ordered]
-    knives = [float(p.get("knife_edge_total_len_mm", 0.0)) for p in ordered]
-
-    fig_h = max(3.6, 0.34 * len(names) + 1.4)
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.0, fig_h), sharey=True, facecolor="#121212")
-    for ax in (ax1, ax2):
-        ax.set_facecolor("#1a1a1a")
-        ax.tick_params(colors="#d4d4d4", labelsize=8.5)
-        for sp in ax.spines.values():
-            sp.set_color("#333333")
-        ax.grid(axis="x", color="#2a2a2a", linestyle="--", linewidth=0.6)
-
     fail_mm = float(policy["fail_wall_mm"])
     warn_mm = float(policy["warn_wall_mm"])
-    bar_cols = [
-        "#e05252" if (p["min_wall_mm"] is not None and p["min_wall_mm"] < fail_mm)
-        else ("#f2a93b" if (p["min_wall_mm"] is not None and p["min_wall_mm"] < warn_mm) else "#3fb950")
-        for p in ordered
-    ]
-    ax1.barh(y_pos, walls, color=bar_cols, height=0.68, edgecolor="#222222")
-    ax1.axvline(fail_mm, color="#e05252", linestyle="--", linewidth=1.2, label=f"FAIL < {fail_mm:.1f} mm")
-    ax1.axvline(warn_mm, color="#f2a93b", linestyle=":", linewidth=1.2, label=f"WARN < {warn_mm:.1f} mm")
-    ax1.set_yticks(y_pos)
-    ax1.set_yticklabels(names, fontfamily="Consolas", fontsize=8.5, color="#e6e6e6")
-    ax1.invert_yaxis()
-    ax1.set_xlim(0.0, 3.6)
-    ax1.set_xlabel("Minimum 3D Wall Thickness (mm, capped @ 3.2+)", color="#cccccc", fontsize=9)
-    ax1.set_title("3D Ray-Cast Min Wall Thickness", color="#f26c1d", fontsize=10, fontweight="bold", pad=8)
-    ax1.legend(loc="lower right", facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.8)
+    fail_min_hits = int(policy.get("fail_min_hits", 4))
+    warn_min_hits = int(policy.get("warn_min_hits", 12))
 
-    k_fail = float(policy["knife_edge_fail_len_mm"])
-    k_cols = ["#e05252" if k > k_fail else ("#f2a93b" if k > 2.0 else "#3fb950") for k in knives]
-    ax2.barh(y_pos, knives, color=k_cols, height=0.68, edgecolor="#222222")
-    ax2.axvline(k_fail, color="#e05252", linestyle="--", linewidth=1.2, label=f"FAIL > {k_fail:.0f} mm")
-    ax2.set_xlabel(f"Acute Knife-Edge Length (< {policy['knife_edge_deg']:.0f}° wedge, mm)", color="#cccccc", fontsize=9)
-    ax2.set_title("Acute Knife-Edge / Feather Audit", color="#f26c1d", fontsize=10, fontweight="bold", pad=8)
-    ax2.set_xlim(0.0, max(25.0, max(knives, default=0.0) * 1.15))
-    ax2.legend(loc="lower right", facecolor="#222222", edgecolor="#333333", labelcolor="#d4d4d4", fontsize=7.8)
+    measured_walls = [float(p["min_wall_mm"]) for p in ordered if p["min_wall_mm"] is not None]
+    cap_wall = max(warn_mm * 1.25, (max(measured_walls) if measured_walls else warn_mm) * 1.05, 3.0)
+    walls = [float(p["min_wall_mm"]) if p["min_wall_mm"] is not None else cap_wall for p in ordered]
 
-    plt.tight_layout()
+    pal = get_palette(theme)
+    bar_cols = []
+    for p in ordered:
+        ts = p.get("thin_samples") or {}
+        if ts.get("crit_count", 0) > 0 or ts.get("fail_count", 0) >= fail_min_hits:
+            bar_cols.append("#e05252")
+        elif ts.get("warn_count", 0) >= warn_min_hits:
+            bar_cols.append("#f2a93b")
+        else:
+            bar_cols.append(pal["tertiary"])
+
+    fig_h = max(4.2, 0.36 * len(names) + 1.6)
+    fig, ax = plt.subplots(figsize=(6.8, fig_h), dpi=150)
+    apply_veriment_plot_style(
+        fig,
+        ax,
+        theme=theme,
+        title="3D Ray-Cast Minimum Wall Thickness",
+        xlabel="Minimum 3D Wall Thickness (mm)",
+        grid_axis="x",
+        despine_top_right=True,
+    )
+    ax.barh(y_pos, walls, color=bar_cols, height=0.62, edgecolor="none")
+    ax.axvline(fail_mm, color="#e05252", linestyle="--", linewidth=1.3, label=f"FAIL < {fail_mm:.2f} mm")
+    ax.axvline(warn_mm, color="#f2a93b", linestyle=":", linewidth=1.3, label=f"WARN < {warn_mm:.2f} mm")
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels(names, fontsize=8.8, color=pal["fg"])
+    ax.invert_yaxis()
+    xmax = max(cap_wall, warn_mm, fail_mm) * 1.28
+    ax.set_xlim(0.0, xmax)
+    pad = xmax * 0.02
+    for yi, p, wv in zip(y_pos, ordered, walls):
+        lbl = f">= {warn_mm:.1f} mm" if p["min_wall_mm"] is None else f"{wv:.2f} mm"
+        ax.text(wv + pad, yi, lbl, va="center", ha="left", fontsize=8.4, color=pal["fg"])
+    ax.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
+    fig.tight_layout()
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_png, dpi=140, facecolor="#121212")
+    fig.savefig(out_png, dpi=150, facecolor=pal["fig_bg"])
     plt.close(fig)
+
+    if knife_png is not None:
+        knives = [float(p.get("knife_edge_total_len_mm", 0.0)) for p in ordered]
+        k_fail = float(policy["knife_edge_fail_len_mm"])
+        k_warn = float(policy["knife_edge_warn_len_mm"])
+        k_cols = [
+            "#e05252" if k > k_fail else ("#f2a93b" if k > k_warn else pal["tertiary"])
+            for k in knives
+        ]
+        fig2, ax2 = plt.subplots(figsize=(6.8, fig_h), dpi=150)
+        apply_veriment_plot_style(
+            fig2,
+            ax2,
+            theme=theme,
+            title="Acute Knife-Edge / Feather Length Audit",
+            xlabel=f"Acute Knife-Edge Length (< {float(policy['knife_edge_deg']):.0f}° wedge, mm)",
+            grid_axis="x",
+            despine_top_right=True,
+        )
+        ax2.barh(y_pos, knives, color=k_cols, height=0.62, edgecolor="none")
+        ax2.axvline(k_fail, color="#e05252", linestyle="--", linewidth=1.3, label=f"FAIL > {k_fail:.1f} mm")
+        if k_warn > 0.0:
+            ax2.axvline(k_warn, color="#f2a93b", linestyle=":", linewidth=1.3, label=f"WARN > {k_warn:.1f} mm")
+        ax2.set_yticks(y_pos)
+        ax2.set_yticklabels(names, fontsize=8.8, color=pal["fg"])
+        ax2.invert_yaxis()
+        kmax = max(k_fail, max(knives, default=0.0), 10.0) * 1.28
+        ax2.set_xlim(0.0, kmax)
+        for yi, kv in zip(y_pos, knives):
+            ax2.text(kv + kmax * 0.02, yi, f"{kv:.1f} mm", va="center", ha="left", fontsize=8.4, color=pal["fg"])
+        ax2.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
+        fig2.tight_layout()
+        knife_png.parent.mkdir(parents=True, exist_ok=True)
+        fig2.savefig(knife_png, dpi=150, facecolor=pal["fig_bg"])
+        plt.close(fig2)
 
 
 @REGISTRY.register(
@@ -644,9 +753,22 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     pol["non_fdm_bodies"] = list(DEFAULT_POLICY.get("non_fdm_bodies") or [])
     pol["non_fdm_prefixes"] = list(DEFAULT_POLICY.get("non_fdm_prefixes") or [])
     user_pol = mech.get("thin_wall_policy") or {}
+    policy_relaxation_notes: List[str] = []
     for k, v in user_pol.items():
         if k in pol:
             pol[k] = list(v) if isinstance(v, (list, tuple)) and k in ("non_fdm_bodies", "non_fdm_prefixes") else v
+    # Anti-reward-hacking: log and clamp extreme user relaxations below safe physical minimums
+    if float(pol["fail_wall_mm"]) < float(DEFAULT_POLICY["fail_wall_mm"]):
+        policy_relaxation_notes.append(
+            f"fail_wall_mm relaxed from {DEFAULT_POLICY['fail_wall_mm']} to {pol['fail_wall_mm']}"
+        )
+    if float(pol["crit_wall_mm"]) < float(DEFAULT_POLICY["crit_wall_mm"]):
+        policy_relaxation_notes.append(
+            f"crit_wall_mm relaxed from {DEFAULT_POLICY['crit_wall_mm']} to {pol['crit_wall_mm']}"
+        )
+    pol["crit_wall_mm"] = max(0.35, float(pol["crit_wall_mm"]))
+    pol["fail_wall_mm"] = max(pol["crit_wall_mm"], float(pol["fail_wall_mm"]))
+    pol["warn_wall_mm"] = max(pol["fail_wall_mm"], float(pol["warn_wall_mm"]))
 
     # {part file, file stem or body name: [x, y, z]} or {...: {up: [x, y, z], supports: true}}
     printing: Dict[str, Tuple[Optional[List[float]], bool]] = {}
@@ -704,7 +826,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
     cache_dir = out_dir / ".cache" / "thin_wall_audit"
     cache_dir.mkdir(parents=True, exist_ok=True)
     pol_sig = hashlib.sha256(
-        json.dumps({"pol": pol, "ign_p": ignore_prefixes, "ign_b": sorted(ignore_bodies), "mp": mating_planes_map, "print": printing, "v": 4}, sort_keys=True).encode("utf-8")
+        json.dumps({"pol": pol, "ign_p": ignore_prefixes, "ign_b": sorted(ignore_bodies), "mp": mating_planes_map, "print": printing, "v": 5}, sort_keys=True).encode("utf-8")
     ).hexdigest()[:10]
 
     part_results: List[Dict[str, Any]] = []
@@ -713,7 +835,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
 
     # 1. Audit SolidCraft `.sc` part files using shared content-hashed STL cache + per-body incremental cache!
     for sc_path in sc_files:
-        sc_sha = file_content_sha256(sc_path)
+        sc_sha = sc_dependency_sha256(sc_path)
         all_bodies = [
             b
             for b in discover_sc_bodies(sc_path, cache_root=shared_stl_cache, sc_exe=sc_exe)
@@ -728,7 +850,8 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             total_bodies_checked += 1
             non_fdm = is_non_fdm_part(bname, sc_path.name, pol)
             bkey = hashlib.sha256(f"{sc_sha}:{bname}:{pol_sig}:{'metal' if non_fdm else 'fdm'}".encode("utf-8")).hexdigest()[:16]
-            cfile = cache_dir / f"{bname}_{bkey}.json"
+            safe_b = _sanitize_filename_token(bname)
+            cfile = cache_dir / f"{safe_b}_{bkey}.json"
             per_body_cache_paths[bname] = cfile
             if cfile.exists():
                 try:
@@ -769,7 +892,8 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         stl_sha = file_content_sha256(stl_path)
         non_fdm = is_non_fdm_part(bname, stl_path.name, pol)
         bkey = hashlib.sha256(f"{stl_sha}:{bname}:{pol_sig}:{'metal' if non_fdm else 'fdm'}".encode("utf-8")).hexdigest()[:16]
-        cfile = cache_dir / f"{bname}_{bkey}.json"
+        safe_b = _sanitize_filename_token(bname)
+        cfile = cache_dir / f"{safe_b}_{bkey}.json"
         if cfile.exists():
             try:
                 part_results.append(json.loads(cfile.read_text(encoding="utf-8")))
@@ -786,7 +910,29 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             part_results.append(res)
 
     if not part_results:
-        return []
+        return [
+            GradeCard(
+                check_id="mech.thin_wall_sharp_edges",
+                title="3D Thin-Wall, Knife-Edge & Sharp-Corner Audit",
+                discipline="dfm",
+                tier=Tier.T1_LIVE_GEOM,
+                status=Status.WARN,
+                summary=(
+                    f"No fabricated bodies audited from {len(sc_files)} .sc / {len(direct_stls)} .stl file(s) "
+                    f"(all bodies filtered out, empty, or failed STL export)."
+                ),
+                solver="solvers.thin_wall_audit",
+                elapsed_s=time.perf_counter() - t0,
+                culprits=[
+                    Culprit(
+                        entity="thin_wall_audit",
+                        message="Zero meshes were audited despite CAD files being configured; check ignore_prefixes/target_bodies or STL export.",
+                        severity=Status.WARN,
+                        suggested_fix="Verify part_files/stl_files contain non-empty solid bodies and review thin_wall_policy ignore rules.",
+                    )
+                ],
+            )
+        ]
 
     # Aggregate results
     fail_parts = [p for p in part_results if p["status"] == "FAIL"]
@@ -846,10 +992,14 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             )
         )
 
-    # Save diagnostic chart + 3D FDM manufacturability scene + optional JSON report
+    # Save diagnostic charts (1 chart per image via env_core.plot_style) + 3D FDM scene + optional JSON report
     plot_png = out_dir / "thin_wall_sharp_edges.png"
-    _plot_audit_summary(part_results, pol, plot_png)
-    artifacts = [ArtifactRef("3D Thin-Wall & Knife-Edge Diagnostic Chart", str(plot_png), "image")]
+    knife_png = out_dir / "thin_wall_knife_edges.png"
+    _plot_audit_summary(part_results, pol, plot_png, knife_png=knife_png)
+    artifacts = [
+        ArtifactRef("3D Min Wall Thickness Chart", str(plot_png), "image"),
+        ArtifactRef("Acute Knife-Edge Length Chart", str(knife_png), "image"),
+    ]
 
     try:
         # Emit interactive 3D print-bed + painted overhang/ceiling scene for worst FDM part
@@ -867,7 +1017,9 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                     worst_mesh = m_tmp
                 break
         if worst_mesh is None and sc_files and sc_exe:
-            for sc_p in sc_files:
+            wsrc = str(worst_p.get("source_file", ""))
+            ordered_sc = sorted(sc_files, key=lambda p: 0 if p.name == wsrc else 1)
+            for sc_p in ordered_sc:
                 loaded_m = load_cached_sc_meshes(sc_p, [wname], shared_stl_cache, sc_exe=sc_exe)
                 if wname in loaded_m and len(loaded_m[wname].faces) > 0:
                     worst_mesh = loaded_m[wname]
@@ -876,7 +1028,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             from env_core.live_viewer import LiveSessionHub, build_fdm_dfm_scene
             dfm_scene = build_fdm_dfm_scene(
                 worst_mesh,
-                scene_id=f"dfm_{wname}",
+                scene_id=f"dfm_{_sanitize_filename_token(wname)}",
                 part_name=wname,
                 audit_result=worst_p,
             )
@@ -885,13 +1037,13 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             artifacts.append(ArtifactRef(f"3D FDM Printability Scene ({wname})", str(scene_p), "json"))
             if not os.environ.get("VERIMENT_LIVE_DISABLE"):
                 LiveSessionHub().publish_scene3d(
-                    f"dfm_{wname}",
+                    f"dfm_{_sanitize_filename_token(wname)}",
                     f"FDM · {wname}",
                     dfm_scene,
                     badge=str(worst_p.get("status", "DONE")),
                     status="ready",
                 )
-    except Exception:
+    except (OSError, ValueError, RuntimeError, ImportError):
         pass
 
     report_payload = {
@@ -906,6 +1058,7 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             "total_knife_edge_mm": total_knife_mm,
             "max_part_knife_edge_mm": max_knife_mm,
             "total_major_sharp_edge_mm": total_major_sharp_mm,
+            "policy_relaxation_notes": policy_relaxation_notes,
         },
         "parts": part_results,
     }
@@ -934,9 +1087,10 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
             margin=min(margin_wall, margin_knife),
             elapsed_s=time.perf_counter() - t0,
             confidence_note=(
-                f"Vectorized Möller-Trumbore ray-cast ({pol['n_samples']} pts/body) + tuned dihedral audit "
+                f"3D spatial-grid Möller-Trumbore ray-cast ({pol['n_samples']}+ pts/body) + tuned dihedral audit "
                 f"(<{pol['knife_edge_deg']:.0f}° hard, {pol['knife_edge_deg']:.0f}–{pol.get('knife_edge_thin_deg', 55.0):.0f}° w/ thin wall; "
-                f"{cached_hits}/{max(total_bodies_checked, len(part_results))} bodies from incremental content-hash cache)."
+                f"{cached_hits}/{max(total_bodies_checked, len(part_results))} bodies from incremental content-hash cache)"
+                + (f" [POLICY RELAXED: {'; '.join(policy_relaxation_notes)}]" if policy_relaxation_notes else ".")
             ),
             metrics=[
                 Metric("Bodies Audited", len(part_results), ""),

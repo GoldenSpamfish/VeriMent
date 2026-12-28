@@ -26,14 +26,17 @@ class ExclusiveThreadingHTTPServer(http.server.ThreadingHTTPServer):
         super().server_bind()
 
 
-def is_port_listening(host: str, port: int, timeout: float = 0.20) -> bool:
-    """Active TCP connect probe catching older servers bound with SO_REUSEADDR on Windows."""
-    probe_host = "127.0.0.1" if host in ("0.0.0.0", "", "::") else host
+def is_port_listening(host: str, port: int, timeout: float = 0.15) -> bool:
+    """Active IPv4 TCP connect probe catching older servers bound with SO_REUSEADDR."""
+    probe_host = "127.0.0.1" if host in ("0.0.0.0", "", "::", "localhost") else host
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
     try:
-        with socket.create_connection((probe_host, port), timeout=timeout):
-            return True
+        return sock.connect_ex((probe_host, port)) == 0
     except OSError:
         return False
+    finally:
+        sock.close()
 
 
 def bind_local_server(
@@ -53,9 +56,11 @@ def bind_local_server(
     attempts = range(port, port + max_tries) if auto_port else [port]
     occupied_original: Optional[int] = None
     last_err: Optional[Exception] = None
+    has_exclusive = hasattr(socket, "SO_EXCLUSIVEADDRUSE")
 
     for cand in attempts:
-        if is_port_listening(host, cand):
+        # On Windows, SO_EXCLUSIVEADDRUSE rejects already-bound ports synchronously without a 200ms connect probe
+        if not has_exclusive and is_port_listening(host, cand):
             if cand == port:
                 occupied_original = port
             last_err = OSError(f"Port {cand} on {host} is already listening (another server is active).")

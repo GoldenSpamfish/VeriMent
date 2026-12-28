@@ -13,8 +13,18 @@ from inventory_core.elevation import approve_item_elevation, request_item_elevat
 from inventory_core.housekeeping import apply_cleanup_decision, build_cleanup_queue
 from inventory_core.ingest import apply_classification_proposal, ingest_photos, list_pending_work
 from inventory_core.overlay import render_locator_breadcrumb
-from inventory_core.part_numbers import backfill_part_numbers
+from inventory_core.part_numbers import assign_part_number, backfill_part_numbers
 from inventory_core.store import InventoryStore, init_inventory_repo
+
+
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(errors="replace")
+            except Exception:
+                pass
 
 
 def _resolve_repo(repo_arg: Optional[str]) -> Path:
@@ -28,6 +38,7 @@ def _resolve_repo(repo_arg: Optional[str]) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
     ap = argparse.ArgumentParser(
         prog="env-inventory",
         description="Veriment Standalone Photo-First Parts Inventory & Visual Locator",

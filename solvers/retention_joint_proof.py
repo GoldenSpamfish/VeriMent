@@ -249,8 +249,20 @@ def _raycast_first_hit(
     return best_tri >= 0, best_t, best_tri
 
 
+def _is_empty_mesh(mesh: Optional[trimesh.Trimesh]) -> bool:
+    return (
+        mesh is None
+        or not isinstance(mesh, trimesh.Trimesh)
+        or len(getattr(mesh, "faces", ())) == 0
+        or len(getattr(mesh, "vertices", ())) == 0
+        or mesh.bounds is None
+    )
+
+
 def _point_inside_mesh(mesh: trimesh.Trimesh, pt: np.ndarray) -> bool:
     """Zero-dependency odd-even ray parity test for point-in-solid check (2D-culled for 100k+ tri meshes)."""
+    if _is_empty_mesh(mesh):
+        return False
     pt = np.asarray(pt, dtype=np.float64)
     lo, hi = mesh.bounds[0], mesh.bounds[1]
     if np.any(pt < lo - 1e-3) or np.any(pt > hi + 1e-3):
@@ -296,6 +308,15 @@ def _point_inside_mesh(mesh: trimesh.Trimesh, pt: np.ndarray) -> bool:
 
 def estimate_cylinder_axis_and_radius(mesh: trimesh.Trimesh) -> Dict[str, Any]:
     """Estimate principal cylinder axis, origin, outer radius, and axial span for both long tubes & short rings."""
+    if _is_empty_mesh(mesh):
+        return {
+            "origin": np.zeros(3, dtype=np.float64),
+            "axis": np.array([1.0, 0.0, 0.0], dtype=np.float64),
+            "r_outer_mm": 0.0,
+            "t_min_mm": 0.0,
+            "t_max_mm": 0.0,
+            "length_mm": 0.0,
+        }
     pts, nrms = _sample_mesh_surface_det(mesh, n_points=1400)
     center = 0.5 * (mesh.bounds[0] + mesh.bounds[1])
     centered = pts - center
@@ -388,9 +409,13 @@ def _measure_angular_wrap_and_radial_gap(
 
     all_pts = []
     for m in clamp_meshes:
+        if _is_empty_mesh(m):
+            continue
         pts, _ = _sample_mesh_surface_det(m, n_points=2000)
         all_pts.append(pts)
         all_pts.append(np.asarray(m.vertices, dtype=np.float64))
+    if not all_pts:
+        return {"wrap_deg": 0.0, "radial_gap_mm": 999.0, "axial_overlap_mm": 0.0}
     pts = np.vstack(all_pts)
 
     rel = pts - origin
@@ -449,6 +474,8 @@ def _check_single_piece_radial_slit(
     A real 1-piece split collar with a full radial kerf has >= 1 angular direction passing
     completely through at ALL 3 axial slices across the clamped band.
     """
+    if _is_empty_mesh(collar_mesh):
+        return {"has_relief_slit": False, "open_slit_rays": 0, "slit_angle_deg": 0.0}
     origin = cyl["origin"]
     u, e1, e2 = _orthonormal_basis(cyl["axis"])
     v_rel = np.asarray(collar_mesh.vertices, dtype=np.float64) - origin
@@ -498,6 +525,8 @@ def _check_twopiece_split_gap(
     fastener_meshes: Sequence[trimesh.Trimesh] = (),
 ) -> Dict[str, Any]:
     """Verify two distinct clamshell halves have a real compression preload gap (>= 0.20 mm) across their split seam."""
+    if _is_empty_mesh(mesh_b) or _is_empty_mesh(mesh_mate):
+        return {"has_split_gap": False, "measured_gap_mm": 0.0, "detail": "Empty clamshell mesh"}
     u = cyl["axis"] / max(float(np.linalg.norm(cyl["axis"])), 1e-12)
     c_b = np.asarray(mesh_b.centroid, dtype=np.float64)
     c_m = np.asarray(mesh_mate.centroid, dtype=np.float64)
@@ -583,10 +612,22 @@ def _min_points_to_triangles_dist_mm(
         return float("inf")
     pts = np.asarray(pts, dtype=np.float64)
     tris = np.asarray(tris, dtype=np.float64)
+    pts_lo = np.min(pts, axis=0)
+    pts_hi = np.max(pts, axis=0)
     best_sq = float("inf")
 
     for t0 in range(0, len(tris), chunk_tris):
         tc = tris[t0 : t0 + chunk_tris]
+        # Fast chunk/per-triangle AABB lower-bound cull against current best_sq
+        if math.isfinite(best_sq):
+            tc_lo = np.min(tc, axis=1)
+            tc_hi = np.max(tc, axis=1)
+            gap_v = np.maximum(0.0, np.maximum(tc_lo - pts_hi[None, :], pts_lo[None, :] - tc_hi))
+            lb_sq = np.einsum("ij,ij->i", gap_v, gap_v)
+            keep_t = lb_sq < best_sq
+            if not np.any(keep_t):
+                continue
+            tc = tc[keep_t]
         a = tc[:, 0, :]            # (C, 3)
         b = tc[:, 1, :]
         c = tc[:, 2, :]
@@ -669,6 +710,8 @@ def _min_mesh_distance_mm(mesh_a: trimesh.Trimesh, mesh_b: trimesh.Trimesh) -> f
     Handles both real CAD clearance bores (exact point-to-triangle distance with zero flat-face
     discretization error) and solid-penetrating overlaps (returns 0.0 mm via odd-even point-in-solid).
     """
+    if _is_empty_mesh(mesh_a) or _is_empty_mesh(mesh_b):
+        return float("inf")
     b_a, b_b = mesh_a.bounds, mesh_b.bounds
     aabb_gap = np.maximum(0.0, np.maximum(b_a[0] - b_b[1], b_b[0] - b_a[1]))
     aabb_dist = float(np.linalg.norm(aabb_gap))
@@ -731,33 +774,45 @@ def _check_fastener_spans_clamp(
     *,
     is_single_piece_collar: bool = False,
     cyl: Optional[Dict[str, Any]] = None,
+    cached_body_b_tree: Optional[cKDTree] = None,
 ) -> Tuple[bool, str]:
     """Prove a clamp fastener mesh physically engages both sides of the clamp joint."""
+    if _is_empty_mesh(f_mesh) or _is_empty_mesh(body_b):
+        return False, "empty fastener or clamp body mesh"
     d_b = _min_mesh_distance_mm(f_mesh, body_b)
     if d_b > 1.5:
         return False, f"fastener is {d_b:.2f} mm away from clamp body (> 1.5 mm)"
 
     if body_mate_or_a is not None and not is_single_piece_collar:
+        if _is_empty_mesh(body_mate_or_a):
+            return False, "empty mating body mesh"
         d_m = _min_mesh_distance_mm(f_mesh, body_mate_or_a)
         if d_m > 1.5:
             return False, f"fastener does not reach mating body (gap={d_m:.2f} mm > 1.5 mm)"
         return True, f"spans both clamp halves (gaps {d_b:.2f}/{d_m:.2f} mm)"
 
     # Single-piece split collar: fastener must span across both sides of the collar's clamping ears
-    # Verify fastener length >= 3.0 mm and engages body_b (either surface proximity <= 1.5 mm or embedded in solid)
     ext = f_mesh.extents
     max_len = float(np.max(ext))
     if max_len < 3.0:
         return False, f"fastener too short ({max_len:.1f} mm) to span split collar ears"
     pts_f = np.asarray(f_mesh.vertices, dtype=np.float64)
+    if len(pts_f) < 4:
+        return False, "fastener mesh has insufficient vertices"
     c_f = np.asarray(f_mesh.centroid, dtype=np.float64)
-    _, eigvecs = np.linalg.eigh(np.cov((pts_f - c_f).T))
+    cov_f = np.cov((pts_f - c_f).T)
+    if cov_f.shape != (3, 3):
+        return False, "degenerate fastener geometry"
+    _, eigvecs = np.linalg.eigh(cov_f)
     f_ax = eigvecs[:, 2]
     t_f = (pts_f - c_f) @ f_ax
     lo_pts = pts_f[t_f <= float(np.percentile(t_f, 25))]
     hi_pts = pts_f[t_f >= float(np.percentile(t_f, 75))]
-    pts_b, _ = _sample_mesh_surface_det(body_b, n_points=2000)
-    tree_b = cKDTree(np.vstack([pts_b, np.asarray(body_b.vertices, dtype=np.float64)]))
+    if cached_body_b_tree is not None:
+        tree_b = cached_body_b_tree
+    else:
+        pts_b, _ = _sample_mesh_surface_det(body_b, n_points=2000)
+        tree_b = cKDTree(np.vstack([pts_b, np.asarray(body_b.vertices, dtype=np.float64)]))
     d_lo = float(np.min(tree_b.query(lo_pts, k=1)[0]))
     d_hi = float(np.min(tree_b.query(hi_pts, k=1)[0]))
     lo_ok = (d_lo <= 1.5) or _point_inside_mesh(body_b, np.mean(lo_pts, axis=0))
@@ -771,39 +826,49 @@ def _compute_bolt_preload_n(
     fastener_names: Sequence[str],
     dj: Dict[str, Any],
 ) -> Tuple[float, str]:
-    """Compute total normal clamp force (N) from explicit preload/torque or conservative metric bolt defaults."""
+    """Compute total normal clamp force (N) from explicit preload/torque or conservative metric bolt defaults.
+
+    Enforces physical substrate preload caps on BOTH `bolt_preload_n` and `bolt_torque_Nm` so an M2 polymer
+    insert cannot claim 50,000 N preload to game the axial slip safety factor.
+    """
     n_bolts = len(fastener_names)
     if n_bolts == 0:
         return 0.0, "0 fasteners"
 
-    if dj.get("bolt_preload_n") is not None:
-        per_bolt = float(dj["bolt_preload_n"])
-        return per_bolt * n_bolts, f"{n_bolts}x {per_bolt:.0f} N (explicit preload)"
-
     substrate = str(dj.get("bolt_substrate", "polymer_insert")).lower()
     is_metal = substrate in ("metal", "aluminum", "steel", "titanium", "stainless")
     table = _DEFAULT_BOLT_PRELOAD_METAL_N if is_metal else _DEFAULT_BOLT_PRELOAD_POLYMER_N
-    k_nut = float(dj.get("nut_factor_k", 0.20))
+    cap_mult = 1.5 if is_metal else 1.4
+    k_nut = max(0.10, float(dj.get("nut_factor_k", 0.20)))
 
     total_n = 0.0
     sizes: List[str] = []
+    capped = False
     for fn in fastener_names:
         m = re.search(r"M(\d+(?:\.\d+)?)", fn, re.IGNORECASE)
         sz_key = f"M{m.group(1)}" if m else "M3"
         d_mm = float(dj.get("bolt_dia_mm", _METRIC_DIA_MM.get(sz_key, 3.0)))
-        if dj.get("bolt_torque_Nm") is not None:
-            t_nm = float(dj["bolt_torque_Nm"])
+        max_bolt_n = table.get(sz_key, 1700.0 if is_metal else 600.0) * cap_mult
+        if dj.get("bolt_preload_n") is not None:
+            f_calc = max(0.0, float(dj["bolt_preload_n"]))
+            if f_calc > max_bolt_n:
+                f_calc = max_bolt_n
+                capped = True
+            total_n += f_calc
+        elif dj.get("bolt_torque_Nm") is not None:
+            t_nm = max(0.0, float(dj["bolt_torque_Nm"]))
             f_calc = t_nm / max(k_nut * (d_mm / 1000.0), 1e-6)
-            # Cap polymer/insert preload so somebody can't claim 10 N·m on an M3 brass heat-set insert
-            if not is_metal:
-                f_calc = min(f_calc, table.get(sz_key, 600.0) * 1.4)
+            if f_calc > max_bolt_n:
+                f_calc = max_bolt_n
+                capped = True
             total_n += f_calc
         else:
             total_n += table.get(sz_key, 320.0)
         sizes.append(sz_key)
 
     sz_lbl = sizes[0] if len(set(sizes)) == 1 else "/".join(sorted(set(sizes)))
-    return total_n, f"{n_bolts}x {sz_lbl} ({'metal' if is_metal else 'polymer/insert'}) = {total_n:.0f} N"
+    cap_tag = " [capped to substrate limit]" if capped else ""
+    return total_n, f"{n_bolts}x {sz_lbl} ({'metal' if is_metal else 'polymer/insert'}) = {total_n:.0f} N{cap_tag}"
 
 
 def _cardinal_2d_ray_hit_count(
@@ -815,12 +880,14 @@ def _cardinal_2d_ray_hit_count(
     sgn: float,
     *,
     t_min: float = 0.04,
+    t_max: Optional[float] = None,
     grid_n: int = 16,
 ) -> int:
     """Exact 2D-projected cardinal ray-triangle hit counter accelerated by a 2D uniform grid.
 
-    Mathematically identical to 3D Möller-Trumbore along `±ax` with `|n_ax| > 0.15` grazing filter,
-    running in milliseconds even on 1M+ triangle multi-body assemblies.
+    Mathematically identical to 3D Möller-Trumbore along `±ax` with `|n_ax| > 0.15` grazing filter
+    and physical travel cap `t_max` so distant enclosure walls (e.g., 250 mm away) cannot falsely
+    claim capture of a loose unretained part.
     """
     u1, u2 = [i for i in (0, 1, 2) if i != ax]
     lo1, hi1 = float(b_lo[u1]), float(b_hi[u1])
@@ -828,9 +895,11 @@ def _cardinal_2d_ray_hit_count(
     span1 = max(hi1 - lo1, 1e-3)
     span2 = max(hi2 - lo2, 1e-3)
 
-    # Collect ONLY non-grazing triangles from blockers intersecting this direction's 2D corridor
+    # Collect ONLY non-grazing triangles from blockers intersecting this direction's bounded 2D corridor
     tri_chunks: List[np.ndarray] = []
     for bm in blocker_meshes:
+        if _is_empty_mesh(bm):
+            continue
         m_lo, m_hi = bm.bounds[0], bm.bounds[1]
         if m_hi[u1] < lo1 - 0.1 or m_lo[u1] > hi1 + 0.1:
             continue
@@ -840,6 +909,11 @@ def _cardinal_2d_ray_hit_count(
             continue
         if sgn < 0.0 and m_lo[ax] > float(b_hi[ax]) - t_min:
             continue
+        if t_max is not None:
+            if sgn > 0.0 and m_lo[ax] > float(b_hi[ax]) + t_max:
+                continue
+            if sgn < 0.0 and m_hi[ax] < float(b_lo[ax]) - t_max:
+                continue
 
         fn = np.asarray(bm.face_normals, dtype=np.float64)
         tris = np.asarray(bm.triangles, dtype=np.float64)
@@ -860,8 +934,12 @@ def _cardinal_2d_ray_hit_count(
         )
         if sgn > 0.0:
             in_cor &= t_hi[:, ax] >= float(b_lo[ax]) + t_min
+            if t_max is not None:
+                in_cor &= t_lo[:, ax] <= float(b_hi[ax]) + t_max
         else:
             in_cor &= t_lo[:, ax] <= float(b_hi[ax]) - t_min
+            if t_max is not None:
+                in_cor &= t_hi[:, ax] >= float(b_lo[ax]) - t_max
         if np.any(in_cor):
             tri_chunks.append(tris[in_cor])
 
@@ -928,7 +1006,10 @@ def _cardinal_2d_ray_hit_count(
                 continue
             bw = 1.0 - bu - bv
             a_hit = bw * v0_a[sl][None, :] + bu * v1_a[sl][None, :] + bv * v2_a[sl][None, :]
-            ahead = ((a_hit - ppa) * sgn) > t_min
+            travel = (a_hit - ppa) * sgn
+            ahead = travel > t_min
+            if t_max is not None:
+                ahead &= travel <= t_max
             hit_p |= np.any(in_tri & ahead, axis=1)
         solid_hits += int(np.sum(hit_p))
         if solid_hits >= 16:
@@ -952,16 +1033,17 @@ def _check_6dir_translation_escape(
     If `body_b` can translate freely along its assembly/pull-off axis with zero physical collision,
     it is an unbacked slip-fit / blind cap -> FAIL (`UNBACKED_DECLARED_JOINT`).
     """
-    if not blocker_meshes:
+    if _is_empty_mesh(body_b) or _is_empty_mesh(parent_a) or not blocker_meshes:
         return {
             "passed": False,
             "escapable_dirs": list(_CARDINAL_DIRS.keys()),
             "blocked_dirs": [],
             "checked_axis": assembly_axis or "auto",
-            "detail": "No parent/fastener blocker geometry available",
+            "detail": "No valid parent/body/blocker geometry available",
         }
 
     b_lo, b_hi = body_b.bounds[0], body_b.bounds[1]
+    b_ext = np.maximum(b_hi - b_lo, 1.0)
     pts_b, _ = _sample_mesh_surface_det(body_b, n_points=320)
     # Include triangle centers (subsampled if huge) so small lugs/flanges are always probed
     tc_b = np.asarray(body_b.triangles_center, dtype=np.float64)
@@ -983,9 +1065,12 @@ def _check_6dir_translation_escape(
         ("-Z", 2, -1.0),
     )
     for d_name, ax, sgn in dir_specs:
-        solid_hits = _cardinal_2d_ray_hit_count(probe_pts, blocker_meshes, b_lo, b_hi, ax, sgn)
+        # Bound ray travel to physical capture distance so distant enclosure walls (e.g. 250 mm away)
+        # cannot falsely capture a loose unretained part, and require >= 3 non-grazing hits.
+        t_cap = max(8.0, 0.5 * float(b_ext[ax]))
+        solid_hits = _cardinal_2d_ray_hit_count(probe_pts, blocker_meshes, b_lo, b_hi, ax, sgn, t_max=t_cap)
         hit_counts[d_name] = solid_hits
-        if solid_hits >= 1:
+        if solid_hits >= 3:
             blocked_dirs.append(d_name)
         else:
             escapable_dirs.append(d_name)
@@ -1048,6 +1133,15 @@ def _check_adhesive_contact_and_mass(
     max_mass_g: float = 50.0,
 ) -> Dict[str, Any]:
     """Verify adhesive/VHB joint has >= 50 mm^2 opposing planar overlap within <= 1.0 mm gap and mass <= 50 g."""
+    if _is_empty_mesh(mesh_a) or _is_empty_mesh(mesh_b):
+        return {
+            "passed": False,
+            "area_ok": False,
+            "mass_ok": False,
+            "contact_area_mm2": 0.0,
+            "mass_g": 0.0,
+            "detail": "empty mesh in adhesive contact check",
+        }
     n_a = 3600
     n_b = 2400
     pts_a, nrms_a = _sample_mesh_surface_det(mesh_a, n_points=n_a)
@@ -1064,11 +1158,16 @@ def _check_adhesive_contact_and_mass(
     contact_mask = (dists <= lat_tol) & (plane_gap <= max_gap_mm) & (dots < -0.65)
     contact_area_mm2 = float(mesh_b.area) * (float(np.sum(contact_mask)) / max(len(pts_b), 1))
 
-    # Mass check: explicit mass_g in config OR volume * density (default 1.2 g/cm^3 = 0.0012 g/mm^3)
+    # Mass check: explicit mass_g in config OR volume * density (default 1.2 g/cm^3, clamped >= 0.5 g/cm^3 physical floor)
     if dj.get("mass_g") is not None:
         mass_g = float(dj["mass_g"])
+        if not math.isfinite(mass_g) or mass_g < 0.0:
+            mass_g = float("inf")
     else:
-        density_g_cm3 = float(dj.get("density_g_cm3", 1.2))
+        raw_density = float(dj.get("density_g_cm3", 1.2))
+        if not math.isfinite(raw_density):
+            raw_density = 1.2
+        density_g_cm3 = max(0.5, raw_density)
         vol_mm3 = abs(float(mesh_b.volume)) if mesh_b.is_volume else abs(float(np.prod(mesh_b.extents)) * 0.5)
         mass_g = vol_mm3 * (density_g_cm3 / 1000.0)
 
@@ -1087,28 +1186,79 @@ def _check_adhesive_contact_and_mass(
 def _check_thread_or_seal_overlap(
     mesh_a: trimesh.Trimesh,
     mesh_b: trimesh.Trimesh,
+    *,
+    mechanism: str = "factory_thread",
 ) -> Dict[str, Any]:
-    """Verify factory_thread / prop_shaft_pin_and_nut / factory_seal has coaxial overlap >= 1.0x D or gap <= 1.0 mm."""
+    """Verify factory_thread / prop_shaft_pin_and_nut / factory_seal has BOTH physical contact (gap <= 1.0 mm)
+    AND coaxial radial alignment with positive axial engagement (`>= 0.5x D` for seals, `>= 1.0x D` for threads).
+    """
+    if _is_empty_mesh(mesh_a) or _is_empty_mesh(mesh_b):
+        return {
+            "passed": False,
+            "gap_mm": float("inf"),
+            "axial_overlap_mm": 0.0,
+            "overlap_diameters": 0.0,
+            "radial_offset_mm": float("inf"),
+            "detail": "empty mesh in thread/seal overlap check",
+        }
     gap_mm = _min_mesh_distance_mm(mesh_a, mesh_b)
     cyl_b = estimate_cylinder_axis_and_radius(mesh_b)
-    u = cyl_b["axis"]
+    u, e1, e2 = _orthonormal_basis(cyl_b["axis"])
     origin = cyl_b["origin"]
-    d_minor = max(2.0 * float(cyl_b["r_outer_mm"]), 1.0)
+    r_b = max(float(cyl_b["r_outer_mm"]), 0.5)
+    d_minor = max(2.0 * r_b, 1.0)
 
     verts_a = np.asarray(mesh_a.vertices, dtype=np.float64)
     verts_b = np.asarray(mesh_b.vertices, dtype=np.float64)
-    t_a = (verts_a - origin) @ u
+    rel_a = verts_a - origin
+    t_a = rel_a @ u
     t_b = (verts_b - origin) @ u
-    ax_ov = max(0.0, min(float(np.max(t_a)), float(np.max(t_b))) - max(float(np.min(t_a)), float(np.min(t_b))))
+    ov_lo = max(float(np.min(t_a)), float(np.min(t_b)))
+    ov_hi = min(float(np.max(t_a)), float(np.max(t_b)))
+    ax_ov = max(0.0, ov_hi - ov_lo)
     ov_ratio = ax_ov / d_minor
 
-    passed = (gap_mm <= 1.0) or (ov_ratio >= 1.0)
+    # Radial coaxial check: if mesh_a is a similar-sized cylinder (r_a <= 1.6 * r_b), check axis-to-axis offset;
+    # if mesh_a is a larger bulkhead/plate, check that mesh_a's geometry surrounds/contacts mesh_b's axis in the overlap zone.
+    cyl_a = estimate_cylinder_axis_and_radius(mesh_a)
+    r_a = max(float(cyl_a["r_outer_mm"]), 0.5)
+    ax_diff = cyl_a["origin"] - origin
+    ax_diff_perp = ax_diff - float(np.dot(ax_diff, u)) * u
+    axis_offset_mm = float(np.linalg.norm(ax_diff_perp))
+    rad_tol = max(1.5, 0.25 * d_minor)
+
+    if r_a <= 1.6 * r_b:
+        radial_offset_mm = axis_offset_mm
+        coaxial_ok = radial_offset_mm <= rad_tol
+    else:
+        # Bulkhead/endcap: sample mesh_a inside the axial overlap band and verify proximity to mesh_b's bore perimeter
+        pts_a, _ = _sample_mesh_surface_det(mesh_a, n_points=1200)
+        rel_pa = pts_a - origin
+        t_pa = rel_pa @ u
+        in_ov = (t_pa >= ov_lo - 1.5) & (t_pa <= ov_hi + 1.5)
+        if np.any(in_ov):
+            r_pa = np.hypot(rel_pa[in_ov] @ e1, rel_pa[in_ov] @ e2)
+            radial_offset_mm = max(0.0, float(np.min(np.abs(r_pa - r_b))))
+            # If mesh_b sits strictly inside mesh_a (e.g., penetrator centered in solid endcap), radial offset is 0
+            if _point_inside_mesh(mesh_a, origin + 0.5 * (ov_lo + ov_hi) * u):
+                radial_offset_mm = 0.0
+            coaxial_ok = radial_offset_mm <= rad_tol
+        else:
+            radial_offset_mm = float("inf")
+            coaxial_ok = False
+
+    min_ov_ratio = 0.5 if mechanism == "factory_seal" else 1.0
+    passed = (gap_mm <= 1.0) and coaxial_ok and (ov_ratio >= min_ov_ratio)
     return {
         "passed": passed,
         "gap_mm": round(gap_mm, 3),
         "axial_overlap_mm": round(ax_ov, 2),
         "overlap_diameters": round(ov_ratio, 2),
-        "detail": f"gap={gap_mm:.2f} mm (<=1.0 mm) | coaxial overlap={ax_ov:.1f} mm ({ov_ratio:.2f}×Ø)",
+        "radial_offset_mm": round(radial_offset_mm, 2) if math.isfinite(radial_offset_mm) else 999.0,
+        "detail": (
+            f"gap={gap_mm:.2f} mm (<=1.0 mm) | coaxial overlap={ax_ov:.1f} mm "
+            f"({ov_ratio:.2f}×Ø >= {min_ov_ratio:.1f}×Ø, radial_off={radial_offset_mm:.2f} mm)"
+        ),
     }
 
 
@@ -1124,7 +1274,6 @@ def _extract_verified_bolted_fasteners(rdata: Optional[Dict[str, Any]]) -> Set[s
     for lp in rdata.get("load_paths", []) or []:
         if str(lp.get("kind", "")).upper() == "BOLTED":
             detail = str(lp.get("detail", ""))
-            # Extract tokens matching typical fastener names (Screw_*, Bolt_*, Pin_*)
             for tok in re.findall(r"[A-Za-z0-9_]+(?:Screw|Bolt|Pin|Standoff|Dowel)[A-Za-z0-9_]*", detail, re.IGNORECASE):
                 verified.add(tok)
             for tok in re.findall(r"(?:Screw|Bolt|Pin|Dowel)_[A-Za-z0-9_]+", detail):
@@ -1136,23 +1285,64 @@ def _extract_verified_bolted_fasteners(rdata: Optional[Dict[str, Any]]) -> Set[s
     return verified
 
 
+def _extract_verified_bolted_pairs(rdata: Optional[Dict[str, Any]]) -> Dict[str, Set[Tuple[str, str]]]:
+    """Map each verified fastener name to the exact sorted body pairs `(body1, body2)` it bolts together."""
+    by_fn: Dict[str, Set[Tuple[str, str]]] = {}
+    if not isinstance(rdata, dict):
+        return by_fn
+    for edge in rdata.get("bolted_edges", []) or []:
+        if not isinstance(edge, dict):
+            continue
+        ba = str(edge.get("a") or edge.get("body_a") or "").strip()
+        bb = str(edge.get("b") or edge.get("body_b") or "").strip()
+        if not (ba and bb):
+            continue
+        pair = (min(ba, bb), max(ba, bb))
+        for fn in edge.get("fasteners", []) or []:
+            by_fn.setdefault(str(fn), set()).add(pair)
+    return by_fn
+
+
 def verify_declared_joints_against_meshes(
     declared_joints: Sequence[Dict[str, Any]],
     meshes: Optional[Dict[str, trimesh.Trimesh]] = None,
     *,
     verified_bolted_fasteners: Optional[Set[str]] = None,
+    verified_bolted_pairs: Optional[Dict[str, Set[Tuple[str, str]]]] = None,
     default_axial_load_n: float = 50.0,
     locked_joint_keys: Optional[Set[str]] = None,
+    mesh_load_error: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run all anti-gamification force-source, compliance, slip-SF, and B-Rep escape checks on `declared_joints`.
 
-    Works BOTH with full 3D `meshes` (from `.sc` via `stl_cache` or unit-test `trimesh` objects) AND
-    in schema-only mode (`meshes=None`, where missing clamp force sources / invalid preload configs are
-    still caught immediately and remaining B-Rep proofs are flagged as `UNVERIFIED_GEOM`).
+    Fails closed whenever meshes are missing or failed to load: schema-only runs NEVER mark clamps,
+    pins, threads, or adhesives as `PASS`/`VERIFIED` (they emit `WARN` / `UNVERIFIED_GEOM` and `"pass": False`
+    unless zero joints exist; if CAD mesh export failed with `mesh_load_error`, they emit `FAIL`).
     """
     bolted_set = set(verified_bolted_fasteners or ())
+    bolted_pairs = dict(verified_bolted_pairs or {})
     has_meshes = bool(meshes)
     mesh_map: Dict[str, trimesh.Trimesh] = dict(meshes or {})
+
+    # Cache per-body surface sampling + cKDTree so repeated fastener checks never rebuild trees
+    _tree_cache: Dict[str, cKDTree] = {}
+
+    def _get_body_tree(bname: str, m: trimesh.Trimesh) -> Optional[cKDTree]:
+        if _is_empty_mesh(m):
+            return None
+        if bname not in _tree_cache:
+            pts_b, _ = _sample_mesh_surface_det(m, n_points=2000)
+            _tree_cache[bname] = cKDTree(np.vstack([pts_b, np.asarray(m.vertices, dtype=np.float64)]))
+        return _tree_cache[bname]
+
+    def _fastener_verified_for_pair(fn: str, b1: str, b2: Optional[str]) -> bool:
+        if bolted_pairs:
+            if not b2:
+                return False
+            pair = (min(b1, b2), max(b1, b2))
+            return pair in bolted_pairs.get(fn, set())
+        # Legacy flat `bolted_set` only trusted when no mesh is available to verify span directly
+        return (not has_meshes) and (fn in bolted_set)
 
     results: List[Dict[str, Any]] = []
     culprits: List[Culprit] = []
@@ -1199,6 +1389,20 @@ def verify_declared_joints_against_meshes(
                 n_warn += 1
             culprits.append(Culprit(entity=f"{b_name} ({mech})", message=msg, severity=Status.WARN, suggested_fix=fix))
 
+        def _unverified_no_meshes(detail_prefix: str) -> None:
+            if mesh_load_error:
+                _fail(
+                    "CAD_MESH_LOAD_FAILED",
+                    f"{detail_prefix} — CAD mesh export failed ({mesh_load_error}); refusing to pass unverified B-Rep proof!",
+                    "Fix SolidCraft CLI / assembly_sc export errors and re-run retention audit.",
+                )
+            else:
+                _warn(
+                    "UNVERIFIED_GEOM",
+                    f"{detail_prefix} [UNVERIFIED_GEOM: CAD meshes not loaded; B-Rep proof required before PASS]",
+                    "Load assembly CAD meshes (`--live-cad` / valid `assembly_sc`) so 3D B-Rep proof runs.",
+                )
+
         # ------------------------------------------------------------------
         # LAYER 1: Clamps (`clamshell_tube_clamp`, `split_collar_clamp`, `hose_clamp`, `flange_clamped`, ...)
         # ------------------------------------------------------------------
@@ -1225,13 +1429,22 @@ def verify_declared_joints_against_meshes(
             else:
                 row["force_source"] = f"Clamp Band: {clamp_band}"
 
-            # Sub-check (iv) Axial Slip-Friction Check (runs even without meshes!)
-            mu = float(dj.get("mu", 0.45 if liner_mm > 0.0 else 0.15))
-            axial_load_n = float(dj.get("axial_load_n", default_axial_load_n))
+            # Sub-check (iv) Axial Slip-Friction Check (with physical anti-gamification bounds!)
+            raw_mu = float(dj.get("mu", 0.45 if liner_mm > 0.0 else 0.15))
+            if not math.isfinite(raw_mu):
+                raw_mu = 0.01
+            mu_cap = 0.80 if liner_mm > 0.0 else 0.35
+            mu = max(0.01, min(raw_mu, mu_cap))
+            raw_axial = float(dj.get("axial_load_n", default_axial_load_n))
+            if not math.isfinite(raw_axial) or raw_axial < 0.0:
+                axial_load_n = float("inf")
+            else:
+                axial_load_n = raw_axial if dj.get("allow_low_axial_load") else max(10.0, raw_axial)
             if clamp_fasteners:
                 f_normal_n, f_src_desc = _compute_bolt_preload_n(clamp_fasteners, dj)
             else:
-                band_t = float(dj.get("clamp_band_tension_n", 350.0))
+                raw_band_t = float(dj.get("clamp_band_tension_n", 350.0))
+                band_t = 0.0 if not math.isfinite(raw_band_t) else max(0.0, min(raw_band_t, 2500.0))
                 f_normal_n = 2.0 * math.pi * band_t
                 f_src_desc = f"band tension {band_t:.0f} N -> {f_normal_n:.0f} N radial"
 
@@ -1239,11 +1452,12 @@ def verify_declared_joints_against_meshes(
             if mech == "factory_flange_standoff_clamp" and clamp_fasteners:
                 # Axial through-bolted flange standoffs carry axial pull-off in direct bolt tension (Σ F_bolt)
                 # and transverse shear via friction (μ · Σ F_bolt vs shear_load_n, default 25 N internal bracket)
-                shear_load_n = float(dj.get("shear_load_n", min(axial_load_n, 25.0)))
+                raw_shear = float(dj.get("shear_load_n", min(axial_load_n, 25.0)))
+                shear_load_n = float("inf") if (not math.isfinite(raw_shear) or raw_shear < 0.0) else max(10.0, raw_shear)
                 slip_sf = min(f_normal_n / max(axial_load_n, 1e-3), f_slip_n / max(shear_load_n, 1e-3))
             else:
                 slip_sf = f_slip_n / max(axial_load_n, 1e-3)
-            if slip_sf < 2.0:
+            if not math.isfinite(slip_sf) or slip_sf < 2.0:
                 _fail(
                     "INSUFFICIENT_CLAMP_SLIP_SF",
                     f"Clamp `{b_name}` axial slip SF = {slip_sf:.2f}x < 2.0x (F_slip={f_slip_n:.1f} N from μ={mu:.2f} · {f_src_desc} vs axial load {axial_load_n:.1f} N)!",
@@ -1263,8 +1477,7 @@ def verify_declared_joints_against_meshes(
                 continue
 
             if not has_meshes:
-                n_pass += 1
-                row["proof_summary"] = f"Force source OK; slip SF={slip_sf:.1f}x (μ={mu:.2f}, F_slip={f_slip_n:.0f}N) [mesh B-Rep check skipped: no CAD loaded]"
+                _unverified_no_meshes(f"Force source OK; slip SF={slip_sf:.1f}x (μ={mu:.2f}, F_slip={f_slip_n:.0f}N)")
                 results.append(row)
                 continue
 
@@ -1287,6 +1500,8 @@ def verify_declared_joints_against_meshes(
             f_meshes: List[trimesh.Trimesh] = []
             sub1_fail = False
             if clamp_fasteners:
+                span_target_name = clamp_mate if clamp_mate else (None if is_tube_clamp else a_name)
+                cached_b_tree = _get_body_tree(b_name, mesh_b) if (is_tube_clamp and mesh_mate is None) else None
                 for fn in clamp_fasteners:
                     fm = mesh_map.get(fn)
                     if fm is None:
@@ -1298,7 +1513,7 @@ def verify_declared_joints_against_meshes(
                         sub1_fail = True
                         break
                     f_meshes.append(fm)
-                    if fn not in bolted_set:
+                    if not _fastener_verified_for_pair(fn, b_name, span_target_name):
                         span_target = mesh_mate if mesh_mate is not None else (None if is_tube_clamp else mesh_a)
                         sp_ok, sp_msg = _check_fastener_spans_clamp(
                             fm,
@@ -1306,6 +1521,7 @@ def verify_declared_joints_against_meshes(
                             span_target,
                             is_single_piece_collar=(is_tube_clamp and mesh_mate is None),
                             cyl=cyl_a,
+                            cached_body_b_tree=cached_b_tree,
                         )
                         if not sp_ok:
                             _fail(
@@ -1398,18 +1614,70 @@ def verify_declared_joints_against_meshes(
                     f"{comp_txt}, slip SF={slip_sf:.1f}x"
                 )
             else:
-                # Flange / standoff clamp: verify contact/capture + bolt span + slip SF
+                # Flange / standoff clamp: ALWAYS verify seating gap (requiring physically modeled standoff bodies if standoff_length_mm > 0) + bolt span + slip SF
                 gap_ab = _min_mesh_distance_mm(mesh_a, mesh_b)
-                if gap_ab > 2.5 and not clamp_fasteners:
+                raw_standoff = float(dj.get("standoff_length_mm", 0.0) or 0.0)
+                if not math.isfinite(raw_standoff) or raw_standoff < 0.0:
                     _fail(
                         "UNBACKED_DECLARED_JOINT",
-                        f"Flange clamp `{b_name}` is {gap_ab:.2f} mm away from `{a_name}`!",
-                        "Seat flange flush against parent or model physical clamping standoffs/fasteners.",
+                        f"Flange clamp `{b_name}` declares invalid `standoff_length_mm={dj.get('standoff_length_mm')}`!",
+                        "Set `standoff_length_mm` to a finite non-negative length matching modeled standoff bodies.",
+                    )
+                    results.append(row)
+                    continue
+                standoff_mm = raw_standoff
+                if standoff_mm > 0.0:
+                    standoff_names: List[str] = []
+                    if dj.get("standoff_body"):
+                        standoff_names.append(str(dj["standoff_body"]).strip())
+                    for sk in ("standoff_bodies", "standoffs", "stop_bodies"):
+                        for sn in (dj.get(sk) or []):
+                            if str(sn).strip():
+                                standoff_names.append(str(sn).strip())
+                    standoff_names = list(dict.fromkeys(standoff_names))
+                    if not standoff_names:
+                        _fail(
+                            "MISSING_STANDOFF_BODY",
+                            f"Flange clamp `{b_name}` declares `standoff_length_mm={standoff_mm:.1f} mm` without citing physically modeled `standoff_bodies`!",
+                            "Model physical standoff/spacer bodies bridging both flanges and cite them in `standoff_bodies: [...]`.",
+                        )
+                        results.append(row)
+                        continue
+                    standoff_ok = True
+                    for sn in standoff_names:
+                        sm = mesh_map.get(sn)
+                        if sm is None or _is_empty_mesh(sm):
+                            _fail(
+                                "MISSING_STANDOFF_BODY",
+                                f"Flange clamp `{b_name}` cites standoff body `{sn}` which does NOT exist in CAD assembly!",
+                                f"Model `{sn}` in CAD or fix `standoff_bodies` in retention_config.json.",
+                            )
+                            standoff_ok = False
+                            break
+                        d_sa = _min_mesh_distance_mm(sm, mesh_a)
+                        d_sb = _min_mesh_distance_mm(sm, mesh_b)
+                        if d_sa > 2.5 or d_sb > 2.5:
+                            _fail(
+                                "UNENGAGED_STANDOFF_BODY",
+                                f"Standoff `{sn}` for `{b_name}` does not bridge `{a_name}` (gap {d_sa:.2f} mm) and `{b_name}` (gap {d_sb:.2f} mm) within <= 2.5 mm!",
+                                f"Seat `{sn}` flush against both `{a_name}` and `{b_name}`.",
+                            )
+                            standoff_ok = False
+                            break
+                    if not standoff_ok:
+                        results.append(row)
+                        continue
+                max_flange_gap = standoff_mm + 2.5
+                if gap_ab > max_flange_gap:
+                    _fail(
+                        "UNBACKED_DECLARED_JOINT",
+                        f"Flange clamp `{b_name}` sits {gap_ab:.2f} mm away from `{a_name}` (> {max_flange_gap:.2f} mm allowed)!",
+                        "Seat flange flush against parent (<= 2.5 mm) or model physical standoffs and declare `standoff_bodies` + `standoff_length_mm`.",
                     )
                     results.append(row)
                     continue
                 n_pass += 1
-                row["proof_summary"] = f"{len(clamp_fasteners)} bolt(s) verified spanning flange, slip SF={slip_sf:.1f}x"
+                row["proof_summary"] = f"{len(clamp_fasteners)} bolt(s) verified spanning flange (gap {gap_ab:.2f} mm), slip SF={slip_sf:.1f}x"
 
             results.append(row)
             continue
@@ -1441,8 +1709,7 @@ def verify_declared_joints_against_meshes(
 
             row["force_source"] = f"Captive Drive Pin ({', '.join(pin_names[:2])})" + (f" + {nut_name}" if nut_name else "")
             if not has_meshes:
-                n_pass += 1
-                row["proof_summary"] = f"Captive drive pin declared ({', '.join(pin_names)}) [mesh B-Rep check skipped: no CAD loaded]"
+                _unverified_no_meshes(f"Captive drive pin declared ({', '.join(pin_names)})")
                 results.append(row)
                 continue
 
@@ -1515,8 +1782,7 @@ def verify_declared_joints_against_meshes(
         if mech in THREAD_OR_SEAL_MECHANISMS:
             row["force_source"] = f"Coaxial Thread / Seal (`{mech}`)"
             if not has_meshes:
-                n_pass += 1
-                row["proof_summary"] = "Declared thread/seal [mesh B-Rep check skipped: no CAD loaded]"
+                _unverified_no_meshes(f"Declared `{mech}` joint `{a_name} <-> {b_name}`")
                 results.append(row)
                 continue
             mesh_a = mesh_map.get(a_name)
@@ -1525,7 +1791,7 @@ def verify_declared_joints_against_meshes(
                 _fail("MISSING_JOINT_BODY", f"Declared joint `{a_name} <-> {b_name}` references missing CAD body!", "Verify CAD body names.")
                 results.append(row)
                 continue
-            ov = _check_thread_or_seal_overlap(mesh_a, mesh_b)
+            ov = _check_thread_or_seal_overlap(mesh_a, mesh_b, mechanism=mech)
             if not ov["passed"]:
                 _fail(
                     "UNBACKED_DECLARED_JOINT",
@@ -1543,9 +1809,13 @@ def verify_declared_joints_against_meshes(
         # ------------------------------------------------------------------
         if mech == "magnet_lift_off":
             row["force_source"] = "Magnet pair and the part's own weight"
-            pair = [mesh_map.get(str(m)) for m in (dj.get("magnets") or [])] if has_meshes else []
-            if len(pair) != 2 or None in pair:
-                _fail("MISSING_JOINT_BODY", f"`{a_name} <-> {b_name}` needs `magnets: [one, other]` with both in the assembly.", "Name the two magnets that hold this part.")
+            if not has_meshes:
+                _unverified_no_meshes(f"Declared magnet_lift_off joint `{a_name} <-> {b_name}`")
+                results.append(row)
+                continue
+            pair = [mesh_map.get(str(m)) for m in (dj.get("magnets") or [])]
+            if len(pair) != 2 or any(_is_empty_mesh(p) for p in pair):
+                _fail("MISSING_JOINT_BODY", f"`{a_name} <-> {b_name}` needs `magnets: [one, other]` with both non-empty in the assembly.", "Name the two magnets that hold this part.")
                 results.append(row)
                 continue
             lo, hi = np.array([p.bounds[0] for p in pair]), np.array([p.bounds[1] for p in pair])
@@ -1554,7 +1824,7 @@ def verify_declared_joints_against_meshes(
             cover = float(np.prod([max(0.0, -apart[i]) / max(1e-6, (hi - lo)[:, i].min()) for i in range(3) if i != k]))
             gap = float(max(apart[k], 0.0))
             sides = [mesh_map.get(a_name), mesh_map.get(b_name)]
-            near = lambda m, s: s is not None and bool((m.bounds[0] <= s.bounds[1] + 1.0).all() and (m.bounds[1] >= s.bounds[0] - 1.0).all())  # noqa: E731
+            near = lambda m, s: (not _is_empty_mesh(m)) and (not _is_empty_mesh(s)) and bool((m.bounds[0] <= s.bounds[1] + 1.0).all() and (m.bounds[1] >= s.bounds[0] - 1.0).all())  # noqa: E731
             touch = sides[0] is not None and sides[1] is not None and near(sides[0], sides[1])
             if not touch or not any(near(p, sides[0]) and near(q, sides[1]) for p, q in (pair, pair[::-1])):
                 _fail("UNBACKED_DECLARED_JOINT", f"`{a_name}` and `{b_name}` do not meet, or the magnets are not in them.", "Put one magnet in each part, where the parts meet.")
@@ -1580,8 +1850,7 @@ def verify_declared_joints_against_meshes(
                         "Add mechanical fasteners or positive retention pocket for parts > 50 g.",
                     )
                 else:
-                    n_pass += 1
-                    row["proof_summary"] = "Declared adhesive [mesh contact/mass check skipped: no CAD loaded]"
+                    _unverified_no_meshes(f"Declared adhesive joint `{a_name} <-> {b_name}`")
                 results.append(row)
                 continue
             mesh_a = mesh_map.get(a_name)
@@ -1615,11 +1884,7 @@ def verify_declared_joints_against_meshes(
         # ------------------------------------------------------------------
         row["force_source"] = f"B-Rep 6-Dir Escape Proof (`{mech}`)"
         if not has_meshes:
-            _warn(
-                "UNVERIFIED_ESCAPE_PROOF",
-                f"Non-bolted joint `{a_name} <-> {b_name}` (`{mech}`) requires 3D B-Rep 6-direction escape proof (assembly CAD not loaded).",
-                "Run `env-grade.exe --live-cad` or ensure assembly_sc is configured so B-Rep escape proof runs.",
-            )
+            _unverified_no_meshes(f"Non-bolted joint `{a_name} <-> {b_name}` (`{mech}`) requires 3D B-Rep 6-direction escape proof")
             results.append(row)
             continue
 
@@ -1657,7 +1922,8 @@ def verify_declared_joints_against_meshes(
         "failed": n_fail,
         "warned": n_warn,
         "meshes_verified": has_meshes,
-        "pass": n_fail == 0,
+        "mesh_load_error": mesh_load_error,
+        "pass": (n_fail == 0) and (has_meshes or len(results) == 0),
         "joints": results,
         "culprits": culprits,
     }
@@ -1714,6 +1980,7 @@ def audit_project_declared_joints(
 
     # Optionally load required bodies from shared content-hashed STL cache (zero redundant tessellation!)
     meshes: Optional[Dict[str, trimesh.Trimesh]] = None
+    mesh_load_error: Optional[str] = None
     asm_sc = design.resolve_path(mech["assembly_sc"]) if "assembly_sc" in mech else None
     if load_meshes and asm_sc and asm_sc.exists():
         needed: Set[str] = set()
@@ -1721,7 +1988,7 @@ def audit_project_declared_joints(
             for k in ("a", "b", "clamp_mate", "clamp_band", "pin_body", "nut_body", "retainer_body"):
                 if dj.get(k):
                     needed.add(str(dj[k]))
-            for k in ("clamp_fasteners", "locating_pins", "stop_bodies", "pin_bodies", "drive_pins"):
+            for k in ("clamp_fasteners", "locating_pins", "stop_bodies", "pin_bodies", "drive_pins", "magnets"):
                 for fn in (dj.get(k) or []):
                     needed.add(str(fn))
         has_escape_joints = any(
@@ -1729,29 +1996,34 @@ def audit_project_declared_joints(
             for dj in declared_joints
             if isinstance(dj, dict)
         )
-        fastener_pfxs = tuple(cfg.get("fastener_prefixes") or ("Screw_", "Bolt_", "Pin_"))
         cache_root = design.project_root / ".stl_cache"
         try:
             all_bodies = discover_sc_bodies(asm_sc, cache_root=cache_root)
             if has_escape_joints:
+                # Load all assembly bodies (not just 8 keyword tokens) so structural stops like Housing_Base/Frame_Plate are included
                 for bn in all_bodies:
-                    bl = bn.lower()
-                    if bn.startswith(fastener_pfxs) or any(tok in bl for tok in ("nut", "gate", "stop", "retainer", "clamp", "bayonet", "clip", "flange")):
+                    if not bn.startswith("Ref_KeepOut"):
                         needed.add(bn)
             existing_needed = [b for b in sorted(needed) if b in all_bodies]
             if existing_needed:
                 meshes = load_cached_sc_meshes(asm_sc, existing_needed, cache_root, quality="standard")
-        except Exception:
+            elif declared_joints:
+                mesh_load_error = f"None of the referenced declared_joint bodies were found in {asm_sc.name}"
+        except Exception as exc:
             meshes = None
+            mesh_load_error = f"{type(exc).__name__}: {exc}"
 
     # Default axial load heuristic (50 N conservative baseline) unless overridden per joint
     default_axial_n = 50.0
 
     verified_bolted = _extract_verified_bolted_fasteners(rdata)
+    verified_pairs = _extract_verified_bolted_pairs(rdata)
     return verify_declared_joints_against_meshes(
         declared_joints,
         meshes=meshes,
         verified_bolted_fasteners=verified_bolted,
+        verified_bolted_pairs=verified_pairs,
         default_axial_load_n=default_axial_n,
         locked_joint_keys=locked_keys,
+        mesh_load_error=mesh_load_error,
     )

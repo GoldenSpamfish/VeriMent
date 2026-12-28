@@ -7,11 +7,12 @@ name = "veriment"
 version = "0.13.0"
 description = "Domain-agnostic hardware engineering, multi-physics verification, CAD/EDA integration, photo-first parts inventory, and personal workspace suite."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.12",
+    "shapely>=2.0",
     "trimesh>=4.0",
     "fast-simplification>=0.1.7",
     "matplotlib>=3.8",
@@ -24,7 +25,7 @@ dependencies = [
 [project.optional-dependencies]
 physics = ["mujoco>=3.2"]
 bambu = ["paho-mqtt>=2.0", "imageio-ffmpeg>=0.5"]
-dev = ["pytest>=8.0", "opencv-python-headless>=4.8", "openpyxl>=3.1", "imageio-ffmpeg>=0.5"]
+dev = ["pytest>=8.0", "opencv-python-headless>=4.8", "openpyxl>=3.1", "imageio-ffmpeg>=0.5", "manifold3d>=2.5"]
 
 [project.scripts]
 # Core Veriment multi-domain verification CLIs
@@ -73,6 +74,8 @@ env-build = "env_core.assembly:main"
 env-machines = "env_core.machines:main"
 env-bench = "env_core.perf:main"
 env-hygiene = "env_core.hygiene:main"
+env-validate = "env_core.cli:cmd_validate"
+env-lib = "env_core.cli:cmd_lib"
 
 # Bundled SolidCraft CAD adapter utilities (cad_adapters/solidcraft/engine)
 agcad-collab = "cad_adapters.solidcraft.engine.collab:main"
@@ -99,3 +102,4 @@ include = ["env_core*", "solvers*", "cad_adapters*", "emulation*", "antigravity_
 
 [tool.setuptools.package-data]
 env_core = ["assets/*", "*.html", "*.css"]
+inventory_core = ["*.html"]

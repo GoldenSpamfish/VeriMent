@@ -1,11 +1,12 @@
 """Interactive Requirements Viewer, Editor & Lockfile Studio (`env-reqs`).
 
-Provides both:
-  1. A polished local web UI (`http://127.0.0.1:8775/`) unifying every project requirement,
-     thermal/tolerance/physics guardrail, required control mode, power-rail limit, domain CDR
-     checklist, hard safety floors, latest simulated performance, and `requirements.lock.json` status.
-  2. A clean terminal summary table (`env-reqs.exe system.yaml --cli`).
-  3. A comment-preserving YAML patcher with automatic `.reqs_backups/` snapshots before every write.
+Provides:
+  1. Unified Veriment Workbench integration (`env-workbench`, `http://127.0.0.1:8765/`) unifying
+     every project requirement, thermal/tolerance/physics guardrail, required control mode,
+     power-rail limit, domain CDR checklist, hard safety floors, latest simulated performance,
+     and `requirements.lock.json` status.
+  2. A clean terminal summary table (`env-reqs system.yaml --cli`).
+  3. A comment-preserving YAML patcher with automatic `.reqs_backups/` snapshots and atomic writes.
 """
 
 from __future__ import annotations
@@ -13,10 +14,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import http.server
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import socket
+import tempfile
 import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -526,8 +529,13 @@ def _patch_scalar_in_yaml_lines(lines: List[str], dotted_path: str, new_val_str:
     return out, False
 
 
+def _yaml_quote(val: Any) -> str:
+    """Safely encode a double-quoted YAML scalar (preserving backslashes, quotes, and newlines)."""
+    return json.dumps(str(val).strip(), ensure_ascii=False)
+
+
 def _patch_required_modes_in_yaml_lines(lines: List[str], new_modes: List[str]) -> Tuple[List[str], bool]:
-    """Replace the `software.required_modes:` YAML list block in-place cleanly."""
+    """Replace or create the `software.required_modes:` YAML list block cleanly."""
     in_software = False
     sw_indent = -1
     for idx, line in enumerate(lines):
@@ -561,7 +569,11 @@ def _patch_required_modes_in_yaml_lines(lines: List[str], new_modes: List[str]) 
             else:
                 new_block = [f"{' ' * rm_indent}required_modes: []"]
             return lines[:idx] + new_block + lines[end:], True
-    return lines, False
+    if new_modes:
+        new_block = ["  required_modes:"] + [f"    - {m}" for m in new_modes]
+    else:
+        new_block = ["  required_modes: []"]
+    return _replace_top_subblock(lines, "software", "required_modes", new_block), True
 
 
 def _patch_harness_branch_in_yaml_lines(
@@ -639,7 +651,16 @@ def _replace_top_subblock(lines: List[str], top_key: str, subkey: str, new_block
             sec_end = idx
             break
     if sec_start is None:
-        return lines
+        if not new_block:
+            return lines
+        out = list(lines)
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.append(f"{top_key}:")
+        out.extend(new_block)
+        return out
 
     sub_start = None
     sub_end = None
@@ -679,11 +700,14 @@ def _replace_req_subblock(lines: List[str], subkey: str, new_block: List[str]) -
 
 
 def _insert_scalar_in_yaml_lines(lines: List[str], dotted_path: str, val_str: str) -> List[str]:
-    """Insert a missing nested scalar cleanly beneath its parent YAML mapping block."""
+    """Insert a missing nested scalar cleanly beneath its parent YAML mapping block, creating missing ancestors."""
     parts = dotted_path.split(".")
     parent_keys = parts[:-1]
     leaf_key = parts[-1]
     stack: List[Tuple[int, str]] = []
+    best_depth = 0
+    best_idx = -1
+    best_indent = -2
     for idx, line in enumerate(lines):
         stripped = line.lstrip(" ")
         if not stripped or stripped.startswith("#") or stripped.startswith("-"):
@@ -699,8 +723,35 @@ def _insert_scalar_in_yaml_lines(lines: List[str], dotted_path: str, val_str: st
         if cur_path == parent_keys:
             child_indent = " " * (indent + 2)
             return lines[: idx + 1] + [f"{child_indent}{leaf_key}: {val_str}"] + lines[idx + 1 :]
+        if len(cur_path) < len(parent_keys) and parent_keys[: len(cur_path)] == cur_path:
+            if len(cur_path) >= best_depth:
+                best_depth = len(cur_path)
+                best_idx = idx
+                best_indent = indent
         stack.append((indent, kname))
-    return lines
+
+    # Build any missing ancestor mapping blocks cleanly
+    missing_parents = parent_keys[best_depth:]
+    if best_idx >= 0:
+        ins_lines: List[str] = []
+        cur_ind = best_indent + 2
+        for pk in missing_parents:
+            ins_lines.append(f"{' ' * cur_ind}{pk}:")
+            cur_ind += 2
+        ins_lines.append(f"{' ' * cur_ind}{leaf_key}: {val_str}")
+        return lines[: best_idx + 1] + ins_lines + lines[best_idx + 1 :]
+
+    out = list(lines)
+    while out and not out[-1].strip():
+        out.pop()
+    if out:
+        out.append("")
+    cur_ind = 0
+    for pk in parent_keys:
+        out.append(f"{' ' * cur_ind}{pk}:")
+        cur_ind += 2
+    out.append(f"{' ' * cur_ind}{leaf_key}: {val_str}")
+    return out
 
 
 def _patch_optimization_targets_in_yaml_lines(lines: List[str], targets: List[Dict[str, Any]]) -> List[str]:
@@ -710,31 +761,31 @@ def _patch_optimization_targets_in_yaml_lines(lines: List[str], targets: List[Di
         new_block.append("  optimization_targets:")
         for t in targets:
             tid = re.sub(r"[^A-Za-z0-9_]", "_", str(t.get("id") or t.get("name") or "target").strip().lower())
-            name = str(t.get("name") or tid).replace('"', "'")
+            name = str(t.get("name") or tid)
             direction = str(t.get("direction", "maximize")).lower()
             if direction not in ("maximize", "minimize"):
                 direction = "maximize"
-            unit = str(t.get("unit", "")).replace('"', "'")
+            unit = str(t.get("unit", "")).strip()
             prio = str(t.get("priority", "medium")).lower()
             src = str(t.get("source", "user_primary")).lower()
             if src not in ("user_primary", "ai_inferred"):
                 src = "user_primary"
             ref_raw = t.get("reference")
             mkey = str(t.get("metric_key", "")).strip()
-            notes = str(t.get("notes", "")).replace('"', "'").strip()
+            notes = str(t.get("notes", "")).strip()
             new_block.append(f"    - id: {tid}")
-            new_block.append(f'      name: "{name}"')
+            new_block.append(f"      name: {_yaml_quote(name)}")
             new_block.append(f"      direction: {direction}")
             new_block.append(f"      source: {src}")
             if unit:
-                new_block.append(f'      unit: "{unit}"')
+                new_block.append(f"      unit: {_yaml_quote(unit)}")
             if ref_raw not in (None, ""):
                 new_block.append(f"      reference: {_format_yaml_scalar(float(ref_raw))}")
             new_block.append(f"      priority: {prio}")
             if mkey:
                 new_block.append(f"      metric_key: {mkey}")
             if notes:
-                new_block.append(f'      notes: "{notes}"')
+                new_block.append(f"      notes: {_yaml_quote(notes)}")
     return _replace_req_subblock(lines, "optimization_targets", new_block)
 
 
@@ -804,7 +855,7 @@ def _patch_sources_in_yaml_lines(lines: List[str], sources: Dict[str, str]) -> L
     if clean:
         new_block.append("  sources:")
         for k, v in clean.items():
-            new_block.append(f'    "{k}": {v}')
+            new_block.append(f"    {_yaml_quote(k)}: {v}")
     return _replace_req_subblock(lines, "sources", new_block)
 
 
@@ -818,15 +869,15 @@ def _patch_meta_in_yaml_lines(lines: List[str], meta: Dict[str, Dict[str, Any]])
         sub: Dict[str, str] = {}
         for fld in ("label", "notes", "group", "parent"):
             if fld in entry and entry[fld] is not None:
-                sub[fld] = str(entry[fld]).replace('"', "'").strip()
+                sub[fld] = str(entry[fld]).strip()
         if sub:
             clean_items.append((str(k), sub))
     if clean_items:
         new_block.append("  meta:")
         for k, sub in clean_items:
-            new_block.append(f'    "{k}":')
+            new_block.append(f"    {_yaml_quote(k)}:")
             for fld, val in sub.items():
-                new_block.append(f'      {fld}: "{val}"')
+                new_block.append(f"      {fld}: {_yaml_quote(val)}")
     return _replace_req_subblock(lines, "meta", new_block)
 
 
@@ -837,21 +888,21 @@ def _patch_custom_modes_in_yaml_lines(lines: List[str], custom_modes: List[Dict[
         new_block.append("  custom_modes:")
         for m in custom_modes:
             mid = re.sub(r"[^A-Za-z0-9_]", "_", str(m.get("id") or m.get("title") or "custom_mode").strip().lower())
-            title = str(m.get("title") or mid).replace('"', "'")
-            notes = str(m.get("notes") or "").replace('"', "'").strip()
+            title = str(m.get("title") or mid)
+            notes = str(m.get("notes") or "").strip()
             src = str(m.get("source") or "user_primary").lower()
             if src not in ("user_primary", "ai_inferred"):
                 src = "user_primary"
             req_states = [re.sub(r"[^A-Za-z0-9_]", "_", str(s).strip()) for s in (m.get("required_states") or []) if str(s).strip()]
             new_block.append(f"    - id: {mid}")
-            new_block.append(f'      title: "{title}"')
+            new_block.append(f"      title: {_yaml_quote(title)}")
             new_block.append(f"      source: {src}")
             if req_states:
                 new_block.append("      required_states: [" + ", ".join(req_states) + "]")
             else:
                 new_block.append("      required_states: []")
             if notes:
-                new_block.append(f'      notes: "{notes}"')
+                new_block.append(f"      notes: {_yaml_quote(notes)}")
     return _replace_top_subblock(lines, "software", "custom_modes", new_block)
 
 
@@ -875,10 +926,10 @@ def save_requirement_edits(
     mp = Path(manifest_path).resolve()
     orig_text = mp.read_text(encoding="utf-8")
 
-    # 1. Create automatic backup before any write
+    # 1. Create automatic backup before any write (microsecond precision avoids rapid-save collisions)
     bdir = mp.parent / ".reqs_backups"
     bdir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     backup_path = bdir / f"{mp.stem}.{ts}.yaml"
     shutil.copy2(mp, backup_path)
 
@@ -886,12 +937,13 @@ def save_requirement_edits(
     lines = orig_text.splitlines()
     is_int_map = {f["path"]: bool(f.get("is_int", False)) for f in FIELD_CATALOG}
     unmatched: Dict[str, Any] = {}
+    updates_copy = dict(scalar_updates)
 
     for rpath in (removed_scalar_paths or []):
         lines = _delete_scalar_in_yaml_lines(lines, str(rpath))
-        scalar_updates.pop(str(rpath), None)
+        updates_copy.pop(str(rpath), None)
 
-    for dotted, raw_val in scalar_updates.items():
+    for dotted, raw_val in updates_copy.items():
         if raw_val is None or raw_val == "":
             continue
         fval = int(round(float(raw_val))) if is_int_map.get(dotted) else float(raw_val)
@@ -933,7 +985,18 @@ def save_requirement_edits(
     new_text = "\n".join(lines) + "\n"
     # Validate resulting YAML parses cleanly before overwriting!
     yaml.safe_load(new_text)
-    mp.write_text(new_text, encoding="utf-8")
+    # Atomic write via temp file in same directory so interrupted writes never corrupt system.yaml
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{mp.stem}_", suffix=".tmp", dir=str(mp.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(new_text)
+        os.replace(tmp_name, mp)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
     design = DesignIR.load(mp)
     lock_path_str = None
@@ -1562,9 +1625,7 @@ def print_requirements_cli(manifest_path: Path) -> int:
     print(f"  Manifest  : {p['manifest_path']}")
     print(f"  Lockfile  : {p['lock_path']} [{ig['lock_state']} | status={ig['status']} | sha={ig['sha256']}]")
     print(f"  Origin    : PRIMARY={ig.get('primary_count', 0)} | AI-INFERRED={ig.get('ai_inferred_count', 0)}")
-    print("-" * 114)
-    print(f"  {'Origin':10s} | {'Requirement':36s} | {'Value':10s} | {'Floor/Cap':12s} | {'Lock':9s} | {'Latest Measured'}")
-    print("-" * 114)
+    formatted_rows = []
     for f in st["fields"]:
         orig_s = "PRIMARY" if f.get("source") == "user_primary" else "AI-INF"
         val_s = f"{f['value']} {f['unit']}".strip() if f["value"] is not None else "—"
@@ -1574,8 +1635,20 @@ def print_requirements_cli(manifest_path: Path) -> int:
         if f["max_ceil"] is not None:
             bounds.append(f"<={f['max_ceil']}")
         b_s = " ".join(bounds) or "—"
-        print(f"  {orig_s:10s} | {f['label'][:36]:36s} | {val_s[:10]:10s} | {b_s[:12]:12s} | {f['drift_state'][:9]:9s} | {f['measured'][:28]}")
-    print("-" * 114)
+        formatted_rows.append((orig_s, str(f["label"]), val_s, b_s, str(f["drift_state"]), str(f["measured"])))
+
+    w_req = max(24, min(42, max((len(r[1]) for r in formatted_rows), default=24)))
+    w_val = max(10, max((len(r[2]) for r in formatted_rows), default=10))
+    w_bnd = max(12, max((len(r[3]) for r in formatted_rows), default=12))
+    w_lck = max(9, max((len(r[4]) for r in formatted_rows), default=9))
+    sep_len = 2 + 10 + 3 + w_req + 3 + w_val + 3 + w_bnd + 3 + w_lck + 3 + 20
+    print("-" * sep_len)
+    print(f"  {'Origin':10s} | {'Requirement':{w_req}s} | {'Value':{w_val}s} | {'Floor/Cap':{w_bnd}s} | {'Lock':{w_lck}s} | {'Latest Measured'}")
+    print("-" * sep_len)
+    for orig_s, lbl_s, val_s, b_s, drf_s, meas_s in formatted_rows:
+        lbl_col = lbl_s if len(lbl_s) <= w_req else (lbl_s[: w_req - 1] + "…")
+        print(f"  {orig_s:10s} | {lbl_col:{w_req}s} | {val_s:{w_val}s} | {b_s:{w_bnd}s} | {drf_s:{w_lck}s} | {meas_s}")
+    print("-" * sep_len)
     cust = st.get("custom_requirements") or []
     if cust:
         print(f"  Custom Hard Requirements ({len(cust)}):")
@@ -1606,7 +1679,7 @@ def print_requirements_cli(manifest_path: Path) -> int:
             print(
                 f"    - [FAIL] Declared Joints Quarantine: {dj_st.get('unapproved_count', 0)} unapproved, "
                 f"{dj_st.get('modified_count', 0)} modified, {dj_st.get('locked_count', 0)} locked "
-                f"(review in `env-reqs` Declared Joints tab or run `env-lock.exe`)."
+                f"(review in `env-reqs` Declared Joints tab or run `env-lock`)."
             )
     print("")
     return 0 if ig["status"] != "FAIL" else 1
@@ -1657,7 +1730,7 @@ def launch_requirements_studio(
         open_browser=False,
         background=True,
     )
-    url = f"{handle.url.rstrip('/')}/?project={entry['id']}&tab=specs&sub=reqs"
+    url = f"{handle.url.rstrip('/')}/?project={entry['id']}&mode=checks"
     print("\n=== Veriment Unified Workbench — Requirements & Lock ===")
     print(f"  Project  : {mp}")
     print(f"  Workbench: {url}")

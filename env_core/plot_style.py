@@ -156,23 +156,40 @@ def render_trust_bar_chart(
     }
     colors = [role_map.get(b[2], pal["bar_muted"]) for b in bars]
 
-    y_pos = list(range(len(bars)))
-    ax.barh(y_pos, vals, height=0.42, color=colors, edgecolor="none")
-    ax.set_yticks(y_pos)
-    ax.set_yticklabels(labels, fontsize=10.5, color=pal["fg"])
-    ax.invert_yaxis()
+    if not bars:
+        ax.set_yticks([])
+        ax.set_xlim(0.0, 1.0)
+        ax.text(0.5, 0.5, "No values to display", ha="center", va="center", fontsize=10.5, color=pal["muted"], transform=ax.transAxes)
+    else:
+        y_pos = list(range(len(bars)))
+        ax.barh(y_pos, vals, height=0.42, color=colors, edgecolor="none")
+        ax.set_yticks(y_pos)
+        ax.set_yticklabels(labels, fontsize=10.5, color=pal["fg"])
+        ax.invert_yaxis()
 
-    vmax = max(vals + ([float(limit_value)] if limit_value is not None else [1.0]))
-    ax.set_xlim(0, vmax * 1.22)
+        all_x = list(vals) + ([float(limit_value)] if limit_value is not None else [])
+        vmin = min(0.0, min(all_x))
+        vmax = max(0.0, max(all_x))
+        if vmax <= vmin:
+            vmax = vmin + 1.0
+        span = vmax - vmin
+        x_lo = (vmin - span * 0.22) if vmin < 0.0 else 0.0
+        x_hi = vmax + span * 0.22
+        ax.set_xlim(x_lo, x_hi)
+        if vmin < 0.0:
+            ax.axvline(0.0, color=pal["spine"], linewidth=0.9)
 
-    if limit_value is not None:
-        ax.axvline(float(limit_value), color=pal["limit"], linestyle="--", linewidth=1.4)
+        if limit_value is not None:
+            ax.axvline(float(limit_value), color=pal["limit"], linestyle="--", linewidth=1.4)
 
-    suffix = f" {unit}" if unit else ""
-    pad = vmax * 0.02
-    for y, v in zip(y_pos, vals):
-        val_txt = f"{v:.0f}{suffix}" if abs(v - round(v)) < 0.05 else f"{v:.1f}{suffix}"
-        ax.text(v + pad, y, val_txt, va="center", ha="left", fontsize=10, color=pal["fg"])
+        suffix = f" {unit}" if unit else ""
+        pad = span * 0.02
+        for y, v in zip(y_pos, vals):
+            val_txt = f"{v:.0f}{suffix}" if abs(v - round(v)) < 0.05 else f"{v:.1f}{suffix}"
+            if v < 0.0:
+                ax.text(v - pad, y, val_txt, va="center", ha="right", fontsize=10, color=pal["fg"])
+            else:
+                ax.text(v + pad, y, val_txt, va="center", ha="left", fontsize=10, color=pal["fg"])
 
     fig.text(0.06, 0.93, title, fontsize=13.5, fontweight="bold", color=pal["fg"])
     fig.text(0.06, 0.865, takeaway, fontsize=10.0, color=pal["muted"])

@@ -22,6 +22,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 
+def sanitize_filename(name: str, *, default: str = "unnamed") -> str:
+    """Sanitize a CAD body/part name into a Windows-safe filename stem (no `<>:\"/\\|?*` or ADS colons)."""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(name or ""))
+    cleaned = re.sub(r"_+", "_", cleaned).strip(" ._")
+    return cleaned or default
+
+
 def resolve_solidcraft_exe() -> str:
     """Resolve the `solidcraft-cli` executable path across environments."""
     env_exe = os.environ.get("SOLIDCRAFT_EXE")
@@ -60,7 +67,14 @@ def get_solidcraft_version(sc_exe: Optional[str] = None) -> Tuple[int, int, int]
         return cached
     ver = (0, 0, 0)
     try:
-        proc = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10)
+        proc = subprocess.run(
+            [exe, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
         txt = f"{proc.stdout or ''}\n{proc.stderr or ''}"
         ver = parse_solidcraft_version(txt)
     except Exception:
@@ -77,7 +91,14 @@ def supports_068(sc_exe: Optional[str] = None) -> bool:
 def textconv(target: Union[str, Path], *, timeout: int = 60, sc_exe: Optional[str] = None) -> str:
     """Dump a `.sc`/`.json`/`.scdwg` design as deterministic readable text via `solidcraft-cli textconv`."""
     exe = sc_exe or SC_EXE
-    proc = subprocess.run([exe, "textconv", str(target)], capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.run(
+        [exe, "textconv", str(target)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
     if proc.returncode != 0:
         raise RuntimeError(
             f"solidcraft-cli textconv failed (rc={proc.returncode}): "
@@ -170,7 +191,14 @@ def run_script(
         if allow_errors:
             args.append("--allow-errors")
 
-        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
         out_data: Dict[str, Any] = {}
         if json_out.exists():
             try:
@@ -229,7 +257,14 @@ def eval_design(
         for k, v in (params or {}).items():
             args.extend(["--param", f"{k}={v}"])
 
-        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
         if proc.returncode != 0:
             raise RuntimeError(
                 f"solidcraft-cli eval failed (rc={proc.returncode}): "
@@ -533,15 +568,27 @@ class SolidCraftSession:
             args.append("--allow-any-path")
 
         t0 = time.perf_counter()
-        self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self._stderr_path = Path(self._td.name) / "mcp_stderr.log"
+        self._stderr_fh = open(self._stderr_path, "w+", encoding="utf-8", errors="replace")
+        # Never leave stdout/stderr as unread PIPEs (4 KB Windows pipe buffer deadlocks warm MCP!).
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=self._stderr_fh)
         try:
             deadline = time.perf_counter() + float(boot_timeout)
             while not info_file.exists() or info_file.stat().st_size == 0:
                 if self.proc.poll() is not None:
-                    err_txt = self.proc.stderr.read() if self.proc.stderr else ""
+                    try:
+                        self._stderr_fh.flush()
+                    except Exception:
+                        pass
+                    err_txt = self._stderr_path.read_text(encoding="utf-8", errors="replace") if self._stderr_path.exists() else ""
                     if "--render-gpu" in args and "HostUnavailable" in err_txt:  # no graphics card here: draw with the processor
                         args.remove("--render-gpu")
-                        self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                        try:
+                            self._stderr_fh.close()
+                        except Exception:
+                            pass
+                        self._stderr_fh = open(self._stderr_path, "w+", encoding="utf-8", errors="replace")
+                        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=self._stderr_fh)
                         continue
                     raise RuntimeError(f"solidcraft-cli mcp exited early (rc={self.proc.returncode}): {err_txt.strip()}")
                 if time.perf_counter() > deadline:
@@ -1029,6 +1076,13 @@ class SolidCraftSession:
                     proc.wait(timeout=3)
                 except Exception:
                     pass
+        fh = getattr(self, "_stderr_fh", None)
+        if fh is not None:
+            try:
+                fh.close()
+            except Exception:
+                pass
+            self._stderr_fh = None
         td = getattr(self, "_td", None)
         if td is not None:
             try:
@@ -1060,7 +1114,14 @@ def exec_live(
     args = [exe, "exec", command]
     if params is not None:
         args.append(json.dumps(params))
-    proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.run(
+        args,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
     if proc.returncode != 0:
         raise RuntimeError(
             f"solidcraft-cli exec {command!r} failed (rc={proc.returncode}): "
@@ -1148,7 +1209,14 @@ def snapshot_cad(
         for k, v in (params or {}).items():
             args.extend(["--param", f"{k}={v}"])
 
-        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
         if proc.returncode != 0:
             raise RuntimeError(
                 f"solidcraft-cli snapshot failed (rc={proc.returncode}): "
@@ -1835,7 +1903,11 @@ def scalloped_knob_sketch_cmds(
         a1 = c_ang + rib_half
         p0 = [round(cx0 + r_outer * math.cos(a0), 6), round(cy0 + r_outer * math.sin(a0), 6)]
         p1 = [round(cx0 + r_outer * math.cos(a1), 6), round(cy0 + r_outer * math.sin(a1), 6)]
+        outer_arc_id = f"a{2 * k + 1}"
+        flute_arc_id = f"a{2 * k + 2}"
         cmds.append(cmd("sketch.arc.center_point", center=[round(cx0, 6), round(cy0, 6)], start=p0, end=p1, connect=True))
+        cmds.append(cmd("sketch.constraint.concentric", a=outer_arc_id, b="c1"))
+        cmds.append(cmd("sketch.dimension", entities=[outer_arc_id], type="radius", value=f"{r_outer:.4f} mm"))
 
         a_mid = c_ang + 0.5 * step
         fcx = cx0 + r_center * math.cos(a_mid)
@@ -1850,7 +1922,8 @@ def scalloped_knob_sketch_cmds(
             clockwise=True,
             connect=True,
         ))
-    cmds.append(cmd("sketch.constraint.fix", entities=[f"a{i}" for i in range(1, 2 * num_ribs + 1)]))
+        cmds.extend(_signed_dim_cmds(f"{flute_arc_id}.center", fcx, fcy))
+        cmds.append(cmd("sketch.dimension", entities=[flute_arc_id], type="radius", value=f"{r_flute:.4f} mm"))
     return cmds
 
 
@@ -1894,6 +1967,14 @@ def _std_plane_for_axis(axis: str) -> Tuple[str, float]:
     raise ValueError(f"Unsupported gear axis: {axis!r}")
 
 
+def _try_parse_numeric_mm(expr: Any) -> Optional[float]:
+    if isinstance(expr, (int, float)):
+        return float(expr)
+    s = str(expr).strip()
+    m = re.fullmatch(r"([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s*(?:mm|deg)?", s)
+    return float(m.group(1)) if m else None
+
+
 def build_spur_gear_cmds(
     name: str,
     *,
@@ -1905,14 +1986,18 @@ def build_spur_gear_cmds(
     axis: str = "+Z",
     rotation_deg_expr: str = "0",
     bore_dia_expr: Optional[str] = None,
+    use_offset_planes: bool = True,
     operation: str = "new",
     target_body: Optional[str] = None,
     body_name: Optional[str] = None,
 ) -> List[Cmd]:
-    """Generate native SolidCraft timeline commands for a parametric ISO 53 (20 deg PA) involute spur gear."""
+    """Generate native SolidCraft timeline commands for a parametric ISO 53 (20 deg PA) involute spur gear.
+
+    Uses named `construct.plane.offset` planes (`use_offset_planes=True` default) and explicit
+    dimensional constraints with zero hidden fixed points so sketches pass `sketch_audit`.
+    """
     x_dir, y_dir, normal = _plane_frame(axis)
     origin = [str(c) if isinstance(c, str) else float(c) for c in center]
-    plane_spec = {"origin": origin, "x_dir": x_dir, "y_dir": y_dir}
 
     M = f"({module_expr})"
     Z = f"({teeth_expr})"
@@ -1925,67 +2010,154 @@ def build_spur_gear_cmds(
     BETA = f"(pi / (2 * {Z}) - ({B} / ({M} * {Z})) + {INV_A})"
     T_TIP = f"sqrt((({Z} + 2) / ({Z} * {COS_A}))^2 - 1)"
 
-    def _inv_pt(frac: float, side: int) -> List[str]:
-        if frac <= 0.0:
-            r_expr = f"(({Z} / 2) * {M} * {COS_A})"
-            ang_expr = f"({ROT} + ({side}) * {BETA})"
-        else:
-            t_e = f"({frac:.4f} * {T_TIP})"
-            r_expr = f"(({Z} / 2) * {M} * {COS_A} * sqrt(1 + ({t_e})^2))"
-            phi_e = f"(({t_e}) - atan({t_e}) / 1 rad)"
-            ang_expr = f"({ROT} + ({side}) * ({BETA} - ({phi_e})))"
-        return [f"{r_expr} * cos(({ang_expr}) * 1 rad)", f"{r_expr} * sin(({ang_expr}) * 1 rad)"]
-
-    r_in_expr = f"(({Z} / 2 - 1.55) * {M})"
-    p_in_r = [f"{r_in_expr} * cos(({ROT} - {BETA}) * 1 rad)", f"{r_in_expr} * sin(({ROT} - {BETA}) * 1 rad)"]
-    p_in_l = [f"{r_in_expr} * cos(({ROT} + {BETA}) * 1 rad)", f"{r_in_expr} * sin(({ROT} + {BETA}) * 1 rad)"]
-    p_tip_mid = [f"(({Z} / 2 + 1) * {M}) * cos(({ROT}) * 1 rad)", f"(({Z} / 2 + 1) * {M}) * sin(({ROT}) * 1 rad)"]
-
-    tooth_pts = [
-        p_in_r,
-        _inv_pt(0.0, -1),
-        _inv_pt(0.35, -1),
-        _inv_pt(0.70, -1),
-        _inv_pt(1.0, -1),
-        p_tip_mid,
-        _inv_pt(1.0, +1),
-        _inv_pt(0.70, +1),
-        _inv_pt(0.35, +1),
-        _inv_pt(0.0, +1),
-        p_in_l,
-    ]
-
     bname = target_body if operation == "join" and target_body else (body_name or name)
-    cmds: List[Cmd] = [
-        cmd("sketch.create", plane=plane_spec, name=f"{name}_RootSk"),
-        cmd("sketch.circle.center", center=[0, 0], diameter=f"({Z} - 2.5) * {M}"),
+    cmds: List[Cmd] = []
+
+    m_num = _try_parse_numeric_mm(module_expr)
+    z_num = _try_parse_numeric_mm(teeth_expr)
+    b_num = _try_parse_numeric_mm(backlash_expr)
+    rot_num = _try_parse_numeric_mm(rotation_deg_expr)
+    c_nums = [_try_parse_numeric_mm(c) for c in center]
+    all_center_num = all(v is not None for v in c_nums) and len(c_nums) == 3
+
+    if use_offset_planes and all_center_num:
+        ox, oy, oz = float(c_nums[0]), float(c_nums[1]), float(c_nums[2])  # type: ignore[arg-type]
+        std_plane, sign = _std_plane_for_axis(axis)
+        if std_plane == "XY":
+            u0, v0, w0 = ox, oy, oz
+            extrude_dir = "positive" if sign > 0 else "negative"
+        elif std_plane == "YZ":
+            u0, v0, w0 = oy, oz, ox
+            extrude_dir = "positive" if sign > 0 else "negative"
+        else:
+            u0, v0, w0 = ox, oz, -oy
+            sign = -sign
+            extrude_dir = "positive" if sign > 0 else "negative"
+        plane_ref: Any = f"{name}_Plane"
+        cmds.append(offset_plane(std_plane, f"{w0:.5f} mm", name=plane_ref))
+    else:
+        u0, v0 = 0.0, 0.0
+        extrude_dir = "positive"
+        plane_ref = {"origin": origin, "x_dir": x_dir, "y_dir": y_dir}
+
+    def _circle_center_cmds(cx: float, cy: float) -> List[Cmd]:
+        if abs(cx) < 1e-6 and abs(cy) < 1e-6:
+            return [cmd("sketch.constraint.coincident", a="c1.center", b="origin")]
+        return _signed_dim_cmds("c1.center", cx, cy)
+
+    root_dia_expr = f"({Z} - 2.5) * {M}"
+    root_dia_seed: Any = round((z_num - 2.5) * m_num, 5) if (m_num is not None and z_num is not None) else root_dia_expr
+
+    cmds.extend([
+        cmd("sketch.create", plane=plane_ref, name=f"{name}_RootSk"),
+        cmd("sketch.circle.center", center=[round(u0, 5), round(v0, 5)], diameter=root_dia_seed),
+        *_circle_center_cmds(u0, v0),
+        cmd("sketch.dimension", entities=["c1"], type="diameter", value=root_dia_expr),
         cmd("sketch.finish"),
         cmd(
             "solid.extrude",
             distance=W,
+            direction=extrude_dir,
             operation=operation,
             targets=[target_body] if operation == "join" and target_body else None,
             name=f"{name}_RootCyl",
             body_name=bname if operation == "new" else None,
         ),
-        cmd("sketch.create", plane=plane_spec, name=f"{name}_ToothSk"),
-        cmd("sketch.line", points=tooth_pts, closed=True),
-        cmd("sketch.finish"),
-        cmd("solid.extrude", distance=W, operation="join", targets=[bname], name=f"{name}_SeedTooth"),
+    ])
+
+    if m_num is not None and z_num is not None and b_num is not None and rot_num is not None:
+        cos_a = math.cos(math.radians(20.0))
+        inv_a = math.tan(math.radians(20.0)) - math.radians(20.0)
+        beta = math.pi / (2.0 * z_num) - b_num / (m_num * z_num) + inv_a
+        t_tip = math.sqrt(max(((z_num + 2.0) / (z_num * cos_a)) ** 2 - 1.0, 1e-9))
+        rot_r = math.radians(rot_num)
+
+        def _num_inv_pt(frac: float, side: int) -> List[float]:
+            if frac <= 0.0:
+                r_v = 0.5 * z_num * m_num * cos_a
+                ang = rot_r + side * beta
+            else:
+                t_v = frac * t_tip
+                r_v = 0.5 * z_num * m_num * cos_a * math.sqrt(1.0 + t_v * t_v)
+                phi = t_v - math.atan(t_v)
+                ang = rot_r + side * (beta - phi)
+            return [round(u0 + r_v * math.cos(ang), 5), round(v0 + r_v * math.sin(ang), 5)]
+
+        r_in = (0.5 * z_num - 1.55) * m_num
+        r_tip = (0.5 * z_num + 1.0) * m_num
+        num_tooth_pts = [
+            [round(u0 + r_in * math.cos(rot_r - beta), 5), round(v0 + r_in * math.sin(rot_r - beta), 5)],
+            _num_inv_pt(0.0, -1),
+            _num_inv_pt(0.35, -1),
+            _num_inv_pt(0.70, -1),
+            _num_inv_pt(1.0, -1),
+            [round(u0 + r_tip * math.cos(rot_r), 5), round(v0 + r_tip * math.sin(rot_r), 5)],
+            _num_inv_pt(1.0, +1),
+            _num_inv_pt(0.70, +1),
+            _num_inv_pt(0.35, +1),
+            _num_inv_pt(0.0, +1),
+            [round(u0 + r_in * math.cos(rot_r + beta), 5), round(v0 + r_in * math.sin(rot_r + beta), 5)],
+        ]
+        cmds.extend([
+            cmd("sketch.create", plane=plane_ref, name=f"{name}_ToothSk"),
+            *rounded_polygon_cmds(num_tooth_pts, radii=0.0, constrain=True),
+            cmd("sketch.finish"),
+        ])
+    else:
+        def _inv_pt(frac: float, side: int) -> List[str]:
+            if frac <= 0.0:
+                r_expr = f"(({Z} / 2) * {M} * {COS_A})"
+                ang_expr = f"({ROT} + ({side}) * {BETA})"
+            else:
+                t_e = f"({frac:.4f} * {T_TIP})"
+                r_expr = f"(({Z} / 2) * {M} * {COS_A} * sqrt(1 + ({t_e})^2))"
+                phi_e = f"(({t_e}) - atan({t_e}) / 1 rad)"
+                ang_expr = f"({ROT} + ({side}) * ({BETA} - ({phi_e})))"
+            return [f"({u0:.5f} mm) + {r_expr} * cos(({ang_expr}) * 1 rad)", f"({v0:.5f} mm) + {r_expr} * sin(({ang_expr}) * 1 rad)"]
+
+        r_in_expr = f"(({Z} / 2 - 1.55) * {M})"
+        p_in_r = [f"({u0:.5f} mm) + {r_in_expr} * cos(({ROT} - {BETA}) * 1 rad)", f"({v0:.5f} mm) + {r_in_expr} * sin(({ROT} - {BETA}) * 1 rad)"]
+        p_in_l = [f"({u0:.5f} mm) + {r_in_expr} * cos(({ROT} + {BETA}) * 1 rad)", f"({v0:.5f} mm) + {r_in_expr} * sin(({ROT} + {BETA}) * 1 rad)"]
+        p_tip_mid = [f"({u0:.5f} mm) + (({Z} / 2 + 1) * {M}) * cos(({ROT}) * 1 rad)", f"({v0:.5f} mm) + (({Z} / 2 + 1) * {M}) * sin(({ROT}) * 1 rad)"]
+        tooth_pts = [
+            p_in_r,
+            _inv_pt(0.0, -1),
+            _inv_pt(0.35, -1),
+            _inv_pt(0.70, -1),
+            _inv_pt(1.0, -1),
+            p_tip_mid,
+            _inv_pt(1.0, +1),
+            _inv_pt(0.70, +1),
+            _inv_pt(0.35, +1),
+            _inv_pt(0.0, +1),
+            p_in_l,
+        ]
+        cmds.extend([
+            cmd("sketch.create", plane=plane_ref, name=f"{name}_ToothSk"),
+            cmd("sketch.line", points=tooth_pts, closed=True),
+            cmd("sketch.finish"),
+        ])
+
+    cmds.extend([
+        cmd("solid.extrude", distance=W, direction=extrude_dir, operation="join", targets=[bname], name=f"{name}_SeedTooth"),
         cmd(
             "solid.pattern.circular",
             features=[f"{name}_SeedTooth"],
             axis={"origin": origin, "dir": normal},
             count=teeth_expr,
         ),
-    ]
+    ])
 
     if bore_dia_expr:
+        bore_num = _try_parse_numeric_mm(bore_dia_expr)
+        bore_seed: Any = bore_num if bore_num is not None else bore_dia_expr
         cmds.extend([
-            cmd("sketch.create", plane=plane_spec, name=f"{name}_BoreSk"),
-            cmd("sketch.circle.center", center=[0, 0], diameter=bore_dia_expr),
+            cmd("sketch.create", plane=plane_ref, name=f"{name}_BoreSk"),
+            cmd("sketch.circle.center", center=[round(u0, 5), round(v0, 5)], diameter=bore_seed),
+            *_circle_center_cmds(u0, v0),
+            cmd("sketch.dimension", entities=["c1"], type="diameter", value=str(bore_dia_expr)),
             cmd("sketch.finish"),
-            cmd("solid.extrude", distance=W, operation="cut", targets=[bname], name=f"{name}_BoreCut"),
+            cmd("solid.extrude", distance=W, direction=extrude_dir, operation="cut", targets=[bname], name=f"{name}_BoreCut"),
         ])
 
     return cmds
@@ -2223,7 +2395,9 @@ def build_herringbone_gear_cmds(
         else:
             cmds.extend([
                 cmd("sketch.create", plane=_plane_at(-0.2), name=f"{name}_HB_BoreSk"),
-                cmd("sketch.circle.center", center=[0.0, 0.0], diameter=f"{bore_dia_mm:.4f} mm"),
+                cmd("sketch.circle.center", center=[0.0, 0.0], diameter=float(bore_dia_mm)),
+                cmd("sketch.constraint.coincident", a="c1.center", b="origin"),
+                cmd("sketch.dimension", entities=["c1"], type="diameter", value=f"{bore_dia_mm:.4f} mm"),
                 cmd("sketch.finish"),
                 cmd(
                     "solid.extrude",
