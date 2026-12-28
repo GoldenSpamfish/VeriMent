@@ -84,7 +84,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .mdTag{font-size:12px;font-weight:600;color:var(--link);margin-left:7px}.mdLinks .mdTag{margin-left:0;flex-shrink:0}.modes #mTb{overflow-x:auto;scrollbar-width:none}.modes .mb{flex-shrink:0;white-space:nowrap}.modes #mTb select{height:32px;max-width:150px;margin:auto 6px;border:1px solid transparent;border-radius:7px;background:none;color:var(--ink2);font-weight:500}.modes #mTb select.on{color:var(--ink);background:var(--pick)}
 .mdCount:empty{display:none}@media(min-width:861px){#shell.modes #topbar>.tbs{min-width:max-content}#shell.modes #topbar>.tbs:first-child{flex:0 0 auto;margin-right:14px}#shell.modes #mTb{flex:0 1 auto;min-width:0}}#mdArea{height:32px;max-width:170px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:0 8px;font-size:13px}#mdArea.on{border-color:var(--accent);background:var(--pick)}#mdArea[hidden]{display:none}
 .mdArea{margin:12px 0 2px;font-size:13px;color:var(--ink3)}
-.mdGrip{position:absolute;z-index:3;touch-action:none}.mdGrip.right{right:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.left{left:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.low{left:12px;right:12px;bottom:0;height:9px;cursor:ns-resize}.mdGrip::after{content:'';position:absolute;border-radius:2px;background:transparent;transition:background .12s}.mdGrip.right::after,.mdGrip.left::after{top:calc(50% - 18px);height:36px;width:3px;left:3px}.mdGrip.low::after{left:calc(50% - 18px);width:36px;height:3px;top:3px}.mdGrip:hover::after,.mdGrip:focus-visible::after,.mdGrip.on::after{background:var(--accent)}.mdGrip:focus-visible{outline:none}@media(max-width:860px){.mdGrip{display:none}.modes #mdTree,.modes #mdSide{max-width:none}}
+.mdGrip{position:absolute;z-index:3;touch-action:none}.mdGrip.right{right:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.left{left:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.low{left:12px;right:12px;bottom:0;height:9px;cursor:ns-resize}.mdGrip::after{content:'';position:absolute;border-radius:2px;background:var(--ink3);opacity:.45;transition:background .12s}.mdGrip.right::after,.mdGrip.left::after{top:calc(50% - 18px);height:36px;width:3px;left:3px}.mdGrip.low::after{left:calc(50% - 18px);width:36px;height:3px;top:3px}.mdGrip:hover::after,.mdGrip:focus-visible::after,.mdGrip.on::after{background:var(--accent);opacity:1}.mdGrip.up{display:none;left:0;right:0;top:0;height:22px;cursor:ns-resize}.mdGrip.up::after{left:calc(50% - 24px);width:48px;height:4px;top:6px;opacity:.7}.mdGrip:focus-visible{outline:none}@media(max-width:860px){.mdGrip:not(.up){display:none}.modes:not(.tall) .mdGrip.up{display:block}.modes #mdTree,.modes #mdSide{max-width:none}}
 .modes #mdTree{container-type:inline-size}@container (max-width:262px){.mdMat{display:none}}.mdGroup.on{background:var(--pick)}
 /* The model fills the window. Everything else floats over it, and stays away until it is needed. */
 .modes #pane3d{left:0;right:0}.modes #mdTree,.modes #mdSide{top:12px;bottom:auto;border:1px solid var(--line);border-radius:12px;background:var(--glass);box-shadow:0 8px 28px rgba(0,0,0,.18);overflow:hidden;display:none}
@@ -123,12 +123,13 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 @media(prefers-reduced-motion:reduce){#mdLoad>i{animation:none}}
 @media(max-width:860px){
 #shell.modes #topbar{height:auto;flex-wrap:wrap;padding-bottom:0}#shell.modes #mTb{order:3;width:100%;overflow-x:auto;scrollbar-width:none}#shell.modes #mTb .mb{flex:1;justify-content:center;height:40px}
-.modes #mdSide{left:8px;right:8px;width:auto;top:auto;bottom:8px;max-height:52%}.modes.building #mdSide{max-height:40%}.modes.building #b3{bottom:calc(var(--sheet,0px) + 10px)!important}.modes.building #b3say{bottom:calc(var(--sheet,0px) + 68px)!important}.modes #mdPill,.modes.hasView #mdPill{left:8px;top:58px}
-.modes.tall #mdSide{top:8px;max-height:none}
+.modes #mdSide{left:8px;right:8px;width:auto;top:auto;bottom:8px;max-height:38%;padding-top:14px}.modes.building #b3{bottom:calc(var(--sheet,0px) + 10px)!important}.modes.building #b3say{bottom:calc(var(--sheet,0px) + 68px)!important}.modes #mdPill,.modes.hasView #mdPill{left:8px;top:58px}
+.modes.tall #mdSide{top:8px;max-height:none!important}
 .modes #mdTree{left:8px;top:8px;width:min(318px,calc(100% - 16px));max-height:calc(100% - 16px);z-index:45}
 .modes #mdTreeB{display:inline-flex}.modes #peekWrap{display:none}.modes #hoverChip{display:none}
 .mdName{padding:9px 0;font-size:14px}.mdEye{visibility:visible;padding:8px}.modes .bt{min-height:40px}#mdExp span{display:none!important}.modes #pane3d .ftr{top:8px;right:8px}#mdExp input{width:74px}.modes #topbar{padding:0 8px}
 }
+@media(max-width:480px){.modes #pane3d .ftr{gap:0;padding-left:4px;padding-right:4px}.modes #pane3d .ftr .fl{padding:0 6px;min-width:0}.modes #pane3d .ftr .mdIc{width:30px;padding:0}.modes #pane3d .ftr .mdSplit{display:none}}
 .mdFaces{display:flex;flex-wrap:wrap;gap:12px 16px;margin-bottom:8px}.mdFaces figure{margin:0}.mdFaces figcaption{font-size:12px;color:var(--ink3);margin-top:3px}.mdFaces svg{max-width:100%}
 .mdWhich{position:absolute;z-index:7;top:14px;right:92px;max-width:45%;min-height:34px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit}@media(max-width:700px){.mdWhich{top:auto;bottom:14px;right:14px;max-width:70%}}.modes.tooling #hoverChip{display:none!important}.modes.tooling.building #b3{bottom:66px}.modes.tooling.building #b3say{bottom:126px}.modes.building #mdFind{display:none}.modes.building #b3say{bottom:78px}.mdStage{font-size:12px;color:var(--ink3);font-weight:600;padding:10px 8px 3px}.mdStepRow{display:grid;grid-template-columns:24px 1fr auto;gap:6px;width:100%;text-align:left;align-items:start;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;cursor:pointer;line-height:1.35}.mdStepRow:hover{background:var(--raise)}.mdStepRow.on{background:var(--pick)}.mdStepRow i{font-style:normal;color:var(--ink3);font-variant-numeric:tabular-nums}.mdStepRow.done i{color:var(--ok)}.mdStepRow em{font-style:normal;width:8px;height:8px;border-radius:50%;margin-top:5px}.mdStepRow em.fail{background:var(--bad)}.mdStepRow em.warn{background:var(--warn)}.mdVer{position:relative;margin:10px -8px 0 0}.mdVer svg{position:absolute;left:0;top:0;pointer-events:none}.mdV{display:block;width:calc(100% - var(--g,38px));margin-left:var(--g,38px);text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;line-height:1.35;padding:7px 8px 9px;border-radius:8px;cursor:pointer}.mdV b{font-weight:500}.mdV.cad b{font-weight:600}.mdV:not(.cad) b{color:var(--ink2)}.mdV:hover{background:var(--raise)}.mdV.on{background:var(--pick)}.mdTags{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}.mdTags span{font-size:11.5px;border:1px solid var(--line);border-radius:5px;padding:0 6px;color:var(--ink2)}.mdTags .here{border-color:var(--accent);color:var(--accent)}.mdVer .mdMore{margin-left:var(--g,38px);padding:6px 0 14px 8px}.mdSeg{display:flex;gap:4px;margin:2px 0 8px}.mdSeg button{flex:1;text-align:center;justify-content:center;border:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:13px;border-radius:7px;padding:6px 4px;cursor:pointer}.mdSeg .on{background:var(--pick);border-color:var(--accent)}.mdRow1{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:baseline;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:6px 6px;border-radius:7px;cursor:pointer}.mdRow1:hover{background:var(--raise)}.mdRow1.on{background:var(--pick)}.mdRow1 span{overflow-wrap:anywhere}.mdRow1 i{width:9px;height:9px;border-radius:50%;background:linear-gradient(90deg,#e0463a 50%,#27a567 50%)}.mdRow1 i.new{background:#27a567}.mdRow1 i.gone{background:#e0463a}
 @media(min-width:1100px){.modes.info #mdCmp{left:calc(50% - 176px)}}#mdAway{padding:0 8px 12px;flex:0 1 auto;max-height:46%;overflow-y:auto}#mdAway:empty{display:none}#mdAway h3{margin:14px 0 4px}#mdCmp{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:6;display:flex;align-items:center;gap:18px;background:var(--glass);border:1px solid var(--line);border-radius:11px;padding:8px 12px;max-width:calc(100% - 24px);font-size:13px;color:var(--ink)}#mdCmp[hidden]{display:none}.cmK{display:grid;gap:2px}.cmK span{display:flex;gap:6px;align-items:center;color:var(--ink2)}.cmK i{width:10px;height:10px;border-radius:3px}.cmS{display:flex;align-items:center;gap:6px}.cmS input{width:130px;accent-color:var(--accent)}.cmL,.cmX{border:0;background:none;color:var(--ink2);font:inherit;padding:6px 4px;border-radius:6px;cursor:pointer;white-space:nowrap}.cmL:hover,.cmX:hover{color:var(--ink);background:var(--raise)}@media(max-width:860px){#mdCmp{flex-wrap:wrap;gap:4px 12px;justify-content:center;bottom:8px;width:calc(100% - 16px)}.cmS input{width:96px}}
@@ -339,7 +340,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     /** Show or hide the details card. Each tab decides whether it needs it, and the person can always change that. */
     function info(on) { requestAnimationFrame(() => barNow()); shell.classList.toggle('info', !!on); infoB.classList.toggle('on', !!on); infoV.classList.toggle('on', !!on); aside(); }
     /** Keep the model in the middle of whatever space the floating panels leave, and small enough to fit there. */
-    const cam = { dx: 0, dy: 0, zoom: 1, key: '', run: 0 };
+    const cam = { dx: 0, dy: 0, zoom: 1, key: '', run: 0, fx: 1, fy: 1, fit: 1 };
     function aside() {
       const vp = bridge.vp(); const c = vp && vp.camera; if (!c || !c.setViewOffset) return;
       const w = bridge.host.clientWidth; const h = bridge.host.clientHeight; if (!w || !h) return;
@@ -348,7 +349,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const left = wide && tree.offsetWidth ? tree.offsetWidth + 12 : 0; const right = wide && side.offsetWidth ? side.offsetWidth + 12 : 0;
       const free = Math.max(160, w - left - right); const low = !inset && !wide && side.offsetHeight && !shell.classList.contains('tall') ? side.offsetHeight + 8 : 0; shell.style.setProperty('--sheet', `${low}px`);
       const room1 = Math.max(120, h - low - (low ? 56 + (shell.classList.contains('building') ? 60 : 0) : 0));
-      const to = { dx: (right - left) / 2, dy: low ? (h - room1) / 2 - 56 : 0, zoom: Math.max(0.3, Math.min(1, free / Math.min(w, h * 0.95), low ? (room1 / h) * 1.35 : 1)) };
+      const to = { dx: (right - left) / 2, dy: low ? (h - room1) / 2 - 56 : 0, zoom: Math.max(0.3, Math.min(1, free / Math.min(w, h * 0.95), low ? (room1 / h) * 1.1 : 1)) };
+      Object.assign(cam, { fx: free / w, fy: low ? room1 / h : 1, fit: to.zoom });
       const key = `${w}x${h}/${to.dx}/${to.dy}/${to.zoom.toFixed(3)}/${c.uuid}`; if (cam.key === key) return;
       const fresh1 = !cam.key.endsWith(c.uuid) || matchMedia('(prefers-reduced-motion:reduce)').matches; cam.key = key;
       const from = { dx: cam.dx, dy: cam.dy, zoom: cam.zoom }; const t0 = performance.now(); const id = ++cam.run;
@@ -366,19 +368,35 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     /** Drag a panel's edge to resize it. The size is remembered, and a double-click puts it back. */
     function grip(panel, name, edge) {
       const g = el('div', `mdGrip ${edge}`); g.tabIndex = 0; g.setAttribute('role', 'separator'); g.setAttribute('aria-label', `Resize ${name}`); g.title = 'Drag to resize. Double-click to reset';
-      const key = `veriment_size_${panel.id}_${edge}`; const tall = edge === 'low'; const prop = tall ? 'maxHeight' : 'width';
-      const room = () => (tall ? bridge.host.clientHeight - panel.offsetTop - 12 : Math.min(720, bridge.host.clientWidth * 0.6));
-      const set = (v) => { const n = Math.round(Math.min(room(), Math.max(tall ? 120 : 190, v))); panel.style[prop] = `${n}px`; aside(); return n; };
-      const saved = store(key); if (saved && innerWidth > 860) panel.style[prop] = `${saved}px`;
+      const key = `veriment_size_${panel.id}_${edge}`; const up = edge === 'up'; const tall = up || edge === 'low'; const prop = tall ? 'maxHeight' : 'width'; // `up` is the top edge of the sheet in a narrow window
+      const room = () => (up ? bridge.host.clientHeight - 90 : tall ? bridge.host.clientHeight - panel.offsetTop - 12 : Math.min(720, bridge.host.clientWidth * 0.6));
+      const set = (v) => { const n = Math.round(Math.min(room(), Math.max(up ? 90 : tall ? 120 : 190, v))); panel.style[prop] = `${n}px`; aside(); return n; };
+      const mine = () => small.matches === up; const load = () => { if (!mine()) { if (prop !== 'maxHeight' || up) panel.style[prop] = ''; return; } const v = store(key); panel.style[prop] = v ? `${up ? Math.min(v, room()) : v}px` : ''; }; if (mine()) load(); small.addEventListener('change', () => { if (mine()) requestAnimationFrame(load); else load(); });
       g.onpointerdown = (e) => {
         e.preventDefault(); g.setPointerCapture(e.pointerId); dragging = true; g.classList.add('on');
-        const x = e.clientX; const y = e.clientY; const w0 = panel.offsetWidth; const h0 = panel.offsetHeight; let n = 0;
-        g.onpointermove = (q) => { n = set(tall ? h0 + q.clientY - y : edge === 'right' ? w0 + q.clientX - x : w0 + x - q.clientX); };
-        g.onpointerup = g.onpointercancel = () => { g.onpointermove = null; dragging = false; g.classList.remove('on'); if (n) store(key, n); if (D && !viewBox.hidden) D.reveal(); };
+        const x = e.clientX; const y = e.clientY; const w0 = panel.offsetWidth; const h0 = panel.offsetHeight; let n = 0; let gone = false;
+        g.onpointermove = (q) => { if (up) { const v = h0 + y - q.clientY; gone = v < 60; n = set(v); return; } n = set(tall ? h0 + q.clientY - y : edge === 'right' ? w0 + q.clientX - x : w0 + x - q.clientX); };
+        g.onpointerup = g.onpointercancel = () => { g.onpointermove = null; dragging = false; g.classList.remove('on'); if (gone) { panel.style[prop] = ''; load(); info(false); return; } if (n) store(key, n); if (D && !viewBox.hidden) D.reveal(); };
       };
       g.ondblclick = () => { panel.style[prop] = ''; store(key, 0); aside(); };
-      g.onkeydown = (e) => { const k = { ArrowLeft: -16, ArrowRight: 16, ArrowUp: -16, ArrowDown: 16 }[e.key]; if (!k) return; e.preventDefault(); store(key, set((tall ? panel.offsetHeight : panel.offsetWidth) + (edge === 'left' ? -k : k))); };
+      g.onkeydown = (e) => { const k = { ArrowLeft: -16, ArrowRight: 16, ArrowUp: -16, ArrowDown: 16 }[e.key]; if (!k) return; e.preventDefault(); store(key, set((tall ? panel.offsetHeight : panel.offsetWidth) + (edge === 'left' || up ? -k : k))); };
       panel.append(g);
+    }
+
+    /** The line between the 3D view and a page beside or under it. Sizes are kept as a share of the window. */
+    function divide(g, pane) {
+      g.tabIndex = 0; g.setAttribute('role', 'separator'); g.setAttribute('aria-label', 'Resize the 3D view'); g.title = 'Drag to resize. Double-click to reset';
+      const v = () => (small.matches ? '--planH' : '--planW'); const key = () => `veriment_size_plan_${small.matches ? 'low' : 'side'}`;
+      const all = () => (small.matches ? g.parentElement.clientHeight : g.parentElement.clientWidth) || 1; const now = () => (100 * (small.matches ? pane.offsetHeight : pane.offsetWidth)) / all();
+      const set = (p) => { const least = Math.min(40, (12000 / all())); const n = +Math.min(100 - least, Math.max(least, p)).toFixed(2); shell.style.setProperty(v(), `${n}%`); return n; };
+      for (const [k, n] of [['--planH', 'low'], ['--planW', 'side']]) { const s = store(`veriment_size_plan_${n}`); if (s > 0 && s < 100) shell.style.setProperty(k, `${s}%`); }
+      g.onpointerdown = (e) => {
+        e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add('on'); const at = small.matches ? e.clientY : e.clientX; const p0 = now(); let n = 0;
+        g.onpointermove = (q) => { n = set(p0 + (100 * (at - (small.matches ? q.clientY : q.clientX))) / all()); };
+        g.onpointerup = g.onpointercancel = () => { g.onpointermove = null; g.classList.remove('on'); if (n) store(key(), n); };
+      };
+      g.ondblclick = () => { shell.style.removeProperty(v()); store(key(), 0); };
+      g.onkeydown = (e) => { const k = { ArrowLeft: 3, ArrowUp: 3, ArrowRight: -3, ArrowDown: -3 }[e.key]; if (!k) return; e.preventDefault(); store(key(), set(now() + k)); };
     }
 
     /** Color some bodies and fade the rest. `show(null)` puts the whole model back. */
@@ -2273,7 +2291,21 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const exB = btn('Explode', () => { const on = shell.classList.toggle('exp'); exB.classList.toggle('on', on); if (!on) { expR.value = 0; const vp = bridge.vp(); if (vp) vp.setExplode(0); } }, 'fl mdIc'); exB.id = 'mdExB'; exB.title = 'Explode'; exB.setAttribute('aria-label', 'Explode');
     const fit = btn('Fit', () => { const vp = bridge.vp(); if (!vp) return; home = null; if (only) show(null); roomy(vp, true); }, 'fl');
     /** The usual view, a little further back when the 3D area is narrow, so nothing is cut off. */
-    const roomy = (vp, reset) => { if (reset) vp.setViewPreset('iso'); if (!vp.camera) return; const k = Math.max(1, 1.1 / (vp.camera.aspect || 1)); if (k > 1.02) { const t = vp.controls.target; vp.camera.position.sub(t).multiplyScalar(k).add(t); vp.controls.update(); } };
+    /** How far back the camera has to be, from where it looks now, to see the whole model. `fx` and `fy`: how much of the picture is free. */
+    function farOff(vp, aspect, fx = 1, fy = 1) {
+      const c = vp.camera; const t = vp.controls.target; const b = vp.replaySteps && vp.replaySteps.length ? vp._getVisibleBodiesBox() : vp._bounds; if (!b || b.isEmpty()) return 0;
+      c.updateMatrixWorld(); const v = Math.tan((c.fov * Math.PI) / 360); let more = -Infinity; const p = t.clone();
+      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) { p.set(x, y, z).applyMatrix4(c.matrixWorldInverse); more = Math.max(more, Math.abs(p.x) / (v * aspect * 0.86 * fx) + p.z, Math.abs(p.y) / (v * 0.8 * fy) + p.z); }
+      return Math.max(1, c.position.distanceTo(t) + more);
+    }
+    const stepBack = (vp, k) => { const t = vp.controls.target; vp.camera.position.sub(t).multiplyScalar(k).add(t); vp.controls.update(); };
+    /** The whole model, as large as fits beside the open panels. */
+    const roomy = (vp, reset) => {
+      if (reset) vp.setViewPreset('iso'); const c = vp.camera; if (!c || !(vp._lastW > 0)) return; aside(); vp._mdAsp = c.aspect;
+      for (let i = 0; i < 2; i++) { const d = farOff(vp, c.aspect, Math.min(1, cam.fx / cam.fit), Math.min(1, cam.fy / cam.fit)); if (d) stepBack(vp, d / c.position.distanceTo(vp.controls.target)); }
+    };
+    /** When the 3D view changes shape, keep the same angle and the same share of the model in it. */
+    new ResizeObserver(() => { const vp = bridge.vp(); if (!vp || !vp.camera || !vp.renderer) return; vp.resize(); const a = vp.camera.aspect; const was = vp._mdAsp; vp._mdAsp = a; if (was && Math.abs(was / a - 1) > 0.005) { const d0 = farOff(vp, was); const d1 = farOff(vp, a); if (d0 && d1) stepBack(vp, d1 / d0); } }).observe(document.getElementById('stage3dMount'));
     let seen = '';
     fit.id = 'mdFit'; fit.classList.add('mdIc'); fit.setAttribute('aria-label', 'See the whole model'); fit.title = 'See the whole model';
     const exp = el('label'); exp.id = 'mdExp';
@@ -2304,7 +2336,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       repaint();
     }
     setInterval(() => { tint(); aside(); }, 400);
-    grip(tree, 'the parts list', 'right'); grip(tree, 'the parts list', 'low'); grip(side, 'the details', 'left'); grip(side, 'the details', 'low');
+    grip(tree, 'the parts list', 'right'); grip(tree, 'the parts list', 'low'); grip(side, 'the details', 'left'); grip(side, 'the details', 'low'); grip(side, 'the details', 'up');
     /** The one next step, and whose turn it is. Closing it hides it until the step changes. */
     const nextB = el('div'); nextB.id = 'mdNext'; nextB.setAttribute('role', 'status'); nextB.hidden = true; bridge.shell.append(nextB);
     function drawNext() {
@@ -2352,7 +2384,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       INS = window.__VERIMENT_INSPECT__.init({ vp: hook, host: bridge.host }, () => { c.classList.toggle('on', INS.cutting()); m.classList.toggle('on', INS.measuring()); shell.classList.toggle('tooling', INS.cutting() || INS.measuring()); });
       if (INS) for (const [b, run] of [[c, () => INS.cut(!INS.cutting())], [m, () => INS.measure(!INS.measuring())]]) if (b) b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); run(); }, true);
     }
-    P = window.__VERIMENT_PLAN__ ? window.__VERIMENT_PLAN__.init(bridge, { go: (k) => go(k), loading: () => { loadNote.hidden = false; }, fit: () => { const v = bridge.vp(); if (v) { v.resize(); roomy(v, true); } }, changed: async () => { try { S.folders = await bridge.api('/folders'); tabs(); } catch (_) { /* the next look gets it */ } } }) : null;
+    P = window.__VERIMENT_PLAN__ ? window.__VERIMENT_PLAN__.init(bridge, { split: divide, go: (k) => go(k), loading: () => { loadNote.hidden = false; }, fit: () => { const v = bridge.vp(); if (v) { v.resize(); roomy(v, true); } }, changed: async () => { try { S.folders = await bridge.api('/folders'); tabs(); } catch (_) { /* the next look gets it */ } } }) : null;
     tabs();
 
     function mark() {
