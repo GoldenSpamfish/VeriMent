@@ -1,6 +1,8 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Drag to resize.** The page under or beside the 3D view starts smaller, and its edge can be dragged. Double-click the edge to reset it. In a narrow window, drag the details all the way down to close them. Sizes are remembered.
+- **The model fits its space.** It is framed to the room that is free, and stays whole when the window or a panel changes size.
 - **Draw on the model.** The pencil in the 3D toolbar takes a picture of the view to draw on: pen, polyline, arrow, rectangle, circle, triangle and text in eight colors. Hold Shift for squares and even angles. Add a note and send it. Your AI gets the picture, and for every mark its color, the parts under it and where they are in the CAD.
 
 ## v0.13.0 — 2026-12-27
