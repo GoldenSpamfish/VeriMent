@@ -28,6 +28,9 @@ from typing import Any, Dict, List, Optional, Sequence
 
 MAX_TEXT = 8000
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
+MAX_MARKS = 40
+MARKS = {"pen": "line", "loop": "loop drawn around", "arrow": "arrow", "circle": "circle around", "text": "label"}  # what assets/draw.js can draw
+COLORS = ("red", "orange", "yellow", "green", "blue", "purple", "white", "black")
 STATUSES = ("open", "done", "resolved")  # an agent may say "done"; only the user resolves
 
 
@@ -81,6 +84,25 @@ def _nums(v: Any, n: int) -> Optional[List[float]]:
     return out if len(out) == n and all(abs(x) < 1e9 for x in out) else None
 
 
+def _mark(m: Dict[str, Any]) -> Dict[str, Any]:
+    """One mark on a drawing: its color and shape, and the parts under it."""
+    out: Dict[str, Any] = {"tool": m.get("tool") if m.get("tool") in MARKS else "pen", "color": m.get("color") if m.get("color") in COLORS else "red"}
+    for k in ("text", "body"):
+        if m.get(k):
+            out[k] = _line(m[k])
+    if isinstance(m.get("parts"), list):
+        out["parts"] = [_line(p) for p in m["parts"][:5]]
+    if _nums(m.get("xyz_mm"), 3):
+        out["xyz_mm"] = _nums(m["xyz_mm"], 3)
+    f = m.get("from") if isinstance(m.get("from"), dict) else {}
+    if f.get("body") and _nums(f.get("xyz_mm"), 3):
+        out["from"] = {"body": _line(f["body"]), "xyz_mm": _nums(f["xyz_mm"], 3)}
+    path = [p for p in (_nums(q, 3) for q in (m["path_mm"][:8] if isinstance(m.get("path_mm"), list) else [])) if p]
+    if len(path) > 1:
+        out["path_mm"] = path
+    return out
+
+
 def clean_anchor(raw: Any) -> Dict[str, Any]:
     """Keep only the known fields, in known shapes: this text is read by an agent."""
     a = raw if isinstance(raw, dict) else {}
@@ -107,6 +129,9 @@ def clean_anchor(raw: Any) -> Dict[str, Any]:
     q = a.get("about") if isinstance(a.get("about"), dict) else {}
     if q.get("kind") in ("check", "build", "wiring") and q.get("text"):
         out["about"] = {"kind": q["kind"], "id": _line(q.get("id"), 80), "title": _line(q.get("title")), "text": _line(q["text"], 900)}
+    marks = [_mark(m) for m in a["drawing"][:MAX_MARKS] if isinstance(m, dict)] if isinstance(a.get("drawing"), list) else []
+    if marks:
+        out["drawing"] = marks
     v = _nums([res.get("value")], 1)
     if v:
         out["result"] = {"name": _line(res.get("name"), 60), "value": v[0], "unit": _line(res.get("unit"), 20)}
@@ -234,11 +259,20 @@ def _xyz(v: Any) -> str:
     return "[" + ", ".join(f"{x:g}" for x in v) + "] mm"
 
 
+def _say_mark(m: Dict[str, Any]) -> str:
+    parts = ", ".join(m.get("parts") or []) or "empty space"
+    say = f"{m['color']} {MARKS[m['tool']]}" + (f" \"{m['text']}\"" if m.get("text") else "")
+    say += f" from {m['from']['body']} at {_xyz(m['from']['xyz_mm'])}" if m.get("from") else ""
+    say += {"arrow": " pointing at ", "loop": " ", "circle": " "}.get(m["tool"], " on ") + parts + (f" at {_xyz(m['xyz_mm'])}" if m.get("xyz_mm") else "")
+    return say + (", along " + " ".join(_xyz(p)[:-3] for p in m["path_mm"]) + " mm" if m.get("path_mm") else "")
+
+
 def describe(c: Dict[str, Any], live_dir: str | Path) -> str:
     """One comment as plain text, with everything needed to find the spot in CAD."""
     a, x = c.get("anchor") or {}, c.get("context") or {}
-    q = a.get("about")
-    out = [f"Comment #{c['number']} ({c['status']}) from the user on {'a finding' if q else 'the 3D model'}:", *(f"> {ln}" for ln in c["text"].splitlines())]
+    q, marks = a.get("about"), a.get("drawing") or []
+    spot = "First mark's" if marks else "Clicked"
+    out = [f"Comment #{c['number']} ({c['status']}) from the user on {'a finding' if q else 'a drawing over the 3D model' if marks else 'the 3D model'}:", *(f"> {ln}" for ln in c["text"].splitlines())]
     if q:
         what = {"check": f"check {q['id']} in Checks", "build": f"step {q['id']} in Build (rerun with env-build check)", "wiring": f"harness {q['id']} in Wiring"}[q["kind"]]
         out.append(f"About: {what}, \"{q['title']}\"")
@@ -248,7 +282,7 @@ def describe(c: Dict[str, Any], live_dir: str | Path) -> str:
     if x.get("part_file"):
         out.append(f"CAD file: {x['part_file']}, body {x['part_body']}" + (f" (placed in {x['assembly']})" if x.get("assembly") != x["part_file"] else ""))
     for f in (x.get("features") or [])[:4]:
-        out.append(f"Clicked face: {x.get('surface') or 'face'}, made by feature {f.get('name')} (id {f.get('id')}, {f.get('type')})")
+        out.append(f"{spot} face: {x.get('surface') or 'face'}, made by feature {f.get('name')} (id {f.get('id')}, {f.get('type')})")
         dims = [f"{d['label']} = {d['value']}" + (f" (parameter {d['param']})" if d.get("param") else "") for d in f.get("dimensions") or []]
         if dims:
             out.append("Its dimensions: " + "; ".join(dims))
@@ -261,7 +295,10 @@ def describe(c: Dict[str, Any], live_dir: str | Path) -> str:
     elif not x and a.get("body"):
         out.append(f"The CAD feature is still being looked up. Run: {_command()} show {c['number']}")
     if a.get("xyz_mm"):
-        out.append(f"Clicked point: {_xyz(a['xyz_mm'])} in the assembly" + (f", {_xyz(x['xyz_in_part_mm'])} in the part file" if x.get("xyz_in_part_mm") else ""))
+        out.append(f"{spot} point: {_xyz(a['xyz_mm'])} in the assembly" + (f", {_xyz(x['xyz_in_part_mm'])} in the part file" if x.get("xyz_in_part_mm") else ""))
+    if marks:
+        out.append("What they drew, and the parts under each mark:")
+        out += [f"{i}. {_say_mark(m)}" for i, m in enumerate(marks, 1)]
     if a.get("result"):
         out.append(f"Result shown there: {a['result']['name']} {a['result']['value']:g} {a['result']['unit']}".rstrip())
     view = [f"view \"{a['scene_label']}\""] if a.get("scene_label") else []
@@ -280,7 +317,7 @@ def describe(c: Dict[str, Any], live_dir: str | Path) -> str:
         out.append("On screen: " + "; ".join(view))
     pic = picture_path(live_dir, c["number"])
     if pic:
-        out.append(f"Picture of what the user saw, clicked spot ringed. Open it before answering: {pic}")
+        out.append(f"{'The drawing. The words above only say where the marks are, so open it' if marks else 'Picture of what the user saw, clicked spot ringed. Open it'} before answering: {pic}")
     for r in c.get("replies") or []:
         out.append(f"{r['author']} replied: {_line(r['text'], 600)}")
     out.append(f'Answer with: {_command()} reply {c["number"]} "what you did"  (add --done when finished; the user then checks and resolves it)')

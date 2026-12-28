@@ -3,9 +3,10 @@
   'use strict';
   /** Hands words to Claude from a copy of the workbench on claude.ai. Where no chat is listening, it keeps them as a comment, or copies them. */
   const PASS = (() => {
-    let store = null; let can = false; const told = []; const label = () => 'Send to Claude';
+    let store = null; let files = null; let can = false; const told = []; const label = () => 'Send to Claude';
     const look = async () => { try { can = !!store && (await store.canSendToClaude()) === 'available'; } catch (_) { can = false; } return can; };
     if (window.__VERIMENT_SNAPSHOT__ && window.claude && window.claude.use) window.claude.use('comments').then((c) => { store = c; look(); }).catch(() => {});
+    if (window.__VERIMENT_SNAPSHOT__ && window.claude && window.claude.use) window.claude.use('assets').then((a) => { files = a; }).catch(() => {});
     /** Comments hold 4 KiB and no control characters. */
     const fit = (t) => { let w = t.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' '); while (new TextEncoder().encode(w).length > 3900) w = w.slice(0, -40); return w; };
     /** Browsers often refuse the clipboard inside a page like this one, so there is a second, older way. */
@@ -16,6 +17,8 @@
     };
     const GONE = ['unavailable', 'forbidden', 'not_granted', 'capability_disabled', 'capability_removed'];
     return {
+      /** Keeps a picture beside the page, where Claude can open it. Gives its id, or '' where this page can't. */
+      async keep(canvas) { if (!files) return ''; try { const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.9)); return (await files.upload(blob, { type: 'image/jpeg' })).id; } catch (_) { return ''; } },
       label, each: (f) => { told.push(f); f(label()); },
       /** `ok` means the words are somewhere safe. If not, `words` holds what to copy by hand. */
       async go(words, near) {
@@ -123,6 +126,9 @@
 
     const record = (name) => ((bridge.vp() || {})._bodyRecords || []).find((r) => r.name === name && !r.isPrevGhost);
 
+    /** Exploded or mid-assembly parts are drawn away from home. This is the point where the part really sits. */
+    const homeOf = (body, xyz) => { const r = record(body); return r ? r.wrapper.position.clone().fromArray(xyz).sub(r.wrapper.position).applyQuaternion(r.wrapper.quaternion.clone().invert()).toArray() : xyz; };
+
     /** Everything about the current view that helps someone find the spot again. */
     function anchorNow(pick) {
       const vp = bridge.vp();
@@ -140,11 +146,7 @@
         a.body = pick.body;
         a.defect = pick.defect;
         a.scene_kind = pick.scene_kind;
-        if (Array.isArray(pick.xyz_mm)) {
-          // Exploded or mid-assembly parts are drawn away from home. Store the point where the part really sits.
-          const r = record(pick.body);
-          a.xyz_mm = r ? r.wrapper.position.clone().fromArray(pick.xyz_mm).sub(r.wrapper.position).applyQuaternion(r.wrapper.quaternion.clone().invert()).toArray() : pick.xyz_mm;
-        }
+        if (Array.isArray(pick.xyz_mm)) a.xyz_mm = homeOf(pick.body, pick.xyz_mm);
         if (pick.scalar != null) a.result = { name: pick.scalar_name, value: pick.scalar, unit: pick.scalar_unit };
       }
       return a;
@@ -235,6 +237,21 @@
       } finally { sending = false; send.disabled = false; }
     }
 
+    /** A drawing on the view goes out as a comment on the first part it marks. */
+    async function sendDrawing(words, marks, canvas, view, ui) {
+      const first = marks.find((m) => m.body); const a = { ...view, drawing: marks }; if (first) Object.assign(a, { body: first.body, xyz_mm: first.xyz_mm });
+      if (snap) {
+        const list = window.__VERIMENT_DRAW__.words(marks); const pic = await PASS.keep(canvas);
+        const r = await PASS.trip(`Workbench drawing: ${words}\n${pic ? `Picture: asset ${pic} of this artifact\n` : ''}View: ${a.scene_label || '3D'}\nMarks:\n${list}`, bridge.host, ui.send, ui.box);
+        if (!r || !r.ok) return false;
+        if (!pic) { const n = ui.box.querySelector('.psNote'); const l = el('a', '', 'Save the picture'); l.href = canvas.toDataURL('image/png'); l.download = 'veriment-drawing.png'; n.textContent = `${r.say} The picture doesn’t go with it. `; n.append(l); return false; }
+        bridge.toast(r.say); return true;
+      }
+      ui.send.disabled = true; let r; try { r = await bridge.api('/comments', { text: words, anchor: a, picture: canvas.toDataURL('image/jpeg', 0.9), target_chat: to.value }); } finally { ui.send.disabled = false; }
+      active = r.comment.number; await refresh(true); bridge.toast(`Drawing sent as comment #${active}`); return true;
+    }
+    if (window.__VERIMENT_DRAW__) window.__VERIMENT_DRAW__.init(bridge, { anchor: () => anchorNow(null), home: homeOf, send: sendDrawing });
+
     async function act(n, body) {
       try { await bridge.api(`/comments/${n}/reply`, body); await refresh(true); } catch (_) { bridge.toast('That was not saved. Is the workbench still running?'); }
     }
@@ -297,7 +314,7 @@
         if (c.number === active) {
           const where = cadText(c.context) || (c.anchor && c.anchor.body ? 'Finding the CAD feature…' : '');
           if (where) it.append(el('div', 'cmNote', where));
-          if (c.has_picture) { const im = el('img'); im.src = `/api/project/${encodeURIComponent(bridge.pid())}/comments/${c.number}/picture`; im.alt = 'The view when this was written'; it.append(im); }
+          if (c.has_picture) { const im = el('img'); im.src = `/api/project/${encodeURIComponent(bridge.pid())}/comments/${c.number}/picture`; im.alt = c.anchor && c.anchor.drawing ? 'Your drawing' : 'The view when this was written'; const l = el('a'); l.href = im.src; l.target = '_blank'; l.title = 'Open the picture'; l.append(im); it.append(l); }
           const rr = el('div', 'cmRow');
           const inp = el('input', 'in'); inp.placeholder = 'Reply'; inp.setAttribute('aria-label', `Reply to comment ${c.number}`);
           const reply = () => inp.value.trim() && act(c.number, { text: inp.value });
