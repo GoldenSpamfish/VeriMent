@@ -41,13 +41,26 @@ def _spread(tri: np.ndarray, step: float, flat: Optional[np.ndarray] = None) -> 
     if not len(tri):
         return np.zeros((0, 3))
     f = tri if flat is None else flat
-    k = np.ceil(np.linalg.norm(f - np.roll(f, 1, 1), axis=2).max(axis=1) / step).astype(int).clip(1, 1200)
+    edge = np.linalg.norm(f - np.roll(f, 1, 1), axis=2)  # edge[i] ends at corner i and starts at the one before
+    long = edge.argmax(axis=1)
+    k = np.ceil(edge.max(axis=1) / step).astype(int).clip(1, 1200)
+    # A long, thin triangle needs only as many rows as it is high. Cut the same way both ways, a slot's wall would take a million points
+    high = np.linalg.norm(np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]), axis=1) / np.maximum(edge.max(axis=1), 1e-9) if f.shape[2] == 3 else np.abs(np.linalg.det(np.stack([f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]], axis=1))) / np.maximum(edge.max(axis=1), 1e-9)
+    rows = np.ceil(high / step).astype(int).clip(1, 1200)
+    thin = 2 * rows < k
+    grow = np.unique(np.ceil(1.15 ** np.arange(52)).astype(int).clip(1, 1200))  # few sizes, so many triangles share one grid
+    k[thin], rows[thin] = grow[np.searchsorted(grow, k[thin])], grow[np.searchsorted(grow, rows[thin])]
+    tri = np.take_along_axis(tri, ((long[:, None] + np.array([2, 0, 1])) % 3)[:, :, None], 1)  # the longest edge first
     out = []
-    for m in np.unique(k):
-        i, j = np.meshgrid(np.arange(m + 1), np.arange(m + 1), indexing="ij")
-        ok = i + j <= m
-        a, b = (i[ok] / m).astype(np.float32), (j[ok] / m).astype(np.float32)
-        t = tri[k == m]
+    for m, r in np.unique(np.column_stack([k, np.where(thin, rows, 0)]), axis=0):
+        if r:
+            i, j = np.meshgrid(np.arange(m + 1) / m, np.arange(r + 1) / r, indexing="ij")
+            a, b = (i * (1 - j)).ravel().astype(np.float32), j.ravel().astype(np.float32)
+        else:
+            i, j = np.meshgrid(np.arange(m + 1), np.arange(m + 1), indexing="ij")
+            ok = i + j <= m
+            a, b = (i[ok] / m).astype(np.float32), (j[ok] / m).astype(np.float32)
+        t = tri[(k == m) & (np.where(thin, rows, 0) == r)]
         n = max(1, 3_000_000 // len(a))
         for s in range(0, len(t), n):
             q = t[s:s + n].astype(np.float32)
@@ -304,8 +317,23 @@ def catches(a: Shade, b: Shade, up: bool, slack: float = 0.6) -> float:
     return float(round(2 * distance_transform_edt(np.pad(m, 1)).max() * PIXEL, 1))
 
 
-def slide(a: np.ndarray, others: Mapping[str, np.ndarray], shift: Vec, d: Vec, far: float) -> Tuple[Dict[str, float], float]:
-    """Move a body from `shift` along a direction for `far` mm. What it hits, how wide each catch is, and how far it gets."""
+def _within(p: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """The triangles that reach into a box, with big ones cut down first, so a table top costs no more than the part on it."""
+    size = 1.5 * max(float((hi - lo)[:2].max()), 10.0)
+    for _ in range(12):
+        p = p[(p.max(axis=1) > lo).all(axis=1) & (p.min(axis=1) < hi).all(axis=1)]
+        big = np.linalg.norm((p - np.roll(p, 1, 1))[:, :, :2], axis=2).max(axis=1) > size
+        if not big.any():
+            break
+        a, b, c = p[big, 0], p[big, 1], p[big, 2]
+        ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+        p = np.concatenate([p[~big], *(np.stack(x, 1) for x in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)))])
+    return p
+
+
+def slide(a: np.ndarray, others: Mapping[str, np.ndarray], shift: Vec, d: Vec, far: float, first: bool = False) -> Tuple[Dict[str, float], float]:
+    """Move a body from `shift` along a direction for `far` mm. What it hits, how wide each catch is, and how far it gets.
+    With `first` it stops at the first thing it hits."""
     f = frame(d)
     s = Shade(a + np.asarray(shift, float), f)
     if s.empty:
@@ -317,8 +345,7 @@ def slide(a: np.ndarray, others: Mapping[str, np.ndarray], shift: Vec, d: Vec, f
     lo = np.array([*(s.o * PIXEL), s.low])
     hi = np.array([*((s.o + s.s) * PIXEL), s.top + min(far, 2000)])
     for n, t in others.items():
-        p = t @ f.T
-        p = p[(p.max(axis=1) > lo).all(axis=1) & (p.min(axis=1) < hi).all(axis=1)]
+        p = _within(t @ f.T, lo, hi)
         if not len(p):
             continue
         q = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
@@ -339,6 +366,8 @@ def slide(a: np.ndarray, others: Mapping[str, np.ndarray], shift: Vec, d: Vec, f
         if w.max() < 2:
             continue
         out[n] = float(round(2 * w.max() * PIXEL, 1))
+        if first:
+            return out, 0.0
         core = w[c[hit, 0] + 1, c[hit, 1] + 1] >= 2
         free = min(free, max(0.0, float((z[hit] - top[hit])[core].min())))
     return out, free

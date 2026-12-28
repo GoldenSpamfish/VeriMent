@@ -1,6 +1,10 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Copies of the workbench are ready much sooner (`env-snapshot`).** A project that hasn't changed since the last copy isn't worked out again, and several projects are done at once. The version on screen is no longer drawn a second time for the History tab, and SolidCraft opens each file once instead of twice. On a page with six projects, no changes took 16 seconds, a change to a small one 10 to 20, and a change to the two biggest about 3 minutes. It was 10 to 30 minutes every time.
+- **Copies hold the build plan for your own tools.** `--every-tool` adds the other kits, `--fresh` works everything out again. The last three versions can be compared with now, and every version with the one before it.
+- **Comparing versions of a big flat part is right, and fast.** Flat faces are compared as exact outlines. A new hole in a 1.5 m plate used to show up as millions of scattered specks, and one comparison took over two minutes.
+- **The build plan check is about four times faster on a big assembly.** Long, thin faces no longer get as many test points as wide ones, and a table top is only tested where the part above it moves.
 - **Draw on the model.** The pencil in the 3D toolbar takes a picture of the view to draw on: pen, polyline, arrow, rectangle, circle, triangle and text in eight colors. Hold Shift for squares and even angles. Add a note and send it. Your AI gets the picture, and for every mark its color, the parts under it and where they are in the CAD.
 
 ## v0.13.0 — 2026-12-27

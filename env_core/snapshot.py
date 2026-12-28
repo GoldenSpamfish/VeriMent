@@ -12,6 +12,8 @@ is always the same workbench. It holds the whole project, so treat the folder li
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,12 +60,13 @@ window.fetch=async(u,o={})=>{
   const bare=u.split('?')[0];const MODEL=MODELS[decodeURIComponent(bare.split('/')[3]||'')]||'';
   const f=u.includes('/cad_diff')?FILES[u]:FILES[u]||FILES[bare+'?model='+MODEL]||FILES[bare+'?model=']||FILES[bare];
   if(f&&f[0]==='#'){small=small||real('data/small.json').then((r)=>r.json());const s=(await small)[f.slice(1)];return new Response(s,{headers:{'Content-Type':'application/json'}});}
-  return f?counted(f,u):reply({error:u.includes('/cad_diff')?'This pair isn’t in the copy. The live workbench can compare any two.':'not in this copy'},404);
+  return f?counted(f,u):reply({error:u.includes('/cad_diff')?'This pair isn’t in the copy. The live workbench can compare any two.':u.includes('/assembly')?'This copy only has the plan for your own tools. The live workbench checks every kit.':'not in this copy'},404);
 };
 }
 </script>"""
 NOTE = '<div id="snapNote" role="status" style="position:fixed;right:12px;bottom:46px;z-index:9;max-width:min(420px,60vw);background:var(--glass);color:var(--ink2);border:1px solid var(--line);border-radius:8px;padding:5px 12px;font:13px/1.4 system-ui,sans-serif;pointer-events:none;transition:opacity .6s">__TEXT__</div><script>setTimeout(()=>{document.getElementById("snapNote").style.opacity=0},12000)</script>'
 SMALL = 400_000  # bytes
+SKIP = {"__pycache__", "node_modules", "venv"}
 LEAK = re.compile(r"(?:/home/|/root/|/Users/|[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/))[^\s\"'<>:]*")
 
 
@@ -78,18 +81,19 @@ class _Ask:
 
     def ready(self, u: str, what: str, limit: float = 900.0) -> bytes:
         """Some answers are worked out in the background. Wait for them."""
-        end = time.time() + limit
+        end, nap = time.time() + limit, 0.05
         while True:
             b = self.raw(u)
             if b'"working"' not in b[:60] and b'"thinking"' not in b[:400]:
                 return b
             if time.time() > end:
                 raise TimeoutError(f"{what} took too long")
-            time.sleep(1.0)
+            time.sleep(nap)
+            nap = min(1.0, nap * 1.5)
 
 
-def export(project: Path | Sequence[Path], out: Path, *, lite: bool = False, versions: int = 12, note: str = "", tryout: bool = False, say: Any = print, few: bool = False) -> Dict[str, Any]:
-    """Write the folder. Returns the file count and size."""
+def export(project: Path | Sequence[Path], out: Path, *, lite: bool = False, versions: int = 12, note: str = "", tryout: bool = False, say: Any = print, few: bool = False, fresh: bool = False, every_tool: bool = False) -> Dict[str, Any]:
+    """Write the folder. Returns the file count and size. Projects that haven't changed since last time are taken from then, unless `fresh`."""
     from env_core.live_viewer import register_project
     from env_core.workbench_server import start_workbench_server
 
@@ -101,12 +105,12 @@ def export(project: Path | Sequence[Path], out: Path, *, lite: bool = False, ver
         raise RuntimeError("--try takes one project")
     h = start_workbench_server(port=18700 + os.getpid() % 200, write_lock=False, background=True)
     try:
-        return _export(_Ask(h.port), list(zip(every, ids)), Path(out).resolve(), lite, versions, note or ("Try things. It all resets when you reload." if tryout else "A copy to look at. Nothing here changes the project."), say, few, tryout)
+        return _export(_Ask(h.port), list(zip(every, ids)), Path(out).resolve(), lite, versions, note or ("Try things. It all resets when you reload." if tryout else "A copy to look at. Nothing here changes the project."), say, few, tryout, fresh, every_tool)
     finally:
         h.stop()
 
 
-def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bool, versions: int, note: str, say: Any, few: bool = False, tryout: bool = False) -> Dict[str, Any]:
+def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bool, versions: int, note: str, say: Any, few: bool = False, tryout: bool = False, fresh: bool = False, every_tool: bool = False) -> Dict[str, Any]:
     if out.exists():
         if any(out.iterdir()) and not (out / "assets" / "modes.js").is_file():
             raise FileExistsError(f"{out} already has other files in it")
@@ -116,11 +120,19 @@ def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bo
     files: Dict[str, str] = {}
     models: Dict[str, str] = {}
     entries = []
-    for project, pid in projects:
-        if len(projects) > 1:
-            say(f"{project.name}:")
-        models[pid], entry = _one(ask, project, pid, out, f"{re.sub(r'[^A-Za-z0-9_-]+', '-', pid)}/" if len(projects) > 1 else "", lite, versions, say, files)
-        entries.append(entry)
+    many = len(projects) > 1
+
+    def one(q: tuple[Path, str]) -> tuple[str, Dict[str, Any], Dict[str, str]]:
+        project, pid = q
+        sub = f"{re.sub(r'[^A-Za-z0-9_-]+', '-', pid)}/" if many else ""
+        tell = (lambda s: say(f"{project.name}: {s}")) if many else say
+        return _kept(ask, project, pid, out, sub, lite, versions, tell, fresh or tryout, every_tool or tryout)
+
+    with ThreadPoolExecutor(max(1, min(4, os.cpu_count() or 1))) as ex:  # most of the time goes to SolidCraft, in its own process
+        for (_, pid), (mid, entry, got) in zip(projects, ex.map(one, projects)):
+            models[pid] = mid
+            entries.append(entry)
+            files.update(got)
     (out / "data" / "api-projects.json").write_text(json.dumps({"projects": entries}), encoding="utf-8")
     files["/api/projects"] = "data/api-projects.json"
     for s in SCRIPTS:
@@ -151,7 +163,73 @@ def _export(ask: _Ask, projects: Sequence[tuple[Path, str]], out: Path, lite: bo
     return {"files": len(every), "mb": round(sum(f.stat().st_size for f in every) / 1e6, 1), "index": str(out / "index.html"), "id": projects[0][1]}
 
 
-def _one(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, versions: int, say: Any, files: Dict[str, str]) -> tuple[str, Dict[str, Any]]:
+def _state(project: Path, live: Path, *more: Any) -> str:
+    """Changes when anything a project's saved answers come from does: its files, the CAD it links to, comments, tools, Veriment itself."""
+    from env_core import cad_context, cad_model, project_git, user_profile
+
+    seen = []
+    for d, dirs, names in os.walk(project):
+        dirs[:] = sorted(x for x in dirs if x not in SKIP and not x.startswith("."))
+        seen += [Path(d) / n for n in sorted(names)]
+    linked, look = set(), [m["path"] for m in cad_model.find_models(project)[:1] if str(m["path"]).endswith(".sc")]
+    while look:
+        for f in cad_context.linked_files(look.pop()).values():
+            if f not in linked:
+                linked.add(f)
+                look += [f] if f.is_file() else []
+    home = user_profile.get_veriment_home()
+    seen += [*sorted(linked), *(home / n for n in ("tools.yaml", "profile.yaml")), *sorted(HERE.glob("*.py")), HERE / "workbench.html", *sorted(f for d in ("comments", "edits") for f in (live / d).rglob("*")), *sorted(live.glob("*scene*"))]
+    git = [project_git._git(project, *q) for q in (("log", "-1", "--format=%H", "--", "."), ("status", "--porcelain", "--", "."))]
+    h = hashlib.sha256(json.dumps([str(project), *git, *more]).encode())
+    for f in seen:
+        try:
+            s = f.stat()
+        except OSError:
+            continue
+        h.update(f"{f}|{s.st_size}|{s.st_mtime_ns}\n".encode())
+    return h.hexdigest()[:24]
+
+
+def _kept(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, versions: int, say: Any, fresh: bool, every_tool: bool) -> tuple[str, Dict[str, Any], Dict[str, str]]:
+    """One project's part of the page. The last one is kept, and used again when nothing it depends on has changed."""
+    from env_core.live_viewer import register_project
+
+    live = Path(register_project(project)["live_dir"])
+    keep = live / "page_part" / re.sub(r"[^A-Za-z0-9_-]+", "-", pid)  # projects in one repository share the folder above
+    what = (sub, lite, versions, every_tool)
+    t0 = time.time()
+    try:
+        old = json.loads((keep / "part.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    if fresh or old.get("state") != _state(project, live, *what):
+        stage = keep.with_name(f"{keep.name}.{os.getpid()}")
+        shutil.rmtree(stage, ignore_errors=True)
+        stage.mkdir(parents=True)
+        got: Dict[str, str] = {}
+        try:
+            before = _state(project, live, *what)
+            mid, entry = _one(ask, project, pid, stage, sub, lite, versions, say, got, every_tool)
+            same = before == _state(project, live, *what)  # a file saved meanwhile: use it now, but don't keep it
+            old = {"state": before if same else "", "model": mid, "entry": entry, "files": got}
+            (stage / "part.json").write_text(json.dumps(old), encoding="utf-8")
+            shutil.rmtree(keep, ignore_errors=True)
+            stage.replace(keep)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+        say(f"done in {time.time() - t0:.0f} s")
+    else:
+        say("nothing changed, used the last one")
+        for u in ("/cad_tree", "/changes"):  # these also list what happened elsewhere in the repository
+            u = f"/api/project/{pid}{u}"
+            (keep / old["files"][u]).write_text(_paths(ask.raw(u).decode(), project, sub), encoding="utf-8")
+    for d in ("vimg", "docs", "img", "data", "make"):
+        if (keep / d).is_dir():
+            shutil.copytree(keep / d, out / d, dirs_exist_ok=True)
+    return old["model"], old["entry"], old["files"]
+
+
+def _one(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, versions: int, say: Any, files: Dict[str, str], every_tool: bool = True) -> tuple[str, Dict[str, Any]]:
     """Save one project's answers under `sub`, and add them to `files`. Returns its model and its line in the project menu."""
     from env_core import blockouts, cad_model
 
@@ -163,13 +241,13 @@ def _one(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, ve
         if b'"ready"' not in ask.raw(f"{P}/model/{i}"):
             say("Drawing the 3D model. The first time takes a minute or two." if i == mid else f"Drawing {i.replace('cad_blockout_', '')}")
             ask.raw(f"{P}/model/{i}/build", b"{}")
-            for _ in range(600):
+            for _ in range(3600):
                 s = json.loads(ask.raw(f"{P}/model/{i}"))
                 if s["state"] == "ready":
                     break
                 if s["state"] == "error":
                     raise RuntimeError(f"The 3D model couldn't be drawn: {s.get('error')}")
-                time.sleep(1.0)
+                time.sleep(0.25)
         got[f"{P}/model/{i}"] = ask.raw(f"{P}/model/{i}").decode()
         got[f"{P}/model/{i}/scene"] = ask.raw(f"{P}/model/{i}/scene").decode()
     for u in ("/overview", "/specs", "/build", "/edits", "/comments", "/heartbeat", "/sync", "/changes", "/views", "/cad_tree", "/make", "/folders", "/goals", "/blockouts"):
@@ -193,11 +271,11 @@ def _one(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, ve
         got[f"{P}{u}?model="] = ask.raw(f"{P}{u}?model={mid}").decode()
     if mid:
         got[f"{P}/motion?model={mid}"] = ask.raw(f"{P}/motion?model={mid}").decode()
-        for style in ("",) if lite else ("", "power", "hand", "shop", "robot"):
+        for style in ("",) if lite or not every_tool else ("", "power", "hand", "shop", "robot"):
             got[f"{P}/assembly?model={mid}&style={style}"] = ask.ready(f"{P}/assembly?model={mid}&style={style}", "The build plan").decode()
         tree = json.loads(got[P + "/cad_tree"])["commits"]
         cad = [c for c in tree if c["cad"] or len(c["from"]) > 1][:versions]
-        pairs = [(c["from"][0], c["id"]) for c in cad if c["from"]] + [(c["id"], "now") for c in cad if c["cad"] and not lite]
+        pairs = [(c["from"][0], c["id"]) for c in cad if c["from"]] + [(c["id"], "now") for c in [c for c in cad if c["cad"]][:3] if not lite]
         for a, b in pairs:
             u = f"{P}/cad_diff?model={mid}&a={a}&b={b}"
             say(f"Comparing {a} with {b}")
@@ -247,14 +325,19 @@ def _one(ask: _Ask, project: Path, pid: str, out: Path, sub: str, lite: bool, ve
                 continue
 
     for i, (u, t) in enumerate(sorted(got.items())):
-        t = re.sub(r'/api/project/[^"/]+/view_image/(?:[^"/]+/)*([^"/]+)', rf"vimg/{sub}\1", _clean(t, project))
-        t = re.sub(r'/api/project/[^"/]+/view_page/([^"]+)', rf"docs/{sub}view-\1.html", t)
-        t = re.sub(r'/api/project/[^"/]+/(?:raw_html|canvas2d)/([^"]+)', rf"docs/{sub}\1.html", t)
-        t = re.sub(r'/api/project/[^"/]+/blockout_image/([^"/]+)', rf"vimg/{sub}blockout-\1", t)
+        t = _paths(t, project, sub)
         name = "data/" + sub + (re.sub(r"[^a-z0-9]+", "-", u.replace(P, "").lower()).strip("-") or f"r{i}") + ".json"
         (out / name).write_text(t, encoding="utf-8")
         files[u] = name
     return mid, entry
+
+
+def _paths(t: str, project: Path, sub: str) -> str:
+    """An answer whose pictures and pages are files of the copy."""
+    t = re.sub(r'/api/project/[^"/]+/view_image/(?:[^"/]+/)*([^"/]+)', rf"vimg/{sub}\1", _clean(t, project))
+    t = re.sub(r'/api/project/[^"/]+/view_page/([^"]+)', rf"docs/{sub}view-\1.html", t)
+    t = re.sub(r'/api/project/[^"/]+/(?:raw_html|canvas2d)/([^"]+)', rf"docs/{sub}\1.html", t)
+    return re.sub(r'/api/project/[^"/]+/blockout_image/([^"/]+)', rf"vimg/{sub}blockout-\1", t)
 
 
 def _clean(t: str, project: Path) -> str:
@@ -270,12 +353,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--out", default="workbench-page")
     ap.add_argument("--lite", action="store_true", help="leave out the long reports and the other tool styles")
     ap.add_argument("--few-files", action="store_true", help="keep the short answers in one file, for places that take files one by one")
-    ap.add_argument("--versions", type=int, default=12, help="how many CAD versions can be compared (default 12)")
+    ap.add_argument("--versions", type=int, default=12, help="how many CAD versions can be compared with the one before (default 12). The last three also with now")
     ap.add_argument("--note", default="", help="the line shown when it opens")
     ap.add_argument("--try", dest="tryout", action="store_true", help="Requirements, blockouts and folders can be changed in the page. Nothing is kept")
+    ap.add_argument("--fresh", action="store_true", help="work everything out again, also for projects that haven't changed")
+    ap.add_argument("--every-tool", action="store_true", help="also check the build plan with every other tool kit. Slow for a big model")
     a = ap.parse_args(argv)
+    t0 = time.time()
     try:
-        r = export([Path(p) for p in a.project], Path(a.out), lite=a.lite, versions=a.versions, note=a.note, few=a.few_files, tryout=a.tryout)
+        r = export([Path(p) for p in a.project], Path(a.out), lite=a.lite, versions=a.versions, note=a.note, few=a.few_files, tryout=a.tryout, fresh=a.fresh, every_tool=a.every_tool)
     except (RuntimeError, OSError, TimeoutError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -290,7 +376,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         n = len((project_git._git(top, "status", "--porcelain") or "").splitlines())
         if n:
             print(f"note: {top.name} has {n} changed files that aren't in a version yet. Commit them", file=sys.stderr)
-    print(f"{r['files']} files, {r['mb']} MB. Open {r['index']} through a web server, or hand the folder to Claude to show as a page.")
+    print(f"{r['files']} files, {r['mb']} MB, in {time.time() - t0:.0f} s. Open {r['index']} through a web server, or hand the folder to Claude to show as a page.")
     return 0
 
 

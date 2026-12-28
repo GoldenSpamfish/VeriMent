@@ -668,7 +668,7 @@ def old_links(root: Path) -> List[Dict[str, Any]]:
             continue
         known = _old.get(str(m["path"]))
         if not known or known["key"] != key and known["state"] != "checking":
-            known = _old[str(m["path"])] = {"key": key, "state": "checking", "parts": []}
+            known = _old[str(m["path"])] = {"key": key, "state": "checking" if files else "done", "parts": []}
 
             def work(known: Dict[str, Any] = known, asm: Path = m["path"], files: Dict[int, Path] = files) -> None:
                 try:
@@ -677,7 +677,8 @@ def old_links(root: Path) -> List[Dict[str, Any]]:
                 except Exception as exc:  # noqa: BLE001 - shown to the user
                     known.update(state="error", error=str(exc)[:300])
 
-            threading.Thread(target=work, daemon=True).start()
+            if files:  # without links nothing can be old
+                threading.Thread(target=work, daemon=True).start()
         out.append({"path": m["path"].relative_to(root).as_posix(), **{k: v for k, v in known.items() if k != "key"}})
     return out
 

@@ -1,4 +1,5 @@
 """Two versions of the CAD over each other: only real changes may light up."""
+import json
 from pathlib import Path
 import subprocess
 
@@ -6,7 +7,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from env_core import cad_diff
+from env_core import cad_diff, cad_model
 
 
 def tri(m):
@@ -147,3 +148,48 @@ def test_a_step_file_from_another_program_is_compared_by_itself(tmp_path: Path) 
     a, b = d["rows"][0]["volume"]
     assert (a, b) == (pytest.approx(8000, abs=1), pytest.approx(11200, abs=1))
     assert cad_diff.one_file(root, "../x.step") is None and cad_diff.one_file(root, "notes.md") is None
+
+
+def test_a_version_that_is_on_screen_is_not_drawn_again(tmp_path: Path, monkeypatch) -> None:
+    """The drawing of the files as they are now is also the drawing of the commit they were saved in."""
+    root, live = tmp_path / "p", tmp_path / "live"
+    root.mkdir()
+    trimesh.creation.box((10, 10, 10)).export(root / "part.stl")
+    git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=T", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "one")
+    one = git("rev-parse", "HEAD")
+    scene = {"bodies": [{"name": "Block"}]}
+    drawn = []
+    monkeypatch.setattr(cad_diff, "CAD", (".stl",))
+    monkeypatch.setattr(cad_diff, "_bodies", lambda s: {"Block": tri(block())})
+    monkeypatch.setattr(cad_model, "model_status", lambda *a: {"state": "ready"})
+    (live / "s").mkdir(parents=True)
+    (live / "s" / "scene.json").write_text(json.dumps(scene))
+    monkeypatch.setattr(cad_model, "scene_path", lambda *a: live / "s" / "scene.json")
+    monkeypatch.setattr(cad_model, "build_model", lambda *a: drawn.append(1) or {"state": "error", "error": "drawn"})
+    model = {"id": "m", "rel_path": "part.stl", "path": root / "part.stl"}
+    assert list(cad_diff.version(root, live, model, one)[1]) == ["Block"] and not drawn
+    trimesh.creation.box((10, 10, 12)).export(root / "part.stl")
+    git("commit", "-qam", "two")
+    trimesh.creation.box((10, 10, 14)).export(root / "part.stl")
+    with pytest.raises(RuntimeError):  # not on screen: it does have to be drawn
+        cad_diff.version(root, live, model, git("rev-parse", "HEAD"))
+    assert list(cad_diff.version(root, live, model, one)[1]) == ["Block"] and len(drawn) == 1  # kept from before
+
+
+def test_a_hole_in_a_big_plate_is_only_a_hole() -> None:
+    """Two triangles make a 1.5 m plate's face. Points too far apart on it used to read as thousands of changes."""
+    from shapely.geometry import Polygon, box
+
+    def plate(*holes):
+        m = trimesh.creation.extrude_polygon(Polygon(box(0, 0, 1500, 750).exterior.coords, [list(h.exterior.coords) for h in holes]), 15)
+        return {"Deck": tri(m)}
+
+    first, second = box(200, 200, 460, 460), box(700, 300, 960, 560)
+    (row,) = cad_diff.compare(plate(first), plate(first, second))
+    top_and_bottom, walls = 2 * 260 * 260, 4 * 260 * 15
+    assert area(row["gone"]) == pytest.approx(top_and_bottom, rel=0.05)
+    assert area(row["new"]) == pytest.approx(walls, rel=0.1)
+    assert sum(len(row[k]) for k in ("same", "gone", "new")) < 60_000

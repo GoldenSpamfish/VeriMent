@@ -104,6 +104,7 @@ class Model:
         self.clouds: Dict[Tuple[str, float], np.ndarray] = {}
         self.shades: Dict[str, Dict[str, reach.Shade]] = {}
         self.data: Dict[str, Any] = {}
+        self.along: Dict[Tuple[float, ...], Optional[str]] = {}
         self.took = 0.0
 
     def cloud(self, names: Iterable[str], step: float) -> List[np.ndarray]:
@@ -229,7 +230,10 @@ class Model:
 
     def blockers(self, bodies: Sequence[str], d: Sequence[float]) -> Dict[str, float]:
         """Bodies that stop these ones from leaving in a direction, and how wide each catch is in mm, whatever is installed."""
-        key = next((k for k, v in reach.AXES.items() if np.allclose(np.asarray(d, float) / np.linalg.norm(d), v, atol=1e-3)), None)
+        way = tuple(map(float, d))  # asked for thousands of times, always about the same few directions
+        if way not in self.along:
+            self.along[way] = next((k for k, v in reach.AXES.items() if np.allclose(np.asarray(d, float) / np.linalg.norm(d), v, atol=1e-3)), None)
+        key = self.along[way]
         inside = set(bodies)
         if key is None:
             key = "d" + ",".join(f"{x:.3f}" for x in np.asarray(d, float) / np.linalg.norm(d))
@@ -452,7 +456,7 @@ class Check:
             at = np.zeros(3)
             for i, v in enumerate(given):
                 n = float(np.linalg.norm(v))
-                hit, _ = reach.slide(a, rest, at, v, 1500.0 if i == len(given) - 1 else n)
+                hit, _ = reach.slide(a, rest, at, v, 1500.0 if i == len(given) - 1 else n, first=True)
                 if hit:
                     return None
                 at = at + np.asarray(v, float)
@@ -465,10 +469,10 @@ class Check:
         near = {b: t for b, t in rest.items() if (self.m.box[b][0] < hi + 120).all() and (self.m.box[b][1] > lo - 120).all()}
         for d in dirs:
             for step in (3.0, 5.0, 8.0, 15.0, 25.0, 35.0, 50.0, 75.0, 110.0):  # a short move first, then out to the side
-                if reach.slide(a, near, (0, 0, 0), d, step)[0]:
+                if reach.slide(a, near, (0, 0, 0), d, step, first=True)[0]:
                     break
                 for e in dirs:
-                    if abs(float(d @ e)) < 0.9 and not reach.slide(a, near, d * step, e, 1500.0)[0] and not reach.slide(a, rest, d * step, e, 1500.0)[0]:
+                    if abs(float(d @ e)) < 0.9 and not reach.slide(a, near, d * step, e, 1500.0, first=True)[0] and not reach.slide(a, rest, d * step, e, 1500.0, first=True)[0]:
                         return [[round(float(x), 1) for x in d * step], [round(float(x), 3) for x in e]]
         return None
 

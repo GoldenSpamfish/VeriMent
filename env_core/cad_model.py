@@ -171,12 +171,12 @@ def build_model(live_dir: Path, model: Dict[str, Any]) -> Dict[str, Any]:
     _atomic_write_json(status_p, {**base, "state": "building", "started_ts": time.time()})
     try:
         with _timed(live_dir, sc), tempfile.TemporaryDirectory(prefix="veriment_model_", ignore_cleanup_errors=True) as td:
+            from env_core.stl_cache import discover_sc_bodies
+
             smooth = cad_surface.export(sc, Path(td), chord=SURFACE_CHORD_MM)
             meshes, missing = ({n: cad_surface.solid(q) for n, q in smooth.items()}, []) if smooth else _export(sc, Path(td))
             if smooth:  # one body SolidCraft left out must still be drawn, the older way
-                from env_core.stl_cache import discover_sc_bodies
-
-                lost = [n for n in discover_sc_bodies(sc) if n not in smooth]
+                lost = [n for n in cad_surface.names(Path(td)) or discover_sc_bodies(sc) if n not in smooth]
                 more, missing = _export(sc, Path(td), lost) if lost else ({}, [])
                 meshes.update(more)
             if not meshes:

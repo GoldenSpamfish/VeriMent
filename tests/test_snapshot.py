@@ -44,3 +44,33 @@ def test_a_copy_to_try_can_be_changed(tmp_path, monkeypatch):
     assert (tmp_path / "page/assets/tryout.js").is_file() and page.index("assets/tryout.js") < page.index("__VERIMENT_SNAPSHOT__")
     snapshot.export(tmp_path / "p", tmp_path / "plain", lite=True, say=lambda *_: None)
     assert "assets/tryout.js" not in (tmp_path / "plain/index.html").read_text(encoding="utf-8")
+
+
+def test_a_project_that_did_not_change_is_not_worked_out_again(tmp_path, monkeypatch):
+    monkeypatch.setenv("VERIMENT_HOME", str(tmp_path / "home"))
+    ps = []
+    for n in ("one", "two"):
+        p = tmp_path / n
+        (p / "views").mkdir(parents=True)
+        (p / "system.yaml").write_text(f"project: {{id: {n}, name: {n}}}\n")
+        (p / "views" / "loop.yaml").write_text(f"title: Loop {n}\nnodes: [{{id: a, label: A}}]\nlinks: []\n")
+        ps.append(p)
+    worked, real = [], snapshot._one
+    monkeypatch.setattr(snapshot, "_one", lambda ask, project, *a, **k: worked.append(project.name) or real(ask, project, *a, **k))
+
+    def page(**k):
+        worked.clear()
+        snapshot.export(ps, tmp_path / "page", lite=True, say=lambda *_: None, **k)
+        t = (tmp_path / "page" / "index.html").read_text(encoding="utf-8")
+        files = json.loads(t.split("const FILES=")[1].split(";const MODELS")[0])
+        assert all((tmp_path / "page" / f).is_file() for f in files.values())
+        return {n: json.loads((tmp_path / "page" / files[f"/api/project/{n}/views"]).read_text(encoding="utf-8"))["views"][0]["title"] for n in ("one", "two")}
+
+    first = page()
+    assert sorted(worked) == ["one", "two"]
+    page()  # opening a new project may still write files of its own the first time
+    assert page() == first == {"one": "Loop one", "two": "Loop two"} and worked == []
+    (ps[1] / "views" / "loop.yaml").write_text("title: Another loop\nnodes: [{id: a, label: A}]\nlinks: []\n")
+    assert page() == {"one": "Loop one", "two": "Another loop"} and worked == ["two"]
+    page(fresh=True)
+    assert sorted(worked) == ["one", "two"]

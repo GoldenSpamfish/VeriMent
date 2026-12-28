@@ -76,6 +76,17 @@ def _placed(q: Dict[str, Any]) -> np.ndarray:
     return m
 
 
+BODIES = "bodies.json"  # what SolidCraft says is in the file, written by the same run
+
+
+def names(out: Path) -> List[str]:
+    """Every body the last `export` into this folder found, drawn or not. Empty when it doesn't say."""
+    try:
+        return [str(b["name"]) for b in json.loads((Path(out) / BODIES).read_text(encoding="utf-8"))["bodies"] if b.get("name")]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
 def export(sc: Path, out: Path, *, chord: float, timeout: float = 900) -> Dict[str, Surface]:
     """All bodies of a SolidCraft file, or {} when this SolidCraft can't write them."""
     from env_core.stl_cache import find_solidcraft_cli
@@ -85,7 +96,7 @@ def export(sc: Path, out: Path, *, chord: float, timeout: float = 900) -> Dict[s
         return {}
     glb = Path(out) / "surface.glb"
     try:
-        done = subprocess.run([cli, "run", "--in", str(sc), "--out", str(glb), "--chord", f"{chord:g}", "--quiet"], capture_output=True, timeout=timeout)
+        done = subprocess.run([cli, "run", "--in", str(sc), "--out", str(glb), "--chord", f"{chord:g}", "--quiet", "--json-out", str(Path(out) / BODIES)], capture_output=True, timeout=timeout)
         return read_glb(glb) if done.returncode == 0 and glb.is_file() else {}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, struct.error):
         return {}
