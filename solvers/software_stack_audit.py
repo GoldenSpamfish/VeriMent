@@ -13,16 +13,18 @@ Tier-0 Gate-1 CDR check ensuring BEFORE ordering parts (and BEFORE running close
 
 from __future__ import annotations
 
+from functools import lru_cache
+import os
 from pathlib import Path
 import textwrap
 from typing import Any, Dict, List, Optional, Set, Tuple
-import yaml
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from env_core.fast_yaml import load_yaml_file
 from env_core.plot_style import apply_veriment_plot_style
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
@@ -47,9 +49,63 @@ def _deep_merge_compat(base: Dict[str, Any], ext: Dict[str, Any]) -> Dict[str, A
     return out
 
 
-def load_compatibility_db(project_root: Optional[Path] = None) -> Dict[str, Any]:
-    base = yaml.safe_load(COMPAT_DB_PATH.read_text(encoding="utf-8")) or {}
+def _should_skip_plots(design: Optional[DesignIR] = None, cfg: Optional[Dict[str, Any]] = None) -> bool:
+    if os.environ.get("VERIMENT_SKIP_PLOTS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if cfg and cfg.get("_skip_plots"):
+        return True
+    if design is not None:
+        if getattr(design, "_skip_plots", False):
+            return True
+        if isinstance(design.raw, dict) and design.raw.get("_skip_plots"):
+            return True
+    return False
+
+
+def _file_sig(p: Path) -> Tuple[str, int, int]:
+    try:
+        st = p.stat()
+        return (str(p.resolve()), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (str(p), -1, -1)
+
+
+@lru_cache(maxsize=32)
+def _load_compat_db_cached(
+    base_sig: Tuple[str, int, int],
+    overlay_sigs: Tuple[Tuple[str, int, int], ...],
+) -> Dict[str, Any]:
+    base = load_yaml_file(COMPAT_DB_PATH, copy_result=False) or {}
+    if not overlay_sigs:
+        return base
+    merged = base
     overlay_errors: List[Dict[str, str]] = []
+    for yp_str, _mtime, _sz in overlay_sigs:
+        yp = Path(yp_str)
+        try:
+            ext = load_yaml_file(yp, copy_result=False)
+            if ext is None:
+                continue
+            if not isinstance(ext, dict):
+                overlay_errors.append({
+                    "path": str(yp),
+                    "error": f"Expected YAML mapping at root, got {type(ext).__name__}",
+                })
+                continue
+            merged = _deep_merge_compat(merged, ext)
+        except Exception as exc:
+            overlay_errors.append({
+                "path": str(yp),
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+    if overlay_errors:
+        if merged is base:
+            merged = dict(base)
+        merged["_overlay_errors"] = overlay_errors
+    return merged
+
+
+def load_compatibility_db(project_root: Optional[Path] = None) -> Dict[str, Any]:
     overlay_dirs: List[Path] = []
     try:
         from env_core.user_profile import get_personal_workspace_dir
@@ -59,28 +115,14 @@ def load_compatibility_db(project_root: Optional[Path] = None) -> Dict[str, Any]
         pass
     if project_root is not None:
         overlay_dirs.append(Path(project_root) / "software_stacks")
+
+    overlay_sigs: List[Tuple[str, int, int]] = []
     for sdir in overlay_dirs:
         if sdir.exists():
             for yp in sorted(sdir.glob("*.yaml")):
-                try:
-                    ext = yaml.safe_load(yp.read_text(encoding="utf-8"))
-                    if ext is None:
-                        continue
-                    if not isinstance(ext, dict):
-                        overlay_errors.append({
-                            "path": str(yp),
-                            "error": f"Expected YAML mapping at root, got {type(ext).__name__}",
-                        })
-                        continue
-                    base = _deep_merge_compat(base, ext)
-                except Exception as exc:
-                    overlay_errors.append({
-                        "path": str(yp),
-                        "error": f"{type(exc).__name__}: {exc}",
-                    })
-    if overlay_errors:
-        base["_overlay_errors"] = overlay_errors
-    return base
+                overlay_sigs.append(_file_sig(yp))
+
+    return _load_compat_db_cached(_file_sig(COMPAT_DB_PATH), tuple(overlay_sigs))
 
 
 def _ver_tuple(v: str) -> Tuple[int, ...]:
@@ -702,7 +744,7 @@ def _render_single_status_chart(
     """Render a clean single-chart Veriment light-theme status matrix PNG with zero text clipping."""
     n_rows = max(len(labels), 1)
     fig_h = max(3.6, 0.50 * n_rows + 1.45)
-    fig, ax = plt.subplots(figsize=(7.6, fig_h), dpi=150)
+    fig, ax = plt.subplots(figsize=(7.6, fig_h), dpi=100)
     pal = apply_veriment_plot_style(
         fig,
         ax,
@@ -739,7 +781,7 @@ def _render_single_status_chart(
 
     fig.tight_layout()
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_png, facecolor=pal["fig_bg"])
+    fig.savefig(out_png, dpi=100, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
     plt.close(fig)
 
 
@@ -792,37 +834,38 @@ def run_software_stack_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]
         overall = Status.PASS
 
     # Strictly 1 chart per image using Veriment plot_style (light default, zero clipping)
-    plot_path = out_dir / "software_compatibility_matrix.png"
-    _render_single_status_chart(
-        plot_path,
-        title=f"BOM Hardware <-> {res['firmware_id'].upper()} Driver & Bus Audit",
-        labels=[f"{p['id']} [{p.get('bus', '?')}]" for p in periph_results],
-        statuses=[p["status"] for p in periph_results],
-        annotations=[
-            (", ".join(p.get("observes") or []) or "actuator / comm")
-            if p["status"] != "FAIL"
-            else (p.get("note") or "Incompatible")
-            for p in periph_results
-        ],
-        empty_note="No peripherals declared",
-    )
-
-    artifacts = [ArtifactRef("BOM Hardware & Driver Compatibility", str(plot_path), "image")]
-    if mode_results:
-        obs_plot_path = out_dir / "software_observability_matrix.png"
-        m_keys = list(mode_results.keys())
+    artifacts: List[ArtifactRef] = []
+    if not _should_skip_plots(design, design.software):
+        plot_path = out_dir / "software_compatibility_matrix.png"
         _render_single_status_chart(
-            obs_plot_path,
-            title=f"Sensor Observability ({n_modes_obs}/{n_modes}) — {res['dev_burden']}",
-            labels=m_keys,
-            statuses=[mode_results[k]["status"] for k in m_keys],
+            plot_path,
+            title=f"BOM Hardware <-> {res['firmware_id'].upper()} Driver & Bus Audit",
+            labels=[f"{p['id']} [{p.get('bus', '?')}]" for p in periph_results],
+            statuses=[p["status"] for p in periph_results],
             annotations=[
-                "OBSERVABLE" if mode_results[k]["observable"] else f"MISSING: {', '.join(mode_results[k]['missing_states'])}"
-                for k in m_keys
+                (", ".join(p.get("observes") or []) or "actuator / comm")
+                if p["status"] != "FAIL"
+                else (p.get("note") or "Incompatible")
+                for p in periph_results
             ],
-            empty_note="No closed-loop modes declared",
+            empty_note="No peripherals declared",
         )
-        artifacts.append(ArtifactRef("Control-Mode Sensor Observability", str(obs_plot_path), "image"))
+        artifacts.append(ArtifactRef("BOM Hardware & Driver Compatibility", str(plot_path), "image"))
+        if mode_results:
+            obs_plot_path = out_dir / "software_observability_matrix.png"
+            m_keys = list(mode_results.keys())
+            _render_single_status_chart(
+                obs_plot_path,
+                title=f"Sensor Observability ({n_modes_obs}/{n_modes}) — {res['dev_burden']}",
+                labels=m_keys,
+                statuses=[mode_results[k]["status"] for k in m_keys],
+                annotations=[
+                    "OBSERVABLE" if mode_results[k]["observable"] else f"MISSING: {', '.join(mode_results[k]['missing_states'])}"
+                    for k in m_keys
+                ],
+                empty_note="No closed-loop modes declared",
+            )
+            artifacts.append(ArtifactRef("Control-Mode Sensor Observability", str(obs_plot_path), "image"))
 
     metrics = [
         Metric("Controller <-> Firmware Target", f"{res['controller_id']} -> {res['firmware_id']} ({res['target_name']})", "", "Supported",

@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 from pathlib import Path
 import tempfile
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import matplotlib
 matplotlib.use("Agg")
@@ -43,7 +44,25 @@ from solvers.tolerance_sim import (
 )
 
 
-def _clone_design(design: DesignIR) -> DesignIR:
+def _should_skip_plots(design: Optional[DesignIR] = None, cfg: Optional[Dict[str, Any]] = None) -> bool:
+    if os.environ.get("VERIMENT_SKIP_PLOTS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if cfg and cfg.get("_skip_plots"):
+        return True
+    if design is not None:
+        if getattr(design, "_skip_plots", False):
+            return True
+        if isinstance(design.raw, dict) and design.raw.get("_skip_plots"):
+            return True
+    return False
+
+
+def _clone_design(design: DesignIR, *, deepcopy_sections: Optional[set[str]] = None) -> DesignIR:
+    def _sec(name: str, val: Any) -> Any:
+        if deepcopy_sections is None or name in deepcopy_sections:
+            return copy.deepcopy(val)
+        return val
+
     return DesignIR(
         project_id=design.project_id,
         name=design.name,
@@ -52,17 +71,17 @@ def _clone_design(design: DesignIR) -> DesignIR:
         manifest_path=design.manifest_path,
         project_root=design.project_root,
         description=design.description,
-        requirements=copy.deepcopy(design.requirements),
-        mechanical=copy.deepcopy(design.mechanical),
-        electronics=copy.deepcopy(design.electronics),
-        software=copy.deepcopy(design.software),
-        harness=copy.deepcopy(design.harness),
-        thermal=copy.deepcopy(design.thermal),
-        fluids=copy.deepcopy(design.fluids),
-        tolerance=copy.deepcopy(design.tolerance),
-        bom_staging=copy.deepcopy(design.bom_staging),
-        visuals=copy.deepcopy(design.visuals),
-        raw=copy.deepcopy(design.raw),
+        requirements=_sec("requirements", design.requirements),
+        mechanical=_sec("mechanical", design.mechanical),
+        electronics=_sec("electronics", design.electronics),
+        software=_sec("software", design.software),
+        harness=_sec("harness", design.harness),
+        thermal=_sec("thermal", design.thermal),
+        fluids=_sec("fluids", design.fluids),
+        tolerance=_sec("tolerance", design.tolerance),
+        bom_staging=_sec("bom_staging", design.bom_staging),
+        visuals=_sec("visuals", design.visuals),
+        raw=_sec("raw", design.raw),
     )
 
 
@@ -176,7 +195,9 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
         #           (NO fuse-trip clamping and NO UVLO min_load_v relaxation!)
         # ------------------------------------------------------------------
         if design.harness and design.harness.get("branches"):
-            d_har = _clone_design(design)
+            d_har = _clone_design(design, deepcopy_sections={"harness"})
+            d_har._skip_plots = True  # type: ignore[attr-defined]
+            d_har.harness["_skip_plots"] = True
             d_har.harness["copper_temp_c"] = 80.0
             d_har.harness["pack_internal_resistance_ohm"] = float(d_har.harness.get("pack_internal_resistance_ohm", 0.036)) * 1.40
             for br in d_har.harness["branches"]:
@@ -211,7 +232,9 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
         # Stress 3: Pressure Hull 115% Overshoot Depth + 0.85x Ovality + 0.95x Thin Wall
         # ------------------------------------------------------------------
         if design.fluids and design.fluids.get("pressure_hull"):
-            d_ph = _clone_design(design)
+            d_ph = _clone_design(design, deepcopy_sections={"requirements", "fluids"})
+            d_ph._skip_plots = True  # type: ignore[attr-defined]
+            d_ph.fluids["pressure_hull"]["_skip_plots"] = True
             target_d = float(d_ph.requirements.get("target_depth_m", 40.0))
             req_sf_nom = float(design.requirements.get("min_hull_depth_sf", 2.0))
             stress_sf_floor = max(1.50, round(0.75 * req_sf_nom, 2))
@@ -332,42 +355,45 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
         return []
 
     # Render true signed-margin horizontal bar chart styled via env_core.plot_style (SOL-34)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    plot_path = out_dir / "adversarial_stress_suite.png"
-    theme = "dark"
-    pal = get_palette(theme)
-    fig, ax = plt.subplots(figsize=(7.6, max(4.0, 0.62 * len(scenarios) + 1.8)), dpi=150)
-    apply_veriment_plot_style(
-        fig,
-        ax,
-        theme=theme,
-        title="Adversarial Off-Nominal Holdout Stress Margins",
-        xlabel="Normalized Stress Margin  (< 0 = Fail, >= 0 = Survives)",
-        grid_axis="x",
-        despine_top_right=True,
-    )
+    artifacts: List[ArtifactRef] = []
+    if not _should_skip_plots(design):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        plot_path = out_dir / "adversarial_stress_suite.png"
+        theme = "dark"
+        pal = get_palette(theme)
+        fig, ax = plt.subplots(figsize=(7.6, max(4.0, 0.62 * len(scenarios) + 1.8)), dpi=100)
+        apply_veriment_plot_style(
+            fig,
+            ax,
+            theme=theme,
+            title="Adversarial Off-Nominal Holdout Stress Margins",
+            xlabel="Normalized Stress Margin  (< 0 = Fail, >= 0 = Survives)",
+            grid_axis="x",
+            despine_top_right=True,
+        )
 
-    col_map = {"PASS": pal["tertiary"], "WARN": "#f2a93b", "MARGINAL": "#f2a93b", "FAIL": "#ef4444"}
-    yy = np.arange(len(scenarios))
-    margins = [float(s.get("margin", 0.0)) for s in scenarios]
-    cols = [col_map.get(s["status"], pal["bar_muted"]) for s in scenarios]
-    ax.barh(yy, margins, color=cols, alpha=0.92, height=0.56, edgecolor="none")
-    ax.axvline(0.0, color=pal["limit"], ls="--", lw=1.3, label="Survival Limit (0.0)")
-    ax.set_yticks(yy)
-    ax.set_yticklabels([s["name"] for s in scenarios], fontsize=9.0, color=pal["fg"])
-    ax.invert_yaxis()
-    m_lo = min(min(margins, default=0.0) - 0.35, -0.5)
-    m_hi = max(max(margins, default=0.0) + 0.55, 1.0)
-    span_m = max(m_hi - m_lo, 1.0)
-    ax.set_xlim(m_lo, m_hi + 0.25 * span_m)
-    pad = 0.02 * span_m
-    for i, (s, mv) in enumerate(zip(scenarios, margins)):
-        x_txt = mv + pad if mv >= 0.0 else pad
-        ax.text(x_txt, i, f"{s['status']} ({mv:+.2f})", va="center", ha="left", color=pal["fg"], fontsize=8.6, fontweight="bold")
-    ax.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
-    fig.tight_layout()
-    fig.savefig(plot_path, dpi=150, facecolor=pal["fig_bg"])
-    plt.close(fig)
+        col_map = {"PASS": pal["tertiary"], "WARN": "#f2a93b", "MARGINAL": "#f2a93b", "FAIL": "#ef4444"}
+        yy = np.arange(len(scenarios))
+        margins = [float(s.get("margin", 0.0)) for s in scenarios]
+        cols = [col_map.get(s["status"], pal["bar_muted"]) for s in scenarios]
+        ax.barh(yy, margins, color=cols, alpha=0.92, height=0.56, edgecolor="none")
+        ax.axvline(0.0, color=pal["limit"], ls="--", lw=1.3, label="Survival Limit (0.0)")
+        ax.set_yticks(yy)
+        ax.set_yticklabels([s["name"] for s in scenarios], fontsize=9.0, color=pal["fg"])
+        ax.invert_yaxis()
+        m_lo = min(min(margins, default=0.0) - 0.35, -0.5)
+        m_hi = max(max(margins, default=0.0) + 0.55, 1.0)
+        span_m = max(m_hi - m_lo, 1.0)
+        ax.set_xlim(m_lo, m_hi + 0.25 * span_m)
+        pad = 0.02 * span_m
+        for i, (s, mv) in enumerate(zip(scenarios, margins)):
+            x_txt = mv + pad if mv >= 0.0 else pad
+            ax.text(x_txt, i, f"{s['status']} ({mv:+.2f})", va="center", ha="left", color=pal["fg"], fontsize=8.6, fontweight="bold")
+        ax.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
+        fig.tight_layout()
+        fig.savefig(plot_path, dpi=100, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
+        plt.close(fig)
+        artifacts.append(ArtifactRef("Adversarial Stress-Test Survival Dashboard", str(plot_path), "image"))
 
     n_pass = sum(1 for s in scenarios if s["status"] == "PASS")
     n_fail = sum(1 for s in scenarios if s["status"] == "FAIL")
@@ -387,7 +413,7 @@ def run_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> List[GradeC
             confidence_note="Immutable perturbations (+10°C thermal, 20% SoC 1.4x ESR, 115% pressure/ovality, 1024x +15%σ tolerances, plus optional project fault hooks).",
             metrics=metrics,
             culprits=culprits,
-            artifacts=[ArtifactRef("Adversarial Stress-Test Survival Dashboard", str(plot_path), "image")],
+            artifacts=artifacts,
             raw={"scenarios": scenarios},
         )
     ]

@@ -31,6 +31,49 @@ _NAME = re.compile(r"[A-Za-z_]\w{0,60}")
 _VALUE = re.compile(r"[\w\s.+\-*/()]{1,80}")
 _write_lock = threading.Lock()  # one apply or undo at a time
 _EXPORT_SNAPSHOT_SUPPORTED: Dict[str, bool] = {}
+_EXPORT_PROBE_LOCK = threading.Lock()
+
+# In-memory cache of parsed edit history files keyed by `(path_str, mtime_ns, size)`
+_HISTORY_CACHE_LOCK = threading.Lock()
+_HISTORY_CACHE: Dict[Tuple[str, int, int], Dict[str, Any]] = {}
+_HISTORY_CACHE_MAX = 256
+
+# In-memory cache of unchanged `old` snapshots keyed by `(resolved_path, mtime_ns, size)`
+_OLD_SNAP_LOCK = threading.Lock()
+_OLD_SNAP_CACHE: Dict[Tuple[str, int, int], Dict[str, Any]] = {}
+_OLD_SNAP_MAX = 16
+
+# In-memory staged rebuilt `.sc` bytes from `preview()` for zero-rebuild `apply()`
+# Key: `(resolved_path, mtime_ns, size, part_sha, sorted_changes_tuple)` -> raw `.sc` bytes
+_STAGED_LOCK = threading.Lock()
+_STAGED_PREVIEW_CACHE: Dict[Tuple[str, int, int, str, Tuple[Tuple[str, str], ...]], bytes] = {}
+_STAGED_MAX_ENTRIES = 8
+_STAGED_MAX_TOTAL_BYTES = 32 * 1024 * 1024
+
+
+def _sc_env() -> Dict[str, str]:
+    """Environment for headless SolidCraft CLI save/edit calls (avoids ~2s Vulkan thumbnail init)."""
+    env = dict(os.environ)
+    env.setdefault("SOLIDCRAFT_GPU", "cpu")
+    return env
+
+
+def _store_staged_preview(key: Tuple[str, int, int, str, Tuple[Tuple[str, str], ...]], data: bytes) -> None:
+    if not data or len(data) > _STAGED_MAX_TOTAL_BYTES:
+        return
+    with _STAGED_LOCK:
+        _STAGED_PREVIEW_CACHE.pop(key, None)
+        while len(_STAGED_PREVIEW_CACHE) >= _STAGED_MAX_ENTRIES or (
+            sum(len(v) for v in _STAGED_PREVIEW_CACHE.values()) + len(data) > _STAGED_MAX_TOTAL_BYTES
+            and _STAGED_PREVIEW_CACHE
+        ):
+            _STAGED_PREVIEW_CACHE.pop(next(iter(_STAGED_PREVIEW_CACHE)))
+        _STAGED_PREVIEW_CACHE[key] = data
+
+
+def _pop_staged_preview(key: Tuple[str, int, int, str, Tuple[Tuple[str, str], ...]]) -> Optional[bytes]:
+    with _STAGED_LOCK:
+        return _STAGED_PREVIEW_CACHE.pop(key, None)
 
 
 class EditError(ValueError):
@@ -41,10 +84,11 @@ def _guard(root: Path, part: Path) -> None:
     """Not a file somebody else has, and not a released one."""
     from env_core import cad_repo
 
-    sync.refuse_if_held(root, part)
+    if cad_repo._may_have_sync_locks(root):
+        sync.refuse_if_held(root, part)
 
     try:
-        cad_repo.guard(root, part)
+        cad_repo._guard_release_only(root, part)
     except cad_repo.CadError as exc:
         raise EditError(str(exc)) from None
 
@@ -52,10 +96,16 @@ def _guard(root: Path, part: Path) -> None:
 def _released(root: Path, p: Path) -> bool:
     from env_core import cad_repo
 
+    if not (Path(root) / "revisions").is_dir():
+        return False
     return p.is_relative_to(root) and cad_repo.state_of(root, p.relative_to(root).as_posix())["state"] == "released"
 
 
 def _held_by_other(root: Path, p: Path) -> bool:
+    from env_core import cad_repo
+
+    if not cad_repo._may_have_sync_locks(root):
+        return False
     try:
         sync.refuse_if_held(root, p)
         return False
@@ -115,14 +165,26 @@ def _reason(r: subprocess.CompletedProcess, fallback: str) -> str:
     return re.sub(r"^error: (\S.*?\.sc: )?", "", text)[:400]
 
 
-def _snapshot_via_run(exe: str, part: Path, out: Path, flags: List[str]) -> Dict[str, Any]:
+def _snapshot_via_run(
+    exe: str,
+    part: Path,
+    out: Path,
+    flags: List[str],
+    *,
+    save_sc: Optional[Path] = None,
+    write_out: bool = True,
+) -> Dict[str, Any]:
     """Fallback snapshot builder for SolidCraft CLI builds without `export-snapshot` (e.g. 0.52.x)."""
     glb = out.with_suffix(".glb")
     jout = out.with_suffix(".eval.json")
+    cmd = [exe, "run", str(part), "--out", str(glb), "--chord", str(cad_model.CHORD_MM), "--json-out", str(jout), "--quiet", *flags]
+    if save_sc is not None:
+        cmd.extend(["--save", str(save_sc)])
     try:
         r = subprocess.run(
-            [exe, "run", str(part), "--out", str(glb), "--chord", str(cad_model.CHORD_MM), "--json-out", str(jout), "--quiet", *flags],
+            cmd,
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
+            env=_sc_env(),
         )
         if r.returncode != 0 or not glb.is_file():
             raise EditError("SolidCraft can't rebuild the part: " + _reason(r, "no reason given"))
@@ -142,15 +204,23 @@ def _snapshot_via_run(exe: str, part: Path, out: Path, flags: List[str]) -> Dict
         for bname, surf in surfaces.items():
             mesh = cad_surface.solid(surf)
             meta = ev_by_name.get(bname) or {}
+            closed = bool(meta["closed"]) if "closed" in meta else bool(mesh.is_watertight)
+            if write_out:
+                pos_val: Any = mesh.vertices.tolist()
+                tri_val: Any = mesh.faces.tolist()
+            else:
+                pos_val = np.asarray(mesh.vertices, dtype=np.float64)
+                tri_val = np.asarray(mesh.faces, dtype=np.int64)
             bodies.append({
                 "name": bname,
-                "positions": mesh.vertices.tolist(),
-                "closed": bool(meta.get("closed", mesh.is_watertight)),
+                "positions": pos_val,
+                "closed": closed,
                 "face_count": int(meta.get("faces") or 1),
-                "faces": [{"triangles": mesh.faces.tolist()}],
+                "faces": [{"triangles": tri_val}],
             })
         snap = {"bodies": bodies, "failures": list(ev.get("failures") or [])}
-        out.write_text(json.dumps(snap), encoding="utf-8")
+        if write_out:
+            out.write_text(json.dumps(snap), encoding="utf-8")
         return snap
     finally:
         glb.unlink(missing_ok=True)
@@ -158,12 +228,32 @@ def _snapshot_via_run(exe: str, part: Path, out: Path, flags: List[str]) -> Dict
 
 
 def _snapshot(part: Path, out: Path, changes: Dict[str, str]) -> Dict[str, Any]:
-    from cad_adapters.solidcraft.engine.sc_client import resolve_solidcraft_exe
+    return _snapshot_impl(part, out, changes, save_sc=None, write_out=True)
+
+
+def _snapshot_impl(
+    part: Path,
+    out: Path,
+    changes: Dict[str, str],
+    *,
+    save_sc: Optional[Path] = None,
+    write_out: bool = True,
+) -> Dict[str, Any]:
+    from cad_adapters.solidcraft.engine.sc_client import get_solidcraft_version, resolve_solidcraft_exe
 
     exe = resolve_solidcraft_exe()
     flags = [x for k, v in changes.items() for x in ("--param", f"{k}={v}")]
-    if _EXPORT_SNAPSHOT_SUPPORTED.get(exe) is False:
-        return _snapshot_via_run(exe, part, out, flags)
+    supported = _EXPORT_SNAPSHOT_SUPPORTED.get(exe)
+    if supported is None and save_sc is None:
+        with _EXPORT_PROBE_LOCK:
+            supported = _EXPORT_SNAPSHOT_SUPPORTED.get(exe)
+            if supported is None:
+                ver = get_solidcraft_version(exe)
+                if ver != (0, 0, 0) and ver < (0, 60, 0):
+                    _EXPORT_SNAPSHOT_SUPPORTED[exe] = False
+                    supported = False
+    if supported is False or save_sc is not None:
+        return _snapshot_via_run(exe, part, out, flags, save_sc=save_sc, write_out=write_out)
     r = subprocess.run(
         [exe, "export-snapshot", str(part), "--out", str(out), "--tolerance", str(cad_model.CHORD_MM), *flags],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
@@ -174,8 +264,11 @@ def _snapshot(part: Path, out: Path, changes: Dict[str, str]) -> Dict[str, Any]:
     err_low = ((r.stderr or "") + " " + (r.stdout or "")).lower()
     if "usage:" in err_low or "unrecognized" in err_low or "unknown command" in err_low:
         _EXPORT_SNAPSHOT_SUPPORTED[exe] = False
-        return _snapshot_via_run(exe, part, out, flags)
+        return _snapshot_via_run(exe, part, out, flags, save_sc=save_sc, write_out=write_out)
     raise EditError("SolidCraft can't rebuild the part: " + _reason(r, "no reason given"))
+
+
+_ORIG_SNAPSHOT = _snapshot
 
 
 def _run(sc_in: Path, sc_out: Path, command: str, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -185,11 +278,15 @@ def _run(sc_in: Path, sc_out: Path, command: str, params: Dict[str, Any]) -> Dic
         [resolve_solidcraft_exe(), "run", "-", "--in", str(sc_in), "--save", str(sc_out), "--results", "--quiet"],
         input=json.dumps({"commands": [{"command": command, "params": params}]}),
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
+        env=_sc_env(),
     )
     if r.returncode != 0 or not sc_out.is_file():
         raise EditError("SolidCraft can't make the change: " + _reason(r, "no reason given"))
     got = json.loads(r.stdout)
     return got[-1] if isinstance(got, list) and got else {}
+
+
+_ORIG_RUN = _run
 
 
 def _measure(snap: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -198,15 +295,25 @@ def _measure(snap: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
 
     info, meshes = {}, {}
     for b in snap.get("bodies") or []:
-        tris = [t for f in b.get("faces") or [] for t in f.get("triangles") or []]
-        m = trimesh.Trimesh(np.asarray(b["positions"], dtype=float), np.asarray(tris, dtype=np.int64), process=False)
+        faces_list = b.get("faces") or []
+        if len(faces_list) == 1 and isinstance(faces_list[0].get("triangles"), np.ndarray):
+            tris_arr = np.asarray(faces_list[0]["triangles"], dtype=np.int64)
+        elif faces_list and all(isinstance(f.get("triangles"), np.ndarray) for f in faces_list):
+            non_empty = [np.asarray(f["triangles"], dtype=np.int64) for f in faces_list if len(f["triangles"])]
+            tris_arr = np.concatenate(non_empty, axis=0) if non_empty else np.zeros((0, 3), dtype=np.int64)
+        else:
+            tris = [t for f in faces_list for t in f.get("triangles") or []]
+            tris_arr = np.asarray(tris, dtype=np.int64)
+        pos = b["positions"]
+        pos_arr = pos if (isinstance(pos, np.ndarray) and pos.dtype == np.float64) else np.asarray(pos, dtype=float)
+        m = trimesh.Trimesh(pos_arr, tris_arr, process=False)
         meshes[b["name"]] = m
         ext = [round(float(x), 3) for x in m.extents] if m.extents is not None else [0.0, 0.0, 0.0]
         vol = round(abs(float(m.volume)), 1) if m.extents is not None else 0.0
         info[b["name"]] = {
             "size_mm": ext,
             "volume_mm3": vol,
-            "faces": int(b.get("face_count") or len(b.get("faces") or [])),
+            "faces": int(b.get("face_count") or len(faces_list)),
             "closed": bool(b.get("closed")),
         }
     return info, meshes
@@ -248,22 +355,77 @@ def build_script(root: Path, part: Path) -> str:
 
 def preview(root: Path, part: Path, changes: Dict[str, str]) -> Dict[str, Any]:
     root = Path(root).resolve()
+    part = Path(part).resolve()
     known = cad_context.parameter_values(part)
     missing = [k for k in changes if k not in known]
     if missing:
         raise EditError(f"This part has no dimension called {', '.join(missing[:4])}")
+    st = part.stat()
     sha = _sha(part)
-    with tempfile.TemporaryDirectory(prefix="veriment_edit_", ignore_cleanup_errors=True) as td, ThreadPoolExecutor(2) as ex:
-        old = ex.submit(_snapshot, part, Path(td) / "a.json", {})
-        new = ex.submit(_snapshot, part, Path(td) / "b.json", changes)
-        old, new = old.result(), new.result()
-    before, _ = _measure(old)
+    use_default_snap = _snapshot is _ORIG_SNAPSHOT
+    old_cache_key = (str(part), st.st_mtime_ns, st.st_size)
+    cached_before: Optional[Dict[str, Any]] = None
+    if use_default_snap:
+        with _OLD_SNAP_LOCK:
+            hit = _OLD_SNAP_CACHE.get(old_cache_key)
+            if hit is not None:
+                cached_before = dict(hit)
+
+    # Stage the rebuilt `.sc` file during preview when running real SolidCraft on a self-contained part
+    # so `apply()` can atomically install it with zero redundant SolidCraft CLI spawn!
+    can_stage = use_default_snap and bool(changes) and not cad_context._document(part).get("links")
+    staged_bytes: Optional[bytes] = None
+    with tempfile.TemporaryDirectory(prefix="veriment_edit_", ignore_cleanup_errors=True) as td:
+        save_sc = (Path(td) / part.name) if can_stage else None
+        if cached_before is not None:
+            new = (
+                _snapshot_impl(part, Path(td) / "b.json", changes, save_sc=save_sc, write_out=False)
+                if use_default_snap
+                else _snapshot(part, Path(td) / "b.json", changes)
+            )
+            before = cached_before
+        else:
+            with ThreadPoolExecutor(2) as ex:
+                fut_old = (
+                    ex.submit(_snapshot_impl, part, Path(td) / "a.json", {}, write_out=False)
+                    if use_default_snap
+                    else ex.submit(_snapshot, part, Path(td) / "a.json", {})
+                )
+                fut_new = (
+                    ex.submit(_snapshot_impl, part, Path(td) / "b.json", changes, save_sc=save_sc, write_out=False)
+                    if use_default_snap
+                    else ex.submit(_snapshot, part, Path(td) / "b.json", changes)
+                )
+                old, new = fut_old.result(), fut_new.result()
+            before, _ = _measure(old)
+            if use_default_snap:
+                with _OLD_SNAP_LOCK:
+                    if len(_OLD_SNAP_CACHE) >= _OLD_SNAP_MAX:
+                        _OLD_SNAP_CACHE.pop(next(iter(_OLD_SNAP_CACHE)))
+                    _OLD_SNAP_CACHE[old_cache_key] = dict(before)
+        if save_sc is not None and save_sc.is_file():
+            try:
+                raw_sc = save_sc.read_bytes()
+                if raw_sc:
+                    staged_bytes = raw_sc
+            except OSError:
+                staged_bytes = None
+
     after, meshes = _measure(new)
     blockers, warnings = compare(before, after, new.get("failures") or [])
+    if staged_bytes is not None and not blockers:
+        stage_key = (str(part), st.st_mtime_ns, st.st_size, sha, tuple(sorted(changes.items())))
+        _store_staged_preview(stage_key, staged_bytes)
+
     bodies: List[Dict[str, Any]] = []
-    for m in cad_model.find_models(root):
+    models = cad_model.find_models(root)
+    asm_paths: List[Path] = []
+    for m in models:
+        insts = cad_context.instances(root, m["path"], part)
+        if m["path"] != part and insts:
+            asm_paths.append(m["path"])
         placed, colors = {}, cad_model._colors(m["path"])
-        for name, src, at in cad_context.instances(root, m["path"], part):
+        for name, src, at in insts:
             if src in meshes and src in before and before[src] != after[src] or src in meshes and src not in before:
                 placed[name] = meshes[src].copy().apply_transform(at)
         if placed:
@@ -277,7 +439,7 @@ def preview(root: Path, part: Path, changes: Dict[str, str]) -> Dict[str, Any]:
         "part_file": part.relative_to(root).as_posix(), "part_sha": sha,
         "changes": [{"param": k, "old": known[k], "new": v} for k, v in changes.items()],
         "before": before, "after": after, "blockers": blockers, "warnings": warnings,
-        "assemblies": [a.relative_to(root).as_posix() for a in _assemblies(root, part)],
+        "assemblies": [a.relative_to(root).as_posix() for a in asm_paths],
         "script": script, "scenes": bodies,
     }
 
@@ -325,11 +487,20 @@ def apply(root: Path, live_dir: Path, done: Dict[str, Any]) -> Dict[str, Any]:
         drawn = [m for m in cad_model.find_models(root) if cad_model.model_status(live_dir, m)["state"] == "ready"]
         backups = {p: snapshot_design(p, tag="pre_dimension_edit") for p in files}
         try:
+            changes_map = {c["param"]: c["new"] for c in done["changes"]}
+            staged_bytes: Optional[bytes] = None
+            if _run is _ORIG_RUN:
+                st_cur = part.stat()
+                stage_key = (str(part), st_cur.st_mtime_ns, st_cur.st_size, done["part_sha"], tuple(sorted(changes_map.items())))
+                staged_bytes = _pop_staged_preview(stage_key)
             with tempfile.TemporaryDirectory(prefix=".veriment_edit_", dir=part.parent, ignore_cleanup_errors=True) as td:
                 tmp = Path(td) / part.name
-                got = _run(part, tmp, "parameters.change", {"changes": {c["param"]: c["new"] for c in done["changes"]}})
-                if got.get("errors"):
-                    raise EditError(f"SolidCraft reported: {str(got['errors'])[:300]}")
+                if staged_bytes is not None:
+                    tmp.write_bytes(staged_bytes)
+                else:
+                    got = _run(part, tmp, "parameters.change", {"changes": changes_map})
+                    if got.get("errors"):
+                        raise EditError(f"SolidCraft reported: {str(got['errors'])[:300]}")
                 _replace_file(tmp, part)
             for asm in assemblies:
                 refresh_links(asm, cad_context.linked_components(root, asm, part))
@@ -405,9 +576,52 @@ def undo(root: Path, live_dir: Path, edit_id: str) -> Dict[str, Any]:
     return edit
 
 
-def history(live_dir: Path) -> List[Dict[str, Any]]:
+def _copy_edit(doc: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(doc)
+    changes = out.get("changes")
+    if isinstance(changes, list):
+        out["changes"] = [dict(c) if isinstance(c, dict) else c for c in changes]
+    warnings = out.get("warnings")
+    if isinstance(warnings, list):
+        out["warnings"] = list(warnings)
+    files = out.get("files")
+    if isinstance(files, list):
+        out["files"] = [dict(f) if isinstance(f, dict) else f for f in files]
+    return out
+
+
+def history(live_dir: Path, *, limit: int = 50) -> List[Dict[str, Any]]:
     d = Path(live_dir) / "edits"
-    return [e for e in (_safe_read_json(p) for p in sorted(d.glob("*.json"), reverse=True)[:50]) if e] if d.is_dir() else []
+    entries: List[Tuple[str, str, int, int]] = []
+    try:
+        with os.scandir(d) as it:
+            for ent in it:
+                name = ent.name
+                if name.endswith(".json") and ent.is_file():
+                    try:
+                        st = ent.stat()
+                    except OSError:
+                        continue
+                    entries.append((name, ent.path, st.st_mtime_ns, st.st_size))
+    except OSError:
+        return []
+    entries.sort(key=lambda x: x[0], reverse=True)
+    out: List[Dict[str, Any]] = []
+    for _, path_str, mtime_ns, size in entries[:limit]:
+        key = (path_str, mtime_ns, size)
+        with _HISTORY_CACHE_LOCK:
+            hit = _HISTORY_CACHE.get(key)
+        if hit is not None:
+            out.append(_copy_edit(hit))
+            continue
+        doc = _safe_read_json(Path(path_str))
+        if doc:
+            with _HISTORY_CACHE_LOCK:
+                if len(_HISTORY_CACHE) >= _HISTORY_CACHE_MAX:
+                    _HISTORY_CACHE.pop(next(iter(_HISTORY_CACHE)))
+                _HISTORY_CACHE[key] = doc
+            out.append(_copy_edit(doc))
+    return out
 
 
 # ---------------------------------------------------------------------------

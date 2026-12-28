@@ -34,6 +34,7 @@ import zlib
 import yaml
 
 from env_core import cad_context, cad_model, sc_git_filter
+from env_core.fast_yaml import load_yaml_file, safe_dump as _fast_yaml_dump, safe_load as _fast_yaml_load
 
 FILTER = "veriment-cad"
 RULE = f"*.sc   binary diff=solidcraft filter={FILTER}"
@@ -93,7 +94,62 @@ def _text(root: Path, *args: str) -> str:
     return (_git(root, *args) or b"").decode("utf-8", "replace").strip("\n")
 
 
+def _find_git_dir(root: Path) -> Optional[Path]:
+    """Walk parents from `root` to find `.git` without spawning a `git` subprocess."""
+    cur = Path(root).resolve()
+    while True:
+        g = cur / ".git"
+        if g.exists():
+            if g.is_dir():
+                return g
+            try:
+                txt = g.read_text(encoding="utf-8", errors="replace").strip()
+                if txt.startswith("gitdir:"):
+                    gd = Path(txt[len("gitdir:"):].strip())
+                    if not gd.is_absolute():
+                        gd = (cur / gd).resolve()
+                    return gd if gd.is_dir() else g
+            except OSError:
+                return g
+            return g
+        if cur.parent == cur:
+            return None
+        cur = cur.parent
+
+
+def _may_have_sync_locks(root: Path) -> bool:
+    """Fast filesystem check: True only if `root` is inside a Git repo that has `refs/veriment/locks`."""
+    gd = _find_git_dir(root)
+    if gd is None:
+        return False
+    if not gd.is_dir():
+        return True  # unreadable gitfile -> conservatively check via git
+    # Resolve commondir for worktrees where refs live in the shared common git dir
+    common = gd
+    commondir_file = gd / "commondir"
+    if commondir_file.is_file():
+        try:
+            rel = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+            if rel:
+                cand = Path(rel)
+                common = cand if cand.is_absolute() else (gd / cand).resolve()
+        except OSError:
+            return True
+    if (common / "refs" / "veriment" / "locks").is_file():
+        return True
+    packed = common / "packed-refs"
+    if packed.is_file():
+        try:
+            if b"refs/veriment/locks" in packed.read_bytes():
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def top(root: Path) -> Optional[Path]:
+    if _find_git_dir(root) is None:
+        return None
     t = _text(root, "rev-parse", "--show-toplevel")
     return Path(t) if t else None
 
@@ -525,7 +581,7 @@ def find(roots: Iterable[Path], q: str, limit: int = 60) -> List[Dict[str, Any]]
 def _catalog(root: Path) -> Dict[str, List[str]]:
     """What `parts.yaml` says about files, such as supplier numbers."""
     try:
-        doc = yaml.safe_load((root / "parts.yaml").read_text(encoding="utf-8")) or {}
+        doc = load_yaml_file(root / "parts.yaml", copy_result=False) or {}
     except (OSError, yaml.YAMLError, UnicodeDecodeError):
         return {}
     out: Dict[str, List[str]] = {}
@@ -603,7 +659,7 @@ def _record(root: Path, rel: str) -> Path:
 
 def _load(p: Path) -> Dict[str, Any]:
     try:
-        d = yaml.safe_load(p.read_text(encoding="utf-8"))
+        d = load_yaml_file(p, copy_result=True)
         return d if isinstance(d, dict) else {}
     except OSError:
         return {}
@@ -613,7 +669,7 @@ def _load(p: Path) -> Dict[str, Any]:
 
 def _save(p: Path, d: Dict[str, Any]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8", newline="\n")
+    p.write_text(_fast_yaml_dump(d, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8", newline="\n")
 
 
 def next_letter(last: str) -> str:
@@ -704,6 +760,8 @@ def released(root: Path) -> Dict[str, Dict[str, Any]]:
 
 
 def _held(root: Path, p: Path) -> None:
+    if not _may_have_sync_locks(root):
+        return
     from env_core import sync
 
     try:
@@ -712,20 +770,30 @@ def _held(root: Path, p: Path) -> None:
         raise CadError(str(exc)) from None
 
 
+def _guard_release_only(root: Path, p: Path) -> None:
+    """Refuse to change a released part (without re-checking sync locks)."""
+    root, p = Path(root).resolve(), Path(p).resolve()
+    if p.is_relative_to(root):
+        if not (root / "revisions").is_dir():
+            return
+        s = state_of(root, _rel(root, p))
+        if s["state"] in ("released", "changed"):
+            raise CadError(f"{p.name} is released as Rev {s['rev']}. Start Rev {s['next']} before changing it.")
+
+
 def guard(root: Path, p: Path) -> None:
     """Refuse to change a file somebody else has, or a released part."""
     root, p = Path(root).resolve(), Path(p).resolve()
     _held(root, p)
-    if p.is_relative_to(root):
-        s = state_of(root, _rel(root, p))
-        if s["state"] in ("released", "changed"):
-            raise CadError(f"{p.name} is released as Rev {s['rev']}. Start Rev {s['next']} before changing it.")
+    _guard_release_only(root, p)
 
 
 def protect(root: Path) -> None:
     """Mark files read-only that others have checked out or that are released, so SolidCraft can't save over them either.
 
     Only marks made here are taken away again."""
+    if _find_git_dir(root) is None:
+        return
     from env_core import sync
 
     root = Path(root).resolve()
@@ -790,7 +858,7 @@ def check_commit(root: Path) -> List[str]:
     for f in dict.fromkeys(folders):
         for x in _text(t, "ls-files", "--", f"{(f / 'revisions').as_posix()}/*.yaml").splitlines():
             try:
-                d = yaml.safe_load(_git(t, "show", f":{x}") or b"") or {}
+                d = _fast_yaml_load(_git(t, "show", f":{x}") or b"") or {}
             except yaml.YAMLError:
                 out.append(f"{x} can't be read. Two people may have changed it at once.")
                 continue

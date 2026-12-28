@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-import yaml
+from env_core import fast_yaml
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _LIB_DIR = _REPO_ROOT / "library"
@@ -34,7 +34,7 @@ _IP_RANK = {
 def _read_yaml(path: Path) -> Dict[str, Any]:
     if not path.is_file():
         return {}
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw = fast_yaml.load_yaml_file(path, copy_result=False)
     return raw if isinstance(raw, dict) else {}
 
 

@@ -18,6 +18,7 @@ Provides:
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import copy
 from datetime import datetime, timezone
 import gzip
@@ -55,22 +56,22 @@ def _sanitize_id(raw: str, fallback: str = "item") -> str:
 
 def _f32_b64(arr: np.ndarray) -> str:
     a = np.ascontiguousarray(arr, dtype="<f4")
-    return base64.b64encode(a.tobytes()).decode("ascii")
+    return base64.b64encode(a).decode("ascii")
 
 
 def _u32_b64(arr: np.ndarray) -> str:
     a = np.ascontiguousarray(arr, dtype="<u4")
-    return base64.b64encode(a.tobytes()).decode("ascii")
+    return base64.b64encode(a).decode("ascii")
 
 
 def _f32_gz_b64(arr: np.ndarray) -> str:
     a = np.ascontiguousarray(arr, dtype="<f4")
-    return base64.b64encode(gzip.compress(a.tobytes(), compresslevel=5)).decode("ascii")
+    return base64.b64encode(gzip.compress(a, compresslevel=1)).decode("ascii")
 
 
 def _u32_gz_b64(arr: np.ndarray) -> str:
     a = np.ascontiguousarray(arr, dtype="<u4")
-    return base64.b64encode(gzip.compress(a.tobytes(), compresslevel=5)).decode("ascii")
+    return base64.b64encode(gzip.compress(a, compresslevel=1)).decode("ascii")
 
 
 def _pack_q16_soa_gz_b64(verts: np.ndarray) -> Tuple[str, List[float], List[float]]:
@@ -81,7 +82,7 @@ def _pack_q16_soa_gz_b64(verts: np.ndarray) -> Tuple[str, List[float], List[floa
     """
     v = np.asarray(verts, dtype=np.float32).reshape(-1, 3)
     if len(v) == 0:
-        return base64.b64encode(gzip.compress(b"", compresslevel=6)).decode("ascii"), [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+        return base64.b64encode(gzip.compress(b"", compresslevel=1)).decode("ascii"), [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
     if not np.isfinite(v).all():
         v = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
     vmin = v.min(axis=0).astype(np.float64)
@@ -94,7 +95,7 @@ def _pack_q16_soa_gz_b64(verts: np.ndarray) -> Tuple[str, List[float], List[floa
         if span[ax] <= 1e-12:
             q[:, ax] = 0
     soa = np.ascontiguousarray(q.T, dtype="<u2")
-    gz_b64 = base64.b64encode(gzip.compress(soa.tobytes(), compresslevel=6)).decode("ascii")
+    gz_b64 = base64.b64encode(gzip.compress(soa, compresslevel=1)).decode("ascii")
     return gz_b64, [float(vmin[0]), float(vmin[1]), float(vmin[2])], [float(span[0]), float(span[1]), float(span[2])]
 
 
@@ -106,10 +107,10 @@ def _pack_u16_shuf_gz_b64(indices: np.ndarray) -> str:
         hi_i = int(idx_in.max())
         if lo_i < 0 or hi_i > 65535:
             raise ValueError(f"_pack_u16_shuf_gz_b64 index out of uint16 range [0, 65535]: min={lo_i}, max={hi_i}")
-    u16 = np.ascontiguousarray(idx_in, dtype=np.uint16)
-    hi = (u16 >> 8).astype(np.uint8)
-    lo = (u16 & 0xFF).astype(np.uint8)
-    return base64.b64encode(gzip.compress(hi.tobytes() + lo.tobytes(), compresslevel=6)).decode("ascii")
+    u16 = np.ascontiguousarray(idx_in, dtype="<u2")
+    raw_u8 = u16.view(np.uint8).reshape(-1, 2)
+    shuffled = np.ascontiguousarray(raw_u8.T[::-1])
+    return base64.b64encode(gzip.compress(shuffled, compresslevel=1)).decode("ascii")
 
 
 _META_CACHE_LOCK = threading.Lock()
@@ -147,13 +148,16 @@ def _atomic_write_json(path: Path, data: Dict[str, Any]) -> None:
 
 def _safe_read_json(path: Path) -> Optional[Dict[str, Any]]:
     """Read a JSON dict tolerating brief Windows atomic-replace contention."""
-    if not path.is_file():
-        return None
     for attempt in range(4):
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            with open(path, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
             return raw if isinstance(raw, dict) else None
+        except (FileNotFoundError, IsADirectoryError):
+            return None
         except PermissionError:
+            if not path.is_file():
+                return None
             time.sleep(0.003 * (attempt + 1))
         except Exception:
             return None
@@ -318,9 +322,9 @@ def _read_system_yaml_meta(project_root: Path) -> Dict[str, str]:
     if not manifest.is_file():
         return {}
     try:
-        import yaml
+        from env_core.fast_yaml import load_yaml_file
 
-        data = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+        data = load_yaml_file(manifest, copy_result=False) or {}
         if isinstance(data, dict):
             proj = data.get("project") or {}
             if isinstance(proj, dict):
@@ -614,9 +618,9 @@ def cache_viewer_lod_meshes(
         h = hashlib.blake2b(digest_size=10)
         h.update(f"{len(v)}:{len(f)}:{max_faces}:{agg}".encode("ascii"))
         if len(v) > 0:
-            h.update(v.tobytes())
+            h.update(v)
         if len(f) > 0:
-            h.update(f.tobytes())
+            h.update(f)
         return h.hexdigest()
 
     curr_fp = {k: (fingerprints[k] if (fingerprints and k in fingerprints) else _fp(m)) for k, m in bodies_full.items()}
@@ -688,40 +692,12 @@ def build_cad_scene(
     """
     import hashlib
 
-    bodies: List[Dict[str, Any]] = []
-    all_mins: List[np.ndarray] = []
-    all_maxs: List[np.ndarray] = []
+    need_bounds = bed_size_xy is not None
 
-    for idx, (name, raw_mesh) in enumerate(meshes.items()):
-        if raw_mesh is None or len(raw_mesh.faces) == 0:
-            continue
-        rgb = list(colors[name]) if (colors and name in colors) else _PALETTE_RGB[idx % len(_PALETTE_RGB)]
-        # Reuse pre-gzipped body entry across iterations when geometry + color are unchanged!
-        ckey = None
-        if body_pack_cache is not None:
-            v_r = np.ascontiguousarray(raw_mesh.vertices, dtype=np.float32)
-            f_r = np.ascontiguousarray(raw_mesh.faces, dtype=np.uint32)
-            eff_max = viewer_max_faces if (viewer_max_faces and len(raw_mesh.faces) > viewer_max_faces) else None
-            h = hashlib.blake2b(digest_size=8)
-            h.update(
-                f"q16s:{len(v_r)}:{len(f_r)}:{eff_max}:{rgb[:3]}:{bool(show_edges)}:{bool(fast_indexed)}:{float(crease_angle_deg):.4f}".encode(
-                    "ascii"
-                )
-            )
-            h.update(v_r.tobytes())
-            h.update(f_r.tobytes())
-            ckey = h.hexdigest()
-            cached = body_pack_cache.get(str(name))
-            if cached and cached[0] == ckey:
-                b_copy = dict(cached[1])
-                bodies.append(b_copy)
-                all_mins.append(raw_mesh.bounds[0])
-                all_maxs.append(raw_mesh.bounds[1])
-                continue
-
+    def _pack_one(item: Tuple[int, str, trimesh.Trimesh, List[float], Optional[str]]) -> Tuple[int, str, Optional[str], Dict[str, Any], Optional[np.ndarray], Optional[np.ndarray]]:
+        slot, name, raw_mesh, rgb, ckey = item
         mesh = decimate_cad_for_viewer(raw_mesh, max_faces=viewer_max_faces) if viewer_max_faces else raw_mesh
-        all_mins.append(mesh.bounds[0])
-        all_maxs.append(mesh.bounds[1])
+        bmin, bmax = (mesh.bounds[0], mesh.bounds[1]) if need_bounds else (None, None)
         use_idx = fast_indexed or (len(mesh.faces) > 12000)
         if use_idx:
             verts = np.asarray(mesh.vertices, dtype=np.float32)
@@ -765,9 +741,58 @@ def build_cad_scene(
                 "positions_b64": _f32_b64(pos),
                 "normals_b64": _f32_b64(nrm),
             }
-        bodies.append(b_dict)
+        return slot, str(name), ckey, b_dict, bmin, bmax
+
+    ordered_results: Dict[int, Tuple[Dict[str, Any], Optional[np.ndarray], Optional[np.ndarray]]] = {}
+    pending: List[Tuple[int, str, trimesh.Trimesh, List[float], Optional[str]]] = []
+
+    for idx, (name, raw_mesh) in enumerate(meshes.items()):
+        if raw_mesh is None or len(raw_mesh.faces) == 0:
+            continue
+        rgb = list(colors[name]) if (colors and name in colors) else _PALETTE_RGB[idx % len(_PALETTE_RGB)]
+        # Reuse pre-gzipped body entry across iterations when geometry + color are unchanged!
+        ckey = None
+        if body_pack_cache is not None:
+            v_r = np.ascontiguousarray(raw_mesh.vertices, dtype=np.float32)
+            f_r = np.ascontiguousarray(raw_mesh.faces, dtype=np.uint32)
+            eff_max = viewer_max_faces if (viewer_max_faces and len(raw_mesh.faces) > viewer_max_faces) else None
+            h = hashlib.blake2b(digest_size=8)
+            h.update(
+                f"q16s:{len(v_r)}:{len(f_r)}:{eff_max}:{rgb[:3]}:{bool(show_edges)}:{bool(fast_indexed)}:{float(crease_angle_deg):.4f}".encode(
+                    "ascii"
+                )
+            )
+            h.update(v_r)
+            h.update(f_r)
+            ckey = h.hexdigest()
+            cached = body_pack_cache.get(str(name))
+            if cached and cached[0] == ckey:
+                bmin, bmax = (raw_mesh.bounds[0], raw_mesh.bounds[1]) if need_bounds else (None, None)
+                ordered_results[idx] = (dict(cached[1]), bmin, bmax)
+                continue
+        pending.append((idx, str(name), raw_mesh, rgb, ckey))
+
+    if len(pending) >= 3:
+        max_workers = min(8, os.cpu_count() or 4, len(pending))
+        with ThreadPoolExecutor(max_workers=max_workers) as ex:
+            packed_list = list(ex.map(_pack_one, pending))
+    else:
+        packed_list = [_pack_one(it) for it in pending]
+
+    for slot, bname, ckey, b_dict, bmin, bmax in packed_list:
+        ordered_results[slot] = (b_dict, bmin, bmax)
         if body_pack_cache is not None and ckey is not None:
-            body_pack_cache[str(name)] = (ckey, dict(b_dict))
+            body_pack_cache[bname] = (ckey, dict(b_dict))
+
+    bodies: List[Dict[str, Any]] = []
+    all_mins: List[np.ndarray] = []
+    all_maxs: List[np.ndarray] = []
+    for slot in sorted(ordered_results):
+        b_dict, bmin, bmax = ordered_results[slot]
+        bodies.append(b_dict)
+        if bmin is not None and bmax is not None:
+            all_mins.append(bmin)
+            all_maxs.append(bmax)
 
     setup: Dict[str, Any] = {}
     if bed_size_xy is not None and all_mins:

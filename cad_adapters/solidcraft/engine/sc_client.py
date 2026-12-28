@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import atexit
 import base64
+import http.client
 import json
 import math
 import os
@@ -15,7 +16,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
+import urllib.parse
 import urllib.request
 import weakref
 from pathlib import Path
@@ -533,6 +536,9 @@ class SolidCraftSession:
         self._req_id = 0
         self._session_id: Optional[str] = None
         self._opened_file: Optional[Path] = Path(in_file).resolve() if in_file is not None else None
+        self._rpc_lock = threading.Lock()
+        self._http_conn: Optional[http.client.HTTPConnection] = None
+        self._parsed_url: Optional[urllib.parse.ParseResult] = None
         self.boot_ms: float = 0.0
         self.last_call_ms: float = 0.0
         self.last_call_bytes: int = 0
@@ -593,9 +599,10 @@ class SolidCraftSession:
                     raise RuntimeError(f"solidcraft-cli mcp exited early (rc={self.proc.returncode}): {err_txt.strip()}")
                 if time.perf_counter() > deadline:
                     raise TimeoutError(f"Timed out after {boot_timeout:.1f}s waiting for MCP info file {info_file}")
-                time.sleep(0.04)
+                time.sleep(0.01)
             info = json.loads(info_file.read_text(encoding="utf-8"))
             self.url: str = info["url"]
+            self._parsed_url = urllib.parse.urlparse(self.url)
             self.token: str = info["token"]
             self.boot_ms = (time.perf_counter() - t0) * 1000.0
             self._init_handshake()
@@ -616,27 +623,69 @@ class SolidCraftSession:
             hdrs["Mcp-Session-Id"] = self._session_id
         return hdrs
 
-    def _rpc(self, method: str, params: Optional[Dict[str, Any]] = None, *, timeout: float = 120.0) -> Dict[str, Any]:
-        if self._closed:
-            raise RuntimeError("SolidCraftSession is already closed")
-        self._req_id += 1
-        payload: Dict[str, Any] = {"jsonrpc": "2.0", "id": self._req_id, "method": method}
-        if params is not None:
-            payload["params"] = params
+    def _post_http(self, body: bytes, *, timeout: float = 120.0) -> Tuple[bytes, Optional[str]]:
+        """POST JSON payload over a persistent HTTP/1.1 keep-alive connection (reconnecting if closed)."""
+        parsed = self._parsed_url or urllib.parse.urlparse(self.url)
+        if parsed.scheme == "http" and parsed.hostname:
+            path = parsed.path or "/"
+            if parsed.query:
+                path = f"{path}?{parsed.query}"
+            headers = self._headers()
+            headers["Connection"] = "keep-alive"
+            for attempt in range(2):
+                try:
+                    if self._http_conn is None:
+                        self._http_conn = http.client.HTTPConnection(
+                            parsed.hostname, parsed.port or 80, timeout=float(timeout)
+                        )
+                    else:
+                        self._http_conn.timeout = float(timeout)
+                        if self._http_conn.sock is not None:
+                            self._http_conn.sock.settimeout(float(timeout))
+                    self._http_conn.request("POST", path, body=body, headers=headers)
+                    resp = self._http_conn.getresponse()
+                    raw_bytes = resp.read()
+                    sess_hdr = resp.getheader("Mcp-Session-Id") or resp.getheader("mcp-session-id")
+                    if resp.status >= 400:
+                        raise RuntimeError(f"SolidCraft MCP HTTP {resp.status}: {raw_bytes.decode('utf-8', errors='replace')[:400]}")
+                    return raw_bytes, sess_hdr
+                except (http.client.HTTPException, BrokenPipeError, ConnectionResetError, OSError):
+                    try:
+                        if self._http_conn is not None:
+                            self._http_conn.close()
+                    except Exception:
+                        pass
+                    self._http_conn = None
+                    if attempt == 1:
+                        raise
         req = urllib.request.Request(
             self.url,
-            data=json.dumps(payload).encode("utf-8"),
+            data=body,
             headers=self._headers(),
             method="POST",
         )
-        t0 = time.perf_counter()
         with urllib.request.urlopen(req, timeout=float(timeout)) as resp:
-            raw = resp.read().decode("utf-8")
-            if not self._session_id:
-                self._session_id = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
-        self.last_call_ms = (time.perf_counter() - t0) * 1000.0
-        self.last_call_bytes = len(raw)
-        return _parse_mcp_http_payload(raw)
+            raw_bytes = resp.read()
+            sess_hdr = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
+            return raw_bytes, sess_hdr
+
+    def _rpc(self, method: str, params: Optional[Dict[str, Any]] = None, *, timeout: float = 120.0) -> Dict[str, Any]:
+        with self._rpc_lock:
+            if self._closed:
+                raise RuntimeError("SolidCraftSession is already closed")
+            self._req_id += 1
+            payload: Dict[str, Any] = {"jsonrpc": "2.0", "id": self._req_id, "method": method}
+            if params is not None:
+                payload["params"] = params
+            body = json.dumps(payload).encode("utf-8")
+            t0 = time.perf_counter()
+            raw_bytes, sess_hdr = self._post_http(body, timeout=timeout)
+            if not self._session_id and sess_hdr:
+                self._session_id = sess_hdr
+            raw = raw_bytes.decode("utf-8")
+            self.last_call_ms = (time.perf_counter() - t0) * 1000.0
+            self.last_call_bytes = len(raw)
+            return _parse_mcp_http_payload(raw)
 
     def _init_handshake(self) -> None:
         self._rpc(
@@ -648,15 +697,11 @@ class SolidCraftSession:
             },
             timeout=30.0,
         )
-        notif = urllib.request.Request(
-            self.url,
-            data=json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode("utf-8"),
-            headers=self._headers(),
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(notif, timeout=10.0):
-                pass
+            self._post_http(
+                json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode("utf-8"),
+                timeout=10.0,
+            )
         except Exception:
             pass
 
@@ -1053,6 +1098,13 @@ class SolidCraftSession:
         if self._closed:
             return
         self._closed = True
+        conn = getattr(self, "_http_conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            self._http_conn = None
         try:
             if getattr(self, "_atexit_cb", None) is not None:
                 atexit.unregister(self._atexit_cb)
@@ -1100,6 +1152,72 @@ class SolidCraftSession:
 def warm_session(in_file: Optional[Union[str, Path]] = None, **kwargs: Any) -> SolidCraftSession:
     """Open a persistent warm Streamable HTTP MCP + Code Mode session (context-manager friendly)."""
     return SolidCraftSession(in_file=in_file, **kwargs)
+
+
+_SHARED_SESSION_LOCK = threading.Lock()
+_SHARED_SESSIONS: Dict[Tuple[str, bool, str, bool], SolidCraftSession] = {}
+
+
+def close_shared_sessions() -> None:
+    """Close and clear all process-reusable shared warm `SolidCraftSession` instances."""
+    with _SHARED_SESSION_LOCK:
+        sessions = list(_SHARED_SESSIONS.values())
+        _SHARED_SESSIONS.clear()
+    for sess in sessions:
+        try:
+            sess.close()
+        except Exception:
+            pass
+
+
+atexit.register(close_shared_sessions)
+
+
+def get_shared_session(
+    in_file: Optional[Union[str, Path]] = None,
+    *,
+    render_gpu: bool = True,
+    param_check: str = "strict",
+    compact: bool = True,
+    sc_exe: Optional[str] = None,
+    **kwargs: Any,
+) -> SolidCraftSession:
+    """Return a process-reusable warm `SolidCraftSession`, avoiding repeated SolidCraft cold starts.
+
+    Reuses an alive session matching `(sc_exe, render_gpu, param_check, compact)` and switches
+    its active design via `open_design(in_file)` when requested. Automatically cleaned up on exit.
+    """
+    exe = sc_exe or SC_EXE
+    key = (str(exe), bool(render_gpu), str(param_check), bool(compact))
+    target = Path(in_file).resolve() if in_file is not None else None
+    with _SHARED_SESSION_LOCK:
+        sess = _SHARED_SESSIONS.get(key)
+        if sess is not None and not sess._closed and getattr(sess, "proc", None) is not None and sess.proc.poll() is None:
+            if target is not None and sess._opened_file != target:
+                try:
+                    sess.open_design(target)
+                except Exception:
+                    try:
+                        sess.close()
+                    except Exception:
+                        pass
+                    _SHARED_SESSIONS.pop(key, None)
+                    sess = None
+            if sess is not None:
+                return sess
+        elif sess is not None:
+            _SHARED_SESSIONS.pop(key, None)
+
+        sess = SolidCraftSession(
+            in_file=target,
+            render_gpu=render_gpu,
+            param_check=param_check,
+            compact=compact,
+            sc_exe=exe,
+            **kwargs,
+        )
+        _SHARED_SESSIONS[key] = sess
+        return sess
 
 
 def exec_live(

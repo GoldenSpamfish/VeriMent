@@ -97,6 +97,19 @@ DEFAULT_POLICY: Dict[str, Any] = {
 }
 
 
+def _should_skip_plots(design: Optional[DesignIR] = None, cfg: Optional[Dict[str, Any]] = None) -> bool:
+    if os.environ.get("VERIMENT_SKIP_PLOTS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if cfg and cfg.get("_skip_plots"):
+        return True
+    if design is not None:
+        if getattr(design, "_skip_plots", False):
+            return True
+        if isinstance(design.raw, dict) and design.raw.get("_skip_plots"):
+            return True
+    return False
+
+
 def _on_mating_plane(pts: np.ndarray, planes: Sequence[Tuple[int, float, float]]) -> np.ndarray:
     mask = np.zeros(len(pts), dtype=bool)
     for ax, coord, tol in planes:
@@ -337,83 +350,133 @@ def analyze_mesh(
     rc_lo = np.floor((seg_min - grid_origin) / cell_sz).astype(np.int64)
     rc_hi = np.floor((seg_max - grid_origin) / cell_sz).astype(np.int64)
 
-    for orig_i in range(len(pts)):
-        ix0, iy0, iz0 = int(rc_lo[orig_i, 0]), int(rc_lo[orig_i, 1]), int(rc_lo[orig_i, 2])
-        ix1, iy1, iz1 = int(rc_hi[orig_i, 0]), int(rc_hi[orig_i, 1]), int(rc_hi[orig_i, 2])
-        parts_ct: List[np.ndarray] = []
-        if ix0 == ix1 and iy0 == iy1 and iz0 == iz1:
-            arr = tri_grid.get((ix0, iy0, iz0))
-            if arr is not None:
-                parts_ct.append(arr)
-        else:
-            for ix in range(ix0, ix1 + 1):
-                for iy in range(iy0, iy1 + 1):
-                    for iz in range(iz0, iz1 + 1):
-                        arr = tri_grid.get((ix, iy, iz))
-                        if arr is not None:
-                            parts_ct.append(arr)
-        if has_large:
-            smin = seg_min[orig_i]
-            smax = seg_max[orig_i]
-            lm = np.all((large_max >= smin) & (large_min <= smax), axis=1)
-            if np.any(lm):
-                parts_ct.append(large_tris[lm])
-        if not parts_ct:
-            continue
-        ct = parts_ct[0] if len(parts_ct) == 1 else np.unique(np.concatenate(parts_ct))
-
-        d_vec = d_vecs[orig_i]
-        # Accept ONLY genuine opposing wall triangles (reject perpendicular/adjacent corner walls)
-        nd = tri_normals[ct] @ d_vec
-        ct = ct[nd > opp_cos]
-        if len(ct) == 0:
-            continue
-
-        # Coarse segment AABB filter before Möller–Trumbore
-        smin = seg_min[orig_i]
-        smax = seg_max[orig_i]
-        aabb_ok = np.all((tri_max[ct] >= smin) & (tri_min[ct] <= smax), axis=1)
-        ct = ct[aabb_ok]
-        if len(ct) == 0:
-            continue
-
+    def _run_moller_trumbore_pairs(cand_r: np.ndarray, cand_t: np.ndarray) -> None:
+        if len(cand_r) == 0:
+            return
         # Exclude source triangle or any triangle directly sharing a vertex with the source face
-        src_verts = tri_faces[int(fidx[orig_i])]
-        cf = tri_faces[ct]
+        src_v = tri_faces[fidx[cand_r]]
+        cf = tri_faces[cand_t]
         shares_v = (
-            (cf[:, 0] == src_verts[0]) | (cf[:, 0] == src_verts[1]) | (cf[:, 0] == src_verts[2])
-            | (cf[:, 1] == src_verts[0]) | (cf[:, 1] == src_verts[1]) | (cf[:, 1] == src_verts[2])
-            | (cf[:, 2] == src_verts[0]) | (cf[:, 2] == src_verts[1]) | (cf[:, 2] == src_verts[2])
+            (cf[:, 0] == src_v[:, 0]) | (cf[:, 0] == src_v[:, 1]) | (cf[:, 0] == src_v[:, 2])
+            | (cf[:, 1] == src_v[:, 0]) | (cf[:, 1] == src_v[:, 1]) | (cf[:, 1] == src_v[:, 2])
+            | (cf[:, 2] == src_v[:, 0]) | (cf[:, 2] == src_v[:, 1]) | (cf[:, 2] == src_v[:, 2])
         )
-        ct = ct[~shares_v]
-        if len(ct) == 0:
-            continue
+        keep = ~shares_v
+        if not np.any(keep):
+            return
+        cr = cand_r[keep]
+        ct = cand_t[keep]
 
-        ro = ros[orig_i]
+        dv = d_vecs[cr]
         e1 = e1_all[ct]
         e2 = e2_all[ct]
-        h = np.cross(d_vec[None, :], e2)
+        h = np.cross(dv, e2)
         a = np.einsum("ij,ij->i", e1, h)
         ok = np.abs(a) > 1e-9
         if not np.any(ok):
-            continue
-        ct, e1, e2, h, a = ct[ok], e1[ok], e2[ok], h[ok], a[ok]
+            return
+        cr, ct, dv, e1, e2, h, a = cr[ok], ct[ok], dv[ok], e1[ok], e2[ok], h[ok], a[ok]
         f = 1.0 / a
-        s = ro[None, :] - v0_all[ct]
+        s = ros[cr] - v0_all[ct]
         u = f * np.einsum("ij,ij->i", s, h)
         ok2 = (u >= -1e-4) & (u <= 1.0 + 1e-4)
         if not np.any(ok2):
-            continue
-        ct, e1, e2, s, f, u = ct[ok2], e1[ok2], e2[ok2], s[ok2], f[ok2], u[ok2]
+            return
+        cr, dv, e1, e2, s, f, u = cr[ok2], dv[ok2], e1[ok2], e2[ok2], s[ok2], f[ok2], u[ok2]
         q = np.cross(s, e1)
-        v = f * (q @ d_vec)
+        v = f * np.einsum("ij,ij->i", q, dv)
         ok3 = (v >= -1e-4) & (u + v <= 1.0 + 1e-4)
         if not np.any(ok3):
-            continue
+            return
         t_hit = f[ok3] * np.einsum("ij,ij->i", e2[ok3], q[ok3])
-        t_pos = t_hit[(t_hit > 0.0) & (t_hit <= max_ray_len)]
-        if len(t_pos):
-            exact_t[orig_i] = float(t_pos.min()) + ray_eps
+        pos = (t_hit > 0.0) & (t_hit <= max_ray_len)
+        if np.any(pos):
+            np.minimum.at(exact_t, cr[ok3][pos], t_hit[pos] + ray_eps)
+
+    def _screen_and_accumulate(
+        rays_arr: np.ndarray,
+        tris_arr: np.ndarray,
+        buf_r: List[np.ndarray],
+        buf_t: List[np.ndarray],
+        buf_count: List[int],
+    ) -> None:
+        n_r = len(rays_arr)
+        n_t = len(tris_arr)
+        if n_r == 0 or n_t == 0:
+            return
+        tn = tri_normals[tris_arr]
+        tmin_t = tri_min[tris_arr]
+        tmax_t = tri_max[tris_arr]
+        chunk_r = max(1, 250_000 // max(n_t, 1))
+        for start in range(0, n_r, chunk_r):
+            r_sub = rays_arr[start:start + chunk_r]
+            nd_mat = d_vecs[r_sub] @ tn.T
+            rl, tl = np.nonzero(nd_mat > opp_cos)
+            if len(rl) == 0:
+                continue
+            gr = r_sub[rl]
+            aabb_ok = (
+                (tmax_t[tl, 0] >= seg_min[gr, 0]) & (tmin_t[tl, 0] <= seg_max[gr, 0])
+                & (tmax_t[tl, 1] >= seg_min[gr, 1]) & (tmin_t[tl, 1] <= seg_max[gr, 1])
+                & (tmax_t[tl, 2] >= seg_min[gr, 2]) & (tmin_t[tl, 2] <= seg_max[gr, 2])
+            )
+            if np.any(aabb_ok):
+                pr = gr[aabb_ok]
+                pt = tris_arr[tl[aabb_ok]]
+                buf_r.append(pr)
+                buf_t.append(pt)
+                buf_count[0] += len(pr)
+                if buf_count[0] >= 200_000:
+                    _run_moller_trumbore_pairs(np.concatenate(buf_r), np.concatenate(buf_t))
+                    buf_r.clear()
+                    buf_t.clear()
+                    buf_count[0] = 0
+
+    buf_r: List[np.ndarray] = []
+    buf_t: List[np.ndarray] = []
+    buf_count = [0]
+
+    # Group rays by occupied grid cell(s) to batch BLAS normal screening + AABB culling
+    if tri_grid:
+        ray_buckets: Dict[Tuple[int, int, int], List[int]] = {}
+        same_cell = (rc_lo[:, 0] == rc_hi[:, 0]) & (rc_lo[:, 1] == rc_hi[:, 1]) & (rc_lo[:, 2] == rc_hi[:, 2])
+        sc_idx = np.flatnonzero(same_cell)
+        if len(sc_idx) > 0:
+            lo_sc = rc_lo[sc_idx]
+            for i_pos, r_i in enumerate(sc_idx.tolist()):
+                key = (int(lo_sc[i_pos, 0]), int(lo_sc[i_pos, 1]), int(lo_sc[i_pos, 2]))
+                if key in tri_grid:
+                    lst = ray_buckets.get(key)
+                    if lst is None:
+                        ray_buckets[key] = [r_i]
+                    else:
+                        lst.append(r_i)
+        mc_idx = np.flatnonzero(~same_cell)
+        if len(mc_idx) > 0:
+            lo_mc = rc_lo[mc_idx]
+            hi_mc = rc_hi[mc_idx]
+            for i_pos, r_i in enumerate(mc_idx.tolist()):
+                ix0, iy0, iz0 = int(lo_mc[i_pos, 0]), int(lo_mc[i_pos, 1]), int(lo_mc[i_pos, 2])
+                ix1, iy1, iz1 = int(hi_mc[i_pos, 0]), int(hi_mc[i_pos, 1]), int(hi_mc[i_pos, 2])
+                for ix in range(ix0, ix1 + 1):
+                    for iy in range(iy0, iy1 + 1):
+                        for iz in range(iz0, iz1 + 1):
+                            key = (ix, iy, iz)
+                            if key in tri_grid:
+                                lst = ray_buckets.get(key)
+                                if lst is None:
+                                    ray_buckets[key] = [r_i]
+                                else:
+                                    lst.append(r_i)
+        for key, r_list in ray_buckets.items():
+            _screen_and_accumulate(np.asarray(r_list, dtype=np.int64), tri_grid[key], buf_r, buf_t, buf_count)
+
+    # Vectorized screening against overflow large triangles
+    if has_large:
+        _screen_and_accumulate(np.arange(len(pts), dtype=np.int64), large_tris, buf_r, buf_t, buf_count)
+
+    if buf_count[0] > 0:
+        _run_moller_trumbore_pairs(np.concatenate(buf_r), np.concatenate(buf_t))
 
     hit_mask = exact_t < 900.0
     crit_mask = hit_mask & (exact_t < crit_mm)
@@ -698,7 +761,7 @@ def _plot_audit_summary(
     ax.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
     fig.tight_layout()
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_png, dpi=150, facecolor=pal["fig_bg"])
+    fig.savefig(out_png, dpi=150, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
     plt.close(fig)
 
     if knife_png is not None:
@@ -733,7 +796,7 @@ def _plot_audit_summary(
         ax2.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
         fig2.tight_layout()
         knife_png.parent.mkdir(parents=True, exist_ok=True)
-        fig2.savefig(knife_png, dpi=150, facecolor=pal["fig_bg"])
+        fig2.savefig(knife_png, dpi=150, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
         plt.close(fig2)
 
 
@@ -993,13 +1056,15 @@ def run_thin_wall_audit(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         )
 
     # Save diagnostic charts (1 chart per image via env_core.plot_style) + 3D FDM scene + optional JSON report
-    plot_png = out_dir / "thin_wall_sharp_edges.png"
-    knife_png = out_dir / "thin_wall_knife_edges.png"
-    _plot_audit_summary(part_results, pol, plot_png, knife_png=knife_png)
-    artifacts = [
-        ArtifactRef("3D Min Wall Thickness Chart", str(plot_png), "image"),
-        ArtifactRef("Acute Knife-Edge Length Chart", str(knife_png), "image"),
-    ]
+    artifacts: List[ArtifactRef] = []
+    if not _should_skip_plots(design, user_pol):
+        plot_png = out_dir / "thin_wall_sharp_edges.png"
+        knife_png = out_dir / "thin_wall_knife_edges.png"
+        _plot_audit_summary(part_results, pol, plot_png, knife_png=knife_png)
+        artifacts.extend([
+            ArtifactRef("3D Min Wall Thickness Chart", str(plot_png), "image"),
+            ArtifactRef("Acute Knife-Edge Length Chart", str(knife_png), "image"),
+        ])
 
     try:
         # Emit interactive 3D print-bed + painted overhang/ceiling scene for worst FDM part

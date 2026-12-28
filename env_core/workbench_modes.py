@@ -2,22 +2,94 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
 import threading
 import time
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from env_core import cad_context, check_freshness, part_edit, requirement_checks, sync, whatchanged
 from env_core.live_viewer import _atomic_write_json, _safe_read_json
 
 _POINT = re.compile(r"\(\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*,\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*,\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*\)")
+_BACKTICK = re.compile(r"`([^`]+)`")
 _SPATIAL_HINT = re.compile(r"\bat\s*\(|\bmm\b", re.IGNORECASE)
 _MAX_PROGRESS_GUIDES = 200
 _progress_lock = threading.Lock()
+_CACHE_LOCK = threading.Lock()
+_RAW_CARDS_CACHE: Dict[str, Tuple[Tuple[Tuple[str, int, int], ...], List[Dict[str, Any]]]] = {}
+_JSON_CACHE: Dict[str, Tuple[int, int, Dict[str, Any]]] = {}
+_JSON_CACHE_MAX = 256
+_JSON_CACHE_MAX_BYTES = 2 * 1024 * 1024
+_COVERAGE_CACHE: Dict[str, Tuple[Tuple[Tuple[str, int, int], ...], List[Tuple[str, str, str]]]] = {}
+_PARSED_CHECKS_CACHE: Dict[Tuple[str, Tuple[Tuple[str, int, int], ...], Tuple[Tuple[str, Tuple[str, ...]], ...]], Tuple[List[Dict[str, Any]], frozenset[str]]] = {}
+_GIT_STATE_CACHE: Dict[str, Tuple[Tuple[Any, ...], float, Dict[str, Any]]] = {}
+_GIT_STATE_TTL_S = 1.0
+_MAX_CACHE = 64
+
+
+def _read_json_cached(path: Path, *, mtime_ns: Optional[int] = None, size: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    """Stat-validated JSON dict cache keyed by `(path_str, mtime_ns, size)`."""
+    if mtime_ns is None or size is None:
+        try:
+            st = path.stat()
+            mtime_ns = st.st_mtime_ns
+            size = st.st_size
+        except OSError:
+            return None
+    key = str(path)
+    if size <= _JSON_CACHE_MAX_BYTES:
+        with _CACHE_LOCK:
+            hit = _JSON_CACHE.get(key)
+            if hit is not None and hit[0] == mtime_ns and hit[1] == size:
+                return hit[2]
+    doc = _safe_read_json(path)
+    if doc is not None and size <= _JSON_CACHE_MAX_BYTES:
+        with _CACHE_LOCK:
+            if len(_JSON_CACHE) >= _JSON_CACHE_MAX:
+                _JSON_CACHE.pop(next(iter(_JSON_CACHE)))
+            _JSON_CACHE[key] = (mtime_ns, size, doc)
+    return doc
+
+
+def _scan_dossier(root: Path) -> Tuple[str, List[Tuple[str, Path, int, int]], List[Tuple[str, Path, int, int]]]:
+    """Single `os.scandir` pass over `reports/env_dossier` returning card and coverage file signatures."""
+    d = Path(root) / "reports" / "env_dossier"
+    d_key = str(d)
+    full_cards: Optional[Tuple[str, Path, int, int]] = None
+    sub_cards: List[Tuple[str, Path, int, int]] = []
+    full_cov: Optional[Tuple[str, Path, int, int]] = None
+    sub_cov: List[Tuple[str, Path, int, int]] = []
+    try:
+        with os.scandir(d) as it:
+            for ent in it:
+                name = ent.name
+                if not name.endswith(".json"):
+                    continue
+                if name == "grade_cards.json" and ent.is_file():
+                    st = ent.stat()
+                    full_cards = (name, Path(ent.path), st.st_mtime_ns, st.st_size)
+                elif name.startswith("subsystem_") and name.endswith("_cards.json") and ent.is_file():
+                    st = ent.stat()
+                    sub_cards.append((name, Path(ent.path), st.st_mtime_ns, st.st_size))
+                elif name == "coverage_report.json" and ent.is_file():
+                    st = ent.stat()
+                    full_cov = (name, Path(ent.path), st.st_mtime_ns, st.st_size)
+                elif name.startswith("subsystem_") and name.endswith("_coverage.json") and ent.is_file():
+                    st = ent.stat()
+                    sub_cov.append((name, Path(ent.path), st.st_mtime_ns, st.st_size))
+    except OSError:
+        return d_key, [], []
+    sub_cards.sort(key=lambda x: x[0])
+    sub_cov.sort(key=lambda x: x[0])
+    card_sources = ([full_cards] if full_cards is not None else []) + sub_cards
+    cov_sources = ([full_cov] if full_cov is not None else []) + sub_cov
+    return d_key, card_sources, cov_sources
 
 
 def _valid_xyz(xyz: Any) -> Optional[List[float]]:
@@ -76,19 +148,28 @@ def product_tree(root: Path, sc: Path) -> List[Dict[str, Any]]:
 # --- Checks ------------------------------------------------------------------
 
 
-def _raw_cards(root: Path) -> List[Dict[str, Any]]:
+def _raw_cards_with_sig(
+    root: Path,
+    *,
+    scanned: Optional[Tuple[str, List[Tuple[str, Path, int, int]]]] = None,
+) -> Tuple[str, Tuple[Tuple[str, int, int], ...], List[Dict[str, Any]]]:
     """Full result cards, newest per check across full and scoped subsystem runs."""
-    d = root / "reports" / "env_dossier"
-    if not d.is_dir():
-        return []
-    sources: List[Path] = []
-    full = d / "grade_cards.json"
-    if full.is_file():
-        sources.append(full)
-    sources.extend(sorted(d.glob("subsystem_*_cards.json")))
+    if scanned is not None:
+        d_key, sources = scanned
+    else:
+        d_key, sources, _ = _scan_dossier(root)
+    if not sources:
+        return d_key, (), []
+
+    sig = tuple((name, mt, sz) for name, _, mt, sz in sources)
+    with _CACHE_LOCK:
+        hit = _RAW_CARDS_CACHE.get(d_key)
+        if hit is not None and hit[0] == sig:
+            return d_key, sig, list(hit[1])
+
     by_id: Dict[str, tuple[str, int, Dict[str, Any]]] = {}
     seq = 0
-    for src in sources:
+    for _, src, _, _ in sources:
         try:
             got = json.loads(src.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -106,19 +187,56 @@ def _raw_cards(root: Path) -> List[Dict[str, Any]]:
             if prev is None or (ts, seq) >= (prev[0], prev[1]):
                 by_id[cid] = (ts, seq, c)
             seq += 1
-    return [v[2] for v in by_id.values()]
+    out = [v[2] for v in by_id.values()]
+    with _CACHE_LOCK:
+        if len(_RAW_CARDS_CACHE) >= _MAX_CACHE:
+            _RAW_CARDS_CACHE.pop(next(iter(_RAW_CARDS_CACHE)))
+        _RAW_CARDS_CACHE[d_key] = (sig, out)
+    return d_key, sig, list(out)
+
+
+def _raw_cards(root: Path) -> List[Dict[str, Any]]:
+    """Full result cards, newest per check across full and scoped subsystem runs."""
+    return _raw_cards_with_sig(root)[2]
+
+
+def _coverage_required(d_key: str, cov_sources: List[Tuple[str, Path, int, int]]) -> List[Tuple[str, str, str]]:
+    if not cov_sources:
+        return []
+    sig = tuple((name, mt, sz) for name, _, mt, sz in cov_sources)
+    with _CACHE_LOCK:
+        hit = _COVERAGE_CACHE.get(d_key)
+        if hit is not None and hit[0] == sig:
+            return hit[1]
+    seen: set[str] = set()
+    items: List[Tuple[str, str, str]] = []
+    for _, src, mt, sz in cov_sources:
+        doc = _read_json_cached(src, mtime_ns=mt, size=sz)
+        for i in (doc or {}).get("items") or []:
+            if not isinstance(i, dict):
+                continue
+            cid = i.get("check_id")
+            if i.get("required") and cid and cid not in seen:
+                seen.add(cid)
+                items.append((str(cid), str(i.get("title") or cid), str(i.get("rationale") or "")))
+    with _CACHE_LOCK:
+        if len(_COVERAGE_CACHE) >= _MAX_CACHE:
+            _COVERAGE_CACHE.pop(next(iter(_COVERAGE_CACHE)))
+        _COVERAGE_CACHE[d_key] = (sig, items)
+    return items
 
 
 def find_bodies(entity: str, message: str, names: Dict[str, List[str]]) -> List[str]:
     """Bodies a finding is about: its entity and any names it quotes in backticks. `names` maps body and part names to bodies."""
     out: List[str] = []
-    for b in names.get(entity, []):
+    for b in names.get(entity, ()):
         if b not in out:
             out.append(b)
-    for q in re.findall(r"`([^`]+)`", message):
-        for b in names.get(q, []):
-            if b not in out:
-                out.append(b)
+    if "`" in message:
+        for q in _BACKTICK.findall(message):
+            for b in names.get(q, ()):
+                if b not in out:
+                    out.append(b)
     return out
 
 
@@ -131,43 +249,73 @@ def requirements(root: Path) -> Dict[str, Any]:
 
 def checks(root: Path, tree: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     root = Path(root).resolve()
-    names: Dict[str, List[str]] = {}
-    for part in tree:
-        names.setdefault(part["name"], list(part["bodies"]))
-    for part in tree:
-        for b in part["bodies"]:
-            names[b] = [b]
-    cards = _raw_cards(root)
+    tree_list = list(tree)
+    d_key, card_sources, cov_sources = _scan_dossier(root)
+    _, cards_sig, cards = _raw_cards_with_sig(root, scanned=(d_key, card_sources))
     old = {o["check_id"]: o for o in check_freshness.outdated(root, cards)}
-    out = []
-    for c in cards:
-        findings = []
-        for f in c.get("culprits") or []:
-            if not isinstance(f, dict):
-                continue
-            entity, msg = str(f.get("entity") or ""), str(f.get("message") or "")
-            xyz = _valid_xyz(f.get("location_xyz_mm"))
-            bodies = find_bodies(entity, msg, names)
-            if xyz is None:
-                m = _POINT.search(msg)
-                if m and (bodies or _SPATIAL_HINT.search(msg)):
-                    xyz = _valid_xyz([float(v) for v in m.groups()])
-            findings.append({"entity": entity, "message": msg, "severity": str(f.get("severity") or ""), "fix": str(f.get("suggested_fix") or ""), "bodies": bodies, "xyz_mm": xyz})
-        out.append({
-            "check_id": c.get("check_id", ""), "title": c.get("title") or c.get("check_id", ""), "status": str(c.get("status") or "UNVERIFIED").upper(),
-            "summary": c.get("summary", ""), "when": c.get("timestamp_utc", ""), "note": c.get("confidence_note") or "",
-            "ran_on": str(c.get("backend") or "").partition(" on ")[2],
-            "metrics": [{k: m.get(k) for k in ("name", "value", "unit", "limit", "status")} for m in c.get("metrics") or [] if isinstance(m, dict)],
-            "findings": findings, "outdated": old.get(c.get("check_id")),
-        })
-    done = {c["check_id"] for c in out if c["status"] not in ("UNVERIFIED", "NOT_CHECKED")}
-    never: Dict[str, Dict[str, Any]] = {}
-    d = root / "reports" / "env_dossier"
-    for src in [d / "coverage_report.json", *sorted(d.glob("subsystem_*_coverage.json"))]:
-        for i in (_safe_read_json(src) or {}).get("items") or []:
-            if i.get("required") and i.get("check_id") not in done:
-                never.setdefault(i["check_id"], {"check_id": i["check_id"], "title": i.get("title") or i["check_id"], "why": i.get("rationale") or ""})
-    return {"checks": [c for c in out if c["check_id"] in done], "never": list(never.values()), "requirements": requirement_checks.load(root, cards, list(old))}
+
+    tree_sig = tuple((str(part["name"]), tuple(str(b) for b in part["bodies"])) for part in tree_list)
+    parsed_key = (d_key, cards_sig, tree_sig)
+    with _CACHE_LOCK:
+        parsed_hit = _PARSED_CHECKS_CACHE.get(parsed_key)
+
+    if parsed_hit is not None:
+        base_out, done = parsed_hit
+    else:
+        names: Dict[str, List[str]] = {}
+        for part in tree_list:
+            names.setdefault(part["name"], list(part["bodies"]))
+        for part in tree_list:
+            for b in part["bodies"]:
+                names[b] = [b]
+        base_out = []
+        done_ids: set[str] = set()
+        for c in cards:
+            findings = []
+            for f in c.get("culprits") or []:
+                if not isinstance(f, dict):
+                    continue
+                entity, msg = str(f.get("entity") or ""), str(f.get("message") or "")
+                xyz = _valid_xyz(f.get("location_xyz_mm"))
+                bodies = find_bodies(entity, msg, names)
+                if xyz is None and "(" in msg:
+                    m = _POINT.search(msg)
+                    if m and (bodies or _SPATIAL_HINT.search(msg)):
+                        xyz = _valid_xyz([float(v) for v in m.groups()])
+                findings.append({"entity": entity, "message": msg, "severity": str(f.get("severity") or ""), "fix": str(f.get("suggested_fix") or ""), "bodies": bodies, "xyz_mm": xyz})
+            cid = c.get("check_id", "")
+            status = str(c.get("status") or "UNVERIFIED").upper()
+            if status not in ("UNVERIFIED", "NOT_CHECKED"):
+                done_ids.add(cid)
+            base_out.append({
+                "check_id": cid, "title": c.get("title") or cid, "status": status,
+                "summary": c.get("summary", ""), "when": c.get("timestamp_utc", ""), "note": c.get("confidence_note") or "",
+                "ran_on": str(c.get("backend") or "").partition(" on ")[2],
+                "metrics": [{k: m.get(k) for k in ("name", "value", "unit", "limit", "status")} for m in c.get("metrics") or [] if isinstance(m, dict)],
+                "findings": findings,
+            })
+        done = frozenset(done_ids)
+        with _CACHE_LOCK:
+            if len(_PARSED_CHECKS_CACHE) >= _MAX_CACHE:
+                _PARSED_CHECKS_CACHE.pop(next(iter(_PARSED_CHECKS_CACHE)))
+            _PARSED_CHECKS_CACHE[parsed_key] = (base_out, done)
+
+    checks_out = [
+        {
+            **c,
+            "metrics": [dict(m) for m in c["metrics"]],
+            "findings": [{**f, "bodies": list(f["bodies"]), "xyz_mm": list(f["xyz_mm"]) if f["xyz_mm"] is not None else None} for f in c["findings"]],
+            "outdated": old.get(c["check_id"]),
+        }
+        for c in base_out
+        if c["check_id"] in done
+    ]
+    never = [
+        {"check_id": cid, "title": title, "why": why}
+        for cid, title, why in _coverage_required(d_key, cov_sources)
+        if cid not in done
+    ]
+    return {"checks": checks_out, "never": never, "requirements": requirement_checks.load(root, cards, list(old))}
 
 
 # --- Changes -----------------------------------------------------------------
@@ -183,7 +331,19 @@ def _git(root: Path, *args: str) -> str:
 
 def git_state(root: Path) -> Dict[str, Any]:
     """Unsaved work and recent history of this project's folder. Only reads."""
-    rev = _git(root, "rev-parse", "--show-toplevel", "--show-prefix")
+    root_p = Path(root).resolve()
+    sig = whatchanged._git_watch_sig(root_p)
+    if sig is None and "GIT_DIR" not in os.environ:
+        return {"found": False}
+    cache_key = str(root_p)
+    now_mono = time.monotonic()
+    if sig is not None:
+        with _CACHE_LOCK:
+            hit = _GIT_STATE_CACHE.get(cache_key)
+            if hit is not None and hit[0] == sig and (now_mono - hit[1]) < _GIT_STATE_TTL_S:
+                return copy.deepcopy(hit[2])
+
+    rev = _git(root_p, "rev-parse", "--show-toplevel", "--show-prefix")
     if not rev.strip():
         return {"found": False}
     rev_lines = rev.splitlines()
@@ -197,7 +357,7 @@ def git_state(root: Path) -> Dict[str, Any]:
     to_get: Optional[int] = None
     to_send: Optional[int] = None
     files: List[Dict[str, str]] = []
-    items = iter(_git(root, "status", "--porcelain=v2", "--branch", "-z", "--", ".").split("\0"))
+    items = iter(_git(root_p, "status", "--porcelain=v2", "--branch", "-z", "--", ".").split("\0"))
     for it in items:
         if not it:
             continue
@@ -239,26 +399,33 @@ def git_state(root: Path) -> Dict[str, Any]:
             if len(it) > 2:
                 files.append({"path": local(it[2:]), "kind": "new"})
     commits = []
-    for block in _git(root, "log", "-15", "--name-only", "--format=%x1e%h%x1f%an%x1f%aI%x1f%s%x1f", "--", ".").split("\x1e")[1:]:
+    for block in _git(root_p, "log", "-15", "--name-only", "--format=%x1e%h%x1f%an%x1f%aI%x1f%s%x1f", "--", ".").split("\x1e")[1:]:
         h, who, when, subject, names = (block.split("\x1f") + [""] * 5)[:5]
         paths = [local(p) for p in names.strip().splitlines() if p]
         commits.append({"id": h, "author": who, "when": when, "title": subject, "files": paths[:200], "file_count": len(paths)})
-    return {
+    res = {
         "found": True, "branch": branch, "files": files[:300], "file_count": len(files), "commits": commits,
         "to_get": to_get, "to_send": to_send,
     }
+    if sig is not None:
+        with _CACHE_LOCK:
+            if len(_GIT_STATE_CACHE) >= _MAX_CACHE:
+                _GIT_STATE_CACHE.pop(next(iter(_GIT_STATE_CACHE)))
+            _GIT_STATE_CACHE[cache_key] = (sig, time.monotonic(), copy.deepcopy(res))
+    return res
 
 
 def changes(root: Path, live_dir: Path) -> Dict[str, Any]:
     root = Path(root).resolve()
-    return {"edits": part_edit.history(live_dir)[:20], "git": git_state(root), "outdated": check_freshness.outdated(root, _raw_cards(root)), "links": sync.old_links(root), "story": whatchanged.compare(root, live_dir)}
+    return {"edits": part_edit.history(live_dir, limit=20), "git": git_state(root), "outdated": check_freshness.outdated(root, _raw_cards(root)), "links": sync.old_links(root), "story": whatchanged.compare(root, live_dir)}
 
 
 # --- Build progress ----------------------------------------------------------
 
 
 def progress(live_dir: Path) -> Dict[str, Any]:
-    return _safe_read_json(Path(live_dir) / "build_progress.json") or {}
+    doc = _read_json_cached(Path(live_dir) / "build_progress.json")
+    return copy.deepcopy(doc) if doc is not None else {}
 
 
 def tick(live_dir: Path, guide: str, step: str, done: bool) -> Dict[str, Any]:
@@ -285,4 +452,6 @@ def tick(live_dir: Path, guide: str, step: str, done: bool) -> Dict[str, Any]:
             steps.pop(step, None)
         p.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_json(p, d)
+        with _CACHE_LOCK:
+            _JSON_CACHE.pop(str(p), None)
     return d

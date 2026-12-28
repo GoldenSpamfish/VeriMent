@@ -13,6 +13,7 @@ Shapes are kept in the Veriment home folder, so each is worked out once.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -26,7 +27,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import urllib.request
 
 from cad_adapters.kicad import board_check as bc, get_libraries as lib
-from cad_adapters.kicad.sexpr import child_val, first_child, iter_children, parse_sexpr, tag_name
+from cad_adapters.kicad.sexpr import child_val, first_child, iter_children, parse_sexpr, parse_sexpr_file, tag_name
 
 VERSION = 8  # raise it when shapes are drawn differently
 BLACK = (0.15, 0.15, 0.16)
@@ -161,10 +162,25 @@ KINDS = [
 ]
 
 _MECH_PAD_RE = re.compile(r"^(?:|S\d*|SH\d*|MP\d*|MH\d*|G\d*|MT\d*)$", re.I)
+_TALL_RE = [(re.compile(p), h, why) for p, h, why in TALL]
+_TYPICAL_RE = [(re.compile(p), h) for p, h in TYPICAL]
+_PLUGS_RE = [(re.compile(p), a, b) for p, a, b in PLUGS]
+_KINDS_RE = [(k, re.compile(p)) for k, p in KINDS]
+_CP_ELEC_RE = re.compile(r"CP_Elec_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)")
+_HEIGHT_TAG_RE = re.compile(r"(?:^|[_-])H(\d+(?:\.\d+)?)(?:mm)?(?=$|[_-])")
+_CP_RADIAL_RE = re.compile(r"CP_Radial_D(\d+(?:\.\d+)?)")
+_VERT_EXC_RE = re.compile(r"USB|RJ45|BarrelJack|XT\d\dPW")
+_HORIZ_RE = re.compile(r"Horizontal|RightAngle|Angled|SideEntry|(?:^|_)RA(?:_|$)|bornier|MKDS|Phoenix|USB|RJ45|BarrelJack|XT\d\dPW|EdgeMount")
+_MODEL_PREFIX_RE = re.compile(r"^\$\{[^}]+\}[/\\]?")
+_MODEL_EXT_RE = re.compile(r"\.(wrl|stp|step)$", re.I)
+_KICAD_3D_ENV_RE = re.compile(r"KICAD\d*_3DMODEL_DIR")
 
 
 def kind_of(fp: str) -> str:
-    return next((k for k, p in KINDS if re.search(p, fp)), "other")
+    for k, pat in _KINDS_RE:
+        if pat.search(fp):
+            return k
+    return "other"
 
 
 def home() -> Path:
@@ -255,37 +271,39 @@ def height_of(name: str) -> Tuple[float, str, str]:
     """Height, its source, and in words where it comes from."""
     # SMD & THT Aluminum Electrolytic (`CP_Elec_6.3x7.7`, `CP_Radial_D8.0mm_P3.50mm`, `CP_Radial_D8.0mm_H11.5mm`)
     if "CP_Elec" in name or "CP_Radial" in name:
-        m = re.search(r"CP_Elec_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)", name)
+        m = _CP_ELEC_RE.search(name)
         if m:
             return float(m[2]), "drawn", "From the package name"
-        m = re.search(r"(?:^|[_-])H(\d+(?:\.\d+)?)(?:mm)?(?=$|[_-])", name)
+        m = _HEIGHT_TAG_RE.search(name)
         if m:
             return float(m[1]), "drawn", "From the package name"
-        m = re.search(r"CP_Radial_D(\d+(?:\.\d+)?)", name)
+        m = _CP_RADIAL_RE.search(name)
         if m:
             d = float(m[1])
             return round(max(7.0, d * 1.45), 1), "estimate", "Typical height for radial electrolytic can diameter"
-    for p, h, why in TALL:
-        if re.search(p, name):
+    for pat, h, why in _TALL_RE:
+        if pat.search(name):
             return h, "drawn", why
-    m = re.search(r"(?:^|[_-])H(\d+(?:\.\d+)?)(?:mm)?(?=$|[_-])", name)
+    m = _HEIGHT_TAG_RE.search(name)
     if m:
         return float(m[1]), "drawn", "From the package name"
-    return next(
-        ((h, "estimate", "Typical for this kind of package") for p, h in TYPICAL if re.search(p, name)),
-        (2.0, "estimate", "A guess: nothing is known about this package"),
-    )
+    for pat, h in _TYPICAL_RE:
+        if pat.search(name):
+            return h, "estimate", "Typical for this kind of package"
+    return (2.0, "estimate", "A guess: nothing is known about this package")
 
 
 def mating(p: Print) -> Optional[Dict[str, Any]]:
     """Which way the plug comes out: a unit direction in the footprint's frame, and the room it needs."""
     if kind_of(p.name) != "connector":
         return None
-    reach = next(((a, b) for q, a, b in PLUGS if re.search(q, p.name)), (10.0, 15.0))
-    is_vert = "Vertical" in p.name and not re.search(r"USB|RJ45|BarrelJack|XT\d\dPW", p.name)
-    is_horiz = (not is_vert) and bool(
-        re.search(r"Horizontal|RightAngle|Angled|SideEntry|(?:^|_)RA(?:_|$)|bornier|MKDS|Phoenix|USB|RJ45|BarrelJack|XT\d\dPW|EdgeMount", p.name)
-    )
+    reach = (10.0, 15.0)
+    for pat, a, b in _PLUGS_RE:
+        if pat.search(p.name):
+            reach = (a, b)
+            break
+    is_vert = "Vertical" in p.name and not _VERT_EXC_RE.search(p.name)
+    is_horiz = (not is_vert) and bool(_HORIZ_RE.search(p.name))
     if not is_horiz:
         return {"dir": [0, 0, 1], "plug": reach[0], "wire": reach[1]}
     b = p.body
@@ -793,24 +811,50 @@ def _packed(pos: Any, tri: Any, tone: Any, pal: Any) -> Dict[str, Any]:
 # --- KiCad's own models -------------------------------------------------------------------------
 
 
-def model_file(path: str) -> Optional[Path]:
-    """The STEP file a footprint names, wherever it is on this computer."""
-    tail = re.sub(r"^\$\{[^}]+\}[/\\]?", "", path).replace("\\", "/")
-    names = [re.sub(r"\.(wrl|stp|step)$", e, tail, flags=re.I) for e in (".step", ".stp")]
-    roots = [Path(v) for k, v in os.environ.items() if re.fullmatch(r"KICAD\d*_3DMODEL_DIR", k)] + [lib.home() / "3dmodels"]
+def _existing_model_roots() -> Tuple[Tuple[str, int], ...]:
+    """Return existing 3D model root directories with `(str(dir), mtime_ns)` signatures."""
     from cad_adapters.kicad.libraries import find_kicad_share
 
+    roots = [Path(v) for k, v in os.environ.items() if _KICAD_3D_ENV_RE.fullmatch(k)] + [lib.home() / "3dmodels"]
     share = find_kicad_share()
     if share:
         roots.append(Path(share) / "3dmodels")
+    sig: List[Tuple[str, int]] = []
+    seen: set[str] = set()
+    for r in roots:
+        rs = str(r)
+        if rs in seen:
+            continue
+        seen.add(rs)
+        try:
+            st = r.stat()
+            if (st.st_mode & 0o170000) == 0o040000:  # directory
+                sig.append((rs, st.st_mtime_ns))
+        except OSError:
+            pass
+    return tuple(sig)
+
+
+@functools.lru_cache(maxsize=1024)
+def _model_file_cached(path: str, roots_sig: Tuple[Tuple[str, int], ...]) -> Optional[Path]:
+    tail = _MODEL_PREFIX_RE.sub("", path).replace("\\", "/")
+    names = (_MODEL_EXT_RE.sub(".step", tail), _MODEL_EXT_RE.sub(".stp", tail))
     for n in names:
-        if Path(n).is_absolute() and Path(n).is_file():
-            return Path(n)
-        for r in roots:
-            f = r / n
-            if ".." not in n.split("/") and f.is_file():
+        pn = Path(n)
+        if pn.is_absolute() and pn.is_file():
+            return pn
+        if ".." in n.split("/"):
+            continue
+        for rs, _ in roots_sig:
+            f = Path(rs) / n
+            if f.is_file():
                 return f
     return None
+
+
+def model_file(path: str) -> Optional[Path]:
+    """The STEP file a footprint names, wherever it is on this computer."""
+    return _model_file_cached(path, _existing_model_roots())
 
 
 def step_mesh(f: Path, careful: bool = False) -> Dict[str, Any]:
@@ -871,7 +915,7 @@ def _kept(f: Path) -> Optional[Dict[str, Any]]:
 
 def footprints(pcb: Path, tree: Optional[Any] = None) -> List[Tuple[Any, Print]]:
     if tree is None:
-        tree = parse_sexpr(Path(pcb).read_text(encoding="utf-8"), coerce_numbers=True)
+        tree = parse_sexpr_file(pcb, coerce_numbers=True)
     return [(g, Print(g)) for g in iter_children(tree, "footprint")]
 
 
@@ -882,10 +926,11 @@ def shapes(prints: Iterable[Print], *, board_thick: float = 1.6) -> Dict[str, Di
     kinds: Dict[str, Print] = {}
     for p in prints:
         kinds.setdefault(p.shape_key(), p)
+    roots_sig = _existing_model_roots()
     todo, found = [], {}
     for skey, p in kinds.items():
         m = next((m for m in p.models if not m["hide"]), None)
-        f = model_file(m["path"]) if m else None
+        f = _model_file_cached(m["path"], roots_sig) if m else None
         if f:
             keep = folder / (hashlib.sha256(f"{VERSION}/{f}/{f.stat().st_size}/{f.stat().st_mtime_ns}".encode()).hexdigest()[:16] + ".json")
             found[skey] = (f, keep, m)
@@ -947,11 +992,12 @@ def wanted(prints: Iterable[Print]) -> List[str]:
     """Models these footprints name that aren't here, and that the library may have."""
     f = lib.home() / "3dmodels" / "NOT_IN_LIBRARY.txt"
     absent = set(f.read_text(encoding="utf-8").split("\n")) if f.is_file() else set()
+    roots_sig = _existing_model_roots()
     names = {
-        re.sub(r"\.(wrl|stp)$", ".step", re.sub(r"^\$\{[^}]+\}[/\\]?", "", m["path"]).replace("\\", "/"), flags=re.I)
+        _MODEL_EXT_RE.sub(".step", _MODEL_PREFIX_RE.sub("", m["path"]).replace("\\", "/"))
         for p in prints
         for m in p.models
-        if not m["hide"] and not model_file(m["path"])
+        if not m["hide"] and not _model_file_cached(m["path"], roots_sig)
     }
     return sorted(names - absent)
 
@@ -1010,6 +1056,7 @@ def fetch(names: Sequence[str], *, allow_unverified: bool = False) -> Dict[str, 
         if not fetched:
             raise RuntimeError(f"3D models could not be fetched: {last_err}")
         absent.write_text("\n".join(sorted(known | {n for n in want if not (into / n).is_file()})), encoding="utf-8")
+        _model_file_cached.cache_clear()
     return {"here": [n for n in names if (into / n).is_file()], "missing": [n for n in names if not (into / n).is_file()]}
 
 

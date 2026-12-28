@@ -6,6 +6,8 @@ of a guess from the angle between triangles.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import logging
 import os
@@ -182,27 +184,65 @@ def solid(s: Surface) -> trimesh.Trimesh:
 def edges(s: Surface) -> Tuple[np.ndarray, np.ndarray]:
     """Point pairs of the real CAD edges: (sharp, smooth). Smooth ones are where a fillet runs into a flat."""
     P, N, F = s
-    e = np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
-    e, n = np.unique(e, axis=0, return_counts=True)
-    rim = e[n == 1]  # the outline of each CAD face, because faces don't share points
-    if not len(rim):
-        return rim, rim
-    at = np.unique(np.round(P, 4), axis=0, return_inverse=True)[1].reshape(-1)
+    if not len(F):
+        empty = np.zeros((0, 2), dtype=np.int64)
+        return empty, empty
+    e0 = np.concatenate((F[:, 0], F[:, 1], F[:, 2])).astype(np.int64, copy=False)
+    e1 = np.concatenate((F[:, 1], F[:, 2], F[:, 0])).astype(np.int64, copy=False)
+    lo = np.minimum(e0, e1)
+    hi = np.maximum(e0, e1)
+    stride = max(int(hi.max()) + 1, len(P) + 1)
+    if stride < (1 << 31):
+        packed = lo * stride + hi
+        u_packed, n = np.unique(packed, return_counts=True)
+        rim_mask = n == 1
+        if not rim_mask.any():
+            empty = np.zeros((0, 2), dtype=np.int64)
+            return empty, empty
+        u0, u1 = np.divmod(u_packed, stride)
+        e = np.empty((len(u_packed), 2), dtype=np.int64)
+        e[:, 0] = u0
+        e[:, 1] = u1
+        rim = e[rim_mask]
+    else:
+        e_raw = np.column_stack((lo, hi))
+        e, n = np.unique(e_raw, axis=0, return_counts=True)
+        rim = e[n == 1]
+        if not len(rim):
+            return rim, rim
+    # Deduplicate only vertices that actually appear on rim edges via contiguous void view (normalizing -0.0 -> +0.0)
+    rim_verts, rim_inv = np.unique(rim, return_inverse=True)
+    Pr = np.ascontiguousarray(np.round(P[rim_verts], 4) + 0.0, dtype=np.float64)
+    _, at_rim = np.unique(Pr.view(np.dtype((np.void, Pr.dtype.itemsize * 3))).ravel(), return_inverse=True)
     face = trimesh.graph.connected_component_labels(e, node_count=len(P))
-    key = at[rim]
+    key = at_rim[rim_inv.reshape(-1, 2)]
     turn = key[:, 0] > key[:, 1]
     rim = np.where(turn[:, None], rim[:, ::-1], rim)
-    key = np.sort(key, axis=1)
-    order = np.lexsort((key[:, 1], key[:, 0]))
-    rim, key = rim[order], key[order]
-    first = np.r_[True, (key[1:] != key[:-1]).any(axis=1)]
+    k0 = np.minimum(key[:, 0], key[:, 1]).astype(np.int64, copy=False)
+    k1 = np.maximum(key[:, 0], key[:, 1]).astype(np.int64, copy=False)
+    k_stride = int(at_rim.max()) + 1 if len(at_rim) else 1
+    if k_stride < (1 << 31):
+        k_packed = k0 * k_stride + k1
+        order = np.argsort(k_packed, kind="stable")
+        rim = rim[order]
+        k_sorted = k_packed[order]
+        k0_s = k0[order]
+        k1_s = k1[order]
+        first = np.r_[True, k_sorted[1:] != k_sorted[:-1]]
+    else:
+        order = np.lexsort((k1, k0))
+        rim = rim[order]
+        k0_s = k0[order]
+        k1_s = k1[order]
+        first = np.r_[True, (k0_s[1:] != k0_s[:-1]) | (k1_s[1:] != k1_s[:-1])]
     start = np.flatnonzero(first)
     size = np.diff(np.r_[start, len(rim)])
     a, b = rim[start], rim[np.minimum(start + 1, len(rim) - 1)]
     pair = size == 2
-    flat = (np.einsum("ij,ij->i", N[a[:, 0]], N[b[:, 0]]) > np.cos(np.radians(SMOOTH_DEG))) & (np.einsum("ij,ij->i", N[a[:, 1]], N[b[:, 1]]) > np.cos(np.radians(SMOOTH_DEG)))
+    cos_thr = np.cos(np.radians(SMOOTH_DEG))
+    flat = (np.einsum("ij,ij->i", N[a[:, 0]], N[b[:, 0]]) > cos_thr) & (np.einsum("ij,ij->i", N[a[:, 1]], N[b[:, 1]]) > cos_thr)
     seam = pair & flat & (face[a[:, 0]] == face[b[:, 0]])  # where a round face closes on itself. CAD programs don't draw it
-    real = key[start][:, 0] != key[start][:, 1]
+    real = k0_s[start] != k1_s[start]
     return a[real & ~(pair & flat)], a[real & pair & flat & ~seam]
 
 
@@ -228,13 +268,65 @@ def pack(name: str, s: Surface, color: Sequence[float]) -> Dict[str, Any]:
     }
 
 
-def scene(surfaces: Dict[str, Surface], colors: Optional[Dict[str, Sequence[float]]] = None, **head: Any) -> Dict[str, Any]:
+def surface_fingerprint(s: Surface, color: Optional[Sequence[float]] = None) -> str:
+    """Fast content hash for a smooth CAD surface `(P, N, F)` (and optional RGB color)."""
+    P, N, F = s
+    h = hashlib.blake2b(digest_size=10)
+    rgb = [float(c) for c in color[:3]] if color is not None else []
+    h.update(f"surf:{len(P)}:{len(F)}:{rgb}".encode("ascii"))
+    if len(P):
+        h.update(np.ascontiguousarray(P, dtype=np.float32))
+        h.update(np.ascontiguousarray(N, dtype=np.float32))
+    if len(F):
+        h.update(np.ascontiguousarray(F, dtype=np.uint32))
+    return h.hexdigest()
+
+
+def scene(
+    surfaces: Dict[str, Surface],
+    colors: Optional[Dict[str, Sequence[float]]] = None,
+    *,
+    body_pack_cache: Optional[Dict[str, Tuple[str, Dict[str, Any]]]] = None,
+    fingerprints: Optional[Dict[str, str]] = None,
+    **head: Any,
+) -> Dict[str, Any]:
     """A drawing of these bodies, in the shape live_viewer.build_cad_scene gives."""
     from env_core.live_viewer import _PALETTE_RGB, build_cad_scene
 
     out = build_cad_scene({}, **head)
-    pick: List[Dict[str, Any]] = [pack(n, s, (colors or {}).get(n) or _PALETTE_RGB[i % len(_PALETTE_RGB)]) for i, (n, s) in enumerate(surfaces.items()) if len(s[2])]
+    ordered: Dict[int, Dict[str, Any]] = {}
+    pending: List[Tuple[int, str, Surface, Sequence[float], Optional[str]]] = []
+
+    for i, (n, s) in enumerate(surfaces.items()):
+        if not len(s[2]):
+            continue
+        rgb = (colors or {}).get(n) or _PALETTE_RGB[i % len(_PALETTE_RGB)]
+        ckey = None
+        if body_pack_cache is not None:
+            if fingerprints is not None and n in fingerprints:
+                ckey = f"{fingerprints[n]}:{[float(c) for c in rgb[:3]]}"
+            else:
+                ckey = surface_fingerprint(s, rgb)
+            cached = body_pack_cache.get(str(n))
+            if cached and cached[0] == ckey:
+                ordered[i] = dict(cached[1])
+                continue
+        pending.append((i, str(n), s, rgb, ckey))
+
+    if len(pending) >= 3:
+        max_workers = min(8, os.cpu_count() or 4, len(pending))
+        with ThreadPoolExecutor(max_workers=max_workers) as ex:
+            packed_list = list(ex.map(lambda it: (it[0], it[1], it[4], pack(it[1], it[2], it[3])), pending))
+    else:
+        packed_list = [(it[0], it[1], it[4], pack(it[1], it[2], it[3])) for it in pending]
+
+    for slot, bname, ckey, b_dict in packed_list:
+        ordered[slot] = b_dict
+        if body_pack_cache is not None and ckey is not None:
+            body_pack_cache[bname] = (ckey, dict(b_dict))
+
+    pick: List[Dict[str, Any]] = [ordered[k] for k in sorted(ordered)]
     return {**out, "bodies": pick}
 
 
-__all__ = ["Surface", "edges", "export", "pack", "read_glb", "scene", "solid"]
+__all__ = ["Surface", "edges", "export", "pack", "read_glb", "scene", "solid", "surface_fingerprint"]

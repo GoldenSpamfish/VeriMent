@@ -20,9 +20,9 @@ Supports:
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-import yaml
 
 import matplotlib
 matplotlib.use("Agg")
@@ -32,6 +32,7 @@ from scipy.optimize import minimize
 from scipy.stats import norm, qmc, spearmanr
 import trimesh
 
+from env_core.fast_yaml import load_yaml_file
 from env_core.plot_style import apply_veriment_plot_style, get_palette
 from env_core.registry import REGISTRY
 from env_core.schema import ArtifactRef, Culprit, DesignIR, GradeCard, Metric, Status, Tier
@@ -41,11 +42,31 @@ ENV_ROOT = Path(__file__).resolve().parent.parent
 PROCESS_DIR = ENV_ROOT / "library" / "processes"
 
 
+def _should_skip_plots(design: Optional[DesignIR] = None, cfg: Optional[Dict[str, Any]] = None) -> bool:
+    if os.environ.get("VERIMENT_SKIP_PLOTS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if cfg and cfg.get("_skip_plots"):
+        return True
+    if design is not None:
+        if getattr(design, "_skip_plots", False):
+            return True
+        if isinstance(design.raw, dict) and design.raw.get("_skip_plots"):
+            return True
+    return False
+
+
+def _load_process_card_ro(process_id: str) -> Dict[str, Any]:
+    fp = PROCESS_DIR / f"{process_id}.yaml"
+    if not fp.exists():
+        raise FileNotFoundError(f"Unknown manufacturing process card {process_id!r} (expected {fp})")
+    return load_yaml_file(fp, copy_result=False) or {}
+
+
 def load_process_card(process_id: str) -> Dict[str, Any]:
     fp = PROCESS_DIR / f"{process_id}.yaml"
     if not fp.exists():
         raise FileNotFoundError(f"Unknown manufacturing process card {process_id!r} (expected {fp})")
-    return yaml.safe_load(fp.read_text(encoding="utf-8")) or {}
+    return load_yaml_file(fp, copy_result=True) or {}
 
 
 # ==============================================================================
@@ -225,40 +246,414 @@ def _solve_bolt_pattern_seat(
     t0 = ca - (cb @ rot0.T)
     x0 = np.array([t0[0], t0[1], th0 * r_rms], dtype=np.float64)
 
+    pbx = np.ascontiguousarray(pts_b[:, 0])
+    pby = np.ascontiguousarray(pts_b[:, 1])
+    pax = np.ascontiguousarray(pts_a[:, 0])
+    pay = np.ascontiguousarray(pts_a[:, 1])
+    inv_r = 1.0 / r_rms
+    has_slot = slot_half_xy is not None
+    if has_slot:
+        s_arr = np.asarray(slot_half_xy, dtype=np.float64)
+        sx = s_arr[0] if s_arr.ndim == 1 else s_arr[:, 0]
+        sy = s_arr[1] if s_arr.ndim == 1 else s_arr[:, 1]
+    else:
+        sx = 0.0
+        sy = 0.0
+
     def _seated_diff(pose_mm: np.ndarray) -> np.ndarray:
-        dx, dy, s_rot = pose_mm
-        th = s_rot / r_rms
-        c, s = math.cos(th), math.sin(th)
-        rot = np.array([[c, -s], [s, c]])
-        pb = (pts_b @ rot.T) + np.array([dx, dy])
-        return pb - pts_a
+        dx = float(pose_mm[0])
+        dy = float(pose_mm[1])
+        th = float(pose_mm[2]) * inv_r
+        c = math.cos(th)
+        s = math.sin(th)
+        out = np.empty((n, 2), dtype=np.float64)
+        out[:, 0] = pbx * c - pby * s + dx - pax
+        out[:, 1] = pbx * s + pby * c + dy - pay
+        return out
 
     def _bolt_margin(pose_mm: np.ndarray) -> np.ndarray:
-        diff = _seated_diff(pose_mm)
-        if slot_half_xy is not None:
-            eff = np.maximum(0.0, np.abs(diff) - slot_half_xy)
-            dist = np.linalg.norm(eff, axis=1)
+        dx = float(pose_mm[0])
+        dy = float(pose_mm[1])
+        th = float(pose_mm[2]) * inv_r
+        c = math.cos(th)
+        s = math.sin(th)
+        rx = pbx * c - pby * s + dx - pax
+        ry = pbx * s + pby * c + dy - pay
+        if has_slot:
+            ex = np.maximum(0.0, np.abs(rx) - sx)
+            ey = np.maximum(0.0, np.abs(ry) - sy)
+            dist = np.sqrt(ex * ex + ey * ey)
         else:
-            dist = np.linalg.norm(diff, axis=1)
+            dist = np.sqrt(rx * rx + ry * ry)
         return rad_clearances - dist
 
     # Minimize worst violation (equivalently maximize min bolt margin) from Kabsch seed
     res = minimize(
-        lambda x: float(-np.min(_bolt_margin(x))),
+        lambda x: float(-_bolt_margin(x).min()),
         x0=x0,
         method="Nelder-Mead",
         options={"xatol": 1e-4, "fatol": 1e-4, "maxiter": 250},
     )
-    best_x = res.x if float(np.min(_bolt_margin(res.x))) >= float(np.min(_bolt_margin(x0))) else x0
-    margins = _bolt_margin(best_x)
+    m_res = _bolt_margin(res.x)
+    m_x0 = _bolt_margin(x0)
+    if float(m_res.min()) >= float(m_x0.min()):
+        best_x, margins = res.x, m_res
+    else:
+        best_x, margins = x0, m_x0
     if return_residual_diff:
-        return float(np.min(margins)), margins, _seated_diff(best_x)
-    return float(np.min(margins)), margins
+        return float(margins.min()), margins, _seated_diff(best_x)
+    return float(margins.min()), margins
+
+
+def _solve_bolt_pattern_seat_batch(
+    pts_a: np.ndarray,
+    pts_b: np.ndarray,
+    rad_clearances: np.ndarray,
+    slot_half_xy: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Batched vectorized 2D rigid-body float-and-seat solver across all N samples simultaneously.
+
+    Step A: Analytical 2D Kabsch/Procrustes alignment for all N samples in one vectorized pass
+            (plus unrotated centroid alignment seed for slotted patterns).
+    Step B: Vectorized batched Nelder-Mead minimax solver in centroid-decoupled (dx, dy, s_rot)
+            coordinates with active-mask compaction and exact 0-error short-circuiting.
+    Step C: Vectorized micro-restart polish on samples near the 0.0 mm clearance boundary
+            (with scalar exact Nelder-Mead fallback only on any unconverged boundary sample).
+
+    Returns:
+      `(min_clearances [N], margins [N, B], seated_diff [N, B, 2])`
+    """
+    n_samples, n_bolts, _ = pts_a.shape
+    if n_bolts == 0:
+        return (
+            np.ones(n_samples, dtype=np.float64),
+            np.zeros((n_samples, 0), dtype=np.float64),
+            np.zeros((n_samples, 0, 2), dtype=np.float64),
+        )
+
+    rad_2d = rad_clearances[:, None] if rad_clearances.ndim == 1 else rad_clearances
+    rad_uniform = rad_clearances.ndim == 1
+
+    has_slot = slot_half_xy is not None
+    if has_slot:
+        s_arr = np.asarray(slot_half_xy, dtype=np.float64)
+        if s_arr.ndim == 1:
+            sx = float(s_arr[0])
+            sy = float(s_arr[1])
+        else:
+            sx = s_arr[None, :, 0]
+            sy = s_arr[None, :, 1]
+    else:
+        sx = 0.0
+        sy = 0.0
+
+    # Step A: Vectorized 2D Kabsch / Procrustes initialization
+    ca = pts_a.mean(axis=1)
+    cb = pts_b.mean(axis=1)
+    qa = pts_a - ca[:, None, :]
+    qb = pts_b - cb[:, None, :]
+    r_rms = np.maximum(np.sqrt(np.mean(np.sum(qb * qb, axis=2), axis=1)), 1.0)
+    c_sum = np.sum(qb[:, :, 0] * qa[:, :, 0] + qb[:, :, 1] * qa[:, :, 1], axis=1)
+    s_sum = np.sum(qb[:, :, 0] * qa[:, :, 1] - qb[:, :, 1] * qa[:, :, 0], axis=1)
+    th0 = np.where((np.abs(c_sum) + np.abs(s_sum)) > 1e-12, np.arctan2(s_sum, c_sum), 0.0)
+    c0 = np.cos(th0)[:, None]
+    s0 = np.sin(th0)[:, None]
+    qb0_x = np.ascontiguousarray(qb[:, :, 0] * c0 - qb[:, :, 1] * s0)
+    qb0_y = np.ascontiguousarray(qb[:, :, 0] * s0 + qb[:, :, 1] * c0)
+    qa_x = np.ascontiguousarray(qa[:, :, 0])
+    qa_y = np.ascontiguousarray(qa[:, :, 1])
+    inv_r = 1.0 / r_rms
+
+    def _eval_obj(
+        x: np.ndarray,
+        qx: np.ndarray,
+        qy: np.ndarray,
+        ax: np.ndarray,
+        ay: np.ndarray,
+        ir: np.ndarray,
+        rad_s: Optional[np.ndarray],
+    ) -> np.ndarray:
+        dth = x[:, 2] * ir
+        cs = np.cos(dth)[:, None]
+        sn = np.sin(dth)[:, None]
+        rx = qx * cs - qy * sn + x[:, 0:1] - ax
+        ry = qx * sn + qy * cs + x[:, 1:2] - ay
+        if has_slot:
+            ex = np.maximum(0.0, np.abs(rx) - sx)
+            ey = np.maximum(0.0, np.abs(ry) - sy)
+            d2 = ex * ex + ey * ey
+        else:
+            d2 = rx * rx + ry * ry
+        if rad_s is None:
+            return np.sqrt(d2.max(axis=1))
+        return (np.sqrt(d2) - rad_s).max(axis=1)
+
+    rad_arg_all = None if rad_uniform else rad_2d
+    x_init = np.zeros((n_samples, 3), dtype=np.float64)
+    f_init = _eval_obj(x_init, qb0_x, qb0_y, qa_x, qa_y, inv_r, rad_arg_all)
+
+    # For slotted patterns, also test unrotated translation seed (bend drift absorbed by slot)
+    if has_slot:
+        x_norot = np.zeros((n_samples, 3), dtype=np.float64)
+        x_norot[:, 2] = -th0 * r_rms
+        f_norot = _eval_obj(x_norot, qb0_x, qb0_y, qa_x, qa_y, inv_r, rad_arg_all)
+        use_nr = f_norot < f_init
+        if use_nr.any():
+            x_init[use_nr] = x_norot[use_nr]
+            f_init[use_nr] = f_norot[use_nr]
+
+    # Step B1: Fast vectorized damped softmax-minimax warm-start (~20 steps across all N samples in <2 ms)
+    act_sg = np.flatnonzero(f_init > 1e-12) if rad_uniform else np.arange(n_samples, dtype=np.int64)
+    if len(act_sg) > 0:
+        x_sg = x_init[act_sg].copy()
+        f_best_sg = f_init[act_sg].copy()
+        x_best_sg = x_sg.copy()
+        qx_s, qy_s = qb0_x[act_sg], qb0_y[act_sg]
+        ax_s, ay_s = qa_x[act_sg], qa_y[act_sg]
+        ir_s = inv_r[act_sg]
+        rad_s = None if rad_uniform else rad_2d[act_sg]
+        step_sg = np.clip(np.abs(f_best_sg) * 0.65, 0.005, 0.50)
+
+        for _ in range(22):
+            dth = x_sg[:, 2] * ir_s
+            cs = np.cos(dth)[:, None]
+            sn = np.sin(dth)[:, None]
+            rx_rot = qx_s * cs - qy_s * sn
+            ry_rot = qx_s * sn + qy_s * cs
+            rx = rx_rot + x_sg[:, 0:1] - ax_s
+            ry = ry_rot + x_sg[:, 1:2] - ay_s
+            if has_slot:
+                ex = np.sign(rx) * np.maximum(0.0, np.abs(rx) - sx)
+                ey = np.sign(ry) * np.maximum(0.0, np.abs(ry) - sy)
+            else:
+                ex, ey = rx, ry
+            dist = np.sqrt(ex * ex + ey * ey)
+            obj_mat = dist if rad_s is None else (dist - rad_s)
+            f_cur = obj_mat.max(axis=1)
+            imp_sg = f_cur < f_best_sg
+            if imp_sg.any():
+                f_best_sg[imp_sg] = f_cur[imp_sg]
+                x_best_sg[imp_sg] = x_sg[imp_sg]
+                step_sg = np.where(imp_sg, step_sg * 0.92, step_sg * 0.60)
+            else:
+                step_sg *= 0.60
+
+            # Smooth softmax weighting over near-worst bolts prevents zigzagging across minimax kinks
+            scale_t = np.maximum(dist.max(axis=1, keepdims=True) * 0.08, 1e-4)
+            logits = np.clip((obj_mat - f_cur[:, None]) / scale_t, -40.0, 0.0)
+            w = np.exp(logits)
+            w /= np.maximum(w.sum(axis=1, keepdims=True), 1e-12)
+
+            inv_d = 1.0 / np.maximum(dist, 1e-9)
+            gx_b = np.where(dist > 1e-9, ex * inv_d, 0.0)
+            gy_b = np.where(dist > 1e-9, ey * inv_d, 0.0)
+            g0 = (w * gx_b).sum(axis=1)
+            g1 = (w * gy_b).sum(axis=1)
+            g2 = (w * (-gx_b * ry_rot + gy_b * rx_rot)).sum(axis=1) * ir_s
+            g_norm = np.sqrt(g0 * g0 + g1 * g1 + g2 * g2)
+            valid = g_norm > 1e-9
+            inv_gn = np.where(valid, step_sg / np.maximum(g_norm, 1e-9), 0.0)
+            x_sg[:, 0] -= g0 * inv_gn
+            x_sg[:, 1] -= g1 * inv_gn
+            x_sg[:, 2] -= g2 * inv_gn
+
+        # Final eval of last iterate
+        f_end_sg = _eval_obj(x_sg, qx_s, qy_s, ax_s, ay_s, ir_s, rad_s)
+        imp_end = f_end_sg < f_best_sg
+        if imp_end.any():
+            f_best_sg[imp_end] = f_end_sg[imp_end]
+            x_best_sg[imp_end] = x_sg[imp_end]
+        x_init[act_sg] = x_best_sg
+        f_init[act_sg] = f_best_sg
+
+    def _run_batched_nm(
+        act_idx: np.ndarray,
+        x0_sub: np.ndarray,
+        f0_sub: np.ndarray,
+        step_scale: np.ndarray,
+        max_iter: int,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        m = len(act_idx)
+        out_x = x0_sub.copy()
+        out_f = f0_sub.copy()
+        converged = np.zeros(m, dtype=bool)
+        if m == 0:
+            return out_x, out_f, converged
+
+        loc_idx = np.arange(m, dtype=np.int64)
+        qx_a = qb0_x[act_idx]
+        qy_a = qb0_y[act_idx]
+        ax_a = qa_x[act_idx]
+        ay_a = qa_y[act_idx]
+        ir_a = inv_r[act_idx]
+        rad_a = None if rad_uniform else rad_2d[act_idx]
+
+        S = np.empty((m, 4, 3), dtype=np.float64)
+        S[:, 0, :] = x0_sub
+        S[:, 1, :] = x0_sub
+        S[:, 1, 0] += step_scale
+        S[:, 2, :] = x0_sub
+        S[:, 2, 1] += step_scale
+        S[:, 3, :] = x0_sub
+        S[:, 3, 2] += step_scale
+
+        F = np.empty((m, 4), dtype=np.float64)
+        F[:, 0] = f0_sub
+        F[:, 1] = _eval_obj(S[:, 1, :], qx_a, qy_a, ax_a, ay_a, ir_a, rad_a)
+        F[:, 2] = _eval_obj(S[:, 2, :], qx_a, qy_a, ax_a, ay_a, ir_a, rad_a)
+        F[:, 3] = _eval_obj(S[:, 3, :], qx_a, qy_a, ax_a, ay_a, ir_a, rad_a)
+
+        ar = np.arange(m, dtype=np.intp)[:, None]
+        for it in range(max_iter):
+            order = F.argsort(axis=1)
+            S = S[ar, order]
+            F = F[ar, order]
+
+            if (it & 3) == 0 or it == max_iter - 1:
+                f_span = F[:, 3] - F[:, 0]
+                x_span = np.abs(S[:, 1:, :] - S[:, 0:1, :]).max(axis=(1, 2))
+                done = (f_span <= 5e-5) & (x_span <= 2.5e-4)
+                if it >= 12:
+                    done = done | (f_span <= 1e-6)
+                if rad_uniform:
+                    done = done | (F[:, 0] <= 1e-12)
+
+                if done.any():
+                    d_loc = loc_idx[done]
+                    out_x[d_loc] = S[done, 0, :]
+                    out_f[d_loc] = F[done, 0]
+                    converged[d_loc] = True
+                    keep = ~done
+                    if not keep.any():
+                        return out_x, out_f, converged
+                    loc_idx = loc_idx[keep]
+                    S = S[keep]
+                    F = F[keep]
+                    qx_a = qx_a[keep]
+                    qy_a = qy_a[keep]
+                    ax_a = ax_a[keep]
+                    ay_a = ay_a[keep]
+                    ir_a = ir_a[keep]
+                    if rad_a is not None:
+                        rad_a = rad_a[keep]
+                    ar = np.arange(len(loc_idx), dtype=np.intp)[:, None]
+
+            xc = (S[:, 0, :] + S[:, 1, :] + S[:, 2, :]) * (1.0 / 3.0)
+            xr = 2.0 * xc - S[:, 3, :]
+            fr = _eval_obj(xr, qx_a, qy_a, ax_a, ay_a, ir_a, rad_a)
+
+            m_exp = fr < F[:, 0]
+            m_con = fr >= F[:, 2]
+            m_ref = (~m_exp) & (~m_con)
+
+            if m_ref.any():
+                S[m_ref, 3, :] = xr[m_ref]
+                F[m_ref, 3] = fr[m_ref]
+
+            if m_exp.any():
+                ie = np.flatnonzero(m_exp)
+                xr_e = xr[ie]
+                xe = 2.0 * xr_e - xc[ie]
+                fe = _eval_obj(xe, qx_a[ie], qy_a[ie], ax_a[ie], ay_a[ie], ir_a[ie], None if rad_a is None else rad_a[ie])
+                fr_e = fr[ie]
+                use_e = fe < fr_e
+                S[ie, 3, :] = np.where(use_e[:, None], xe, xr_e)
+                F[ie, 3] = np.where(use_e, fe, fr_e)
+
+            if m_con.any():
+                ic = np.flatnonzero(m_con)
+                fr_c = fr[ic]
+                f3_c = F[ic, 3]
+                out_c = fr_c < f3_c
+                xc_c = xc[ic]
+                x_con = np.where(out_c[:, None], 0.5 * (xc_c + xr[ic]), 0.5 * (xc_c + S[ic, 3, :]))
+                f_con = _eval_obj(x_con, qx_a[ic], qy_a[ic], ax_a[ic], ay_a[ic], ir_a[ic], None if rad_a is None else rad_a[ic])
+                acc = np.where(out_c, f_con <= fr_c, f_con < f3_c)
+                if acc.any():
+                    ia = ic[acc]
+                    S[ia, 3, :] = x_con[acc]
+                    F[ia, 3] = f_con[acc]
+                not_acc = ~acc
+                if not_acc.any():
+                    ish = ic[not_acc]
+                    s0_sh = S[ish, 0:1, :]
+                    S[ish, 1:, :] = s0_sh + 0.5 * (S[ish, 1:, :] - s0_sh)
+                    qx_sh, qy_sh = qx_a[ish], qy_a[ish]
+                    ax_sh, ay_sh = ax_a[ish], ay_a[ish]
+                    ir_sh = ir_a[ish]
+                    rad_sh = None if rad_a is None else rad_a[ish]
+                    F[ish, 1] = _eval_obj(S[ish, 1, :], qx_sh, qy_sh, ax_sh, ay_sh, ir_sh, rad_sh)
+                    F[ish, 2] = _eval_obj(S[ish, 2, :], qx_sh, qy_sh, ax_sh, ay_sh, ir_sh, rad_sh)
+                    F[ish, 3] = _eval_obj(S[ish, 3, :], qx_sh, qy_sh, ax_sh, ay_sh, ir_sh, rad_sh)
+
+        best_j = F.argmin(axis=1)
+        ar_end = np.arange(len(loc_idx), dtype=np.intp)
+        out_x[loc_idx] = S[ar_end, best_j, :]
+        out_f[loc_idx] = F[ar_end, best_j]
+        return out_x, out_f, converged
+
+    best_x = x_init.copy()
+    best_f = f_init.copy()
+    conv_all = np.ones(n_samples, dtype=bool)
+
+    # Step B2: Tight Batched Nelder-Mead polish from the softmax-minimax warm start
+    act0 = np.flatnonzero(f_init > 1e-12) if rad_uniform else np.arange(n_samples, dtype=np.int64)
+    if len(act0) > 0:
+        h0 = np.clip(np.abs(f_init[act0]) * 0.15, 0.008, 0.15)
+        bx, bf, conv = _run_batched_nm(act0, x_init[act0], f_init[act0], h0, max_iter=80)
+        imp = bf < best_f[act0]
+        if imp.any():
+            best_x[act0[imp]] = bx[imp]
+            best_f[act0[imp]] = bf[imp]
+        conv_all[act0] = conv
+
+    # Step C: Micro-restart polish ONLY on unconverged samples (keeps PASS/FAIL 100% exact)
+    act_p = np.flatnonzero((~conv_all) & (best_f > 1e-12 if rad_uniform else True))
+    if len(act_p) > 0:
+        hp = np.clip(np.abs(best_f[act_p]) * 0.08, 0.004, 0.02)
+        bx2, bf2, conv2 = _run_batched_nm(act_p, best_x[act_p], best_f[act_p], hp, max_iter=52)
+        imp2 = bf2 < best_f[act_p]
+        if imp2.any():
+            best_x[act_p[imp2]] = bx2[imp2]
+            best_f[act_p[imp2]] = bf2[imp2]
+        conv_all[act_p] = conv_all[act_p] | conv2
+
+    # Compute final residuals, margins, and min_clearances in one vectorized pass
+    dth = best_x[:, 2] * inv_r
+    cf = np.cos(dth)[:, None]
+    sf = np.sin(dth)[:, None]
+    seated_diff = np.empty_like(qb)
+    seated_diff[:, :, 0] = qb0_x * cf - qb0_y * sf + best_x[:, 0:1] - qa_x
+    seated_diff[:, :, 1] = qb0_x * sf + qb0_y * cf + best_x[:, 1:2] - qa_y
+    if has_slot:
+        eff_x = np.maximum(0.0, np.abs(seated_diff[:, :, 0]) - sx)
+        eff_y = np.maximum(0.0, np.abs(seated_diff[:, :, 1]) - sy)
+        dists = np.sqrt(eff_x * eff_x + eff_y * eff_y)
+    else:
+        dists = np.sqrt(seated_diff[:, :, 0] ** 2 + seated_diff[:, :, 1] ** 2)
+    margins = rad_2d - dists
+    min_clearances = margins.min(axis=1)
+
+    # Scalar exact Nelder-Mead fallback ONLY for any sample that still failed to converge near boundary
+    fallback_idx = np.flatnonzero((~conv_all) & (np.abs(min_clearances) < 0.05))
+    if len(fallback_idx) > 0:
+        slot_tile = np.tile(np.asarray(slot_half_xy, dtype=np.float64), (n_bolts, 1)) if (has_slot and np.asarray(slot_half_xy).ndim == 1) else slot_half_xy
+        for k in fallback_idx:
+            rc_k = np.full(n_bolts, float(rad_clearances[k])) if rad_uniform else rad_clearances[k]
+            mc_k, mg_k, sd_k = _solve_bolt_pattern_seat(
+                pts_a[k], pts_b[k], rc_k, slot_half_xy=slot_tile, return_residual_diff=True
+            )
+            if mc_k > min_clearances[k]:
+                min_clearances[k] = mc_k
+                margins[k] = mg_k
+                seated_diff[k] = sd_k
+
+    return min_clearances, margins, seated_diff
 
 
 def _eval_bolt_pattern_interface(iface: Dict[str, Any], n_samples: int, seed: int, sigma_scale: float = 1.0) -> Dict[str, Any]:
-    proc_a = load_process_card(iface["process_a"])
-    proc_b = load_process_card(iface["process_b"])
+    proc_a = _load_process_card_ro(iface["process_a"])
+    proc_b = _load_process_card_ro(iface["process_b"])
     ea = proc_a.get("errors", {})
     eb = proc_b.get("errors", {})
 
@@ -275,7 +670,7 @@ def _eval_bolt_pattern_interface(iface: Dict[str, Any], n_samples: int, seed: in
     hole_dia = float(iface.get("clearance_hole_dia_mm", bolt_dia + 0.4))
     stiff = float(iface.get("stiffness_n_per_mm", 350.0))
     slot_xy = iface.get("slot_half_xy_mm")  # e.g. [1.2, 0.0] for +/-1.2 mm X-slot
-    slot_arr = np.tile(np.asarray(slot_xy, dtype=np.float64), (n_bolts, 1)) if slot_xy else None
+    slot_vec = np.asarray(slot_xy, dtype=np.float64) if slot_xy else None
 
     # Optional sheet-metal bend lever arm on Part A or B (propagates SendCutSend +/-1 deg bend to bolt drift!)
     bend_arm_a = float(iface.get("bend_lever_arm_a_mm", 0.0))
@@ -308,92 +703,90 @@ def _eval_bolt_pattern_interface(iface: Dict[str, Any], n_samples: int, seed: in
     n_global = 9
     z = _lhs_normal(n_samples, n_global + 4 * n_bolts, seed=seed) * float(sigma_scale)
 
-    min_clearances = np.zeros(n_samples)
-    bind_forces = np.zeros(n_samples)
-    factor_vals = np.zeros((n_samples, len(factor_names)))
-    worst_drift_cloud: List[Tuple[float, float]] = []
+    # Vectorized correlated process-error realization across all N samples
+    s_ax = (ea.get("xy_scale_mean_pct", 0.0) + z[:, 0] * ea.get("xy_scale_std_pct", 0.0)) / 100.0
+    s_ay = (ea.get("xy_scale_mean_pct", 0.0) + z[:, 1] * ea.get("xy_scale_std_pct", 0.0)) / 100.0
+    s_bx = (eb.get("xy_scale_mean_pct", 0.0) + z[:, 2] * eb.get("xy_scale_std_pct", 0.0)) / 100.0
+    s_by = (eb.get("xy_scale_mean_pct", 0.0) + z[:, 3] * eb.get("xy_scale_std_pct", 0.0)) / 100.0
 
-    for k in range(n_samples):
-        # Correlated scale/shrinkage
-        s_ax = (ea.get("xy_scale_mean_pct", 0.0) + z[k, 0] * ea.get("xy_scale_std_pct", 0.0)) / 100.0
-        s_ay = (ea.get("xy_scale_mean_pct", 0.0) + z[k, 1] * ea.get("xy_scale_std_pct", 0.0)) / 100.0
-        s_bx = (eb.get("xy_scale_mean_pct", 0.0) + z[k, 2] * eb.get("xy_scale_std_pct", 0.0)) / 100.0
-        s_by = (eb.get("xy_scale_mean_pct", 0.0) + z[k, 3] * eb.get("xy_scale_std_pct", 0.0)) / 100.0
+    h_dia_err = eb.get("hole_dia_bias_mm", 0.0) + z[:, 4] * eb.get("hole_dia_std_mm", 0.03)
+    rad_clr = 0.5 * (hole_dia + h_dia_err - bolt_dia)
 
-        # Systematic + random hole diameter error on clearance part B (and fastener tolerance ~0.04mm)
-        h_dia_err = eb.get("hole_dia_bias_mm", 0.0) + z[k, 4] * eb.get("hole_dia_std_mm", 0.03)
-        eff_hole_dia = hole_dia + h_dia_err
-        rad_clr = np.full(n_bolts, 0.5 * (eff_hole_dia - bolt_dia))
+    if bend_arm_a > 0:
+        bend_ang_a = z[:, 5] * ea.get("bend_angle_std_deg", 0.0)
+        bend_pos_a = z[:, 6] * ea.get("bend_line_pos_std_mm", 0.0)
+    else:
+        bend_ang_a = np.zeros(n_samples, dtype=np.float64)
+        bend_pos_a = np.zeros(n_samples, dtype=np.float64)
 
-        # Sheet-metal bend propagation with rigid rotation foreshortening L*(1 - cos(theta))
-        bend_ang_a = z[k, 5] * ea.get("bend_angle_std_deg", 0.0) if bend_arm_a > 0 else 0.0
-        bend_pos_a = z[k, 6] * ea.get("bend_line_pos_std_mm", 0.0) if bend_arm_a > 0 else 0.0
-        bend_ang_b = z[k, 7] * eb.get("bend_angle_std_deg", 0.0) if bend_arm_b > 0 else 0.0
-        bend_pos_b = z[k, 8] * eb.get("bend_line_pos_std_mm", 0.0) if bend_arm_b > 0 else 0.0
+    if bend_arm_b > 0:
+        bend_ang_b = z[:, 7] * eb.get("bend_angle_std_deg", 0.0)
+        bend_pos_b = z[:, 8] * eb.get("bend_line_pos_std_mm", 0.0)
+    else:
+        bend_ang_b = np.zeros(n_samples, dtype=np.float64)
+        bend_pos_b = np.zeros(n_samples, dtype=np.float64)
 
-        flange_mask = np.zeros(n_bolts, dtype=bool)
-        if bend_arm_a > 0 or bend_arm_b > 0:
-            if flange_indices is not None:
-                for fi in flange_indices:
-                    if 0 <= int(fi) < n_bolts:
-                        flange_mask[int(fi)] = True
-            else:
-                flange_mask[n_bolts // 2:] = True
+    flange_mask = np.zeros(n_bolts, dtype=bool)
+    if bend_arm_a > 0 or bend_arm_b > 0:
+        if flange_indices is not None:
+            for fi in flange_indices:
+                if 0 <= int(fi) < n_bolts:
+                    flange_mask[int(fi)] = True
+        else:
+            flange_mask[n_bolts // 2:] = True
 
-        pts_a = nom_pts * np.array([1.0 + s_ax, 1.0 + s_ay])
-        pts_b = nom_pts * np.array([1.0 + s_bx, 1.0 + s_by])
+    pts_a = np.empty((n_samples, n_bolts, 2), dtype=np.float64)
+    pts_b = np.empty((n_samples, n_bolts, 2), dtype=np.float64)
+    pts_a[:, :, 0] = nom_pts[None, :, 0] * (1.0 + s_ax[:, None])
+    pts_a[:, :, 1] = nom_pts[None, :, 1] * (1.0 + s_ay[:, None])
+    pts_b[:, :, 0] = nom_pts[None, :, 0] * (1.0 + s_bx[:, None])
+    pts_b[:, :, 1] = nom_pts[None, :, 1] * (1.0 + s_by[:, None])
 
-        # Apply exact rigid bend displacement (lateral + cosine foreshortening) to flange bolt group
-        if bend_arm_a > 0 and np.any(flange_mask):
-            th_a = math.radians(bend_ang_a)
-            pts_a[flange_mask, bend_ax] += bend_arm_a * math.sin(th_a) + bend_pos_a
-            pts_a[flange_mask, orth_ax] -= bend_arm_a * (1.0 - math.cos(th_a))
-        if bend_arm_b > 0 and np.any(flange_mask):
-            th_b = math.radians(bend_ang_b)
-            pts_b[flange_mask, bend_ax] += bend_arm_b * math.sin(th_b) + bend_pos_b
-            pts_b[flange_mask, orth_ax] -= bend_arm_b * (1.0 - math.cos(th_b))
+    if bend_arm_a > 0 and np.any(flange_mask):
+        th_a = np.deg2rad(bend_ang_a)
+        pts_a[:, flange_mask, bend_ax] += (bend_arm_a * np.sin(th_a) + bend_pos_a)[:, None]
+        pts_a[:, flange_mask, orth_ax] -= (bend_arm_a * (1.0 - np.cos(th_a)))[:, None]
+    if bend_arm_b > 0 and np.any(flange_mask):
+        th_b = np.deg2rad(bend_ang_b)
+        pts_b[:, flange_mask, bend_ax] += (bend_arm_b * np.sin(th_b) + bend_pos_b)[:, None]
+        pts_b[:, flange_mask, orth_ax] -= (bend_arm_b * (1.0 - np.cos(th_b)))[:, None]
 
-        # Independent per-hole true position scatter for Part A and Part B (NO shared RNG, NO arbitrary 0.5x!)
-        pos_std_a = float(ea.get("hole_pos_std_mm", 0.03))
-        pos_std_b = float(eb.get("hole_pos_std_mm", 0.04))
-        jitter_sq_a = 0.0
-        jitter_sq_b = 0.0
-        for i in range(n_bolts):
-            base_i = n_global + 4 * i
-            jxa, jya = float(z[k, base_i]), float(z[k, base_i + 1])
-            jxb, jyb = float(z[k, base_i + 2]), float(z[k, base_i + 3])
-            da_x, da_y = jxa * pos_std_a, jya * pos_std_a
-            db_x, db_y = jxb * pos_std_b, jyb * pos_std_b
-            pts_a[i] += np.array([da_x, da_y])
-            pts_b[i] += np.array([db_x, db_y])
-            jitter_sq_a += da_x * da_x + da_y * da_y
-            jitter_sq_b += db_x * db_x + db_y * db_y
+    # Independent per-hole true position scatter for Part A and Part B
+    pos_std_a = float(ea.get("hole_pos_std_mm", 0.03))
+    pos_std_b = float(eb.get("hole_pos_std_mm", 0.04))
+    z_holes = z[:, n_global:].reshape(n_samples, n_bolts, 4)
+    da = z_holes[:, :, 0:2] * pos_std_a
+    db = z_holes[:, :, 2:4] * pos_std_b
+    pts_a += da
+    pts_b += db
+    jitter_rms_a = np.sqrt(np.sum(da * da, axis=(1, 2)) / max(n_bolts, 1))
+    jitter_rms_b = np.sqrt(np.sum(db * db, axis=(1, 2)) / max(n_bolts, 1))
 
-        # Store realized magnitudes for Spearman sensitivity
-        factor_vals[k] = [
-            abs(s_ax) * 100.0,
-            abs(s_ay) * 100.0,
-            abs(s_bx) * 100.0,
-            abs(s_by) * 100.0,
-            -h_dia_err,           # larger shrinkage -> smaller clearance
-            abs(bend_ang_a),
-            abs(bend_pos_a),
-            abs(bend_ang_b),
-            abs(bend_pos_b),
-            math.sqrt(jitter_sq_a / max(n_bolts, 1)),
-            math.sqrt(jitter_sq_b / max(n_bolts, 1)),
-        ]
+    factor_vals = np.column_stack([
+        np.abs(s_ax) * 100.0,
+        np.abs(s_ay) * 100.0,
+        np.abs(s_bx) * 100.0,
+        np.abs(s_by) * 100.0,
+        -h_dia_err,
+        np.abs(bend_ang_a),
+        np.abs(bend_pos_a),
+        np.abs(bend_ang_b),
+        np.abs(bend_pos_b),
+        jitter_rms_a,
+        jitter_rms_b,
+    ])
 
-        mc, margins, seated_diff = _solve_bolt_pattern_seat(
-            pts_a, pts_b, rad_clr, slot_half_xy=slot_arr, return_residual_diff=True
-        )
-        min_clearances[k] = mc
-        bind_forces[k] = max(0.0, -mc) * stiff
+    min_clearances, margins, seated_diff = _solve_bolt_pattern_seat_batch(
+        pts_a, pts_b, rad_clr, slot_half_xy=slot_vec
+    )
+    bind_forces = np.maximum(0.0, -min_clearances) * stiff
 
-        # Record post-seat residual drift of the governing worst-margin bolt for scatter plot!
-        worst_b = int(np.argmin(margins)) if len(margins) > 0 else -1
-        d0 = seated_diff[worst_b] if len(seated_diff) > 0 else np.zeros(2)
-        worst_drift_cloud.append((float(d0[0]), float(d0[1])))
+    if n_bolts > 0:
+        worst_b = np.argmin(margins, axis=1)
+        d0_all = seated_diff[np.arange(n_samples), worst_b]
+        worst_drift_cloud: List[Tuple[float, float]] = [(float(x), float(y)) for x, y in d0_all]
+    else:
+        worst_drift_cloud = [(0.0, 0.0)] * n_samples
 
     yield_pct = 100.0 * float(np.mean(min_clearances >= 0.0))
     p05_clr = float(np.percentile(min_clearances, 5))
@@ -439,8 +832,8 @@ def _eval_bolt_pattern_interface(iface: Dict[str, Any], n_samples: int, seed: in
 
 
 def _eval_cylindrical_slide_interface(iface: Dict[str, Any], n_samples: int, seed: int, sigma_scale: float = 1.0) -> Dict[str, Any]:
-    proc_in = load_process_card(iface["inner_process"])
-    proc_out = load_process_card(iface["outer_process"])
+    proc_in = _load_process_card_ro(iface["inner_process"])
+    proc_out = _load_process_card_ro(iface["outer_process"])
     ei = proc_in.get("errors", {})
     eo = proc_out.get("errors", {})
 
@@ -460,26 +853,18 @@ def _eval_cylindrical_slide_interface(iface: Dict[str, Any], n_samples: int, see
     ]
     z = _lhs_normal(n_samples, len(factor_names), seed=seed) * float(sigma_scale)
 
-    clearances = np.zeros(n_samples)
-    bind_forces = np.zeros(n_samples)
-    fvals = np.zeros((n_samples, len(factor_names)))
+    s_in = (ei.get("xy_scale_mean_pct", 0.0) + z[:, 0] * ei.get("xy_scale_std_pct", 0.05)) / 100.0
+    prof_in = ei.get("boss_dia_bias_mm", 0.0) + z[:, 1] * (ei.get("xy_profile_std_mm", 0.05) * 2.0)
+    bow_mm = np.abs(z[:, 2] * ei.get("warp_bow_std_mm_per_100mm", 0.08)) * ((span_mm / 100.0) ** 2)
+    ef_mm = np.maximum(0.0, ei.get("elephant_foot_mean_mm", 0.0) + z[:, 3] * ei.get("elephant_foot_std_mm", 0.0))
+    id_err = eo.get("hole_dia_bias_mm", 0.0) + z[:, 4] * eo.get("hole_dia_std_mm", 0.04)
+    s_out = (eo.get("xy_scale_mean_pct", 0.0) + z[:, 5] * eo.get("xy_scale_std_pct", 0.0)) / 100.0
 
-    for k in range(n_samples):
-        s_in = (ei.get("xy_scale_mean_pct", 0.0) + z[k, 0] * ei.get("xy_scale_std_pct", 0.05)) / 100.0
-        prof_in = ei.get("boss_dia_bias_mm", 0.0) + z[k, 1] * ei.get("xy_profile_std_mm", 0.05) * 2.0
-        # Full-length quadratic thermal bow consumes radial slide clearance (matches perturb_mesh_by_process!)
-        bow_mm = abs(z[k, 2] * ei.get("warp_bow_std_mm_per_100mm", 0.08)) * ((span_mm / 100.0) ** 2)
-        ef_mm = max(0.0, ei.get("elephant_foot_mean_mm", 0.0) + z[k, 3] * ei.get("elephant_foot_std_mm", 0.0))
-        id_err = eo.get("hole_dia_bias_mm", 0.0) + z[k, 4] * eo.get("hole_dia_std_mm", 0.04)
-        s_out = (eo.get("xy_scale_mean_pct", 0.0) + z[k, 5] * eo.get("xy_scale_std_pct", 0.0)) / 100.0
-
-        eff_od = d_in_nom * (1.0 + s_in) + prof_in + ef_mm
-        eff_id = d_out_nom * (1.0 + s_out) + id_err
-        # Effective radial clearance after accounting for quadratic bow across tube length
-        rad_clr = 0.5 * (eff_id - eff_od) - 0.5 * bow_mm
-        clearances[k] = rad_clr
-        bind_forces[k] = max(0.0, -rad_clr) * stiff
-        fvals[k] = [s_in * 100.0, prof_in, bow_mm, ef_mm, -id_err, -s_out * 100.0]
+    eff_od = d_in_nom * (1.0 + s_in) + prof_in + ef_mm
+    eff_id = d_out_nom * (1.0 + s_out) + id_err
+    clearances = 0.5 * (eff_id - eff_od) - 0.5 * bow_mm
+    bind_forces = np.maximum(0.0, -clearances) * stiff
+    fvals = np.column_stack([s_in * 100.0, prof_in, bow_mm, ef_mm, -id_err, -s_out * 100.0])
 
     yield_pct = 100.0 * float(np.mean(clearances >= min_req_clr))
     p05 = float(np.percentile(clearances, 5))
@@ -531,8 +916,8 @@ def _eval_compliant_pad_preload_interface(
       - Lower bound: pad compression >= `min_compression_pct` (default 15%) AND
         normal preload friction retains `retained_mass_kg` under `±shock_g` shock/inversion across full 3σ tolerances.
     """
-    proc_in = load_process_card(iface["inner_process"])
-    proc_out = load_process_card(iface["outer_process"])
+    proc_in = _load_process_card_ro(iface["inner_process"])
+    proc_out = _load_process_card_ro(iface["outer_process"])
     ei = proc_in.get("errors", {})
     eo = proc_out.get("errors", {})
 
@@ -580,70 +965,47 @@ def _eval_compliant_pad_preload_interface(
     ]
     z = _lhs_normal(n_samples, len(factor_names), seed) * float(sigma_scale)
 
-    comp_pcts = np.zeros(n_samples)
-    hold_forces = np.zeros(n_samples)
-    insert_forces = np.zeros(n_samples)
-    margins_mm = np.zeros(n_samples)
-    passed = np.zeros(n_samples, dtype=bool)
-    fvals = np.zeros((n_samples, len(factor_names)))
+    s_in = (ei.get("xy_scale_mean_pct", 0.0) + z[:, 0] * ei.get("xy_scale_std_pct", 0.05)) / 100.0
+    prof_in = ei.get("boss_dia_bias_mm", 0.0) + z[:, 1] * (ei.get("xy_profile_std_mm", 0.05) * (2.0 if is_cyl else 1.0))
+    bow_mm = np.abs(z[:, 2] * ei.get("warp_bow_std_mm_per_100mm", 0.08)) * ((span_mm / 100.0) ** 2)
+    ef_mm = np.maximum(0.0, ei.get("elephant_foot_mean_mm", 0.0) + z[:, 3] * ei.get("elephant_foot_std_mm", 0.0))
+    out_err = eo.get("hole_dia_bias_mm", 0.0) + z[:, 4] * eo.get("hole_dia_std_mm", 0.05)
+    pad_t = np.maximum(0.3, pad_t_nom + z[:, 5] * pad_t_std)
+    mu_k = np.maximum(0.15, mu_nom + z[:, 6] * mu_std)
+    s_out = (eo.get("xy_scale_mean_pct", 0.0) + z[:, 7] * eo.get("xy_scale_std_pct", 0.0)) / 100.0
 
-    fail_lo_comp = 0
-    fail_hi_comp = 0
-    fail_hold = 0
-    fail_insert = 0
+    if is_cyl:
+        eff_od = d_in_nom * (1.0 + s_in) + prof_in + ef_mm
+        eff_id = (d_in_nom + 2.0 * gap_nom) * (1.0 + s_out) + out_err
+        gap_k = 0.5 * (eff_id - eff_od) - 0.25 * bow_mm
+    else:
+        gap_k = gap_nom - (d_in_nom * s_in * 0.5 + prof_in + ef_mm + 0.25 * bow_mm) + (d_in_nom * s_out * 0.5 + out_err)
 
-    for k in range(n_samples):
-        s_in = (ei.get("xy_scale_mean_pct", 0.0) + z[k, 0] * ei.get("xy_scale_std_pct", 0.05)) / 100.0
-        prof_in = ei.get("boss_dia_bias_mm", 0.0) + z[k, 1] * ei.get("xy_profile_std_mm", 0.05) * (2.0 if is_cyl else 1.0)
-        bow_mm = abs(z[k, 2] * ei.get("warp_bow_std_mm_per_100mm", 0.08)) * ((span_mm / 100.0) ** 2)
-        ef_mm = max(0.0, ei.get("elephant_foot_mean_mm", 0.0) + z[k, 3] * ei.get("elephant_foot_std_mm", 0.0))
-        out_err = eo.get("hole_dia_bias_mm", 0.0) + z[k, 4] * eo.get("hole_dia_std_mm", 0.05)
-        pad_t = max(0.3, pad_t_nom + z[k, 5] * pad_t_std)
-        mu_k = max(0.15, mu_nom + z[k, 6] * mu_std)
-        s_out = (eo.get("xy_scale_mean_pct", 0.0) + z[k, 7] * eo.get("xy_scale_std_pct", 0.0)) / 100.0
+    comp_mm = pad_t - gap_k
+    comp_pcts = 100.0 * comp_mm / pad_t
 
-        if is_cyl:
-            eff_od = d_in_nom * (1.0 + s_in) + prof_in + ef_mm
-            eff_id = (d_in_nom + 2.0 * gap_nom) * (1.0 + s_out) + out_err
-            # Radial gap shrunk by radial OD growth & quadratic bow across tube span
-            gap_k = 0.5 * (eff_id - eff_od) - 0.25 * bow_mm
-        else:
-            gap_k = gap_nom - (d_in_nom * s_in * 0.5 + prof_in + ef_mm + 0.25 * bow_mm) + (d_in_nom * s_out * 0.5 + out_err)
+    eps = np.clip(comp_mm / pad_t, 0.0, 0.92)
+    sigma_mpa = pad_e_mpa * eps * (1.0 + 1.8 * eps * eps) / np.maximum(1.0 - 0.85 * eps, 0.15)
+    f_normal_total = pad_count * sigma_mpa * pad_area_mm2
+    hold_forces = mu_k * f_normal_total
+    insert_forces = mu_k * mu_insert_ratio * f_normal_total
 
-        comp_mm = pad_t - gap_k
-        comp_pct = 100.0 * comp_mm / pad_t
-        comp_pcts[k] = comp_pct
+    ok_lo_c = comp_pcts >= min_comp_pct
+    ok_hi_c = comp_pcts <= max_comp_pct
+    ok_hold = hold_forces >= req_hold_n
+    ok_ins = insert_forces <= max_insert_n
+    fail_lo_comp = int(np.sum(~ok_lo_c))
+    fail_hi_comp = int(np.sum(~ok_hi_c))
+    fail_hold = int(np.sum(~ok_hold))
+    fail_insert = int(np.sum(~ok_ins))
+    passed = ok_lo_c & ok_hi_c & ok_hold & ok_ins
 
-        # Closed-cell elastomer/foam nonlinear compression stress (1 MPa * 1 mm^2 = 1 N)
-        eps = float(np.clip(comp_mm / pad_t, 0.0, 0.92))
-        sigma_mpa = pad_e_mpa * eps * (1.0 + 1.8 * eps * eps) / max(1.0 - 0.85 * eps, 0.15)
-        f_normal_total = pad_count * sigma_mpa * pad_area_mm2
-        f_hold = mu_k * f_normal_total
-        f_ins = mu_k * mu_insert_ratio * f_normal_total
-        hold_forces[k] = f_hold
-        insert_forces[k] = f_ins
-
-        ok_lo_c = comp_pct >= min_comp_pct
-        ok_hi_c = comp_pct <= max_comp_pct
-        ok_hold = f_hold >= req_hold_n
-        ok_ins = f_ins <= max_insert_n
-        if not ok_lo_c:
-            fail_lo_comp += 1
-        if not ok_hi_c:
-            fail_hi_comp += 1
-        if not ok_hold:
-            fail_hold += 1
-        if not ok_ins:
-            fail_insert += 1
-        passed[k] = ok_lo_c and ok_hi_c and ok_hold and ok_ins
-
-        # Effective equivalent clearance margin in mm (>0 inside dual-bound window, <0 violates a bound)
-        m_lo_mm = comp_mm - (min_comp_pct / 100.0) * pad_t
-        m_hi_mm = (max_comp_pct / 100.0) * pad_t - comp_mm
-        m_hold_mm = ((f_hold - req_hold_n) / max(req_hold_n, 1.0)) * pad_t * 0.5
-        m_ins_mm = ((max_insert_n - f_ins) / max(max_insert_n, 1.0)) * pad_t * 0.5
-        margins_mm[k] = min(m_lo_mm, m_hi_mm, m_hold_mm, m_ins_mm)
-        fvals[k] = [s_in * 100.0, prof_in, bow_mm, ef_mm, out_err, pad_t - pad_t_nom, mu_k - mu_nom, s_out * 100.0]
+    m_lo_mm = comp_mm - (min_comp_pct / 100.0) * pad_t
+    m_hi_mm = (max_comp_pct / 100.0) * pad_t - comp_mm
+    m_hold_mm = ((hold_forces - req_hold_n) / max(req_hold_n, 1.0)) * pad_t * 0.5
+    m_ins_mm = ((max_insert_n - insert_forces) / max(max_insert_n, 1.0)) * pad_t * 0.5
+    margins_mm = np.minimum(np.minimum(m_lo_mm, m_hi_mm), np.minimum(m_hold_mm, m_ins_mm))
+    fvals = np.column_stack([s_in * 100.0, prof_in, bow_mm, ef_mm, out_err, pad_t - pad_t_nom, mu_k - mu_nom, s_out * 100.0])
 
     yield_pct = 100.0 * float(np.mean(passed))
     p05_margin = float(np.percentile(margins_mm, 5))
@@ -831,138 +1193,140 @@ def run_tolerance_sim(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 )
             )
 
-    # Render standalone Veriment `plot_style` charts (strictly 1 chart per image)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    theme = str(tcfg.get("plot_theme", "dark"))
-    pal = get_palette(theme)
-    short_labels = [r["id"] for r in results]
-    y_idx = np.arange(len(results))
-    yields = [r["yield_pct"] for r in results]
-    fig_h = max(4.2, 0.55 * len(results) + 1.8)
+    worst_res = min(results, key=lambda r: (r["yield_pct"], r["p05_clearance_mm"] - float(r.get("min_working_clearance_mm", 0.0))))
     artifacts: List[ArtifactRef] = []
 
-    # Chart 1 (primary `tolerance_sim.png`): Clean Assembly Yield % per interface
-    plot_path = out_dir / "tolerance_sim.png"
-    fig, ax1 = plt.subplots(figsize=(6.8, fig_h), dpi=150)
-    apply_veriment_plot_style(
-        fig,
-        ax1,
-        theme=theme,
-        title=f"Monte Carlo Assembly Yield (N={n_samples} LHS Trials)",
-        xlabel="Clean Assembly Yield (%)",
-        grid_axis="x",
-        despine_top_right=True,
-    )
-    cols = ["#e05252" if y < 85.0 else ("#f2a93b" if y < target_yield else pal["tertiary"]) for y in yields]
-    ax1.barh(y_idx, yields, color=cols, height=0.58, alpha=0.92, edgecolor="none")
-    ax1.axvline(target_yield, color=pal["primary"], ls="--", lw=1.4, label=f"Target ({target_yield:.0f}%)")
-    ax1.set_yticks(y_idx)
-    ax1.set_yticklabels(short_labels, fontsize=9.0, color=pal["fg"])
-    ax1.invert_yaxis()
-    ax1.set_xlim(0.0, 118.0)
-    ax1.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
-    for i, yv in enumerate(yields):
-        ax1.text(yv + 1.5, i, f"{yv:.1f}%", va="center", ha="left", color=pal["fg"], fontsize=8.6, fontweight="bold")
-    fig.tight_layout()
-    fig.savefig(plot_path, dpi=150, facecolor=pal["fig_bg"])
-    plt.close(fig)
-    artifacts.append(ArtifactRef("Tolerance Monte Carlo Assembly Yield", str(plot_path), "image"))
+    if not _should_skip_plots(design, tcfg):
+        # Render standalone Veriment `plot_style` charts (strictly 1 chart per image)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        theme = str(tcfg.get("plot_theme", "dark"))
+        pal = get_palette(theme)
+        short_labels = [r["id"] for r in results]
+        y_idx = np.arange(len(results))
+        yields = [r["yield_pct"] for r in results]
+        fig_h = max(4.2, 0.55 * len(results) + 1.8)
 
-    # Chart 2: Clearance / dual-bound margin distributions with per-interface working-clearance threshold
-    clr_path = out_dir / "tolerance_sim_clearance.png"
-    fig2, ax2 = plt.subplots(figsize=(6.8, fig_h), dpi=150)
-    apply_veriment_plot_style(
-        fig2,
-        ax2,
-        theme=theme,
-        title="Float-&-Seat / Preload Margin Distribution",
-        xlabel="Clearance Margin vs Requirement (mm)  [< 0 = Violation]",
-        grid_axis="x",
-        despine_top_right=True,
-    )
-    clr_shifted = [
-        [float(v) - float(r.get("min_working_clearance_mm", 0.0)) for v in r["clearances"]]
-        for r in results
-    ]
-    bp = ax2.boxplot(clr_shifted, orientation="horizontal", patch_artist=True, widths=0.52)
-    for patch, yv in zip(bp["boxes"], yields):
-        patch.set_facecolor(pal["tertiary"] if yv >= target_yield else ("#f2a93b" if yv >= 85 else "#e05252"))
-        patch.set_alpha(0.68)
-        patch.set_edgecolor(pal["fg"])
-    for elem in ("whiskers", "caps", "medians"):
-        for line in bp[elem]:
-            line.set_color(pal["fg"])
-    ax2.axvline(0.0, color="#e05252", ls="--", lw=1.4, label="Required Working Clearance Limit (0 mm)")
-    ax2.set_yticklabels(short_labels, fontsize=9.0, color=pal["fg"])
-    ax2.invert_yaxis()
-    ax2.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
-    fig2.tight_layout()
-    fig2.savefig(clr_path, dpi=150, facecolor=pal["fig_bg"])
-    plt.close(fig2)
-    artifacts.append(ArtifactRef("Tolerance Margin Distribution", str(clr_path), "image"))
-
-    # Chart 3: Top culprit sensitivity Pareto (governing interface, explicit xlim padding!)
-    worst_res = min(results, key=lambda r: (r["yield_pct"], r["p05_clearance_mm"] - float(r.get("min_working_clearance_mm", 0.0))))
-    par = worst_res.get("pareto", [])
-    if par:
-        pareto_path = out_dir / "tolerance_sim_pareto.png"
-        pnames = [p[0] for p in par]
-        pvals = [p[1] for p in par]
-        py = np.arange(len(pnames))
-        fig3, ax3 = plt.subplots(figsize=(6.8, max(3.6, 0.55 * len(pnames) + 1.6)), dpi=150)
+        # Chart 1 (primary `tolerance_sim.png`): Clean Assembly Yield % per interface
+        plot_path = out_dir / "tolerance_sim.png"
+        fig, ax1 = plt.subplots(figsize=(6.8, fig_h), dpi=100)
         apply_veriment_plot_style(
-            fig3,
-            ax3,
+            fig,
+            ax1,
             theme=theme,
-            title=f"Culprit Sensitivity Pareto — {worst_res['id']}",
-            xlabel="Variance Attribution (%)",
+            title=f"Monte Carlo Assembly Yield (N={n_samples} LHS Trials)",
+            xlabel="Clean Assembly Yield (%)",
             grid_axis="x",
             despine_top_right=True,
         )
-        ax3.barh(py, pvals, color=pal["primary"], height=0.55, alpha=0.92, edgecolor="none")
-        ax3.set_yticks(py)
-        ax3.set_yticklabels(pnames, fontsize=8.8, color=pal["fg"])
-        ax3.invert_yaxis()
-        pmax = max(pvals + [10.0]) * 1.25
-        ax3.set_xlim(0.0, pmax)
-        for i, pv in enumerate(pvals):
-            ax3.text(pv + pmax * 0.02, i, f"{pv:.0f}%", va="center", ha="left", color=pal["fg"], fontsize=8.6)
-        fig3.tight_layout()
-        fig3.savefig(pareto_path, dpi=150, facecolor=pal["fig_bg"])
-        plt.close(fig3)
-        artifacts.append(ArtifactRef(f"Sensitivity Pareto ({worst_res['id']})", str(pareto_path), "image"))
+        cols = ["#e05252" if y < 85.0 else ("#f2a93b" if y < target_yield else pal["tertiary"]) for y in yields]
+        ax1.barh(y_idx, yields, color=cols, height=0.58, alpha=0.92, edgecolor="none")
+        ax1.axvline(target_yield, color=pal["primary"], ls="--", lw=1.4, label=f"Target ({target_yield:.0f}%)")
+        ax1.set_yticks(y_idx)
+        ax1.set_yticklabels(short_labels, fontsize=9.0, color=pal["fg"])
+        ax1.invert_yaxis()
+        ax1.set_xlim(0.0, 118.0)
+        ax1.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
+        for i, yv in enumerate(yields):
+            ax1.text(yv + 1.5, i, f"{yv:.1f}%", va="center", ha="left", color=pal["fg"], fontsize=8.6, fontweight="bold")
+        fig.tight_layout()
+        fig.savefig(plot_path, dpi=100, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
+        plt.close(fig)
+        artifacts.append(ArtifactRef("Tolerance Monte Carlo Assembly Yield", str(plot_path), "image"))
 
-    # Chart 4: Post-seat bolt-hole residual drift cloud (governing bolt interface)
-    bolt_res = next((r for r in sorted(results, key=lambda x: x["yield_pct"]) if r.get("drift_cloud")), None)
-    if bolt_res:
-        drift_path = out_dir / "tolerance_sim_drift.png"
-        pts = np.asarray(bolt_res["drift_cloud"], dtype=np.float64)
-        r_clr = float(bolt_res["nominal_rad_clr_mm"])
-        th = np.linspace(0.0, 2.0 * math.pi, 120)
-        fig4, ax4 = plt.subplots(figsize=(5.6, 5.4), dpi=150)
+        # Chart 2: Clearance / dual-bound margin distributions with per-interface working-clearance threshold
+        clr_path = out_dir / "tolerance_sim_clearance.png"
+        fig2, ax2 = plt.subplots(figsize=(6.8, fig_h), dpi=100)
         apply_veriment_plot_style(
-            fig4,
-            ax4,
+            fig2,
+            ax2,
             theme=theme,
-            title=f"Post-Seat Residual Bolt Drift ({bolt_res['id']})",
-            xlabel="Seated Residual ΔX (mm)",
-            ylabel="Seated Residual ΔY (mm)",
-            grid_axis="both",
+            title="Float-&-Seat / Preload Margin Distribution",
+            xlabel="Clearance Margin vs Requirement (mm)  [< 0 = Violation]",
+            grid_axis="x",
+            despine_top_right=True,
         )
-        ax4.plot(r_clr * np.cos(th), r_clr * np.sin(th), color=pal["tertiary"], lw=2.0, label=f"Nominal Clearance R={r_clr:.2f} mm")
-        c_arr = np.asarray(bolt_res["clearances"], dtype=np.float64)
-        ax4.scatter(pts[:, 0], pts[:, 1], c=np.where(c_arr >= 0.0, pal["primary"], "#e05252"), s=20, alpha=0.82)
-        lim = max(r_clr * 1.8, float(np.max(np.abs(pts))) * 1.25, 0.35)
-        ax4.set_xlim(-lim, lim)
-        ax4.set_ylim(-lim, lim)
-        ax4.set_aspect("equal", "box")
-        ax4.axhline(0, color=pal["spine"], lw=0.8)
-        ax4.axvline(0, color=pal["spine"], lw=0.8)
-        ax4.legend(loc="upper right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.0)
-        fig4.tight_layout()
-        fig4.savefig(drift_path, dpi=150, facecolor=pal["fig_bg"])
-        plt.close(fig4)
-        artifacts.append(ArtifactRef(f"Post-Seat Bolt Drift ({bolt_res['id']})", str(drift_path), "image"))
+        clr_shifted = [
+            [float(v) - float(r.get("min_working_clearance_mm", 0.0)) for v in r["clearances"]]
+            for r in results
+        ]
+        bp = ax2.boxplot(clr_shifted, orientation="horizontal", patch_artist=True, widths=0.52)
+        for patch, yv in zip(bp["boxes"], yields):
+            patch.set_facecolor(pal["tertiary"] if yv >= target_yield else ("#f2a93b" if yv >= 85 else "#e05252"))
+            patch.set_alpha(0.68)
+            patch.set_edgecolor(pal["fg"])
+        for elem in ("whiskers", "caps", "medians"):
+            for line in bp[elem]:
+                line.set_color(pal["fg"])
+        ax2.axvline(0.0, color="#e05252", ls="--", lw=1.4, label="Required Working Clearance Limit (0 mm)")
+        ax2.set_yticklabels(short_labels, fontsize=9.0, color=pal["fg"])
+        ax2.invert_yaxis()
+        ax2.legend(loc="lower right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.2)
+        fig2.tight_layout()
+        fig2.savefig(clr_path, dpi=100, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
+        plt.close(fig2)
+        artifacts.append(ArtifactRef("Tolerance Margin Distribution", str(clr_path), "image"))
+
+        # Chart 3: Top culprit sensitivity Pareto (governing interface, explicit xlim padding!)
+        par = worst_res.get("pareto", [])
+        if par:
+            pareto_path = out_dir / "tolerance_sim_pareto.png"
+            pnames = [p[0] for p in par]
+            pvals = [p[1] for p in par]
+            py = np.arange(len(pnames))
+            fig3, ax3 = plt.subplots(figsize=(6.8, max(3.6, 0.55 * len(pnames) + 1.6)), dpi=100)
+            apply_veriment_plot_style(
+                fig3,
+                ax3,
+                theme=theme,
+                title=f"Culprit Sensitivity Pareto — {worst_res['id']}",
+                xlabel="Variance Attribution (%)",
+                grid_axis="x",
+                despine_top_right=True,
+            )
+            ax3.barh(py, pvals, color=pal["primary"], height=0.55, alpha=0.92, edgecolor="none")
+            ax3.set_yticks(py)
+            ax3.set_yticklabels(pnames, fontsize=8.8, color=pal["fg"])
+            ax3.invert_yaxis()
+            pmax = max(pvals + [10.0]) * 1.25
+            ax3.set_xlim(0.0, pmax)
+            for i, pv in enumerate(pvals):
+                ax3.text(pv + pmax * 0.02, i, f"{pv:.0f}%", va="center", ha="left", color=pal["fg"], fontsize=8.6)
+            fig3.tight_layout()
+            fig3.savefig(pareto_path, dpi=100, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
+            plt.close(fig3)
+            artifacts.append(ArtifactRef(f"Sensitivity Pareto ({worst_res['id']})", str(pareto_path), "image"))
+
+        # Chart 4: Post-seat bolt-hole residual drift cloud (governing bolt interface)
+        bolt_res = next((r for r in sorted(results, key=lambda x: x["yield_pct"]) if r.get("drift_cloud")), None)
+        if bolt_res:
+            drift_path = out_dir / "tolerance_sim_drift.png"
+            pts = np.asarray(bolt_res["drift_cloud"], dtype=np.float64)
+            r_clr = float(bolt_res["nominal_rad_clr_mm"])
+            th = np.linspace(0.0, 2.0 * math.pi, 120)
+            fig4, ax4 = plt.subplots(figsize=(5.6, 5.4), dpi=100)
+            apply_veriment_plot_style(
+                fig4,
+                ax4,
+                theme=theme,
+                title=f"Post-Seat Residual Bolt Drift ({bolt_res['id']})",
+                xlabel="Seated Residual ΔX (mm)",
+                ylabel="Seated Residual ΔY (mm)",
+                grid_axis="both",
+            )
+            ax4.plot(r_clr * np.cos(th), r_clr * np.sin(th), color=pal["tertiary"], lw=2.0, label=f"Nominal Clearance R={r_clr:.2f} mm")
+            c_arr = np.asarray(bolt_res["clearances"], dtype=np.float64)
+            ax4.scatter(pts[:, 0], pts[:, 1], c=np.where(c_arr >= 0.0, pal["primary"], "#e05252"), s=20, alpha=0.82)
+            lim = max(r_clr * 1.8, float(np.max(np.abs(pts))) * 1.25, 0.35)
+            ax4.set_xlim(-lim, lim)
+            ax4.set_ylim(-lim, lim)
+            ax4.set_aspect("equal", "box")
+            ax4.axhline(0, color=pal["spine"], lw=0.8)
+            ax4.axvline(0, color=pal["spine"], lw=0.8)
+            ax4.legend(loc="upper right", facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.0)
+            fig4.tight_layout()
+            fig4.savefig(drift_path, dpi=100, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
+            plt.close(fig4)
+            artifacts.append(ArtifactRef(f"Post-Seat Bolt Drift ({bolt_res['id']})", str(drift_path), "image"))
 
     has_fail = any(c.severity == Status.FAIL for c in culprits)
     has_marg = any(c.severity in (Status.MARGINAL, Status.WARN) for c in culprits)

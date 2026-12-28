@@ -25,8 +25,31 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import uuid
 
-from env_core import cad_context, cad_model
-from env_core.live_viewer import _atomic_write_json, _safe_read_json, write_steer_note
+from env_core import cad_context, cad_model, fast_yaml
+from env_core.live_viewer import _atomic_write_json, _safe_read_json, _sanitize_id, write_steer_note
+
+
+def _find_models_fast(project_root: Path) -> List[Dict[str, Any]]:
+    """Fast `cad_model.find_models` backed by C-accelerated `fast_yaml` cache."""
+    root = Path(project_root).resolve()
+    sys_yaml = root / "system.yaml"
+    if not sys_yaml.is_file():
+        return []
+    try:
+        doc = fast_yaml.load_yaml_file(sys_yaml, copy_result=False) or {}
+    except Exception:
+        return []
+    mech = doc.get("mechanical") if isinstance(doc, dict) else None
+    out: List[Dict[str, Any]] = []
+    for key in cad_model.MODEL_KEYS:
+        rel = (mech or {}).get(key) if isinstance(mech, dict) else None
+        if not isinstance(rel, str) or not rel.lower().endswith((".sc", ".step", ".stp")):
+            continue
+        path = (root / rel).resolve()
+        if not path.is_relative_to(root) or not path.is_file() or any(m["path"] == path for m in out):
+            continue
+        out.append({"id": _sanitize_id(f"cad_{path.stem}", "cad_model"), "path": path, "rel_path": path.relative_to(root).as_posix()})
+    return out
 
 REF = "refs/veriment/locks"
 FILE = "locks.json"
@@ -522,7 +545,7 @@ def _get(repo: Repo, live_dir: Path, combined: Optional[Dict[str, bytes]] = None
     busy = _in_use(repo, list(plan["files"]))
     if busy:
         raise SyncError(f"Close {', '.join(busy[:5])} in other programs first")
-    drawn = [m for m in cad_model.find_models(repo.root) if cad_model.model_status(live_dir, m)["state"] in ("ready", "stale")]
+    drawn = [m for m in _find_models_fast(repo.root) if cad_model.model_status(live_dir, m)["state"] in ("ready", "stale")]
     dirty = repo.dirty()
     saved = {k: snapshot_design(repo.path(k), tag="pre_update") if k.lower().endswith(".sc") else None for k in plan["links"]}
     kept = {k: repo.path(k).read_bytes() for k in plan["links"]}
@@ -560,7 +583,7 @@ def _get(repo: Repo, live_dir: Path, combined: Optional[Dict[str, bytes]] = None
     # Links: assemblies that lost this computer's refresh, and assemblies that came without a part's new version
     warnings, locks, me = [], _locks(repo), _me(repo)
     came = {k for k, kind in plan["files"].items() if kind != "D" and k.lower().endswith(".sc")}
-    asms = {repo.prefix + m["path"].relative_to(repo.root).as_posix() for m in cad_model.find_models(repo.root)}
+    asms = {repo.prefix + m["path"].relative_to(repo.root).as_posix() for m in _find_models_fast(repo.root)}
     for key in sorted(asms | {k for k, parts in plan["links"].items() if parts}):
         need = set(plan["links"].get(key) or ()) | (came - asms if key not in plan["files"] else set())
         held = _holder(locks, key)[1]
@@ -597,7 +620,7 @@ def _bundle(repo: Repo, live_dir: Path, keys: Set[str], locks: Locks, me: Dict[s
     """
     keys, asms, notes = set(keys), set(), []
     todo = {}
-    for m in cad_model.find_models(repo.root):
+    for m in _find_models_fast(repo.root):
         k = repo.prefix + m["path"].relative_to(repo.root).as_posix()
         if k not in dirty or k in keys:
             continue
@@ -696,7 +719,7 @@ def old_links(root: Path) -> List[Dict[str, Any]]:
     from env_core import part_edit
 
     root, out = Path(root).resolve(), []
-    for m in cad_model.find_models(root):
+    for m in _find_models_fast(root):
         files = cad_context.linked_files(m["path"])
         try:
             key = [(str(p), p.stat().st_mtime_ns) for p in (m["path"], *sorted(set(files.values()))) if p.is_file()]
@@ -733,7 +756,7 @@ def old_links(root: Path) -> List[Dict[str, Any]]:
 def refresh_assembly(root: Path, live_dir: Path, rel: str) -> Dict[str, Any]:
     """Put the current parts into an assembly."""
     repo = Repo(root)
-    model = next((m for m in cad_model.find_models(repo.root) if m["path"].relative_to(repo.root).as_posix() == rel), None)
+    model = next((m for m in _find_models_fast(repo.root) if m["path"].relative_to(repo.root).as_posix() == rel), None)
     if model is None:
         raise SyncError("That assembly is not in this project")
     refuse_if_held(repo.root, model["path"])
@@ -761,8 +784,9 @@ def _sync_stat_sig(root: Path, live_dir: Path) -> Optional[Tuple[Any, ...]]:
             return None
     if not git_dir.is_dir():
         return None
+    head_p = git_dir / "HEAD"
     probes = [
-        git_dir / "HEAD",
+        head_p,
         git_dir / "index",
         git_dir / "packed-refs",
         git_dir / "config",
@@ -772,6 +796,12 @@ def _sync_stat_sig(root: Path, live_dir: Path) -> Optional[Tuple[Any, ...]]:
         Path(live_dir) / "relinks.json",
         Path(live_dir) / "edits",
     ]
+    try:
+        head_txt = head_p.read_text(encoding="utf-8", errors="ignore").strip()
+        if head_txt.startswith("ref: "):
+            probes.append(git_dir / head_txt[5:].strip())
+    except OSError:
+        pass
     sig: List[Any] = []
     for p in probes:
         try:
@@ -807,14 +837,19 @@ def state(root: Path, live_dir: Path, ask: bool = True) -> Dict[str, Any]:
         with _state_cache_lock:
             hit = _state_cache.get(cache_key)
             if hit is not None and hit[0] == stat_sig:
-                if ask:
-                    # Still allow periodic background refresh without rebuilding state synchronously
-                    try:
-                        repo_chk = Repo(root_p)
-                        if not repo_chk.why:
-                            refresh_soon(repo_chk)
-                    except Exception:
-                        pass
+                if ask and hit[1].get("shared"):
+                    # Only spawn Repo/refresh_soon when CHECK_EVERY_S has actually elapsed
+                    git_dir_cand = root_p / ".git"
+                    with _seen_lock:
+                        note = dict(_seen.get(str(git_dir_cand)) or {})
+                    due = CHECK_EVERY_S <= 0 or (time.time() - max(note.get("at", 0), note.get("tried", 0)) >= CHECK_EVERY_S)
+                    if due:
+                        try:
+                            repo_chk = Repo(root_p)
+                            if not repo_chk.why:
+                                refresh_soon(repo_chk)
+                        except Exception:
+                            pass
                 return copy.deepcopy(hit[1])
 
     repo = Repo(root_p)

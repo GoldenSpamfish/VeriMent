@@ -13,12 +13,15 @@ Produces a clean, single-view engineering review dashboard (`readiness_dossier.h
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import html
 import json
+import os
 from pathlib import Path
 import re
 import shutil
-from typing import Any, Dict, List, Optional
+import threading
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 from env_core.backends import BackendProbe, probe_backends
@@ -65,6 +68,122 @@ def _esc(val: Any) -> str:
     return html.escape(str(val))
 
 
+_STAMP_CACHE_LOCK = threading.Lock()
+_STAMP_CACHE: Dict[str, Tuple[int, int, str]] = {}
+_MAX_STAMP_CACHE = 256
+
+
+def _read_stamp_cached(stamp_file: Path) -> Optional[str]:
+    key = str(stamp_file)
+    try:
+        st = os.stat(key)
+    except OSError:
+        return None
+    mtime_ns, size = st.st_mtime_ns, st.st_size
+    with _STAMP_CACHE_LOCK:
+        hit = _STAMP_CACHE.get(key)
+        if hit is not None and hit[0] == mtime_ns and hit[1] == size:
+            return hit[2]
+    try:
+        val = stamp_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    with _STAMP_CACHE_LOCK:
+        if len(_STAMP_CACHE) >= _MAX_STAMP_CACHE:
+            _STAMP_CACHE.pop(next(iter(_STAMP_CACHE)))
+        _STAMP_CACHE[key] = (mtime_ns, size, val)
+    return val
+
+
+def _write_stamp_cached(stamp_file: Path, stamp: str) -> None:
+    try:
+        stamp_file.parent.mkdir(parents=True, exist_ok=True)
+        stamp_file.write_text(stamp, encoding="utf-8")
+        key = str(stamp_file)
+        st = os.stat(key)
+        with _STAMP_CACHE_LOCK:
+            if len(_STAMP_CACHE) >= _MAX_STAMP_CACHE:
+                _STAMP_CACHE.pop(next(iter(_STAMP_CACHE)))
+            _STAMP_CACHE[key] = (st.st_mtime_ns, st.st_size, stamp)
+    except OSError:
+        pass
+
+
+def _file_sig(p: Path) -> Tuple[int, int]:
+    try:
+        st = p.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (-1, -1)
+
+
+def _dossier_stamp(
+    design: DesignIR,
+    cards: List[GradeCard],
+    coverage: CoverageReport,
+    backends: Dict[str, BackendProbe],
+) -> str:
+    h = hashlib.sha256()
+    h.update(repr(_file_sig(Path(__file__))).encode("utf-8"))
+    h.update(
+        json.dumps(
+            {
+                "name": design.name,
+                "domain": design.domain,
+                "manifest": str(design.manifest_path),
+                "raw": design.raw,
+                "visuals": design.visuals,
+                "coverage": coverage.to_dict(),
+                "cards": [
+                    {
+                        "check_id": c.check_id,
+                        "title": c.title,
+                        "discipline": c.discipline,
+                        "tier": int(c.tier),
+                        "status": c.status.value,
+                        "summary": c.summary,
+                        "solver": c.solver,
+                        "elapsed_s": round(c.elapsed_s, 3),
+                        "confidence_note": c.confidence_note,
+                        "cache_key": c.cache_key,
+                        "timestamp_utc": c.timestamp_utc,
+                        "metrics": [m.to_dict() for m in c.metrics],
+                        "culprits": [x.to_dict() for x in c.culprits],
+                        "artifacts": [a.to_dict() for a in c.artifacts],
+                        "declared_joint_audit": (
+                            c.raw.get("declared_joint_audit")
+                            if isinstance(c.raw, dict) and "declared_joint_audit" in c.raw
+                            else None
+                        ),
+                    }
+                    for c in cards
+                ],
+                "backends": {
+                    k: (b.name, bool(b.available), b.detail)
+                    for k, b in sorted(backends.items())
+                },
+            },
+            sort_keys=True,
+            default=str,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    extra_paths: List[Path] = [design.project_root / "evidence.yaml"]
+    ret_cfg = (design.mechanical or {}).get("retention_config")
+    if ret_cfg:
+        extra_paths.append(design.resolve_path(ret_cfg))
+    for vis in design.visuals:
+        if isinstance(vis, dict) and vis.get("path"):
+            extra_paths.append(design.resolve_path(vis["path"]))
+    for card in cards:
+        for art in card.artifacts:
+            if art.path:
+                extra_paths.append(Path(art.path))
+    for ep in extra_paths:
+        h.update(f"{ep}:{_file_sig(ep)}".encode("utf-8"))
+    return h.hexdigest()
+
+
 def generate_dossier(
     design: DesignIR,
     cards: List[GradeCard],
@@ -74,10 +193,20 @@ def generate_dossier(
     backends: Optional[Dict[str, BackendProbe]] = None,
     filename: str = "readiness_dossier.html",
     coverage_filename: str = "coverage_report.json",
+    force: bool = False,
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     assets_dir = out_dir / "assets"
     backends = backends or probe_backends()
+
+    out_html = out_dir / filename
+    out_cov = out_dir / coverage_filename
+    stamp_dir = out_dir / ".cache"
+    stamp_file = stamp_dir / f".dossier_{_sanitize_asset_name(filename)}.stamp"
+    stamp = _dossier_stamp(design, cards, coverage, backends)
+    if not force and out_html.is_file() and out_cov.is_file():
+        if _read_stamp_cached(stamp_file) == stamp:
+            return out_html
 
     # Stage hero visuals from system.yaml
     staged_visuals: List[Dict[str, str]] = []
@@ -952,7 +1081,7 @@ def generate_dossier(
 </body>
 </html>
 """
-    out_html = out_dir / filename
     out_html.write_text(html_doc, encoding="utf-8")
-    (out_dir / coverage_filename).write_text(json.dumps(coverage.to_dict(), indent=2), encoding="utf-8")
+    out_cov.write_text(json.dumps(coverage.to_dict(), indent=2), encoding="utf-8")
+    _write_stamp_cached(stamp_file, stamp)
     return out_html

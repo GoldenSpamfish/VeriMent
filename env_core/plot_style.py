@@ -11,7 +11,53 @@ Implements Veriment's visual standard (`docs/UI_STYLE_GUIDE.md`):
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any, Mapping, Optional, Sequence, Tuple
+
+_PLOT_LOCK = threading.RLock()
+FAST_PNG_KWARGS: dict[str, Any] = {"compress_level": 1}
+
+
+def safe_savefig(fig: Any, out_path: str | Path, **kwargs: Any) -> Path:
+    """Save a Matplotlib figure with fast PNG compression (`compress_level=1`) and parent dir creation."""
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fmt = str(kwargs.get("format") or "").strip().lower()
+    is_png = fmt == "png" or (not fmt and out.suffix.lower() == ".png")
+    if is_png:
+        pil_kw = dict(kwargs.get("pil_kwargs") or {})
+        pil_kw.setdefault("compress_level", 1)
+        kwargs["pil_kwargs"] = pil_kw
+    with _PLOT_LOCK:
+        fig.savefig(out, **kwargs)
+    return out
+
+
+def _wrap_fast_png_savefig(fig: Any) -> None:
+    """Ensure `fig.savefig(*.png)` uses fast Pillow `compress_level=1` and thread-safe locking."""
+    try:
+        if getattr(fig, "_veriment_fast_png_wrapped", False):
+            return
+        orig_savefig = getattr(fig, "savefig", None)
+        if not callable(orig_savefig):
+            return
+
+        def _fast_savefig(fname: Any, *args: Any, **kwargs: Any) -> Any:
+            fmt = str(kwargs.get("format") or "").strip().lower()
+            is_png = fmt == "png" or (
+                not fmt and isinstance(fname, (str, Path)) and str(fname).lower().endswith(".png")
+            )
+            if is_png:
+                pil_kw = dict(kwargs.get("pil_kwargs") or {})
+                pil_kw.setdefault("compress_level", 1)
+                kwargs["pil_kwargs"] = pil_kw
+            with _PLOT_LOCK:
+                return orig_savefig(fname, *args, **kwargs)
+
+        fig.savefig = _fast_savefig
+        fig._veriment_fast_png_wrapped = True
+    except Exception:
+        pass
 
 
 LIGHT_PALETTE = {
@@ -102,6 +148,7 @@ def apply_veriment_plot_style(
         ax.set_xlabel(xlabel, color=pal["fg"], fontsize=10.5, labelpad=6)
     if ylabel:
         ax.set_ylabel(ylabel, color=pal["fg"], fontsize=10.5, labelpad=6)
+    _wrap_fast_png_savefig(fig)
     return pal
 
 
@@ -195,8 +242,7 @@ def render_trust_bar_chart(
     fig.text(0.06, 0.865, takeaway, fontsize=10.0, color=pal["muted"])
     fig.subplots_adjust(left=0.24, right=0.95, top=0.78, bottom=0.14)
 
-    out = Path(out_png)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out, dpi=dpi, facecolor=pal["fig_bg"])
-    plt.close(fig)
+    out = safe_savefig(fig, out_png, dpi=dpi, facecolor=pal["fig_bg"])
+    with _PLOT_LOCK:
+        plt.close(fig)
     return out

@@ -3,10 +3,198 @@
 from __future__ import annotations
 
 import importlib
-from typing import Optional, Tuple
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
-from env_core.registry import REGISTRY
-from env_core.schema import Tier
+from env_core.registry import FastSkipFn, REGISTRY
+from env_core.schema import DesignIR, GradeCard, Tier
+
+
+# ==============================================================================
+# Zero-import deterministic `fast_skip` predicates for built-in lazy solvers.
+# Each predicate returns `[]` ONLY when the real solver would 100%
+# unconditionally return `[]` without emitting PASS/WARN/FAIL/UNVERIFIED.
+# ==============================================================================
+
+def _skip_adversarial_critic_gate(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    raw_proj = design.raw.get("project") if isinstance(design.raw.get("project"), dict) else {}
+    mech_reps = (design.mechanical or {}).get("reports") or {}
+    if raw_proj.get("critic_ledger") or mech_reps.get("adversarial_critic_ledger"):
+        return None
+    for rel in (
+        "reports/adversarial_critic_ledger.json",
+        "reports/env_dossier/adversarial_critic_ledger.json",
+    ):
+        if (design.project_root / rel).exists():
+            return None
+    return []
+
+
+def _skip_analysis_situs_cnc(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    return [] if not ((design.mechanical or {}).get("cnc") or {}) else None
+
+
+def _skip_cad_bridge(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    mech = design.mechanical or {}
+    if (
+        mech.get("cad_adapter")
+        or mech.get("assembly_sc")
+        or mech.get("retention_config")
+        or any(str(p).lower().endswith(".sc") for p in (mech.get("part_files") or []))
+    ):
+        return None
+    return []
+
+
+def _skip_calculix_fea(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    ccx_cfg = (design.mechanical or {}).get("calculix") or {}
+    if isinstance(ccx_cfg, dict) and ccx_cfg.get("enabled", False):
+        return None
+    if (out_dir / "calculix_fea_report.json").exists():
+        return None
+    return []
+
+
+def _skip_eda_kicad_spice(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    elec = design.electronics or {}
+    if not elec:
+        return []
+    if "ngspice_summary" in elec or (isinstance(elec.get("ngspice"), dict) and elec["ngspice"].get("enabled", True)):
+        return None
+    raw_boards = elec.get("boards")
+    entries = [b for b in raw_boards if isinstance(b, dict)] if isinstance(raw_boards, list) and raw_boards else [elec]
+    for entry in entries:
+        if isinstance(entry.get("ngspice"), dict) and entry["ngspice"].get("enabled", True):
+            return None
+        for k in ("kicad_sch", "kicad_pcb", "erc_report", "drc_report", "schematic_pdf"):
+            if k in entry and entry[k]:
+                return None
+    return []
+
+
+def _skip_harness_power(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    return [] if not (design.harness or {}).get("branches") else None
+
+
+def _skip_openfoam_drag(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    cfd_cfg = (design.fluids or {}).get("cfd") or {}
+    if isinstance(cfd_cfg, dict) and cfd_cfg.get("enabled", False):
+        return None
+    if (out_dir / "openfoam_drag_report.json").exists():
+        return None
+    return []
+
+
+def _skip_pcb_2d_em_si(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    elec = design.electronics or {}
+    raw_boards = elec.get("boards")
+    boards = [b for b in raw_boards if isinstance(b, dict)] if isinstance(raw_boards, list) and raw_boards else [elec]
+    for b in boards:
+        cfg = b.get("em_si") or b.get("pcb_em_si")
+        pcb_rel = b.get("kicad_pcb")
+        if isinstance(cfg, dict) and pcb_rel and design.resolve_path(pcb_rel).exists():
+            return None
+    return []
+
+
+def _skip_pcb_power_thermal(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    elec = design.electronics or {}
+    raw_boards = elec.get("boards")
+    boards = [b for b in raw_boards if isinstance(b, dict)] if isinstance(raw_boards, list) and raw_boards else [elec]
+    for b in boards:
+        cfg = b.get("pcb_physics") or b.get("power_thermal")
+        pcb_rel = b.get("kicad_pcb")
+        if isinstance(cfg, dict) and pcb_rel and design.resolve_path(pcb_rel).exists():
+            return None
+    return []
+
+
+def _skip_pressure_hull(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    return [] if not (design.fluids or {}).get("pressure_hull") else None
+
+
+def _skip_propeller_lab(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    prop_cfg = (design.fluids or {}).get("propeller") or design.raw.get("propeller")
+    return [] if not isinstance(prop_cfg, dict) or not prop_cfg else None
+
+
+def _skip_seam_protrusion_audit(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    raw_cfg = (design.mechanical or {}).get("seam_audit")
+    if not raw_cfg:
+        return []
+    targets = raw_cfg if isinstance(raw_cfg, list) else [raw_cfg]
+    return [] if not any(isinstance(t, dict) for t in targets) else None
+
+
+def _skip_adversarial_stress_suite(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    if (
+        design.thermal
+        or (design.harness and design.harness.get("branches"))
+        or (design.fluids and design.fluids.get("pressure_hull"))
+        or (design.tolerance and design.tolerance.get("interfaces"))
+        or design.solver_plugins
+    ):
+        return None
+    return []
+
+
+def _skip_thermal_enclosure(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    return [] if not (design.thermal or {}) else None
+
+
+def _skip_thin_wall_audit(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    mech = design.mechanical or {}
+    if not mech:
+        return []
+    for p in mech.get("part_files") or []:
+        rp = design.resolve_path(p)
+        if rp.suffix.lower() == ".sc" and rp.exists():
+            return None
+    for p in mech.get("stl_files") or []:
+        rp = design.resolve_path(p)
+        if rp.suffix.lower() == ".stl" and rp.exists():
+            return None
+    return []
+
+
+def _skip_fillet_audit(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    mech = design.mechanical or {}
+    for p in mech.get("part_files") or []:
+        rp = design.resolve_path(p)
+        if rp.suffix.lower() == ".sc" and rp.is_file():
+            return None
+    return []
+
+
+def _skip_tolerance_sim(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    return [] if not (design.tolerance or {}).get("interfaces") else None
+
+
+def _skip_firmware_emulation(design: DesignIR, out_dir: Path) -> Optional[List[GradeCard]]:
+    sw = design.software or {}
+    return [] if not (sw.get("emulation") or sw.get("sitl")) else None
+
+
+_FAST_SKIP_BY_SOLVER: Dict[str, FastSkipFn] = {
+    "adversarial_critic_gate": _skip_adversarial_critic_gate,
+    "analysis_situs_cnc": _skip_analysis_situs_cnc,
+    "cad_bridge": _skip_cad_bridge,
+    "calculix_fea": _skip_calculix_fea,
+    "eda_kicad_spice": _skip_eda_kicad_spice,
+    "harness_power": _skip_harness_power,
+    "openfoam_drag": _skip_openfoam_drag,
+    "pcb_2d_em_si": _skip_pcb_2d_em_si,
+    "pcb_power_thermal": _skip_pcb_power_thermal,
+    "pressure_hull": _skip_pressure_hull,
+    "propeller_lab": _skip_propeller_lab,
+    "seam_protrusion_audit": _skip_seam_protrusion_audit,
+    "adversarial_stress_suite": _skip_adversarial_stress_suite,
+    "thermal_enclosure": _skip_thermal_enclosure,
+    "thin_wall_audit": _skip_thin_wall_audit,
+    "fillet_audit": _skip_fillet_audit,
+    "tolerance_sim": _skip_tolerance_sim,
+    "firmware_emulation": _skip_firmware_emulation,
+}
 
 
 # (solver_id, module_path, check_ids, tier, requires_backend, optional, description)
@@ -246,4 +434,5 @@ def load_all_solvers(*, eager: bool = False) -> None:
             requires_backend=backend,
             description=desc,
             optional=optional,
+            fast_skip=_FAST_SKIP_BY_SOLVER.get(solver_id),
         )

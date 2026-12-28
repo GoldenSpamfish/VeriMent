@@ -7,12 +7,16 @@ and `.kicad_sym` files containing tens of thousands of tokens.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import math
+from pathlib import Path
 import re
-from typing import Any, Iterator, List, Optional, Tuple, Union
+import threading
+import time
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Sym:
     """Unquoted S-expression atom / keyword."""
 
@@ -28,8 +32,22 @@ _TOKEN_RE = re.compile(
     r'[\x00- ]*(?:(\()|(\))|"((?:\\.|[^"\\])*)"|(")|([^\x00- ()"]+))',
     re.DOTALL,
 )
+_FAST_TOK_RE = re.compile(
+    r'[()]|"(?:\\.|[^"\\])*"|"|[^\x00- ()"]+',
+    re.DOTALL,
+)
 _UNESCAPE_RE = re.compile(r"\\(.)", re.DOTALL)
 _ESC_MAP = {"n": "\n", "r": "\r", "t": "\t"}
+
+_SYM_CACHE: Dict[str, Sym] = {}
+_KW_CACHE: Dict[str, Sym] = {}  # Non-numeric atoms only (for fast lookup when coerce_numbers=True)
+_MAX_SYM_CACHE = 8192
+
+_FILE_LOCK = threading.Lock()
+# key: (resolved_path, coerce_numbers) -> (mtime_ns, size, blake2b_16, parsed_tree)
+_FILE_CACHE: Dict[Tuple[str, bool], Tuple[int, int, bytes, SExpr]] = {}
+_MAX_FILE_CACHE = 128
+_FRESH_MTIME_GUARD_NS = 50_000_000  # 50 ms guard against same-tick same-size overwrites on Windows NTFS
 
 
 def _unescape_cb(m: re.Match[str]) -> str:
@@ -60,37 +78,162 @@ def parse_sexpr(text: str, *, coerce_numbers: bool = False) -> SExpr:
     Quoted strings become `str`, unquoted tokens become `Sym` (or `int`/`float`
     when `coerce_numbers=True`).
     """
-    stack: List[List[Any]] = [[]]
-    for kind, val in tokenize_sexpr(text):
-        if kind == "(":
-            node: List[Any] = []
-            stack[-1].append(node)
-            stack.append(node)
-        elif kind == ")":
-            if len(stack) == 1:
-                raise ValueError("Unexpected closing ')' in S-expression")
-            stack.pop()
-        elif kind == "str":
-            stack[-1].append(val)
-        else:
-            if coerce_numbers and "_" not in val:
-                try:
-                    if "." in val or "e" in val or "E" in val:
-                        num = float(val)
-                        if math.isfinite(num):
-                            stack[-1].append(num)
+    tokens = _FAST_TOK_RE.findall(text)
+    root: List[Any] = []
+    stack: List[List[Any]] = [root]
+    stack_append = stack.append
+    stack_pop = stack.pop
+    cur = root
+    cur_append = cur.append
+    sym_cache = _SYM_CACHE
+    sym_get = sym_cache.get
+    kw_cache = _KW_CACHE
+    kw_get = kw_cache.get
+    sym_cls = Sym
+    max_sym = _MAX_SYM_CACHE
+    unescape_sub = _UNESCAPE_RE.sub
+    unescape_cb = _unescape_cb
+    isfinite = math.isfinite
+    int_fn = int
+    float_fn = float
+
+    if coerce_numbers:
+        for tok in tokens:
+            if tok == "(":
+                node: List[Any] = []
+                cur_append(node)
+                stack_append(node)
+                cur = node
+                cur_append = node.append
+            elif tok == ")":
+                if cur is root:
+                    raise ValueError("Unexpected closing ')' in S-expression")
+                stack_pop()
+                cur = stack[-1]
+                cur_append = cur.append
+            else:
+                sym = kw_get(tok)
+                if sym is not None:
+                    cur_append(sym)
+                    continue
+                c0 = tok[0]
+                if c0 == '"':
+                    if tok == '"':
+                        raise ValueError("Unclosed string literal in S-expression")
+                    raw = tok[1:-1]
+                    cur_append(raw if "\\" not in raw else unescape_sub(unescape_cb, raw))
+                elif (("0" <= c0 <= "9") or c0 == "-" or c0 == "+" or c0 == ".") and "_" not in tok:
+                    try:
+                        if "." in tok or "e" in tok or "E" in tok:
+                            num = float_fn(tok)
+                            if isfinite(num):
+                                cur_append(num)
+                                continue
+                        else:
+                            cur_append(int_fn(tok))
                             continue
-                    else:
-                        stack[-1].append(int(val))
-                        continue
-                except ValueError:
-                    pass
-            stack[-1].append(Sym(val))
-    if len(stack) != 1:
+                    except ValueError:
+                        pass
+                    sym = sym_get(tok)
+                    if sym is None:
+                        sym = sym_cls(tok)
+                        if len(sym_cache) < max_sym:
+                            sym_cache[tok] = sym
+                    if len(kw_cache) < max_sym:
+                        kw_cache[tok] = sym
+                    cur_append(sym)
+                else:
+                    sym = sym_get(tok)
+                    if sym is None:
+                        sym = sym_cls(tok)
+                        if len(sym_cache) < max_sym:
+                            sym_cache[tok] = sym
+                    if len(kw_cache) < max_sym:
+                        kw_cache[tok] = sym
+                    cur_append(sym)
+    else:
+        for tok in tokens:
+            if tok == "(":
+                node = []
+                cur_append(node)
+                stack_append(node)
+                cur = node
+                cur_append = node.append
+            elif tok == ")":
+                if cur is root:
+                    raise ValueError("Unexpected closing ')' in S-expression")
+                stack_pop()
+                cur = stack[-1]
+                cur_append = cur.append
+            elif tok[0] == '"':
+                if tok == '"':
+                    raise ValueError("Unclosed string literal in S-expression")
+                raw = tok[1:-1]
+                cur_append(raw if "\\" not in raw else unescape_sub(unescape_cb, raw))
+            else:
+                sym = sym_get(tok)
+                if sym is None:
+                    sym = sym_cls(tok)
+                    if len(sym_cache) < max_sym:
+                        sym_cache[tok] = sym
+                cur_append(sym)
+
+    if cur is not root:
         raise ValueError(f"Unclosed '(' in S-expression (depth={len(stack) - 1})")
-    if not stack[0]:
+    if not root:
         return []
-    return stack[0][0]
+    return root[0]
+
+
+def parse_sexpr_file_with_meta(
+    path: str | Path,
+    *,
+    coerce_numbers: bool = True,
+) -> Tuple[SExpr, str, int, int, bytes]:
+    """Thread-safe mtime+size keyed parsed-AST cache returning `(tree, resolved_key, mtime_ns, size, blake2b_16)`."""
+    p = Path(path)
+    st = p.stat()
+    resolved = str(p.resolve())
+    key = (resolved, bool(coerce_numbers))
+    mtime_ns = st.st_mtime_ns
+    size = st.st_size
+
+    with _FILE_LOCK:
+        hit = _FILE_CACHE.get(key)
+    if hit is not None and hit[0] == mtime_ns and hit[1] == size:
+        if abs(time.time_ns() - mtime_ns) > _FRESH_MTIME_GUARD_NS:
+            return hit[3], resolved, mtime_ns, size, hit[2]
+        raw = p.read_bytes()
+        digest = hashlib.blake2b(raw, digest_size=16).digest()
+        if digest == hit[2]:
+            return hit[3], resolved, mtime_ns, size, digest
+        parsed = parse_sexpr(raw.decode("utf-8"), coerce_numbers=coerce_numbers)
+        with _FILE_LOCK:
+            _FILE_CACHE[key] = (mtime_ns, size, digest, parsed)
+        return parsed, resolved, mtime_ns, size, digest
+
+    raw = p.read_bytes()
+    digest = hashlib.blake2b(raw, digest_size=16).digest()
+    parsed = parse_sexpr(raw.decode("utf-8"), coerce_numbers=coerce_numbers)
+    with _FILE_LOCK:
+        if len(_FILE_CACHE) >= _MAX_FILE_CACHE:
+            _FILE_CACHE.pop(next(iter(_FILE_CACHE)))
+        _FILE_CACHE[key] = (mtime_ns, size, digest, parsed)
+    return parsed, resolved, mtime_ns, size, digest
+
+
+def parse_sexpr_file(path: str | Path, *, coerce_numbers: bool = True) -> SExpr:
+    """Thread-safe mtime+size keyed parsed-AST cache for `.kicad_pcb`/`.kicad_sch`/`.kicad_mod` files."""
+    try:
+        return parse_sexpr_file_with_meta(path, coerce_numbers=coerce_numbers)[0]
+    except OSError:
+        return parse_sexpr(Path(path).read_text(encoding="utf-8"), coerce_numbers=coerce_numbers)
+
+
+def clear_sexpr_cache() -> None:
+    """Clear the parsed S-expression file cache (primarily for tests)."""
+    with _FILE_LOCK:
+        _FILE_CACHE.clear()
 
 
 def find_matching_paren(text: str, start_idx: int) -> int:
@@ -236,6 +379,11 @@ def find_direct_child_blocks(block_text: str, tag: str) -> List[str]:
 
 
 def tag_name(node: Any) -> Optional[str]:
+    if type(node) is list:
+        if node:
+            head = node[0]
+            return head.name if type(head) is Sym else str(head)
+        return None
     if isinstance(node, list) and node:
         head = node[0]
         return head.name if isinstance(head, Sym) else str(head)
@@ -243,31 +391,53 @@ def tag_name(node: Any) -> Optional[str]:
 
 
 def iter_children(node: Any, tag: str) -> Iterator[List[Any]]:
-    if not isinstance(node, list):
+    if type(node) is not list and not isinstance(node, list):
         return
-    for item in node[1:]:
-        if isinstance(item, list) and tag_name(item) == tag:
-            yield item
+    sym_cls = Sym
+    list_cls = list
+    n = len(node)
+    for i in range(1, n):
+        item = node[i]
+        if type(item) is list_cls and item:
+            head = item[0]
+            if (head.name if type(head) is sym_cls else str(head)) == tag:
+                yield item
 
 
 def first_child(node: Any, tag: str) -> Optional[List[Any]]:
-    for item in iter_children(node, tag):
-        return item
+    if type(node) is not list and not isinstance(node, list):
+        return None
+    sym_cls = Sym
+    list_cls = list
+    n = len(node)
+    for i in range(1, n):
+        item = node[i]
+        if type(item) is list_cls and item:
+            head = item[0]
+            if (head.name if type(head) is sym_cls else str(head)) == tag:
+                return item
     return None
 
 
 def child_val(node: Any, tag: str, default: Any = None) -> Any:
     ch = first_child(node, tag)
-    if ch and len(ch) >= 2:
+    if ch is not None and len(ch) >= 2:
         v = ch[1]
-        return v.name if isinstance(v, Sym) else v
+        return v.name if type(v) is Sym else v
     return default
 
 
 def child_float(node: Any, tag: str, default: float = 0.0) -> float:
-    val = child_val(node, tag)
-    if val is None:
+    ch = first_child(node, tag)
+    if ch is None or len(ch) < 2:
         return default
+    v = ch[1]
+    tv = type(v)
+    if tv is float:
+        return v
+    if tv is int:
+        return float(v)
+    val = v.name if tv is Sym else v
     try:
         return float(val)
     except (TypeError, ValueError):

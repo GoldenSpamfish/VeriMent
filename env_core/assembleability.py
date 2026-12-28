@@ -25,11 +25,21 @@ build-manual torque handoff tables:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
+import hashlib
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+import re
+import time as _time
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 import numpy as np
 import trimesh
+
+_EMPTY_FSET: FrozenSet[str] = frozenset()
+_RE_METRIC_DIA = re.compile(r"^(?:M|BT)(\d+(?:\.\d+)?)\b")
+_RE_FRAC_DIA = re.compile(r"^(\d+)/(\d+)(?:-\d+)?\b")
+_RE_NUM_DIA = re.compile(r"^#(\d+)(?:-\d+)?\b")
+_RE_CA_MAT = re.compile(r"(?:^|[^a-z])ca(?:[^a-z]|$)|cyano|superglue")
 
 
 # ==============================================================================
@@ -333,15 +343,13 @@ _TORQUE_TABLE: Dict[Tuple[str, str], Tuple[float, float, float, str, str]] = {
 
 
 def _parse_fastener_dia_mm(sz: str) -> float:
-    import re
-
-    m = re.match(r"^(?:M|BT)(\d+(?:\.\d+)?)\b", sz)
+    m = _RE_METRIC_DIA.match(sz)
     if m:
         return max(0.5, float(m.group(1)))
-    frac = re.match(r"^(\d+)/(\d+)(?:-\d+)?\b", sz)
+    frac = _RE_FRAC_DIA.match(sz)
     if frac and int(frac.group(2)) > 0:
         return max(0.5, (int(frac.group(1)) / int(frac.group(2))) * 25.4)
-    num = re.match(r"^#(\d+)(?:-\d+)?\b", sz)
+    num = _RE_NUM_DIA.match(sz)
     if num:
         return max(0.5, (0.060 + 0.013 * int(num.group(1))) * 25.4)
     return 3.0
@@ -381,18 +389,100 @@ def recommend_fastener_torque(
 # 3. 3D Geometric Tool-Envelope Collision Checking
 # ==============================================================================
 
-def _orthonormal_frame(axis_dir: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    ax = np.asarray(axis_dir, dtype=np.float64)
-    n = float(np.linalg.norm(ax))
+def _cross3(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Direct 3-vector cross product avoiding NumPy's moveaxis/normalize_axis_tuple overhead."""
+    a0, a1, a2 = float(a[0]), float(a[1]), float(a[2])
+    b0, b1, b2 = float(b[0]), float(b[1]), float(b[2])
+    return np.array(
+        (a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0),
+        dtype=np.float64,
+    )
+
+
+def _norm3(v: np.ndarray) -> float:
+    x, y, z = float(v[0]), float(v[1]), float(v[2])
+    return math.sqrt(x * x + y * y + z * z)
+
+
+def _orthonormal_frame_floats(
+    a0: float, a1: float, a2: float
+) -> Tuple[float, float, float, float, float, float, float, float, float]:
+    n = math.sqrt(a0 * a0 + a1 * a1 + a2 * a2)
     if n < 1e-12:
-        ax = np.array([0.0, 0.0, 1.0])
+        a0, a1, a2 = 0.0, 0.0, 1.0
     else:
-        ax = ax / n
-    ref = np.array([1.0, 0.0, 0.0]) if abs(ax[0]) < 0.85 else np.array([0.0, 1.0, 0.0])
-    u = np.cross(ax, ref)
-    u /= max(float(np.linalg.norm(u)), 1e-12)
-    v = np.cross(ax, u)
-    return u, v, ax
+        inv_n = 1.0 / n
+        a0 *= inv_n
+        a1 *= inv_n
+        a2 *= inv_n
+    if abs(a0) < 0.85:
+        u0, u1, u2 = 0.0, a2, -a1
+    else:
+        u0, u1, u2 = -a2, 0.0, a0
+    un = math.sqrt(u0 * u0 + u1 * u1 + u2 * u2)
+    inv_un = (1.0 / un) if un > 1e-12 else 1e12
+    u0 *= inv_un
+    u1 *= inv_un
+    u2 *= inv_un
+    v0 = a1 * u2 - a2 * u1
+    v1 = a2 * u0 - a0 * u2
+    v2 = a0 * u1 - a1 * u0
+    return u0, u1, u2, v0, v1, v2, a0, a1, a2
+
+
+def _orthonormal_frame(axis_dir: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    u0, u1, u2, v0, v1, v2, a0, a1, a2 = _orthonormal_frame_floats(
+        float(axis_dir[0]), float(axis_dir[1]), float(axis_dir[2])
+    )
+    return (
+        np.array((u0, u1, u2), dtype=np.float64),
+        np.array((v0, v1, v2), dtype=np.float64),
+        np.array((a0, a1, a2), dtype=np.float64),
+    )
+
+
+@lru_cache(maxsize=512)
+def _local_cylinder_points(
+    z0: float,
+    z1: float,
+    r: float,
+    n_r: int,
+    n_ang: int,
+) -> np.ndarray:
+    """Cached canonical local-frame (M, 3) ring-major cylinder sample points."""
+    zs = np.linspace(z0, z1, n_r, dtype=np.float64)
+    ths = np.linspace(0.0, 2.0 * math.pi, n_ang, endpoint=False, dtype=np.float64)
+    pts = np.empty((n_r, n_ang + 1, 3), dtype=np.float64)
+    pts[:, 0, 0] = 0.0
+    pts[:, 0, 1] = 0.0
+    pts[:, 1:, 0] = np.cos(ths) * r
+    pts[:, 1:, 1] = np.sin(ths) * r
+    pts[:, :, 2] = zs[:, None]
+    out = np.ascontiguousarray(pts.reshape(-1, 3))
+    out.setflags(write=False)
+    return out
+
+
+def _orthonormal_frames_batch(dirs: np.ndarray) -> np.ndarray:
+    """Vectorized exact batch equivalent of `_orthonormal_frame_floats` for `(K, 3)` axes -> `(K, 3, 3)` row matrices."""
+    dirs = np.asarray(dirs, dtype=np.float64)
+    k = len(dirs)
+    norms = np.sqrt(np.einsum("ij,ij->i", dirs, dirs))
+    ax = np.where((norms < 1e-12)[:, None], np.array((0.0, 0.0, 1.0)), dirs / np.maximum(norms, 1e-12)[:, None])
+    use_x = np.abs(ax[:, 0]) < 0.85
+    u = np.empty((k, 3), dtype=np.float64)
+    u[:, 0] = np.where(use_x, 0.0, -ax[:, 2])
+    u[:, 1] = np.where(use_x, ax[:, 2], 0.0)
+    u[:, 2] = np.where(use_x, -ax[:, 1], ax[:, 0])
+    un = np.sqrt(np.einsum("ij,ij->i", u, u))
+    u *= np.where(un > 1e-12, 1.0 / np.maximum(un, 1e-12), 1e12)[:, None]
+    rots = np.empty((k, 3, 3), dtype=np.float64)
+    rots[:, 0, :] = u
+    rots[:, 1, 0] = ax[:, 1] * u[:, 2] - ax[:, 2] * u[:, 1]
+    rots[:, 1, 1] = ax[:, 2] * u[:, 0] - ax[:, 0] * u[:, 2]
+    rots[:, 1, 2] = ax[:, 0] * u[:, 1] - ax[:, 1] * u[:, 0]
+    rots[:, 2, :] = ax
+    return rots
 
 
 def _sample_cylinder_points(
@@ -406,17 +496,64 @@ def _sample_cylinder_points(
     n_ang: int = 10,
     margin_mm: float = 0.25,
 ) -> np.ndarray:
-    """Fully vectorized ring-major cylinder point sampler (~95x faster than Python loops, exact ring ordering)."""
-    u, v, ax = _orthonormal_frame(axis)
+    """Cached canonical local-frame cylinder sampler transformed in one BLAS matmul (exact ring ordering)."""
+    u0, u1, u2, v0, v1, v2, a0, a1, a2 = _orthonormal_frame_floats(
+        float(axis[0]), float(axis[1]), float(axis[2])
+    )
     r = max(0.3, 0.5 * dia + margin_mm)
-    zs = np.linspace(z0, z1, max(3, n_rings), dtype=np.float64)
-    ths = np.linspace(0.0, 2.0 * math.pi, n_ang, endpoint=False, dtype=np.float64)
-    centers = origin[None, :] + zs[:, None] * ax[None, :]                                  # (R, 3)
-    perim_off = (np.cos(ths)[:, None] * u[None, :] + np.sin(ths)[:, None] * v[None, :]) * r  # (A, 3)
-    ring_off = np.empty((n_ang + 1, 3), dtype=np.float64)
-    ring_off[0] = 0.0
-    ring_off[1:] = perim_off
-    return (centers[:, None, :] + ring_off[None, :, :]).reshape(-1, 3)
+    n_r = max(3, n_rings)
+    local = _local_cylinder_points(float(z0), float(z1), float(r), n_r, int(n_ang))
+    rot = np.empty((3, 3), dtype=np.float64)
+    rot[0, 0], rot[0, 1], rot[0, 2] = u0, u1, u2
+    rot[1, 0], rot[1, 1], rot[1, 2] = v0, v1, v2
+    rot[2, 0], rot[2, 1], rot[2, 2] = a0, a1, a2
+    out = local @ rot
+    out += origin
+    return out
+
+
+def _sample_cylinder_points_batch(
+    origin: np.ndarray,
+    dirs: np.ndarray,
+    z0: float,
+    z1: float,
+    dia: float,
+    *,
+    n_rings: int = 8,
+    n_ang: int = 6,
+    margin_mm: float = 0.25,
+    rots: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Vectorized batched cylinder sampler for `(K, 3)` directions sharing one `origin` -> `(K, M, 3)`."""
+    r = max(0.3, 0.5 * dia + margin_mm)
+    n_r = max(3, n_rings)
+    local = _local_cylinder_points(float(z0), float(z1), float(r), n_r, int(n_ang))
+    if rots is None:
+        rots = _orthonormal_frames_batch(dirs)
+    out = np.matmul(local[None, :, :], rots)
+    out += origin[None, None, :]
+    return out
+
+
+@lru_cache(maxsize=256)
+def _local_box_points(lx: float, ly: float, lz: float, pitch_mm: float) -> np.ndarray:
+    """Cached canonical local-frame (M, 3) OBB shell + center-plane sample points."""
+    nx = max(3, int(math.ceil(lx / pitch_mm)) + 1)
+    ny = max(3, int(math.ceil(ly / pitch_mm)) + 1)
+    nz = max(3, int(math.ceil(lz / pitch_mm)) + 1)
+    xs = np.linspace(-0.5 * lx, 0.5 * lx, nx, dtype=np.float64)
+    ys = np.linspace(-0.5 * ly, 0.5 * ly, ny, dtype=np.float64)
+    zs = np.linspace(-0.5 * lz, 0.5 * lz, nz, dtype=np.float64)
+    gx, gy, gz = np.meshgrid(xs, ys, zs, indexing="ij")
+    mask = (
+        (gx == xs[0]) | (gx == xs[-1])
+        | (gy == ys[0]) | (gy == ys[-1])
+        | (gz == zs[0]) | (gz == zs[-1])
+        | (gx == xs[nx // 2])
+    )
+    out = np.ascontiguousarray(np.column_stack((gx[mask], gy[mask], gz[mask])))
+    out.setflags(write=False)
+    return out
 
 
 def _sample_box_points(
@@ -431,24 +568,56 @@ def _sample_box_points(
     pitch_mm: float = 8.0,
 ) -> np.ndarray:
     """Sample a 3D oriented bounding box surface + core grid so grips/batteries never skip thin walls."""
-    nx = max(3, int(math.ceil(lx / pitch_mm)) + 1)
-    ny = max(3, int(math.ceil(ly / pitch_mm)) + 1)
-    nz = max(3, int(math.ceil(lz / pitch_mm)) + 1)
-    xs = np.linspace(-0.5 * lx, 0.5 * lx, nx)
-    ys = np.linspace(-0.5 * ly, 0.5 * ly, ny)
-    zs = np.linspace(-0.5 * lz, 0.5 * lz, nz)
-    gx, gy, gz = np.meshgrid(xs, ys, zs, indexing="ij")
-    # Keep boundary shell + center planes for fast dense coverage
-    mask = (
-        (gx == xs[0]) | (gx == xs[-1])
-        | (gy == ys[0]) | (gy == ys[-1])
-        | (gz == zs[0]) | (gz == zs[-1])
-        | (gx == xs[nx // 2])
-    )
-    dx = gx[mask][:, None] * x_dir[None, :]
-    dy = gy[mask][:, None] * y_dir[None, :]
-    dz = gz[mask][:, None] * z_dir[None, :]
-    return center[None, :] + dx + dy + dz
+    local = _local_box_points(float(lx), float(ly), float(lz), float(pitch_mm))
+    rot = np.array((x_dir, y_dir, z_dir), dtype=np.float64)
+    out = local @ rot
+    out += center
+    return out
+
+
+_FLEX_TH = np.linspace(0.0, 0.5 * math.pi, 22, dtype=np.float64)
+_FLEX_COS_TH = np.cos(_FLEX_TH)
+_FLEX_SIN_TH = np.sin(_FLEX_TH)
+_FLEX_ONE_MINUS_COS = 1.0 - _FLEX_COS_TH
+_FLEX_RING_COS = np.array((math.cos(0.0), math.cos(1.57), math.cos(3.14), math.cos(4.71)), dtype=np.float64) * 5.6
+_FLEX_RING_SIN = np.array((math.sin(0.0), math.sin(1.57), math.sin(3.14), math.sin(4.71)), dtype=np.float64) * 5.6
+_FLEX_TH.setflags(write=False)
+_FLEX_COS_TH.setflags(write=False)
+_FLEX_SIN_TH.setflags(write=False)
+_FLEX_ONE_MINUS_COS.setflags(write=False)
+_FLEX_RING_COS.setflags(write=False)
+_FLEX_RING_SIN.setflags(write=False)
+
+
+def _sample_flex_arc_points(
+    origin: np.ndarray,
+    ax: np.ndarray,
+    rad_dir: np.ndarray,
+    z_start: float,
+    r_bend: float,
+) -> np.ndarray:
+    """Vectorized quarter-turn flexible shaft arc sampler matching exact ring ordering."""
+    cs = origin[None, :] + (z_start + r_bend * _FLEX_SIN_TH)[:, None] * ax[None, :] + (r_bend * _FLEX_ONE_MINUS_COS)[:, None] * rad_dir[None, :]
+    tangs = _FLEX_COS_TH[:, None] * ax[None, :] + _FLEX_SIN_TH[:, None] * rad_dir[None, :]
+    tn = np.sqrt(np.einsum("ij,ij->i", tangs, tangs))
+    inv_tn = np.where(tn < 1e-12, 0.0, 1.0 / np.maximum(tn, 1e-12))
+    tangs = np.where((tn < 1e-12)[:, None], np.array((0.0, 0.0, 1.0)), tangs * inv_tn[:, None])
+    use_x = np.abs(tangs[:, 0]) < 0.85
+    tu = np.empty_like(tangs)
+    tu[:, 0] = np.where(use_x, 0.0, -tangs[:, 2])
+    tu[:, 1] = np.where(use_x, tangs[:, 2], 0.0)
+    tu[:, 2] = np.where(use_x, -tangs[:, 1], tangs[:, 0])
+    tun = np.sqrt(np.einsum("ij,ij->i", tu, tu))
+    tu /= np.maximum(tun, 1e-12)[:, None]
+    # tv = cross(tangs, tu)
+    tv = np.empty_like(tangs)
+    tv[:, 0] = tangs[:, 1] * tu[:, 2] - tangs[:, 2] * tu[:, 1]
+    tv[:, 1] = tangs[:, 2] * tu[:, 0] - tangs[:, 0] * tu[:, 2]
+    tv[:, 2] = tangs[:, 0] * tu[:, 1] - tangs[:, 1] * tu[:, 0]
+    out = np.empty((22, 5, 3), dtype=np.float64)
+    out[:, 0, :] = cs
+    out[:, 1:, :] = cs[:, None, :] + _FLEX_RING_COS[None, :, None] * tu[:, None, :] + _FLEX_RING_SIN[None, :, None] * tv[:, None, :]
+    return out.reshape(110, 3)
 
 
 class _MeshXYGridAccel:
@@ -456,35 +625,118 @@ class _MeshXYGridAccel:
 
     Built once per obstacle mesh (~15 ms even on 100k-tri CAD STLs) and cached on the mesh object
     so subsequent fastener/tool probes test ~20 local triangles instead of 100,000+ (~100x faster).
+    Low-poly meshes (<=48 valid triangles, e.g. boxes/plates) use a zero-overhead direct path.
     """
 
     def __init__(self, mesh: trimesh.Trimesh, grid_n: int = 32) -> None:
-        self.bmin = np.asarray(mesh.bounds[0], dtype=np.float64)
-        self.bmax = np.asarray(mesh.bounds[1], dtype=np.float64)
-        self.grid_n = grid_n
-        tris = np.asarray(mesh.triangles, dtype=np.float64)
-        v0, v1, v2 = tris[:, 0, :], tris[:, 1, :], tris[:, 2, :]
+        verts = np.asarray(mesh.vertices, dtype=np.float64)
+        faces = np.asarray(mesh.faces)
+        if len(verts) == 0 or len(faces) == 0:
+            self.bmin = np.zeros(3, dtype=np.float64)
+            self.bmax = np.zeros(3, dtype=np.float64)
+            self._bm0 = self._bm1 = self._bm2 = 0.0
+            self._bx0 = self._bx1 = self._bx2 = 0.0
+            self._bm0_p = self._bm1_p = self._bm2_p = -1e-4
+            self._bx0_p = self._bx1_p = self._bx2_p = 1e-4
+            self.grid_n = 1
+            self.v0 = np.empty((0, 3), dtype=np.float64)
+            self._direct = True
+            self._is_exact_aabb = False
+            self._n_valid = 0
+            self._all_zmax = -np.inf
+            return
+
+        self.bmin = verts.min(axis=0)
+        self.bmax = verts.max(axis=0)
+        bm0, bm1, bm2 = float(self.bmin[0]), float(self.bmin[1]), float(self.bmin[2])
+        bx0, bx1, bx2 = float(self.bmax[0]), float(self.bmax[1]), float(self.bmax[2])
+        self._bm0, self._bm1, self._bm2 = bm0, bm1, bm2
+        self._bx0, self._bx1, self._bx2 = bx0, bx1, bx2
+        self._bm0_p, self._bm1_p, self._bm2_p = bm0 - 1e-4, bm1 - 1e-4, bm2 - 1e-4
+        self._bx0_p, self._bx1_p, self._bx2_p = bx0 + 1e-4, bx1 + 1e-4, bx2 + 1e-4
+        self._is_exact_aabb = False
+
+        v0 = verts[faces[:, 0]]
+        v1 = verts[faces[:, 1]]
+        v2 = verts[faces[:, 2]]
         e1x, e1y, e1z = v1[:, 0] - v0[:, 0], v1[:, 1] - v0[:, 1], v1[:, 2] - v0[:, 2]
         e2x, e2y, e2z = v2[:, 0] - v0[:, 0], v2[:, 1] - v0[:, 1], v2[:, 2] - v0[:, 2]
         det = e1x * e2y - e1y * e2x
         valid = np.abs(det) > 1e-12
         self.v0 = v0[valid]
-        self.e1x, self.e1y, self.e1z = e1x[valid], e1y[valid], e1z[valid]
-        self.e2x, self.e2y, self.e2z = e2x[valid], e2y[valid], e2z[valid]
-        self.inv_det = 1.0 / det[valid]
+        n_valid = len(self.v0)
+        self._n_valid = n_valid
+        if n_valid == 0:
+            self.grid_n = 1
+            self._direct = True
+            self._all_zmax = -np.inf
+            return
 
+        e1x_v, e1y_v, e1z_v = e1x[valid], e1y[valid], e1z[valid]
+        e2x_v, e2y_v, e2z_v = e2x[valid], e2y[valid], e2z[valid]
+        inv_det = 1.0 / det[valid]
         v1_v = v1[valid]
         v2_v = v2[valid]
-        self.tmin_x = np.minimum(np.minimum(self.v0[:, 0], v1_v[:, 0]), v2_v[:, 0])
-        self.tmax_x = np.maximum(np.maximum(self.v0[:, 0], v1_v[:, 0]), v2_v[:, 0])
-        self.tmin_y = np.minimum(np.minimum(self.v0[:, 1], v1_v[:, 1]), v2_v[:, 1])
-        self.tmax_y = np.maximum(np.maximum(self.v0[:, 1], v1_v[:, 1]), v2_v[:, 1])
         tri_zmax = np.maximum(np.maximum(self.v0[:, 2], v1_v[:, 2]), v2_v[:, 2])
+        self._all_zmax = float(tri_zmax.max())
 
-        self.x0 = float(self.bmin[0]) - 1e-2
-        self.y0 = float(self.bmin[1]) - 1e-2
-        self.inv_dx = grid_n / max(1e-4, float(self.bmax[0] - self.bmin[0]) + 2e-2)
-        self.inv_dy = grid_n / max(1e-4, float(self.bmax[1] - self.bmin[1]) + 2e-2)
+        # Exact mathematical solid axis-aligned box detection (100% equivalent to +Z ray-parity!)
+        if (
+            n_valid == 4
+            and len(faces) == 12
+            and (bx0 - bm0) > 1e-4 and (bx1 - bm1) > 1e-4 and (bx2 - bm2) > 1e-4
+        ):
+            on_x = (np.abs(verts[:, 0] - bm0) < 1e-6) | (np.abs(verts[:, 0] - bx0) < 1e-6)
+            on_y = (np.abs(verts[:, 1] - bm1) < 1e-6) | (np.abs(verts[:, 1] - bx1) < 1e-6)
+            on_z = (np.abs(verts[:, 2] - bm2) < 1e-6) | (np.abs(verts[:, 2] - bx2) < 1e-6)
+            if bool(on_x.all() and on_y.all() and on_z.all()):
+                tri_areas = 0.5 * np.abs(det[valid])
+                z_all_top = (np.abs(self.v0[:, 2] - bx2) < 1e-6) & (np.abs(v1_v[:, 2] - bx2) < 1e-6) & (np.abs(v2_v[:, 2] - bx2) < 1e-6)
+                z_all_bot = (np.abs(self.v0[:, 2] - bm2) < 1e-6) & (np.abs(v1_v[:, 2] - bm2) < 1e-6) & (np.abs(v2_v[:, 2] - bm2) < 1e-6)
+                box_xy = (bx0 - bm0) * (bx1 - bm1)
+                if (
+                    abs(float(tri_areas[z_all_top].sum()) - box_xy) < 1e-4 * max(1.0, box_xy)
+                    and abs(float(tri_areas[z_all_bot].sum()) - box_xy) < 1e-4 * max(1.0, box_xy)
+                ):
+                    self._is_exact_aabb = True
+                    self.grid_n = 1
+                    self._direct = True
+                    return
+
+        a0 = e2y_v * inv_det
+        a1 = -e2x_v * inv_det
+        b0 = -e1y_v * inv_det
+        b1 = e1x_v * inv_det
+        v0x = self.v0[:, 0]
+        v0y = self.v0[:, 1]
+        v0z = self.v0[:, 2]
+        cu = -(v0x * a0 + v0y * a1)
+        cv = -(v0x * b0 + v0y * b1)
+
+        # Direct zero-binning fast path for low-poly meshes (e.g. boxes have only 4 non-vertical triangles!)
+        if n_valid <= 48 or grid_n <= 1:
+            self.grid_n = 1
+            self._direct = True
+            self._s_v0z = np.ascontiguousarray(v0z)
+            self._s_e1z = np.ascontiguousarray(e1z_v)
+            self._s_e2z = np.ascontiguousarray(e2z_v)
+            self._s_cu = np.ascontiguousarray(cu)
+            self._s_cv = np.ascontiguousarray(cv)
+            self._s_Mu = np.ascontiguousarray(np.vstack((a0, a1)))
+            self._s_Mv = np.ascontiguousarray(np.vstack((b0, b1)))
+            return
+
+        self._direct = False
+        self.grid_n = grid_n
+        self.tmin_x = np.minimum(np.minimum(v0x, v1_v[:, 0]), v2_v[:, 0])
+        self.tmax_x = np.maximum(np.maximum(v0x, v1_v[:, 0]), v2_v[:, 0])
+        self.tmin_y = np.minimum(np.minimum(v0y, v1_v[:, 1]), v2_v[:, 1])
+        self.tmax_y = np.maximum(np.maximum(v0y, v1_v[:, 1]), v2_v[:, 1])
+
+        self.x0 = bm0 - 1e-2
+        self.y0 = bm1 - 1e-2
+        self.inv_dx = grid_n / max(1e-4, (bx0 - bm0) + 2e-2)
+        self.inv_dy = grid_n / max(1e-4, (bx1 - bm1) + 2e-2)
 
         ix0 = np.clip(np.floor((self.tmin_x - self.x0) * self.inv_dx).astype(np.int32), 0, grid_n - 1)
         ix1 = np.clip(np.floor((self.tmax_x - self.x0) * self.inv_dx).astype(np.int32), 0, grid_n - 1)
@@ -522,20 +774,14 @@ class _MeshXYGridAccel:
         counts = np.bincount(all_cells, minlength=n_cells)
         self._cell_ends = np.cumsum(counts, dtype=np.int64)
         self._cell_starts = self._cell_ends - counts
-        # Pre-gather contiguous per-cell SoA arrays + pre-multiplied barycentric coeffs (0 fancy indexing, fewer ops!)
-        self._s_v0x = np.ascontiguousarray(self.v0[sorted_tids, 0])
-        self._s_v0y = np.ascontiguousarray(self.v0[sorted_tids, 1])
-        self._s_v0z = np.ascontiguousarray(self.v0[sorted_tids, 2])
-        self._s_e1z = np.ascontiguousarray(self.e1z[sorted_tids])
-        self._s_e2z = np.ascontiguousarray(self.e2z[sorted_tids])
-        a0 = self.e2y * self.inv_det
-        a1 = -self.e2x * self.inv_det
-        b0 = -self.e1y * self.inv_det
-        b1 = self.e1x * self.inv_det
-        self._s_a0 = np.ascontiguousarray(a0[sorted_tids])
-        self._s_a1 = np.ascontiguousarray(a1[sorted_tids])
-        self._s_b0 = np.ascontiguousarray(b0[sorted_tids])
-        self._s_b1 = np.ascontiguousarray(b1[sorted_tids])
+        # Pre-gather contiguous per-cell SoA arrays + pre-multiplied affine barycentric matrices
+        self._s_v0z = np.ascontiguousarray(v0z[sorted_tids])
+        self._s_e1z = np.ascontiguousarray(e1z_v[sorted_tids])
+        self._s_e2z = np.ascontiguousarray(e2z_v[sorted_tids])
+        self._s_cu = np.ascontiguousarray(cu[sorted_tids])
+        self._s_cv = np.ascontiguousarray(cv[sorted_tids])
+        self._s_Mu = np.ascontiguousarray(np.vstack((a0[sorted_tids], a1[sorted_tids])))
+        self._s_Mv = np.ascontiguousarray(np.vstack((b0[sorted_tids], b1[sorted_tids])))
         # Per-cell Z ceiling: points strictly above cell_zmax have 0 upward +Z ray hits (O(1) cull!)
         self._cell_zmax = np.full(n_cells, -np.inf, dtype=np.float64)
         non_empty = np.flatnonzero(counts > 0)
@@ -543,55 +789,102 @@ class _MeshXYGridAccel:
             s_zmax = tri_zmax[sorted_tids]
             self._cell_zmax[non_empty] = np.maximum.reduceat(s_zmax, self._cell_starts[non_empty])
 
-    def _eval_cell_hits(self, qb: np.ndarray, cs: int, ce: int) -> Optional[np.ndarray]:
-        """Evaluate exact +Z odd-even parity for query batch `qb` against contiguous cell slice `[cs:ce]`."""
-        dx = qb[:, None, 0] - self._s_v0x[None, cs:ce]
-        dy = qb[:, None, 1] - self._s_v0y[None, cs:ce]
-        u = dx * self._s_a0[None, cs:ce] + dy * self._s_a1[None, cs:ce]
-        v = dx * self._s_b0[None, cs:ce] + dy * self._s_b1[None, cs:ce]
-        in_tri = (u >= 0.0) & (v >= 0.0) & ((u + v) <= 1.0)
-        if not np.any(in_tri):
+    def _eval_cell_hits_xy(self, qxy: np.ndarray, qz: np.ndarray, cs: int, ce: int) -> Optional[np.ndarray]:
+        """Evaluate exact +Z odd-even parity for query batch `(qxy, qz)` against contiguous slice `[cs:ce]`."""
+        u = qxy @ self._s_Mu[:, cs:ce]
+        u += self._s_cu[cs:ce]
+        in_tri = (u >= 0.0) & (u <= 1.0)
+        if not in_tri.any():
             return None
-        # Sparse z_hit evaluation strictly on the ~1% hit pairs (avoids 3 dense (P, T) float64 matrices!)
+        v = qxy @ self._s_Mv[:, cs:ce]
+        v += self._s_cv[cs:ce]
+        in_tri &= (v >= 0.0)
+        in_tri &= ((u + v) <= 1.0)
+        if not in_tri.any():
+            return None
+        # Sparse z_hit evaluation strictly on the ~1% hit pairs (avoids dense (P, T) float64 matrices!)
         pi, ti = np.nonzero(in_tri)
         t_abs = cs + ti
         z_hit = self._s_v0z[t_abs] + u[pi, ti] * self._s_e1z[t_abs] + v[pi, ti] * self._s_e2z[t_abs]
-        above = z_hit > qb[pi, 2]
-        if not np.any(above):
+        above = z_hit > qz[pi]
+        if not above.any():
             return None
-        parity = np.bincount(pi[above], minlength=len(qb))
+        parity = np.bincount(pi[above], minlength=len(qz))
         return (parity & 1) == 1
+
+    def _eval_cell_hits(self, qb: np.ndarray, cs: int, ce: int) -> Optional[np.ndarray]:
+        """Evaluate exact +Z odd-even parity for query batch `qb` against contiguous cell slice `[cs:ce]`."""
+        return self._eval_cell_hits_xy(qb[:, :2], qb[:, 2], cs, ce)
+
+    def _filter_candidates(self, pts: np.ndarray) -> np.ndarray:
+        px = pts[:, 0]
+        py = pts[:, 1]
+        pz = pts[:, 2]
+        in_box = (
+            (px >= self._bm0_p) & (px <= self._bx0_p)
+            & (py >= self._bm1_p) & (py <= self._bx1_p)
+            & (pz >= self._bm2_p) & (pz < self._all_zmax)
+        )
+        return np.flatnonzero(in_box)
 
     def contains(self, pts: np.ndarray) -> np.ndarray:
         n_pts = len(pts)
+        if n_pts == 0 or self._n_valid == 0:
+            return np.zeros(n_pts, dtype=bool)
+        if self._is_exact_aabb:
+            px = pts[:, 0]
+            py = pts[:, 1]
+            pz = pts[:, 2]
+            return (
+                (px >= self._bm0 - 1.37e-4) & (px <= self._bx0 - 1.37e-4)
+                & (py >= self._bm1 - 2.11e-4) & (py <= self._bx1 - 2.11e-4)
+                & (pz >= self._bm2) & (pz < self._bx2)
+            )
         out = np.zeros(n_pts, dtype=bool)
-        if n_pts == 0 or len(self.v0) == 0:
-            return out
-        in_box = (
-            (pts[:, 0] >= self.bmin[0] - 1e-4) & (pts[:, 0] <= self.bmax[0] + 1e-4)
-            & (pts[:, 1] >= self.bmin[1] - 1e-4) & (pts[:, 1] <= self.bmax[1] + 1e-4)
-            & (pts[:, 2] >= self.bmin[2] - 1e-4) & (pts[:, 2] <= self.bmax[2] + 1e-4)
-        )
-        cand_idx = np.flatnonzero(in_box)
-        if len(cand_idx) == 0:
+        cand_idx = self._filter_candidates(pts)
+        n_cand = len(cand_idx)
+        if n_cand == 0:
             return out
 
-        q = pts[cand_idx] + np.array([1.37e-4, 2.11e-4, 0.0], dtype=np.float64)
-        gx = np.clip(np.floor((q[:, 0] - self.x0) * self.inv_dx).astype(np.int32), 0, self.grid_n - 1)
-        gy = np.clip(np.floor((q[:, 1] - self.y0) * self.inv_dy).astype(np.int32), 0, self.grid_n - 1)
-        cell_ids = gy * self.grid_n + gx
+        q_sub = pts[cand_idx]
+        qxy = np.empty((n_cand, 2), dtype=np.float64)
+        qxy[:, 0] = q_sub[:, 0] + 1.37e-4
+        qxy[:, 1] = q_sub[:, 1] + 2.11e-4
+        qz = q_sub[:, 2]
+
+        if self._direct:
+            cell_hits = self._eval_cell_hits_xy(qxy, qz, 0, self._n_valid)
+            if cell_hits is not None:
+                out[cand_idx] = cell_hits
+            return out
+
+        gn = self.grid_n
+        gx = np.clip(np.floor((qxy[:, 0] - self.x0) * self.inv_dx).astype(np.int32), 0, gn - 1)
+        gy = np.clip(np.floor((qxy[:, 1] - self.y0) * self.inv_dy).astype(np.int32), 0, gn - 1)
+        cell_ids = gy * gn + gx
+
+        c_starts = self._cell_starts
+        c_ends = self._cell_ends
+        c_zmax = self._cell_zmax
+
+        cid0 = int(cell_ids[0])
+        if n_cand == 1 or bool((cell_ids == cid0).all()):
+            cs = int(c_starts[cid0])
+            ce = int(c_ends[cid0])
+            if ce > cs and float(qz.min()) < float(c_zmax[cid0]):
+                cell_hits = self._eval_cell_hits_xy(qxy, qz, cs, ce)
+                if cell_hits is not None:
+                    out[cand_idx] = cell_hits
+            return out
 
         # Group query points by 2D grid cell so each cell evaluates a contiguous zero-copy triangle slice
         order = np.argsort(cell_ids)
         sorted_c = cell_ids[order]
         splits = np.flatnonzero(np.diff(sorted_c)) + 1
         starts = np.concatenate(([0], splits))
-        ends = np.concatenate((splits, [len(order)]))
-        hits = np.zeros(len(q), dtype=bool)
+        ends = np.concatenate((splits, [n_cand]))
+        hits = np.zeros(n_cand, dtype=bool)
 
-        c_starts = self._cell_starts
-        c_ends = self._cell_ends
-        c_zmax = self._cell_zmax
         for s, e in zip(starts.tolist(), ends.tolist()):
             cid = int(sorted_c[s])
             cs = int(c_starts[cid])
@@ -599,10 +892,10 @@ class _MeshXYGridAccel:
             if ce <= cs:
                 continue
             q_loc_idx = order[s:e]
-            qb = q[q_loc_idx]
-            if float(qb[:, 2].min()) >= float(c_zmax[cid]):
+            qzb = qz[q_loc_idx]
+            if float(qzb.min()) >= float(c_zmax[cid]):
                 continue
-            cell_hits = self._eval_cell_hits(qb, cs, ce)
+            cell_hits = self._eval_cell_hits_xy(qxy[q_loc_idx], qzb, cs, ce)
             if cell_hits is not None:
                 hits[q_loc_idx] = cell_hits
 
@@ -612,35 +905,68 @@ class _MeshXYGridAccel:
     def contains_first(self, pts: np.ndarray) -> Optional[int]:
         """Early-exit variant returning the earliest point index inside the mesh (or None)."""
         n_pts = len(pts)
-        if n_pts == 0 or len(self.v0) == 0:
+        if n_pts == 0 or self._n_valid == 0:
             return None
-        in_box = (
-            (pts[:, 0] >= self.bmin[0] - 1e-4) & (pts[:, 0] <= self.bmax[0] + 1e-4)
-            & (pts[:, 1] >= self.bmin[1] - 1e-4) & (pts[:, 1] <= self.bmax[1] + 1e-4)
-            & (pts[:, 2] >= self.bmin[2] - 1e-4) & (pts[:, 2] <= self.bmax[2] + 1e-4)
-        )
-        cand_idx = np.flatnonzero(in_box)
-        if len(cand_idx) == 0:
+        if self._is_exact_aabb:
+            px = pts[:, 0]
+            m = (px >= self._bm0 - 1.37e-4) & (px <= self._bx0 - 1.37e-4)
+            if not m.any():
+                return None
+            py = pts[:, 1]
+            m &= (py >= self._bm1 - 2.11e-4) & (py <= self._bx1 - 2.11e-4)
+            if not m.any():
+                return None
+            pz = pts[:, 2]
+            m &= (pz >= self._bm2) & (pz < self._bx2)
+            if m.any():
+                return int(np.argmax(m))
+            return None
+        cand_idx = self._filter_candidates(pts)
+        n_cand = len(cand_idx)
+        if n_cand == 0:
             return None
 
-        q = pts[cand_idx] + np.array([1.37e-4, 2.11e-4, 0.0], dtype=np.float64)
-        gx = np.clip(np.floor((q[:, 0] - self.x0) * self.inv_dx).astype(np.int32), 0, self.grid_n - 1)
-        gy = np.clip(np.floor((q[:, 1] - self.y0) * self.inv_dy).astype(np.int32), 0, self.grid_n - 1)
-        cell_ids = gy * self.grid_n + gx
+        q_sub = pts[cand_idx]
+        qxy = np.empty((n_cand, 2), dtype=np.float64)
+        qxy[:, 0] = q_sub[:, 0] + 1.37e-4
+        qxy[:, 1] = q_sub[:, 1] + 2.11e-4
+        qz = q_sub[:, 2]
+
+        if self._direct:
+            cell_hits = self._eval_cell_hits_xy(qxy, qz, 0, self._n_valid)
+            if cell_hits is not None and cell_hits.any():
+                return int(cand_idx[int(np.argmax(cell_hits))])
+            return None
+
+        gn = self.grid_n
+        gx = np.clip(np.floor((qxy[:, 0] - self.x0) * self.inv_dx).astype(np.int32), 0, gn - 1)
+        gy = np.clip(np.floor((qxy[:, 1] - self.y0) * self.inv_dy).astype(np.int32), 0, gn - 1)
+        cell_ids = gy * gn + gx
+
+        c_starts = self._cell_starts
+        c_ends = self._cell_ends
+        c_zmax = self._cell_zmax
+
+        cid0 = int(cell_ids[0])
+        if n_cand == 1 or bool((cell_ids == cid0).all()):
+            cs = int(c_starts[cid0])
+            ce = int(c_ends[cid0])
+            if ce > cs and float(qz.min()) < float(c_zmax[cid0]):
+                cell_hits = self._eval_cell_hits_xy(qxy, qz, cs, ce)
+                if cell_hits is not None and cell_hits.any():
+                    return int(cand_idx[int(np.argmax(cell_hits))])
+            return None
 
         order = np.argsort(cell_ids, kind="mergesort")
         sorted_c = cell_ids[order]
         splits = np.flatnonzero(np.diff(sorted_c)) + 1
         starts = np.concatenate(([0], splits))
-        ends = np.concatenate((splits, [len(order)]))
+        ends = np.concatenate((splits, [n_cand]))
 
         # Visit cells in ascending order of earliest query index; stop once no remaining cell can beat best_hit!
-        c_starts = self._cell_starts
-        c_ends = self._cell_ends
-        c_zmax = self._cell_zmax
         first_pos = order[starts]
         cell_visit = np.argsort(first_pos)
-        best_local = len(q)
+        best_local = n_cand
         for ci in cell_visit.tolist():
             if int(first_pos[ci]) >= best_local:
                 break
@@ -652,22 +978,22 @@ class _MeshXYGridAccel:
             if ce <= cs:
                 continue
             q_loc_idx = order[s:e]
-            qb = q[q_loc_idx]
-            if float(qb[:, 2].min()) >= float(c_zmax[cid]):
+            qzb = qz[q_loc_idx]
+            if float(qzb.min()) >= float(c_zmax[cid]):
                 continue
-            cell_hits = self._eval_cell_hits(qb, cs, ce)
-            if cell_hits is not None and np.any(cell_hits):
-                cand_local = int(q_loc_idx[int(np.flatnonzero(cell_hits)[0])])
+            cell_hits = self._eval_cell_hits_xy(qxy[q_loc_idx], qzb, cs, ce)
+            if cell_hits is not None and cell_hits.any():
+                cand_local = int(q_loc_idx[int(np.argmax(cell_hits))])
                 if cand_local < best_local:
                     best_local = cand_local
-        return int(cand_idx[best_local]) if best_local < len(q) else None
+        return int(cand_idx[best_local]) if best_local < n_cand else None
 
 
 def _get_mesh_accel(mesh: trimesh.Trimesh) -> _MeshXYGridAccel:
     acc = mesh.metadata.get("_veriment_xy_accel")
     if acc is None:
         nf = len(mesh.faces)
-        gn = 64 if nf > 8000 else 32
+        gn = 64 if nf > 8000 else (32 if nf > 256 else 8)
         acc = _MeshXYGridAccel(mesh, grid_n=gn)
         mesh.metadata["_veriment_xy_accel"] = acc
     return acc
@@ -675,8 +1001,6 @@ def _get_mesh_accel(mesh: trimesh.Trimesh) -> _MeshXYGridAccel:
 
 def _mesh_fingerprint(mesh: trimesh.Trimesh) -> str:
     """Fast (<0.5 ms), exact full-vertex content fingerprint for dirty-body detection across CAD iterations."""
-    import hashlib
-
     v = np.ascontiguousarray(mesh.vertices, dtype=np.float32)
     f = np.ascontiguousarray(mesh.faces, dtype=np.uint32)
     h = hashlib.blake2b(digest_size=12)
@@ -748,34 +1072,117 @@ def _changed_triangles_aabb(
     return pts.min(axis=0).astype(np.float64) - pad_mm, pts.max(axis=0).astype(np.float64) + pad_mm
 
 
-def _catalog_max_extents() -> Tuple[float, float]:
+def _catalog_max_extents() -> Tuple[float, float, float]:
+    min_ax = -115.0  # Covers right_angle_drill_attachment roll=180 deg hanging battery (-109 mm) + back-nut
     max_ax = 490.0
-    max_rad = 330.0
+    max_rad = 333.0  # Covers right_angle_drill_attachment battery diagonal hypot(301, 137)=330.7 mm + margin
     for tp in TOOL_CATALOG:
         for seg in tp.axial_segments:
             max_ax = max(max_ax, float(seg[1]) + 10.0)
             max_rad = max(max_rad, float(seg[2]) * 0.5 + 10.0)
         if tp.fixed_radial_body:
-            max_ax = max(max_ax, float(tp.fixed_radial_body[0]) + float(tp.fixed_radial_body[2]))
+            max_ax = max(max_ax, float(tp.fixed_radial_body[0]) + float(tp.fixed_radial_body[2]) + 10.0)
             max_rad = max(max_rad, float(tp.fixed_radial_body[1]) + float(tp.fixed_radial_body[2]) * 0.5 + 10.0)
         if tp.radial_handle:
             max_rad = max(max_rad, float(tp.radial_handle[1]) + float(tp.radial_handle[2]) * 0.5 + 10.0)
         if tp.pistol_grip:
             max_ax = max(max_ax, float(tp.pistol_grip[0]) + float(tp.pistol_grip[2]) + 10.0)
             max_rad = max(max_rad, float(tp.pistol_grip[1]) + float(tp.pistol_grip[3]) * 0.5 + 10.0)
-    return max_ax, max_rad
+    return min_ax, max_ax, max_rad
 
 
-_MAX_SWEPT_AXIAL_MM, _MAX_SWEPT_RADIAL_MM = _catalog_max_extents()
+_MIN_SWEPT_AXIAL_MM, _MAX_SWEPT_AXIAL_MM, _MAX_SWEPT_RADIAL_MM = _catalog_max_extents()
+
+# Exact conservative union of cylinders for the smart open fast-path (electric_screwdriver + cordless_drill + manual_hex_driver, >=1.5 mm margin)
+_OPEN_FAST_CYLINDERS: Tuple[Tuple[float, float, float], ...] = (
+    (-0.5, 37.5, 7.5),     # Bit shafts (max r=6.0 + 1.5)
+    (34.5, 47.5, 20.0),    # electric_screwdriver body start (r=18.5 + 1.5)
+    (44.5, 216.5, 29.0),   # cordless_drill barrel (r=27.25 + 1.75)
+    (101.5, 190.5, 166.0), # cordless_drill pistol grip + battery pack (r=164.3 + 1.7)
+)
 
 
 def _fastener_swept_aabb(origin: np.ndarray, axis: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """Conservative AABB enclosing ALL tool envelopes (axial reach + radial handles/swings + back-nut)."""
-    ax = axis / max(float(np.linalg.norm(axis)), 1e-12)
-    p0 = origin - ax * 45.0
+    ax = axis / max(_norm3(axis), 1e-12)
+    p0 = origin + ax * _MIN_SWEPT_AXIAL_MM
     p1 = origin + ax * _MAX_SWEPT_AXIAL_MM
     perp_ext = _MAX_SWEPT_RADIAL_MM * np.sqrt(np.maximum(0.0, 1.0 - ax * ax))
     return np.minimum(p0, p1) - perp_ext - 2.0, np.maximum(p0, p1) + perp_ext + 2.0
+
+
+def _aabb_intersects_cylinder(
+    dmin: np.ndarray,
+    dmax: np.ndarray,
+    origin: np.ndarray,
+    ax: np.ndarray,
+    z_lo: float,
+    z_hi: float,
+    radius: float,
+) -> bool:
+    """100%-conservative (exact for axis-aligned axes) AABB-vs-finite-cylinder intersection test.
+
+    Eliminates the sqrt(2) corner over-approximation of AABB-vs-AABB checks on radial tool sweeps
+    while guaranteeing ZERO false negatives for arbitrary 3D fastener axes.
+    """
+    bm0, bm1, bm2 = float(dmin[0]), float(dmin[1]), float(dmin[2])
+    bx0, bx1, bx2 = float(dmax[0]), float(dmax[1]), float(dmax[2])
+    o0, o1, o2 = float(origin[0]), float(origin[1]), float(origin[2])
+    u0, u1, u2, v0, v1, v2, a0, a1, a2 = _orthonormal_frame_floats(float(ax[0]), float(ax[1]), float(ax[2]))
+
+    # 1. Exact axial projection slab [z_lo, z_hi]
+    t_min = (a0 * (bm0 if a0 >= 0.0 else bx0) - a0 * o0) + (a1 * (bm1 if a1 >= 0.0 else bx1) - a1 * o1) + (a2 * (bm2 if a2 >= 0.0 else bx2) - a2 * o2)
+    t_max = (a0 * (bx0 if a0 >= 0.0 else bm0) - a0 * o0) + (a1 * (bx1 if a1 >= 0.0 else bm1) - a1 * o1) + (a2 * (bx2 if a2 >= 0.0 else bm2) - a2 * o2)
+    if t_max < z_lo or t_min > z_hi:
+        return False
+
+    # 2. Exact perpendicular distance lower bound in orthonormal (u, v) frame (EXACT for axis-aligned ax!)
+    u_min = (u0 * (bm0 if u0 >= 0.0 else bx0) - u0 * o0) + (u1 * (bm1 if u1 >= 0.0 else bx1) - u1 * o1) + (u2 * (bm2 if u2 >= 0.0 else bx2) - u2 * o2)
+    u_max = (u0 * (bx0 if u0 >= 0.0 else bm0) - u0 * o0) + (u1 * (bx1 if u1 >= 0.0 else bm1) - u1 * o1) + (u2 * (bx2 if u2 >= 0.0 else bm2) - u2 * o2)
+    du = u_min if u_min > 0.0 else (-u_max if u_max < 0.0 else 0.0)
+    v_min = (v0 * (bm0 if v0 >= 0.0 else bx0) - v0 * o0) + (v1 * (bm1 if v1 >= 0.0 else bx1) - v1 * o1) + (v2 * (bm2 if v2 >= 0.0 else bx2) - v2 * o2)
+    v_max = (v0 * (bx0 if v0 >= 0.0 else bm0) - v0 * o0) + (v1 * (bx1 if v1 >= 0.0 else bm1) - v1 * o1) + (v2 * (bx2 if v2 >= 0.0 else bm2) - v2 * o2)
+    dv = v_min if v_min > 0.0 else (-v_max if v_max < 0.0 else 0.0)
+    r2 = radius * radius
+    if du * du + dv * dv > r2:
+        return False
+
+    # 3. 45-deg rotated perpendicular frame (tightens arbitrary non-axis-aligned tilted axes too, still 100% conservative)
+    if abs(a0) < 0.999999 and abs(a1) < 0.999999 and abs(a2) < 0.999999:
+        inv_s2 = 0.7071067811865475
+        p0, p1, p2 = (u0 + v0) * inv_s2, (u1 + v1) * inv_s2, (u2 + v2) * inv_s2
+        q0, q1, q2 = (u0 - v0) * inv_s2, (u1 - v1) * inv_s2, (u2 - v2) * inv_s2
+        p_min = (p0 * (bm0 if p0 >= 0.0 else bx0) - p0 * o0) + (p1 * (bm1 if p1 >= 0.0 else bx1) - p1 * o1) + (p2 * (bm2 if p2 >= 0.0 else bx2) - p2 * o2)
+        p_max = (p0 * (bx0 if p0 >= 0.0 else bm0) - p0 * o0) + (p1 * (bx1 if p1 >= 0.0 else bm1) - p1 * o1) + (p2 * (bx2 if p2 >= 0.0 else bm2) - p2 * o2)
+        dp = p_min if p_min > 0.0 else (-p_max if p_max < 0.0 else 0.0)
+        q_min = (q0 * (bm0 if q0 >= 0.0 else bx0) - q0 * o0) + (q1 * (bm1 if q1 >= 0.0 else bx1) - q1 * o1) + (q2 * (bm2 if q2 >= 0.0 else bx2) - q2 * o2)
+        q_max = (q0 * (bx0 if q0 >= 0.0 else bm0) - q0 * o0) + (q1 * (bx1 if q1 >= 0.0 else bm1) - q1 * o1) + (q2 * (bx2 if q2 >= 0.0 else bm2) - q2 * o2)
+        dq = q_min if q_min > 0.0 else (-q_max if q_max < 0.0 else 0.0)
+        if dp * dp + dq * dq > r2:
+            return False
+    return True
+
+
+def _fastener_hit_by_dirty_aabb(
+    f: Dict[str, Any],
+    origin: np.ndarray,
+    ax: np.ndarray,
+    dmin: np.ndarray,
+    dmax: np.ndarray,
+    *,
+    use_open_envelope: bool,
+) -> bool:
+    """Return True iff `dirty_aabb` intersects the fastener's conservative evaluated tool envelope."""
+    if f.get("back_nut") == "loose" and f.get("back_nut_origin_xyz") is not None:
+        bn_org = np.asarray(f["back_nut_origin_xyz"], dtype=np.float64)
+        if _aabb_intersects_cylinder(dmin, dmax, bn_org, -ax, -1.0, 30.0, 13.0):
+            return True
+    if use_open_envelope:
+        for z_lo, z_hi, rad in _OPEN_FAST_CYLINDERS:
+            if _aabb_intersects_cylinder(dmin, dmax, origin, ax, z_lo, z_hi, rad):
+                return True
+        return False
+    return _aabb_intersects_cylinder(dmin, dmax, origin, ax, _MIN_SWEPT_AXIAL_MM, _MAX_SWEPT_AXIAL_MM, _MAX_SWEPT_RADIAL_MM)
 
 
 # Prepared obstacle entry: (name, accel, bmin_x, bmin_y, bmin_z, bmax_x, bmax_y, bmax_z)
@@ -791,8 +1198,7 @@ def _prepare_obstacles(obstacles: Dict[str, trimesh.Trimesh] | Sequence[_PrepObs
         if mesh is None or len(mesh.faces) == 0:
             continue
         acc = _get_mesh_accel(mesh)
-        bm, bx = acc.bmin, acc.bmax
-        out.append((bname, acc, float(bm[0]), float(bm[1]), float(bm[2]), float(bx[0]), float(bx[1]), float(bx[2])))
+        out.append((bname, acc, acc._bm0, acc._bm1, acc._bm2, acc._bx0, acc._bx1, acc._bx2))
     return out
 
 
@@ -806,19 +1212,25 @@ def _points_in_mesh_numpy(mesh: trimesh.Trimesh, pts: np.ndarray) -> np.ndarray:
 def _check_points_against_obstacles(
     pts: np.ndarray,
     obstacles: Dict[str, trimesh.Trimesh] | Sequence[_PrepObs],
-    ignore_bodies: Sequence[str] = (),
+    ignore_bodies: Sequence[str] | FrozenSet[str] = (),
 ) -> Optional[Tuple[str, float, np.ndarray]]:
     """Return `(blocker_name, first_hit_index_frac, hit_xyz)` if any point is inside an obstacle."""
-    if len(pts) == 0:
+    n_pts = len(pts)
+    if n_pts == 0:
         return None
-    ign = set(ignore_bodies) if ignore_bodies else ()
+    if not ignore_bodies:
+        ign: Any = ()
+    elif isinstance(ignore_bodies, (set, frozenset)):
+        ign = ignore_bodies
+    else:
+        ign = set(ignore_bodies)
     prep = _prepare_obstacles(obstacles)
-    pmin0 = float(pts[:, 0].min())
-    pmin1 = float(pts[:, 1].min())
-    pmin2 = float(pts[:, 2].min())
-    pmax0 = float(pts[:, 0].max())
-    pmax1 = float(pts[:, 1].max())
-    pmax2 = float(pts[:, 2].max())
+    if not prep:
+        return None
+    pmin = pts.min(axis=0)
+    pmax = pts.max(axis=0)
+    pmin0, pmin1, pmin2 = float(pmin[0]), float(pmin[1]), float(pmin[2])
+    pmax0, pmax1, pmax2 = float(pmax[0]), float(pmax[1]), float(pmax[2])
 
     for bname, acc, bm0, bm1, bm2, bx0, bx1, bx2 in prep:
         if ign and bname in ign:
@@ -831,8 +1243,65 @@ def _check_points_against_obstacles(
             continue
         hit_idx = acc.contains_first(pts)
         if hit_idx is not None:
-            return bname, float(hit_idx) / max(1, len(pts)), np.asarray(pts[hit_idx], dtype=np.float64)
+            return bname, float(hit_idx) / max(1, n_pts), np.asarray(pts[hit_idx], dtype=np.float64)
     return None
+
+
+def _cylinder_sweep_aabb(
+    center: np.ndarray,
+    ax: np.ndarray,
+    ax_lo: float,
+    ax_hi: float,
+    r_rad: float,
+) -> Tuple[float, float, float, float, float, float]:
+    """Conservative AABB enclosing a cylinder centered at `center` along unit `ax` over `[ax_lo, ax_hi]` with radius `r_rad`."""
+    a0, a1, a2 = float(ax[0]), float(ax[1]), float(ax[2])
+    c0, c1, c2 = float(center[0]), float(center[1]), float(center[2])
+    p0x, p1x = c0 + a0 * ax_lo, c0 + a0 * ax_hi
+    p0y, p1y = c1 + a1 * ax_lo, c1 + a1 * ax_hi
+    p0z, p1z = c2 + a2 * ax_lo, c2 + a2 * ax_hi
+    ex = r_rad * math.sqrt(max(0.0, 1.0 - a0 * a0))
+    ey = r_rad * math.sqrt(max(0.0, 1.0 - a1 * a1))
+    ez = r_rad * math.sqrt(max(0.0, 1.0 - a2 * a2))
+    return (
+        min(p0x, p1x) - ex,
+        min(p0y, p1y) - ey,
+        min(p0z, p1z) - ez,
+        max(p0x, p1x) + ex,
+        max(p0y, p1y) + ey,
+        max(p0z, p1z) + ez,
+    )
+
+
+def _check_cylinder_against_obstacles(
+    origin: np.ndarray,
+    axis: np.ndarray,
+    z0: float,
+    z1: float,
+    dia: float,
+    prep_obs: Sequence[_PrepObs],
+    *,
+    n_rings: int = 8,
+    n_ang: int = 10,
+    margin_mm: float = 0.25,
+) -> Optional[Tuple[str, float, np.ndarray]]:
+    """Analytic cylinder-AABB pre-filter BEFORE sampling points (skips 100% of sampling & min/max when clear!)."""
+    if not prep_obs:
+        return None
+    r = max(0.3, 0.5 * dia + margin_mm)
+    cmin0, cmin1, cmin2, cmax0, cmax1, cmax2 = _cylinder_sweep_aabb(origin, axis, z0, z1, r)
+    cand_obs = [
+        o for o in prep_obs
+        if not (
+            cmax0 <= o[2] + 0.15 or cmin0 >= o[5] - 0.15
+            or cmax1 <= o[3] + 0.15 or cmin1 >= o[6] - 0.15
+            or cmax2 <= o[4] + 0.15 or cmin2 >= o[7] - 0.15
+        )
+    ]
+    if not cand_obs:
+        return None
+    pts = _sample_cylinder_points(origin, axis, z0, z1, dia, n_rings=n_rings, n_ang=n_ang, margin_mm=margin_mm)
+    return _check_points_against_obstacles(pts, cand_obs, _EMPTY_FSET)
 
 
 def _evaluate_single_tool(
@@ -840,41 +1309,46 @@ def _evaluate_single_tool(
     origin: np.ndarray,
     axis: np.ndarray,
     obstacles: Dict[str, trimesh.Trimesh] | Sequence[_PrepObs],
-    ignore_bodies: Sequence[str],
+    ignore_bodies: Sequence[str] | FrozenSet[str],
     *,
     head_dia_mm: float = 5.5,
 ) -> Dict[str, Any]:
     """Test whether a specific physical tool envelope fits without colliding with obstacles."""
-    prep_obs = _prepare_obstacles(obstacles)
+    prep_raw = _prepare_obstacles(obstacles)
+    if ignore_bodies:
+        ign = ignore_bodies if isinstance(ignore_bodies, (set, frozenset)) else frozenset(ignore_bodies)
+        prep_obs = [o for o in prep_raw if o[0] not in ign]
+    else:
+        prep_obs = prep_raw
     u, v, ax = _orthonormal_frame(axis)
 
     # Case A: Tilted driver (e.g. ball-end hex at 18-22 deg) -> test 12 azimuths with <=3.0 mm ring spacing (never jumps thin walls!)
     if tool.tilt_deg > 1.0:
         rad = math.radians(tool.tilt_deg)
+        cos_rad = math.cos(rad)
+        sin_rad = math.sin(rad)
         first_blocker = None
         clear_az_list: List[Tuple[int, np.ndarray, np.ndarray]] = []
         for k in range(12):
             az = 2.0 * math.pi * k / 12.0
             hdir_k = math.cos(az) * u + math.sin(az) * v
-            dir_k = math.cos(rad) * ax + math.sin(rad) * hdir_k
+            dir_k = cos_rad * ax + sin_rad * hdir_k
             hit_k = None
             for seg_i, (z0, z1, dia) in enumerate(tool.axial_segments):
                 n_r = max(8, int(math.ceil((z1 - z0) / 3.0)) + 1)
                 pad = 0.25 if seg_i == 0 else 1.5  # subtle grip clearance on handle segment
-                pts = _sample_cylinder_points(origin, dir_k, z0, z1, dia, n_rings=n_r, n_ang=8, margin_mm=pad)
-                hit_k = _check_points_against_obstacles(pts, prep_obs, ignore_bodies)
+                hit_k = _check_cylinder_against_obstacles(origin, dir_k, z0, z1, dia, prep_obs, n_rings=n_r, n_ang=8, margin_mm=pad)
                 if hit_k is not None:
                     break
             # If this is a T-handle (ball_end_t_handle_150), also verify its 88 mm crossbar clears!
             if hit_k is None and tool.tool_id == "ball_end_t_handle_150":
                 z_top = tool.axial_segments[-1][1] - 8.0
                 bar_ctr = origin + dir_k * z_top
-                bar_dir = np.cross(dir_k, hdir_k)
-                bar_n = float(np.linalg.norm(bar_dir))
+                bar_dir = _cross3(dir_k, hdir_k)
+                bar_n = _norm3(bar_dir)
                 if bar_n > 1e-6:
                     bar_dir = bar_dir / bar_n
-                    bar_pts = _sample_cylinder_points(bar_ctr - bar_dir * 44.0, bar_dir, 0.0, 88.0, 15.0, n_rings=24, n_ang=6, margin_mm=0.25)
-                    hit_k = _check_points_against_obstacles(bar_pts, prep_obs, ignore_bodies)
+                    hit_k = _check_cylinder_against_obstacles(bar_ctr - bar_dir * 44.0, bar_dir, 0.0, 88.0, 15.0, prep_obs, n_rings=24, n_ang=6, margin_mm=0.25)
             if hit_k is None:
                 clear_az_list.append((k, hdir_k, dir_k))
             elif first_blocker is None:
@@ -916,8 +1390,7 @@ def _evaluate_single_tool(
     if tool.flex_bend_radius_mm > 1.0:
         for z0, z1, dia in tool.axial_segments:
             n_r = max(8, int(math.ceil((z1 - z0) / 3.0)) + 1)
-            pts = _sample_cylinder_points(origin, ax, z0, z1, dia, n_rings=n_r, n_ang=8, margin_mm=0.25)
-            hit = _check_points_against_obstacles(pts, prep_obs, ignore_bodies)
+            hit = _check_cylinder_against_obstacles(origin, ax, z0, z1, dia, prep_obs, n_rings=n_r, n_ang=8, margin_mm=0.25)
             if hit is not None:
                 bname, _, hxyz = hit
                 return {
@@ -929,23 +1402,35 @@ def _evaluate_single_tool(
                 }
         r_bend = tool.flex_bend_radius_mm
         z_start = tool.axial_segments[-1][1]
+        # Pre-filter obstacles against full 360-deg flex bend + tail sweep AABB once
+        sw_min0, sw_min1, sw_min2, sw_max0, sw_max1, sw_max2 = _cylinder_sweep_aabb(
+            origin, ax, z_start - 8.0, z_start + r_bend + 8.0, r_bend + 86.0 + 8.0
+        )
+        obs_b = [
+            o for o in prep_obs
+            if not (
+                sw_max0 <= o[2] + 0.15 or sw_min0 >= o[5] - 0.15
+                or sw_max1 <= o[3] + 0.15 or sw_min1 >= o[6] - 0.15
+                or sw_max2 <= o[4] + 0.15 or sw_min2 >= o[7] - 0.15
+            )
+        ]
         first_blocker = None
         for k in range(8):
             az = 2.0 * math.pi * k / 8.0
             rad_dir = math.cos(az) * u + math.sin(az) * v
-            arc_pts: List[np.ndarray] = []
+            if not obs_b:
+                return {
+                    "tool_id": tool.tool_id,
+                    "fits": True,
+                    "clear_azimuth_deg": round(math.degrees(az), 1),
+                    "handle_dir": [round(float(x), 4) for x in rad_dir],
+                }
             # Quarter-turn bend (22 rings ≈ 3.4 mm arc pitch) + 85 mm tail out of trench
-            for th in np.linspace(0.0, 0.5 * math.pi, 22):
-                c = origin + ax * (z_start + r_bend * math.sin(th)) + rad_dir * (r_bend * (1.0 - math.cos(th)))
-                tang = math.cos(th) * ax + math.sin(th) * rad_dir
-                tu, tv, _ = _orthonormal_frame(tang)
-                arc_pts.append(c)
-                for ang in (0.0, 1.57, 3.14, 4.71):
-                    arc_pts.append(c + (math.cos(ang) * tu + math.sin(ang) * tv) * 5.6)
+            arc_arr = _sample_flex_arc_points(origin, ax, rad_dir, z_start, r_bend)
             tail_base = origin + ax * (z_start + r_bend) + rad_dir * r_bend
             tail_pts = _sample_cylinder_points(tail_base, rad_dir, 3.0, 85.0, 14.0, n_rings=26, n_ang=6, margin_mm=0.25)
-            all_pts = np.vstack([np.asarray(arc_pts, dtype=np.float64), tail_pts])
-            hit = _check_points_against_obstacles(all_pts, prep_obs, ignore_bodies)
+            all_pts = np.vstack((arc_arr, tail_pts))
+            hit = _check_points_against_obstacles(all_pts, obs_b, _EMPTY_FSET)
             if hit is None:
                 return {
                     "tool_id": tool.tool_id,
@@ -970,8 +1455,7 @@ def _evaluate_single_tool(
         eff_dia = dia
         n_rings = max(6, int(math.ceil((z1 - z0) / 3.0)) + 1)
         pad = 1.5 if (seg_i == len(tool.axial_segments) - 1 and dia >= 24.0 and tool.pistol_grip is None and tool.fixed_radial_body is None and tool.radial_handle is None) else 0.25
-        pts = _sample_cylinder_points(origin, ax, z0, z1, eff_dia, n_rings=n_rings, n_ang=10, margin_mm=pad)
-        hit = _check_points_against_obstacles(pts, prep_obs, ignore_bodies)
+        hit = _check_cylinder_against_obstacles(origin, ax, z0, z1, eff_dia, prep_obs, n_rings=n_rings, n_ang=10, margin_mm=pad)
         if hit is not None:
             bname, _, hxyz = hit
             # Pick a non-colliding pistol-grip azimuth when a drill fails axially so blocked preview has no fake secondary grip clash!
@@ -982,8 +1466,7 @@ def _evaluate_single_tool(
                 for k_h in range(8):
                     az_h = 2.0 * math.pi * k_h / 8.0
                     d_h = math.cos(az_h) * u + math.sin(az_h) * v
-                    g_pts = _sample_cylinder_points(g_org, d_h, 16.0, glen + 22.0, gdia, n_rings=10, n_ang=6, margin_mm=0.25)
-                    if _check_points_against_obstacles(g_pts, prep_obs, ignore_bodies) is None:
+                    if _check_cylinder_against_obstacles(g_org, d_h, 16.0, glen + 22.0, gdia, prep_obs, n_rings=10, n_ang=6, margin_mm=0.25) is None:
                         best_hdir = [round(float(x), 4) for x in d_h]
                         break
                 if best_hdir is None:
@@ -1003,49 +1486,56 @@ def _evaluate_single_tool(
         n_az = 24  # 15 deg resolution
         step_deg = 360.0 / n_az
         h_origin = origin + ax * hz
-        n_r_h = max(12, int(math.ceil((hlen - 5.0) / 3.0)) + 1)
-        az_pts_list = [
-            _sample_cylinder_points(
-                h_origin,
-                math.cos(2.0 * math.pi * k / n_az) * u + math.sin(2.0 * math.pi * k / n_az) * v,
-                5.0,
-                hlen,
-                hdia,
-                n_rings=n_r_h,
-                n_ang=6,
-                margin_mm=0.25,
+        r_h = max(0.3, 0.5 * hdia + 0.25)
+        sw_min0, sw_min1, sw_min2, sw_max0, sw_max1, sw_max2 = _cylinder_sweep_aabb(
+            h_origin, ax, -r_h - 0.5, r_h + 0.5, hlen + r_h + 0.5
+        )
+        obs_d = [
+            o for o in prep_obs
+            if not (
+                sw_max0 < o[2] - 0.1 or sw_min0 > o[5] + 0.1
+                or sw_max1 < o[3] - 0.1 or sw_min1 > o[6] + 0.1
+                or sw_max2 < o[4] - 0.1 or sw_min2 > o[7] + 0.1
             )
-            for k in range(n_az)
         ]
-        n_per = len(az_pts_list[0])
-        all_pts = np.vstack(az_pts_list)  # shape (n_az * n_per, 3)
-        pmin = all_pts.min(axis=0)
-        pmax = all_pts.max(axis=0)
         az_blocked = np.zeros(n_az, dtype=bool)
         first_blocker: Optional[Tuple[str, float, np.ndarray]] = None
-        ig = set(ignore_bodies or ())
-        for bname, acc, bm0, bm1, bm2, bx0, bx1, bx2 in prep_obs:
-            if bname in ig:
-                continue
-            if (
-                pmax[0] < bm0 - 0.1 or pmin[0] > bx0 + 0.1
-                or pmax[1] < bm1 - 0.1 or pmin[1] > bx1 + 0.1
-                or pmax[2] < bm2 - 0.1 or pmin[2] > bx2 + 0.1
-            ):
-                continue
-            # Only test points belonging to still-unblocked azimuths
-            unblk = np.flatnonzero(~az_blocked)
-            if len(unblk) == 0:
-                break
-            sub_idx = (unblk[:, None] * n_per + np.arange(n_per)[None, :]).ravel()
-            inside = acc.contains(all_pts[sub_idx])
-            if np.any(inside):
-                hit_mat = inside.reshape(len(unblk), n_per)
-                hit_az_local = np.flatnonzero(hit_mat.any(axis=1))
-                az_blocked[unblk[hit_az_local]] = True
-                if first_blocker is None:
-                    first_pt = all_pts[sub_idx[int(np.flatnonzero(inside)[0])]]
-                    first_blocker = (bname, 0.0, first_pt)
+        if obs_d:
+            n_r_h = max(12, int(math.ceil((hlen - 5.0) / 3.0)) + 1)
+            n_per = n_r_h * 7
+            az_angles = np.linspace(0.0, 2.0 * math.pi, n_az, endpoint=False, dtype=np.float64)
+            az_dirs_arr = np.cos(az_angles)[:, None] * u[None, :] + np.sin(az_angles)[:, None] * v[None, :]
+            all_pts_3d = _sample_cylinder_points_batch(
+                h_origin, az_dirs_arr, 5.0, hlen, hdia, n_rings=n_r_h, n_ang=6, margin_mm=0.25
+            )
+            all_pts_flat = all_pts_3d.reshape(-1, 3)
+            pmin = all_pts_flat.min(axis=0)
+            pmax = all_pts_flat.max(axis=0)
+            pmin0, pmin1, pmin2 = float(pmin[0]), float(pmin[1]), float(pmin[2])
+            pmax0, pmax1, pmax2 = float(pmax[0]), float(pmax[1]), float(pmax[2])
+            for bname, acc, bm0, bm1, bm2, bx0, bx1, bx2 in obs_d:
+                if (
+                    pmax0 < bm0 - 0.1 or pmin0 > bx0 + 0.1
+                    or pmax1 < bm1 - 0.1 or pmin1 > bx1 + 0.1
+                    or pmax2 < bm2 - 0.1 or pmin2 > bx2 + 0.1
+                ):
+                    continue
+                unblk = np.flatnonzero(~az_blocked)
+                n_u = len(unblk)
+                if n_u == 0:
+                    break
+                if n_u == n_az:
+                    sub_pts = all_pts_flat
+                else:
+                    sub_pts = all_pts_3d[unblk].reshape(-1, 3)
+                inside = acc.contains(sub_pts)
+                if inside.any():
+                    hit_mat = inside.reshape(n_u, n_per)
+                    hit_az_local = np.flatnonzero(hit_mat.any(axis=1))
+                    az_blocked[unblk[hit_az_local]] = True
+                    if first_blocker is None:
+                        first_pt = sub_pts[int(np.argmax(inside))]
+                        first_blocker = (bname, 0.0, first_pt)
         clear_flags = (~az_blocked).tolist()
 
         # Find longest contiguous circular clear arc
@@ -1103,44 +1593,73 @@ def _evaluate_single_tool(
         is_drill_adapter = tool.shop_tier != "industrial"
         n_az = 12  # 30 deg steps
         b_origin = origin + ax * bz
-        az_dirs = [math.cos(2.0 * math.pi * k / n_az) * u + math.sin(2.0 * math.pi * k / n_az) * v for k in range(n_az)]
-        az_pts_list = []
-        for d_k in az_dirs:
-            if is_drill_adapter:
-                # Stage 1: adapter grip + keyless chuck (12..174 mm, Ø32 mm); Stage 2: attached cordless drill barrel (174..304 mm, Ø54 mm)
-                p1 = _sample_cylinder_points(b_origin, d_k, 12.0, 174.0, 32.0, n_rings=55, n_ang=8, margin_mm=0.25)
-                p2 = _sample_cylinder_points(b_origin, d_k, 174.0, max(304.0, blen), 54.0, n_rings=45, n_ang=8, margin_mm=0.25)
-                az_pts_list.append(np.vstack([p1, p2]))
-            else:
-                # Industrial 90° inline nutrunner: slim clutch neck (10..118 mm, Ø26 mm) + inline motor/battery (118..blen, Ø40 mm)
-                p1 = _sample_cylinder_points(b_origin, d_k, 10.0, 118.0, max(26.0, bdia), n_rings=36, n_ang=8, margin_mm=0.25)
-                p2 = _sample_cylinder_points(b_origin, d_k, 118.0, blen, 40.0, n_rings=max(30, int(math.ceil((blen - 118.0) / 3.0)) + 1), n_ang=8, margin_mm=0.25)
-                az_pts_list.append(np.vstack([p1, p2]))
-        n_per = len(az_pts_list[0])
-        all_pts = np.vstack(az_pts_list)
-        pmin, pmax = all_pts.min(axis=0), all_pts.max(axis=0)
+        az_angles = np.linspace(0.0, 2.0 * math.pi, n_az, endpoint=False, dtype=np.float64)
+        az_dirs_arr = np.cos(az_angles)[:, None] * u[None, :] + np.sin(az_angles)[:, None] * v[None, :]
+        az_dirs = [az_dirs_arr[k] for k in range(n_az)]
+        if is_drill_adapter:
+            sw_r = max(304.0, blen) + 28.0 + 1.0
+            sw_ax = 28.0
+        else:
+            sw_r = blen + max(20.5, 0.5 * bdia + 1.0)
+            sw_ax = max(20.5, 0.5 * bdia + 1.0)
+        sw_min0, sw_min1, sw_min2, sw_max0, sw_max1, sw_max2 = _cylinder_sweep_aabb(
+            b_origin, ax, -sw_ax, sw_ax, sw_r
+        )
+        obs_d2 = [
+            o for o in prep_obs
+            if not (
+                sw_max0 < o[2] - 0.1 or sw_min0 > o[5] + 0.1
+                or sw_max1 < o[3] - 0.1 or sw_min1 > o[6] + 0.1
+                or sw_max2 < o[4] - 0.1 or sw_min2 > o[7] + 0.1
+            )
+        ]
         az_blocked = np.zeros(n_az, dtype=bool)
         first_blocker_r: Optional[Tuple[str, float, np.ndarray]] = None
-        ig = set(ignore_bodies or ())
-        for bname, acc, bm0, bm1, bm2, bx0, bx1, bx2 in prep_obs:
-            if bname in ig:
-                continue
-            if (
-                pmax[0] < bm0 - 0.1 or pmin[0] > bx0 + 0.1
-                or pmax[1] < bm1 - 0.1 or pmin[1] > bx1 + 0.1
-                or pmax[2] < bm2 - 0.1 or pmin[2] > bx2 + 0.1
-            ):
-                continue
-            unblk = np.flatnonzero(~az_blocked)
-            if len(unblk) == 0:
-                break
-            sub_idx = (unblk[:, None] * n_per + np.arange(n_per)[None, :]).ravel()
-            inside = acc.contains(all_pts[sub_idx])
-            if np.any(inside):
-                hit_mat = inside.reshape(len(unblk), n_per)
-                az_blocked[unblk[np.flatnonzero(hit_mat.any(axis=1))]] = True
-                if first_blocker_r is None:
-                    first_blocker_r = (bname, 0.0, all_pts[sub_idx[int(np.flatnonzero(inside)[0])]])
+        if obs_d2:
+            rots_d2 = _orthonormal_frames_batch(az_dirs_arr)
+            if is_drill_adapter:
+                n1 = 55 * 9
+                n2 = 45 * 9
+                n_per = n1 + n2
+                blen_d2 = max(304.0, blen)
+                all_pts_3d = np.empty((n_az, n_per, 3), dtype=np.float64)
+                all_pts_3d[:, :n1] = _sample_cylinder_points_batch(b_origin, az_dirs_arr, 12.0, 174.0, 32.0, n_rings=55, n_ang=8, margin_mm=0.25, rots=rots_d2)
+                all_pts_3d[:, n1:] = _sample_cylinder_points_batch(b_origin, az_dirs_arr, 174.0, blen_d2, 54.0, n_rings=45, n_ang=8, margin_mm=0.25, rots=rots_d2)
+            else:
+                nr2 = max(30, int(math.ceil((blen - 118.0) / 3.0)) + 1)
+                n1 = 36 * 9
+                n2 = nr2 * 9
+                n_per = n1 + n2
+                d1 = max(26.0, bdia)
+                all_pts_3d = np.empty((n_az, n_per, 3), dtype=np.float64)
+                all_pts_3d[:, :n1] = _sample_cylinder_points_batch(b_origin, az_dirs_arr, 10.0, 118.0, d1, n_rings=36, n_ang=8, margin_mm=0.25, rots=rots_d2)
+                all_pts_3d[:, n1:] = _sample_cylinder_points_batch(b_origin, az_dirs_arr, 118.0, blen, 40.0, n_rings=nr2, n_ang=8, margin_mm=0.25, rots=rots_d2)
+            all_pts_flat = all_pts_3d.reshape(-1, 3)
+            pmin = all_pts_flat.min(axis=0)
+            pmax = all_pts_flat.max(axis=0)
+            pmin0, pmin1, pmin2 = float(pmin[0]), float(pmin[1]), float(pmin[2])
+            pmax0, pmax1, pmax2 = float(pmax[0]), float(pmax[1]), float(pmax[2])
+            for bname, acc, bm0, bm1, bm2, bx0, bx1, bx2 in obs_d2:
+                if (
+                    pmax0 < bm0 - 0.1 or pmin0 > bx0 + 0.1
+                    or pmax1 < bm1 - 0.1 or pmin1 > bx1 + 0.1
+                    or pmax2 < bm2 - 0.1 or pmin2 > bx2 + 0.1
+                ):
+                    continue
+                unblk = np.flatnonzero(~az_blocked)
+                n_u = len(unblk)
+                if n_u == 0:
+                    break
+                if n_u == n_az:
+                    sub_pts = all_pts_flat
+                else:
+                    sub_pts = all_pts_3d[unblk].reshape(-1, 3)
+                inside = acc.contains(sub_pts)
+                if inside.any():
+                    hit_mat = inside.reshape(n_u, n_per)
+                    az_blocked[unblk[np.flatnonzero(hit_mat.any(axis=1))]] = True
+                    if first_blocker_r is None:
+                        first_blocker_r = (bname, 0.0, sub_pts[int(np.argmax(inside))])
 
         # For right_angle_drill_attachment, ALSO verify the attached cordless drill's pistol grip + battery pack!
         # Prefer roll_deg = 0 (+ax away from mounting wall), 90 (+side), 270 (-side), then 180 (-ax).
@@ -1148,20 +1667,40 @@ def _evaluate_single_tool(
         if is_drill_adapter:
             for k in np.flatnonzero(~az_blocked):
                 d_k = az_dirs[int(k)]
-                s_k = np.cross(d_k, ax)
-                s_n = float(np.linalg.norm(s_k))
+                s_k = _cross3(d_k, ax)
+                s_n = _norm3(s_k)
                 s_k = s_k / max(s_n, 1e-12)
                 found_roll: Optional[float] = None
                 for roll_deg in (0.0, 90.0, 270.0, 180.0):
                     rr = math.radians(roll_deg)
                     g_dir = math.cos(rr) * ax + math.sin(rr) * s_k  # grip points along +g_dir!
                     t_dir = -math.sin(rr) * ax + math.cos(rr) * s_k
+                    # Analytical AABB enclosing both grip (d=256+-18, g=58+-53, t=+-15) & battery (d=262+-39, g=118+-19, t=+-27)
+                    # Combined bounding box in (d_k, g_dir, t_dir): d in [223, 301], g in [5, 137], t in [-27, 27]
+                    # Center = b_origin + d_k*262 + g_dir*71, half-extents = (39, 66, 27)
+                    bc0 = float(b_origin[0] + d_k[0] * 262.0 + g_dir[0] * 71.0)
+                    bc1 = float(b_origin[1] + d_k[1] * 262.0 + g_dir[1] * 71.0)
+                    bc2 = float(b_origin[2] + d_k[2] * 262.0 + g_dir[2] * 71.0)
+                    he0 = abs(float(d_k[0])) * 39.0 + abs(float(g_dir[0])) * 66.0 + abs(float(t_dir[0])) * 27.0
+                    he1 = abs(float(d_k[1])) * 39.0 + abs(float(g_dir[1])) * 66.0 + abs(float(t_dir[1])) * 27.0
+                    he2 = abs(float(d_k[2])) * 39.0 + abs(float(g_dir[2])) * 66.0 + abs(float(t_dir[2])) * 27.0
+                    roll_obs = [
+                        o for o in prep_obs
+                        if not (
+                            bc0 + he0 <= o[2] + 0.15 or bc0 - he0 >= o[5] - 0.15
+                            or bc1 + he1 <= o[3] + 0.15 or bc1 - he1 >= o[6] - 0.15
+                            or bc2 + he2 <= o[4] + 0.15 or bc2 - he2 >= o[7] - 0.15
+                        )
+                    ]
+                    if not roll_obs:
+                        found_roll = roll_deg
+                        break
                     grip_ctr = b_origin + d_k * 256.0 + g_dir * 58.0
                     batt_ctr = b_origin + d_k * 262.0 + g_dir * 118.0
                     gp = _sample_box_points(grip_ctr, d_k, g_dir, t_dir, 36.0, 106.0, 30.0, pitch_mm=9.0)
                     bp = _sample_box_points(batt_ctr, d_k, g_dir, t_dir, 78.0, 38.0, 54.0, pitch_mm=10.0)
-                    gb_pts = np.vstack([gp, bp])
-                    gb_hit = _check_points_against_obstacles(gb_pts, prep_obs, ignore_bodies)
+                    gb_pts = np.vstack((gp, bp))
+                    gb_hit = _check_points_against_obstacles(gb_pts, roll_obs, _EMPTY_FSET)
                     if gb_hit is None:
                         found_roll = roll_deg
                         break
@@ -1214,41 +1753,76 @@ def _evaluate_single_tool(
         gz, glen, gdia, blen, bh = tool.pistol_grip
         n_az = 8
         g_origin = origin + ax * gz
-        az_dirs = [math.cos(2.0 * math.pi * k / n_az) * u + math.sin(2.0 * math.pi * k / n_az) * v for k in range(n_az)]
-        n_r_g = max(14, int(math.ceil((glen + 12.0) / 3.5)) + 1)
-        az_pts_list = []
-        for d_k in az_dirs:
-            s_k = np.cross(d_k, ax)
-            s_k = s_k / max(float(np.linalg.norm(s_k)), 1e-12)
-            gp = _sample_cylinder_points(g_origin, d_k, 16.0, glen + 16.0, gdia, n_rings=n_r_g, n_ang=6, margin_mm=0.25)
-            batt_ctr = g_origin + d_k * (glen + 22.0) - ax * 14.0
-            bp = _sample_box_points(batt_ctr, d_k, ax, s_k, bh + 2.0, blen + 2.0, gdia * 1.45 + 2.0, pitch_mm=10.0)
-            az_pts_list.append(np.vstack([gp, bp]))
-        n_per = len(az_pts_list[0])
-        all_pts = np.vstack(az_pts_list)
-        pmin, pmax = all_pts.min(axis=0), all_pts.max(axis=0)
+        az_angles = np.linspace(0.0, 2.0 * math.pi, n_az, endpoint=False, dtype=np.float64)
+        az_dirs_arr = np.cos(az_angles)[:, None] * u[None, :] + np.sin(az_angles)[:, None] * v[None, :]
+        az_dirs = [az_dirs_arr[k] for k in range(n_az)]
+        r_g = max(0.3, 0.5 * gdia + 0.25)
+        ax_lo_e = min(-r_g, -14.0 - 0.5 * (blen + 2.0)) - 1.0
+        ax_hi_e = max(r_g, -14.0 + 0.5 * (blen + 2.0)) + 1.0
+        r_rad_e = max(
+            glen + 16.0 + r_g,
+            math.hypot(glen + 22.0 + 0.5 * (bh + 2.0), 0.5 * (gdia * 1.45 + 2.0)),
+        ) + 1.0
+        sw_min0, sw_min1, sw_min2, sw_max0, sw_max1, sw_max2 = _cylinder_sweep_aabb(
+            g_origin, ax, ax_lo_e, ax_hi_e, r_rad_e
+        )
+        obs_e = [
+            o for o in prep_obs
+            if not (
+                sw_max0 < o[2] - 0.1 or sw_min0 > o[5] + 0.1
+                or sw_max1 < o[3] - 0.1 or sw_min1 > o[6] + 0.1
+                or sw_max2 < o[4] - 0.1 or sw_min2 > o[7] + 0.1
+            )
+        ]
         az_blocked = np.zeros(n_az, dtype=bool)
         first_blocker_g: Optional[Tuple[str, float, np.ndarray]] = None
-        ig = set(ignore_bodies or ())
-        for bname, acc, bm0, bm1, bm2, bx0, bx1, bx2 in prep_obs:
-            if bname in ig:
-                continue
-            if (
-                pmax[0] < bm0 - 0.1 or pmin[0] > bx0 + 0.1
-                or pmax[1] < bm1 - 0.1 or pmin[1] > bx1 + 0.1
-                or pmax[2] < bm2 - 0.1 or pmin[2] > bx2 + 0.1
-            ):
-                continue
-            unblk = np.flatnonzero(~az_blocked)
-            if len(unblk) == 0:
-                break
-            sub_idx = (unblk[:, None] * n_per + np.arange(n_per)[None, :]).ravel()
-            inside = acc.contains(all_pts[sub_idx])
-            if np.any(inside):
-                hit_mat = inside.reshape(len(unblk), n_per)
-                az_blocked[unblk[np.flatnonzero(hit_mat.any(axis=1))]] = True
-                if first_blocker_g is None:
-                    first_blocker_g = (bname, 0.0, all_pts[sub_idx[int(np.flatnonzero(inside)[0])]])
+        if obs_e:
+            n_r_g = max(14, int(math.ceil((glen + 12.0) / 3.5)) + 1)
+            n_gp = n_r_g * 7
+            bx_lx, bx_ly, bx_lz = bh + 2.0, blen + 2.0, gdia * 1.45 + 2.0
+            local_bp = _local_box_points(float(bx_lx), float(bx_ly), float(bx_lz), 10.0)
+            n_bp = len(local_bp)
+            n_per = n_gp + n_bp
+            all_pts_3d = np.empty((n_az, n_per, 3), dtype=np.float64)
+            all_pts_3d[:, :n_gp] = _sample_cylinder_points_batch(
+                g_origin, az_dirs_arr, 16.0, glen + 16.0, gdia, n_rings=n_r_g, n_ang=6, margin_mm=0.25
+            )
+            # Vectorized battery OBB transform across all 8 azimuths
+            s_dirs = np.cross(az_dirs_arr, ax[None, :])
+            s_norms = np.sqrt(np.einsum("ij,ij->i", s_dirs, s_dirs))
+            s_dirs /= np.maximum(s_norms, 1e-12)[:, None]
+            b_rots = np.empty((n_az, 3, 3), dtype=np.float64)
+            b_rots[:, 0, :] = az_dirs_arr
+            b_rots[:, 1, :] = ax[None, :]
+            b_rots[:, 2, :] = s_dirs
+            batt_ctrs = g_origin[None, :] + az_dirs_arr * (glen + 22.0) - ax[None, :] * 14.0
+            all_pts_3d[:, n_gp:] = np.matmul(local_bp[None, :, :], b_rots) + batt_ctrs[:, None, :]
+            all_pts_flat = all_pts_3d.reshape(-1, 3)
+            pmin = all_pts_flat.min(axis=0)
+            pmax = all_pts_flat.max(axis=0)
+            pmin0, pmin1, pmin2 = float(pmin[0]), float(pmin[1]), float(pmin[2])
+            pmax0, pmax1, pmax2 = float(pmax[0]), float(pmax[1]), float(pmax[2])
+            for bname, acc, bm0, bm1, bm2, bx0, bx1, bx2 in obs_e:
+                if (
+                    pmax0 < bm0 - 0.1 or pmin0 > bx0 + 0.1
+                    or pmax1 < bm1 - 0.1 or pmin1 > bx1 + 0.1
+                    or pmax2 < bm2 - 0.1 or pmin2 > bx2 + 0.1
+                ):
+                    continue
+                unblk = np.flatnonzero(~az_blocked)
+                n_u = len(unblk)
+                if n_u == 0:
+                    break
+                if n_u == n_az:
+                    sub_pts = all_pts_flat
+                else:
+                    sub_pts = all_pts_3d[unblk].reshape(-1, 3)
+                inside = acc.contains(sub_pts)
+                if inside.any():
+                    hit_mat = inside.reshape(n_u, n_per)
+                    az_blocked[unblk[np.flatnonzero(hit_mat.any(axis=1))]] = True
+                    if first_blocker_g is None:
+                        first_blocker_g = (bname, 0.0, sub_pts[int(np.argmax(inside))])
         clear_idx = np.flatnonzero(~az_blocked)
         if len(clear_idx) > 0:
             # Prefer center of widest clear azimuth sector (just like Case D2!)
@@ -1305,9 +1879,9 @@ def load_owned_tools_from_profile() -> Optional[List[str]]:
         p = Path(os.environ["VERIMENT_PROFILE"])
         if p.is_file():
             try:
-                import yaml  # type: ignore
+                from env_core.fast_yaml import load_yaml_file
 
-                got = _extract(yaml.safe_load(p.read_text(encoding="utf-8")) or {})
+                got = _extract(load_yaml_file(p, copy_result=False) or {})
                 if got:
                     return got
             except Exception:
@@ -1366,13 +1940,14 @@ def audit_fastener_assembleability(
         name = str(f.get("name") or f"Fastener_{f_idx + 1}")
         origin = np.asarray(f["origin_xyz"], dtype=np.float64)
         axis = np.asarray(f["axis_dir"], dtype=np.float64)
-        axis = axis / max(float(np.linalg.norm(axis)), 1e-12)
+        axis = axis / max(_norm3(axis), 1e-12)
         head_dia = float(f.get("head_dia_mm", f.get("head_dia", 5.5)))
         size = str(f.get("size", "M3"))
         drive = str(f.get("drive", "hex_socket"))
         engagement = str(f.get("thread_engagement", "machine_metal")).lower()
         qty = int(f.get("qty", 1))
-        ignore_bodies = list(f.get("ignore_bodies") or [])
+        ignore_bodies_raw = f.get("ignore_bodies")
+        ignore_bodies: FrozenSet[str] = frozenset(ignore_bodies_raw) if ignore_bodies_raw else _EMPTY_FSET
         torque_spec = recommend_fastener_torque(size=size, thread_engagement=engagement, drive=drive)
         needs_power = engagement in ("self_tapping_plastic", "machine_direct_plastic", "self_tapping_sheetmetal")
 
@@ -1572,7 +2147,7 @@ def audit_fastener_assembleability(
         if f.get("back_nut") == "loose":
             if f.get("back_nut_origin_xyz") is not None:
                 bn_org = np.asarray(f["back_nut_origin_xyz"], dtype=np.float64)
-                bn_clr, bn_blk = _fast_axial_aabb_clearance_mm(bn_org, -axis, 11.0, 28.0, obstacles, ignore_bodies)
+                bn_clr, bn_blk = _fast_axial_aabb_clearance_mm(bn_org, -axis, 11.0, 28.0, prep_obs, ignore_bodies)
                 if bn_blk is not None:
                     status = "FAIL"
                     msg_bn = f"{name}: loose back nut wrench access blocked by {bn_blk} ({bn_clr} mm) — add captive hex trap or insert."
@@ -1865,45 +2440,56 @@ def _fast_axial_aabb_clearance_mm(
     radius_mm: float,
     max_reach_mm: float,
     obstacles: Dict[str, trimesh.Trimesh] | Sequence[_PrepObs],
-    ignore_bodies: Sequence[str] = (),
+    ignore_bodies: Sequence[str] | FrozenSet[str] = (),
 ) -> Tuple[float, Optional[str]]:
     """Ultra-fast (<0.2 ms) vectorized slab/AABB clear distance along `+axis` for a cylinder of `radius_mm`."""
-    ign = set(ignore_bodies) if ignore_bodies else ()
+    if not ignore_bodies:
+        ign: Any = ()
+    elif isinstance(ignore_bodies, (set, frozenset)):
+        ign = ignore_bodies
+    else:
+        ign = set(ignore_bodies)
     prep_obs = _prepare_obstacles(obstacles)
-    ax = axis / max(float(np.linalg.norm(axis)), 1e-12)
+    ax = axis / max(_norm3(axis), 1e-12)
     p0 = origin + ax * 1.0
     p1 = origin + ax * max_reach_mm
-    seg_min = np.minimum(p0, p1) - radius_mm
-    seg_max = np.maximum(p0, p1) + radius_mm
+    seg_min0 = float(min(p0[0], p1[0])) - radius_mm
+    seg_min1 = float(min(p0[1], p1[1])) - radius_mm
+    seg_min2 = float(min(p0[2], p1[2])) - radius_mm
+    seg_max0 = float(max(p0[0], p1[0])) + radius_mm
+    seg_max1 = float(max(p0[1], p1[1])) + radius_mm
+    seg_max2 = float(max(p0[2], p1[2])) + radius_mm
 
     best_dist = max_reach_mm
     blocker: Optional[str] = None
-    n_z = max(16, int(math.ceil(max_reach_mm / 3.5)) + 1)
-    sample_zs = np.linspace(2.0, max_reach_mm, n_z, dtype=np.float64)
-    u, v, _ = _orthonormal_frame(ax)
-    if radius_mm > 1.0:
-        r = radius_mm + 0.25
-        ring_off = np.vstack([np.zeros((1, 3)), u * r, -u * r, v * r, -v * r])
-    else:
-        ring_off = np.zeros((1, 3), dtype=np.float64)
+    sample_zs: Optional[np.ndarray] = None
+    ring_off: Optional[np.ndarray] = None
 
     for bname, acc, bm0, bm1, bm2, bx0, bx1, bx2 in prep_obs:
         if ign and bname in ign:
             continue
         if (
-            seg_max[0] <= bm0 + 0.15 or seg_min[0] >= bx0 - 0.15
-            or seg_max[1] <= bm1 + 0.15 or seg_min[1] >= bx1 - 0.15
-            or seg_max[2] <= bm2 + 0.15 or seg_min[2] >= bx2 - 0.15
+            seg_max0 <= bm0 + 0.15 or seg_min0 >= bx0 - 0.15
+            or seg_max1 <= bm1 + 0.15 or seg_min1 >= bx1 - 0.15
+            or seg_max2 <= bm2 + 0.15 or seg_min2 >= bx2 - 0.15
         ):
             continue
-        valid_zs = sample_zs[sample_zs < best_dist]
+        if sample_zs is None:
+            n_z = max(16, int(math.ceil(max_reach_mm / 3.5)) + 1)
+            sample_zs = np.linspace(2.0, max_reach_mm, n_z, dtype=np.float64)
+            if radius_mm > 1.0:
+                u, v, _ = _orthonormal_frame(ax)
+                r = radius_mm + 0.25
+                ring_off = np.vstack((np.zeros((1, 3), dtype=np.float64), u * r, -u * r, v * r, -v * r))
+            else:
+                ring_off = np.zeros((1, 3), dtype=np.float64)
+        valid_zs = sample_zs if best_dist >= max_reach_mm else sample_zs[sample_zs < best_dist]
         if len(valid_zs) == 0:
             continue
         centers = origin[None, :] + valid_zs[:, None] * ax[None, :]
-        pts = (centers[:, None, :] + ring_off[None, :, :]).reshape(-1, 3)
-        inside = acc.contains(pts)
-        if np.any(inside):
-            first_i = int(np.flatnonzero(inside)[0])
+        pts = (centers[:, None, :] + ring_off[None, :, :]).reshape(-1, 3)  # type: ignore[index]
+        first_i = acc.contains_first(pts)
+        if first_i is not None:
             hit_z = float(np.dot(pts[first_i] - origin, ax))
             if hit_z < best_dist:
                 best_dist = max(0.0, hit_z)
@@ -1926,8 +2512,6 @@ def audit_assembleability_fast(
     Open fasteners exit in <1 ms via AABB pre-filtering; only obstructed fasteners probe
     slim-extension -> right-angle ratchet -> L-key tiers. Zero visuals/motion-planning overhead.
     """
-    import time as _time
-
     t0 = _time.perf_counter()
     prep_obs = _prepare_obstacles(obstacles)
     owned_set = set(owned_tools) if owned_tools else None
@@ -1940,12 +2524,13 @@ def audit_assembleability_fast(
         name = str(f.get("name") or f"Fastener_{idx + 1}")
         origin = np.asarray(f["origin_xyz"], dtype=np.float64)
         axis = np.asarray(f["axis_dir"], dtype=np.float64)
-        axis = axis / max(float(np.linalg.norm(axis)), 1e-12)
+        axis = axis / max(_norm3(axis), 1e-12)
         size = str(f.get("size", "M3"))
         drive = str(f.get("drive", "hex_socket"))
         engagement = str(f.get("thread_engagement", "machine_metal")).lower()
         qty = int(f.get("qty", 1))
-        ign = list(f.get("ignore_bodies") or [])
+        ign_raw = f.get("ignore_bodies")
+        ign: FrozenSet[str] = frozenset(ign_raw) if ign_raw else _EMPTY_FSET
         needs_power = engagement in ("self_tapping_plastic", "machine_direct_plastic", "self_tapping_sheetmetal")
         torque = recommend_fastener_torque(size=size, thread_engagement=engagement, drive=drive)
         unique_bits.add(torque["drive_bit"])
@@ -2043,7 +2628,7 @@ def audit_assembleability_fast(
     if wire_rep:
         issues.extend(wire_rep["issues"])
 
-    ins_rep = audit_heatset_and_press(inserts_and_press, obstacles) if inserts_and_press else None
+    ins_rep = audit_heatset_and_press(inserts_and_press, prep_obs) if inserts_and_press else None
     if ins_rep:
         issues.extend(ins_rep["issues"])
 
@@ -2072,9 +2657,10 @@ def audit_assembleability_fast(
 
 def audit_heatset_and_press(
     operations: Sequence[Dict[str, Any]],
-    obstacles: Dict[str, trimesh.Trimesh],
+    obstacles: Dict[str, trimesh.Trimesh] | Sequence[_PrepObs],
 ) -> Dict[str, Any]:
     """Check soldering-iron hot-barrel clearance for heat-set inserts and flat backing for press-fits."""
+    prep_obs = _prepare_obstacles(obstacles)
     results: List[Dict[str, Any]] = []
     issues: List[Dict[str, Any]] = []
 
@@ -2083,8 +2669,9 @@ def audit_heatset_and_press(
         kind = str(op.get("kind", "heat_set_insert")).lower()
         origin = np.asarray(op["origin_xyz"], dtype=np.float64)
         axis = np.asarray(op["axis_dir"], dtype=np.float64)
-        axis = axis / max(float(np.linalg.norm(axis)), 1e-12)
-        ign = list(op.get("ignore_bodies") or [])
+        axis = axis / max(_norm3(axis), 1e-12)
+        ign_raw = op.get("ignore_bodies")
+        ign: FrozenSet[str] = frozenset(ign_raw) if ign_raw else _EMPTY_FSET
         status = "PASS"
         note = ""
 
@@ -2092,7 +2679,7 @@ def audit_heatset_and_press(
             # Soldering iron barrel Ø14 mm thermal keep-out + 165 mm vertical plunge clearance
             hot_dia = float(op.get("iron_barrel_dia_mm", 14.0))
             reach = float(op.get("iron_reach_mm", 165.0))
-            clr_mm, blk = _fast_axial_aabb_clearance_mm(origin, axis, hot_dia * 0.5, reach, obstacles, ign)
+            clr_mm, blk = _fast_axial_aabb_clearance_mm(origin, axis, hot_dia * 0.5, reach, prep_obs, ign)
             if blk is not None:
                 status = "FAIL" if clr_mm < 35.0 else "WARN"
                 note = (
@@ -2105,7 +2692,7 @@ def audit_heatset_and_press(
         elif kind == "press_fit":
             # Press-fit bearing/pin needs axial arbor access + opposing flat support backing
             has_flat_back = bool(op.get("has_parallel_backing_face", True))
-            clr_mm, blk = _fast_axial_aabb_clearance_mm(origin, axis, float(op.get("press_ram_dia_mm", 18.0)) * 0.5, 90.0, obstacles, ign)
+            clr_mm, blk = _fast_axial_aabb_clearance_mm(origin, axis, float(op.get("press_ram_dia_mm", 18.0)) * 0.5, 90.0, prep_obs, ign)
             if blk is not None:
                 status = "FAIL"
                 note = f"Arbor/vise ram blocked by `{blk}` at {clr_mm:.1f} mm."
@@ -2164,9 +2751,7 @@ def audit_bonding_and_pours(operations: Sequence[Dict[str, Any]]) -> Dict[str, A
                 _flag("FAIL", "SOLVENT_CRAZE_PLASTIC", f"Anaerobic threadlocker (`{mat}`) chemically crazes/cracks {substrates} — omit or use mechanical nyloc/heat-set.")
             if any(s in _LOW_SURFACE_ENERGY for s in substrates) and "polyolefin" not in mat and not op.get("surface_primer"):
                 _flag("FAIL", "LOW_SURFACE_ENERGY_NO_BOND", f"Substrate {substrates} resists `{mat}` adhesion — add mechanical interlock or primer.")
-            import re
-
-            is_ca = bool(re.search(r"(?:^|[^a-z])ca(?:[^a-z]|$)|cyano|superglue", mat))
+            is_ca = bool(_RE_CA_MAT.search(mat))
             if is_ca and near_optics:
                 _flag("WARN", "CA_OPTICS_BLOOM_FOG", "Cyanoacrylate outgassing fogs nearby acrylic/glass optics — switch to silicone RTV, UV optical cement, or low-bloom CA.")
             if is_ca and gap > 0.20:
@@ -2510,6 +3095,7 @@ class IncrementalAssembleabilitySession:
         self.shop_tier = shop_tier
         self.owned_tools = list(owned_tools) if owned_tools is not None else None
         self._body_fp: Dict[str, str] = {}
+        self._body_fast_sig: Dict[str, Tuple[int, int, int, Tuple[int, ...], Tuple[int, ...], int, int, str]] = {}
         self._body_acc: Dict[str, _PrepObs] = {}
         self._body_vf: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
         self._fastener_sig: Dict[str, str] = {}
@@ -2527,36 +3113,66 @@ class IncrementalAssembleabilitySession:
         label: str = "Rev 1",
     ) -> Dict[str, Any]:
         """Run an incremental assembleability audit and return `(results_by_name, diff, timings_ms)`."""
-        import time as _time
-
         t0 = _time.perf_counter()
         changed_bodies: List[str] = []
         dirty_aabbs: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
         new_fp: Dict[str, str] = {}
+        tracked_cls = trimesh.caching.TrackedArray
 
         # 1. Detect dirty bodies, compute exact changed-triangle AABBs, & rebuild XY spatial grid ONLY for changed bodies!
         t_acc0 = _time.perf_counter()
         for bname, mesh in bodies.items():
             if mesh is None or len(mesh.faces) == 0:
                 continue
-            fp = _mesh_fingerprint(mesh)
+            v_raw = mesh.vertices
+            f_raw = mesh.faces
+            is_tracked = isinstance(v_raw, tracked_cls) and isinstance(f_raw, tracked_cls)
+            prev_sig = self._body_fast_sig.get(bname)
+            fp: Optional[str] = None
+            in_place_mutated = False
+            if (
+                is_tracked
+                and prev_sig is not None
+                and prev_sig[0] == id(mesh)
+                and prev_sig[1] == id(v_raw)
+                and prev_sig[2] == id(f_raw)
+                and prev_sig[3] == v_raw.shape
+                and prev_sig[4] == f_raw.shape
+                and bname in self._body_acc
+            ):
+                # TrackedArray.__hash__ caches full-buffer hash in O(1) (~4 us) and auto-invalidates on ANY in-place edit!
+                vh = hash(v_raw)
+                fh = hash(f_raw)
+                if vh == prev_sig[5] and fh == prev_sig[6]:
+                    fp = prev_sig[7]
+                else:
+                    in_place_mutated = True
+            if fp is None:
+                fp = _mesh_fingerprint(mesh)
+                if is_tracked:
+                    self._body_fast_sig[bname] = (
+                        id(mesh), id(v_raw), id(f_raw), v_raw.shape, f_raw.shape, hash(v_raw), hash(f_raw), fp
+                    )
+                else:
+                    self._body_fast_sig.pop(bname, None)
             new_fp[bname] = fp
             if self._body_fp.get(bname) != fp or bname not in self._body_acc:
                 changed_bodies.append(bname)
-                curr_v = np.ascontiguousarray(mesh.vertices, dtype=np.float32)
-                curr_f = np.ascontiguousarray(mesh.faces, dtype=np.uint32)
+                if in_place_mutated:
+                    mesh.metadata.pop("_veriment_xy_accel", None)
+                curr_v = np.ascontiguousarray(v_raw, dtype=np.float32)
+                curr_f = np.ascontiguousarray(f_raw, dtype=np.uint32)
                 prev_vf = self._body_vf.get(bname)
                 acc = _get_mesh_accel(mesh)
-                bm, bx = acc.bmin, acc.bmax
                 self._body_acc[bname] = (
-                    bname, acc, float(bm[0]), float(bm[1]), float(bm[2]), float(bx[0]), float(bx[1]), float(bx[2])
+                    bname, acc, acc._bm0, acc._bm1, acc._bm2, acc._bx0, acc._bx1, acc._bx2
                 )
                 if prev_vf is not None:
                     daabb = _changed_triangles_aabb(prev_vf[0], prev_vf[1], curr_v, curr_f)
                     if daabb is not None:
                         dirty_aabbs[bname] = daabb
                 else:
-                    dirty_aabbs[bname] = (bm.astype(np.float64) - 2.0, bx.astype(np.float64) + 2.0)
+                    dirty_aabbs[bname] = (acc.bmin.astype(np.float64) - 2.0, acc.bmax.astype(np.float64) + 2.0)
                 self._body_vf[bname] = (curr_v, curr_f)
         removed_bodies = [bn for bn in self._body_fp if bn not in new_fp]
         for bn in removed_bodies:
@@ -2567,6 +3183,7 @@ class IncrementalAssembleabilitySession:
                     np.array([bx0 + 2.0, bx1 + 2.0, bx2 + 2.0], dtype=np.float64),
                 )
             self._body_acc.pop(bn, None)
+            self._body_fast_sig.pop(bn, None)
             self.body_pack_cache.pop(bn, None)
             self._body_vf.pop(bn, None)
         changed_set = set(changed_bodies) | set(removed_bodies)
@@ -2605,19 +3222,20 @@ class IncrementalAssembleabilitySession:
                 spatially_hit = False
                 if sig_same and step_dirty_bodies:
                     f_ign = set(f.get("ignore_bodies") or ())
-                    f_min, f_max = _fastener_swept_aabb(
-                        np.asarray(f["origin_xyz"], dtype=np.float64),
-                        np.asarray(f["axis_dir"], dtype=np.float64),
+                    f_org = np.asarray(f["origin_xyz"], dtype=np.float64)
+                    f_ax = np.asarray(f["axis_dir"], dtype=np.float64)
+                    f_ax = f_ax / max(_norm3(f_ax), 1e-12)
+                    prev_r = self._fastener_res[fname]
+                    use_open_env = (
+                        self.owned_tools is None
+                        and prev_r.get("recommended_tool_id") in ("electric_screwdriver", "cordless_drill")
+                        and "cordless_drill" in (prev_r.get("fitting_tools") or ())
                     )
                     for dbn in step_dirty_bodies:
                         if dbn in f_ign:
                             continue
                         dmin, dmax = dirty_aabbs[dbn]
-                        if (
-                            f_max[0] >= dmin[0] and f_min[0] <= dmax[0]
-                            and f_max[1] >= dmin[1] and f_min[1] <= dmax[1]
-                            and f_max[2] >= dmin[2] and f_min[2] <= dmax[2]
-                        ):
+                        if _fastener_hit_by_dirty_aabb(f, f_org, f_ax, dmin, dmax, use_open_envelope=use_open_env):
                             spatially_hit = True
                             break
                 if sig_same and not spatially_hit:

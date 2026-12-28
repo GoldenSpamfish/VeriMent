@@ -14,7 +14,7 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-import yaml
+from env_core import fast_yaml
 
 
 class Status(str, Enum):
@@ -269,7 +269,7 @@ class DesignIR:
         mp = Path(path).resolve()
         if mp.is_dir():
             mp = mp / "system.yaml"
-        loaded = yaml.safe_load(mp.read_text(encoding="utf-8"))
+        loaded = fast_yaml.load_yaml_file(mp, copy_result=True)
         if loaded is None:
             data: Dict[str, Any] = {}
         elif isinstance(loaded, dict):
@@ -384,7 +384,7 @@ def validate_manifest(design_or_path: "DesignIR | str | Path") -> Dict[str, Any]
         mp = design.manifest_path
         if mp and mp.is_file():
             try:
-                parsed = yaml.safe_load(mp.read_text(encoding="utf-8"))
+                parsed = fast_yaml.load_yaml_file(mp, copy_result=False)
                 if isinstance(parsed, dict):
                     raw_doc = parsed
                 elif parsed is not None:
@@ -408,7 +408,7 @@ def validate_manifest(design_or_path: "DesignIR | str | Path") -> Dict[str, Any]
                 "warnings": warnings,
             }
         try:
-            parsed = yaml.safe_load(mp.read_text(encoding="utf-8"))
+            parsed = fast_yaml.load_yaml_file(mp, copy_result=False)
         except Exception as exc:
             _err("YAML_PARSE_ERROR", str(mp), f"Failed to parse YAML: {exc}")
             return {

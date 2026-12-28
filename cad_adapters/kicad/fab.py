@@ -11,16 +11,29 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timezone
+import hashlib
 import html
 import json
 import math
 from pathlib import Path
 import re
+import threading
+import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import zipfile
 
 from cad_adapters.kicad import board_check as bc, catalog as _catalog
-from cad_adapters.kicad.sexpr import Sym, child_float, child_val, first_child, iter_children, parse_sexpr, tag_name
+from cad_adapters.kicad.sexpr import (
+    Sym,
+    child_float,
+    child_val,
+    first_child,
+    iter_children,
+    parse_sexpr,
+    parse_sexpr_file,
+    parse_sexpr_file_with_meta,
+    tag_name,
+)
 from cad_adapters.kicad.stackup import solder_mask_palette
 
 NAMES = {"F.Silkscreen": "F.SilkS", "B.Silkscreen": "B.SilkS"}
@@ -34,6 +47,11 @@ FILES = {
     "Edge.Cuts": ("Edge_Cuts", "gm1", "Profile,NP", "Positive"),
 }
 _NUM_RE = re.compile(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_GERBER_ESC_RE = re.compile(r"[%*,\\]")
+_FAB_LOCK = threading.Lock()
+_FAB_CACHE: Dict[str, Tuple[int, int, bytes, "Fab"]] = {}
+_MAX_FAB_CACHE = 8
+_FRESH_MTIME_GUARD_NS = 50_000_000
 
 
 def _nat_key(ref: str) -> Tuple[Any, ...]:
@@ -121,66 +139,209 @@ def _mask_color_from_tree(tree: Any) -> str:
     return "Green"
 
 
+def _val_str(v: Any) -> str:
+    return v.name if type(v) is Sym else str(v)
+
+
+def _val_float_opt(v: Any) -> Optional[float]:
+    tv = type(v)
+    if tv is float:
+        return v
+    if tv is int:
+        return float(v)
+    return None
+
+
 class Fab:
     def __init__(self, pcb: Path, *, tree: Optional[Any] = None, board: Optional[bc.Board] = None) -> None:
         from shapely import affinity
 
         self.path = Path(pcb)
-        if tree is None:
-            tree = board.tree if (board is not None and hasattr(board, "tree")) else parse_sexpr(self.path.read_text(encoding="utf-8"), coerce_numbers=True)
+        if board is None and tree is None:
+            self.board = bc.load_board(self.path)
+            tree = self.board.tree
+        else:
+            if tree is None:
+                tree = board.tree if (board is not None and hasattr(board, "tree")) else parse_sexpr_file(self.path, coerce_numbers=True)
+            self.board = board if board is not None else bc.Board(self.path, tree=tree)
         self.tree = tree
-        self.board = board if board is not None else bc.Board(self.path, tree=tree)
         if self.board.outline is None:
             raise ValueError(f"{self.path.name} has no closed outline on Edge.Cuts")
         self.layers: Dict[str, Layer] = {n: Layer() for n in [*self.board.layers, *FILES]}
+        self._shape_cache: Dict[str, Any] = {}
+        self._side_vis_cache: Dict[str, Tuple[Any, Any, Any]] = {}
+        self._holes_shape: Any = None
+        self._svg_edge_path: Optional[str] = None
+        self._svg_holes_path: Optional[str] = None
+        self._pad_cache: Dict[Any, Any] = {}
+        self._gerber_flash_spec: Dict[int, Any] = {}
         self.drills: List[Tuple[float, Tuple[float, float], Tuple[float, float], bool, str]] = []
         self.places: List[Dict[str, Any]] = []
         self.bom_rows: List[Dict[str, Any]] = []
-        self.mask_color: str = _mask_color_from_tree(tree)
-        self.thick_mm: float = child_float(first_child(tree, "general") or [None], "thickness", 1.6)
-        setup = first_child(tree, "setup") or []
-        mask0, paste0, ratio0 = (child_float(setup, k, 0.0) for k in ("pad_to_mask_clearance", "pad_to_paste_clearance", "pad_to_paste_clearance_ratio"))
-        self.web = child_float(setup, "solder_mask_min_width", 0.0)
-        nets = {str(n[1]): str(n[2]) for n in iter_children(tree, "net") if len(n) > 2}
+        self.mask_color: str = "Green"
+        self.thick_mm: float = 1.6
+        mask0, paste0, ratio0 = 0.0, 0.0, 0.0
+        self.web: float = 0.0
+        nets: Dict[str, str] = {}
+        body_nodes: List[Tuple[str, List[Any]]] = []
+
+        sym_cls = Sym
+        list_cls = list
+        for g in tree[1:]:
+            if type(g) is list_cls and g:
+                h = g[0]
+                t = h.name if type(h) is sym_cls else str(h)
+                if t == "net" and len(g) > 2:
+                    nets[str(g[1])] = str(g[2])
+                elif t == "general":
+                    self.thick_mm = child_float(g, "thickness", 1.6)
+                elif t == "setup":
+                    for ch in g[1:]:
+                        if type(ch) is list_cls and ch:
+                            ch0 = ch[0]
+                            ct = ch0.name if type(ch0) is sym_cls else str(ch0)
+                            if ct == "pad_to_mask_clearance" and len(ch) > 1:
+                                mask0 = bc._val_float(ch[1], 0.0)
+                            elif ct == "pad_to_paste_clearance" and len(ch) > 1:
+                                paste0 = bc._val_float(ch[1], 0.0)
+                            elif ct == "pad_to_paste_clearance_ratio" and len(ch) > 1:
+                                ratio0 = bc._val_float(ch[1], 0.0)
+                            elif ct == "solder_mask_min_width" and len(ch) > 1:
+                                self.web = bc._val_float(ch[1], 0.0)
+                            elif ct == "stackup":
+                                for ly in iter_children(ch, "layer"):
+                                    if str(ly[1]) in ("F.Mask", "B.Mask"):
+                                        col = str(child_val(ly, "color", "") or "")
+                                        if col:
+                                            self.mask_color = col
+                                            break
+                elif t in ("segment", "arc", "via", "footprint") or t.startswith("gr_"):
+                    body_nodes.append((t, g))
+
+        def net_from_node(c: Optional[List[Any]]) -> str:
+            if not c or len(c) < 2:
+                return ""
+            return str(c[2]) if len(c) > 2 else nets.get(str(c[1]), str(c[1]))
 
         def net(node: Any) -> str:
-            c = first_child(node, "net")
-            return "" if not c or len(c) < 2 else str(c[2]) if len(c) > 2 else nets.get(str(c[1]), str(c[1]))
+            return net_from_node(first_child(node, "net"))
 
-        for g in tree[1:]:
-            t = tag_name(g)
-            if t in ("segment", "arc") and str(child_val(g, "layer")) in self.layers:
-                a, b = bc._pt(g, "start"), bc._pt(g, "end")
-                self.layers[str(child_val(g, "layer"))].lines.append(([a, b] if t == "segment" else bc._arc(a, bc._pt(g, "mid"), b), child_float(g, "width"), "Conductor", net(g)))
+        layers_dict = self.layers
+        board_layers = self.board.layers
+        for t, g in body_nodes:
+            if t == "segment" or t == "arc":
+                a = (0.0, 0.0)
+                b = (0.0, 0.0)
+                mid = (0.0, 0.0)
+                w = 0.0
+                ly = ""
+                n = ""
+                for ch in g[1:]:
+                    if type(ch) is list_cls and ch:
+                        ch0 = ch[0]
+                        ct = ch0.name if type(ch0) is sym_cls else str(ch0)
+                        if ct == "start":
+                            a = (float(ch[1]), float(ch[2]))
+                        elif ct == "end":
+                            b = (float(ch[1]), float(ch[2]))
+                        elif ct == "mid":
+                            mid = (float(ch[1]), float(ch[2]))
+                        elif ct == "width" and len(ch) > 1:
+                            w = bc._val_float(ch[1], 0.0)
+                        elif ct == "layer" and len(ch) > 1:
+                            ly = _val_str(ch[1])
+                        elif ct == "net":
+                            n = net_from_node(ch)
+                if ly in layers_dict:
+                    layers_dict[ly].lines.append(([a, b] if t == "segment" else bc._arc(a, mid, b), w, "Conductor", n))
             elif t == "via":
-                from shapely.geometry import Point
-
-                at, d = bc._pt(g, "at"), child_float(g, "drill")
-                ends = [str(x) for x in (first_child(g, "layers") or [None, "F.Cu", "B.Cu"])[1:]]
+                at = (0.0, 0.0)
+                d = 0.0
+                vsize = 0.0
+                n = ""
+                ends: List[str] = ["F.Cu", "B.Cu"]
+                for ch in g[1:]:
+                    if type(ch) is list_cls and ch:
+                        ch0 = ch[0]
+                        ct = ch0.name if type(ch0) is sym_cls else str(ch0)
+                        if ct == "at":
+                            at = (float(ch[1]), float(ch[2]))
+                        elif ct == "drill" and len(ch) > 1:
+                            d = bc._val_float(ch[1], 0.0)
+                        elif ct == "size" and len(ch) > 1:
+                            vsize = bc._val_float(ch[1], 0.0)
+                        elif ct == "net":
+                            n = net_from_node(ch)
+                        elif ct == "layers":
+                            ends = [_val_str(x) for x in ch[1:]]
                 if {"F.Cu", "B.Cu"} - set(ends):
                     raise ValueError("Blind and buried vias can't be exported here. Use KiCad for this board")
-                disc = Point(0, 0).buffer(child_float(g, "size") / 2, bc.ROUND)
-                for ly in self.board.layers:
-                    self.layers[ly].flashes.append((disc, at, "ViaPad", net(g), ""))
+                disc = bc._disc_cached(round(vsize / 2, 6), bc.ROUND)
+                for ly in board_layers:
+                    layers_dict[ly].flashes.append((disc, at, "ViaPad", n, ""))
                 self.drills.append((d, at, at, True, "ViaDrill"))
-            elif t and t.startswith("gr_"):
-                self._draw(g, (0.0, 0.0), 0.0)
             elif t == "footprint":
-                self._footprint(g, net, mask0, paste0, ratio0, affinity)
+                self._footprint(g, net_from_node, mask0, paste0, ratio0, affinity)
+            elif t.startswith("gr_"):
+                self._draw(g, (0.0, 0.0), 0.0)
         for it in self.board.items:
             if it.type in ("Zone", "Graphic"):
                 for ly, s in it.shapes.items():
-                    self.layers[ly].areas.append((s, "Conductor", it.net))
+                    layers_dict[ly].areas.append((s, "Conductor", it.net))
         if self.web > 0:
             self._webs()
 
-    def _footprint(self, g: Any, net: Any, mask0: float, paste0: float, ratio0: float, affinity: Any) -> None:
-        fa = first_child(g, "at")
-        at, rot = (float(fa[1]), float(fa[2])), float(fa[3]) if len(fa) > 3 else 0.0
-        words = {str(q[1]).lower(): str(q[2]) for q in [*iter_children(g, "property"), *iter_children(g, "fp_text")] if len(q) > 2}
+    def _footprint(self, g: Any, net_from_node: Any, mask0: float, paste0: float, ratio0: float, affinity: Any) -> None:
+        sym_cls = Sym
+        list_cls = list
+        at = (0.0, 0.0)
+        rot = 0.0
+        words: Dict[str, str] = {}
+        fp_texts: List[Tuple[str, str]] = []
+        attr: List[str] = []
+        back = False
+        fp_mask: Optional[float] = None
+        fp_paste: Optional[float] = None
+        fp_paste_mr: Optional[float] = None
+        fp_paste_r: Optional[float] = None
+        pad_nodes: List[List[Any]] = []
+        draw_nodes: List[List[Any]] = []
+
+        for q in g[1:]:
+            if type(q) is list_cls and q:
+                h = q[0]
+                t = h.name if type(h) is sym_cls else str(h)
+                if t == "pad":
+                    pad_nodes.append(q)
+                elif t == "at":
+                    at = (float(q[1]), float(q[2]))
+                    rot = float(q[3]) if len(q) > 3 else 0.0
+                elif t == "property":
+                    if len(q) > 2:
+                        words[str(q[1]).lower()] = str(q[2])
+                    draw_nodes.append(q)
+                elif t == "fp_text":
+                    if len(q) > 2:
+                        fp_texts.append((str(q[1]).lower(), str(q[2])))
+                    draw_nodes.append(q)
+                elif t.startswith("fp_"):
+                    draw_nodes.append(q)
+                elif t == "attr":
+                    attr = [_val_str(z) for z in q[1:]]
+                elif t == "layer" and len(q) > 1:
+                    back = _val_str(q[1]) == "B.Cu"
+                elif t == "solder_mask_margin" and len(q) > 1:
+                    fp_mask = _val_float_opt(q[1])
+                elif t == "solder_paste_margin" and len(q) > 1:
+                    fp_paste = _val_float_opt(q[1])
+                elif t == "solder_paste_margin_ratio" and len(q) > 1:
+                    fp_paste_mr = _val_float_opt(q[1])
+                elif t == "solder_paste_ratio" and len(q) > 1:
+                    fp_paste_r = _val_float_opt(q[1])
+        for k, v in fp_texts:
+            words[k] = v
+
         ref, value = words.get("reference", ""), words.get("value", "")
-        attr = [str(q) for q in (first_child(g, "attr") or [None])[1:]]
-        back = str(child_val(g, "layer", "F.Cu")) == "B.Cu"
         fp_full = str(g[1])
         pkg = fp_full.split(":")[-1]
         is_dnp = ("dnp" in attr) or (words.get("dnp", "").lower() in ("yes", "true", "1"))
@@ -212,71 +373,211 @@ class Fab:
                 "lcsc": words.get("lcsc", ""),
             })
 
-        def pick(p: Any, key: str, base: Optional[float]) -> Optional[float]:
-            for n in (p, g):
-                v = _float(n, key)
-                if v is not None:
-                    return v
-            return base
+        base_m = fp_mask if fp_mask is not None else mask0
+        base_pm = fp_paste if fp_paste is not None else paste0
+        board_layers = self.board.layers
+        layers_dict = self.layers
+        pad_cache = self._pad_cache
 
-        for q in g[1:]:
-            t = tag_name(q)
-            if t == "pad":
-                num, kind, shape = str(q[1]), str(q[2]), str(q[3])
-                pa, sz, d = first_child(q, "at"), first_child(q, "size"), first_child(q, "drill")
-                w, h = float(sz[1]), float(sz[2])
-                dx, dy = bc._turn((float(pa[1]), float(pa[2])), rot)
-                spot, spin = (at[0] + dx, at[1] + dy), float(pa[3]) if len(pa) > 3 else 0.0
-                off = first_child(d, "offset") if d else None
-                hole = None
-                nums = [float(str(z)) for z in (d or [None])[1:] if not isinstance(z, list) and _NUM_RE.fullmatch(str(z))]
-                if nums and kind != "smd":
-                    hw, hh = nums[0], nums[1] if len(nums) > 1 else nums[0]
-                    reach = abs(hw - hh) / 2
-                    ex, ey = bc._turn((reach, 0.0) if hw > hh else (0.0, reach), spin)
-                    hole = min(hw, hh)
-                    self.drills.append((hole, (spot[0] - ex, spot[1] - ey), (spot[0] + ex, spot[1] + ey), kind != "np_thru_hole", "ComponentDrill"))
+        for q in pad_nodes:
+            num, kind, shape = str(q[1]), _val_str(q[2]), _val_str(q[3])
+            px, py, spin = 0.0, 0.0, 0.0
+            w, h = 0.0, 0.0
+            d_node = None
+            names: List[str] = []
+            n = ""
+            p_m: Optional[float] = None
+            p_pm: Optional[float] = None
+            p_pr_mr: Optional[float] = None
+            p_pr_r: Optional[float] = None
+            rratio = 0.25
+            cratio = 0.0
+            ch_node = None
+            rect_d = (0.0, 0.0)
+            for ch in q[4:]:
+                if type(ch) is list_cls and ch:
+                    ch0 = ch[0]
+                    ct = ch0.name if type(ch0) is sym_cls else str(ch0)
+                    if ct == "at":
+                        px, py = float(ch[1]), float(ch[2])
+                        spin = float(ch[3]) if len(ch) > 3 else 0.0
+                    elif ct == "size":
+                        w, h = float(ch[1]), float(ch[2])
+                    elif ct == "drill":
+                        d_node = ch
+                    elif ct == "layers":
+                        names = [_val_str(z) for z in ch[1:]]
+                    elif ct == "net":
+                        n = net_from_node(ch)
+                    elif ct == "solder_mask_margin" and len(ch) > 1:
+                        p_m = _val_float_opt(ch[1])
+                    elif ct == "solder_paste_margin" and len(ch) > 1:
+                        p_pm = _val_float_opt(ch[1])
+                    elif ct == "solder_paste_margin_ratio" and len(ch) > 1:
+                        p_pr_mr = _val_float_opt(ch[1])
+                    elif ct == "solder_paste_ratio" and len(ch) > 1:
+                        p_pr_r = _val_float_opt(ch[1])
+                    elif ct == "roundrect_rratio" and len(ch) > 1:
+                        rratio = bc._val_float(ch[1], 0.25)
+                    elif ct == "chamfer_ratio" and len(ch) > 1:
+                        cratio = bc._val_float(ch[1], 0.0)
+                    elif ct == "chamfer":
+                        ch_node = ch
+                    elif ct == "rect_delta" and len(ch) > 2:
+                        rect_d = (float(ch[1]), float(ch[2]))
 
-                def made(grow: float = 0.0, gx: float = 0.0, gy: float = 0.0) -> Any:
-                    s = bc._pad_shape(q, shape, w, h)
+            dx, dy = bc._turn((px, py), rot)
+            spot = (at[0] + dx, at[1] + dy)
+            off = None
+            hole = None
+            nums: List[float] = []
+            if d_node is not None:
+                for z in d_node[1:]:
+                    tz = type(z)
+                    if tz is float:
+                        nums.append(z)
+                    elif tz is int:
+                        nums.append(float(z))
+                    elif tz is list_cls:
+                        if z and (z[0].name if type(z[0]) is sym_cls else str(z[0])) == "offset":
+                            off = z
+                    else:
+                        zs = _val_str(z)
+                        if _NUM_RE.fullmatch(zs):
+                            nums.append(float(zs))
+            if nums and kind != "smd":
+                hw, hh = nums[0], nums[1] if len(nums) > 1 else nums[0]
+                reach = abs(hw - hh) / 2
+                ex, ey = bc._turn((reach, 0.0) if hw > hh else (0.0, reach), spin)
+                hole = min(hw, hh)
+                self.drills.append((hole, (spot[0] - ex, spot[1] - ey), (spot[0] + ex, spot[1] + ey), kind != "np_thru_hole", "ComponentDrill"))
+
+            off_xy = (round(float(off[1]), 6), round(float(off[2]), 6)) if off else (0.0, 0.0)
+            chamfers = tuple(_val_str(x) for x in ch_node[1:]) if (shape == "roundrect" and cratio and ch_node) else ()
+            if shape == "custom":
+                base_raw = bc._pad_shape(q, shape, w, h)
+            elif shape == "roundrect":
+                base_raw = bc._pad_shape_cached(shape, round(w, 6), round(h, 6), round(rratio, 6), round(cratio, 6), chamfers)
+            elif shape == "trapezoid":
+                base_raw = bc._pad_shape_cached(shape, round(w, 6), round(h, 6), 0.25, 0.0, (), round(rect_d[0], 6), round(rect_d[1], 6))
+            else:
+                base_raw = bc._pad_shape_cached(shape, round(w, 6), round(h, 6))
+            spin_key = round(spin % 360.0, 4)
+
+            def made(grow: float = 0.0, gx: float = 0.0, gy: float = 0.0) -> Any:
+                ckey = (id(base_raw), spin_key, off_xy, round(grow, 6), round(gx, 6), round(gy, 6))
+                hit = pad_cache.get(ckey)
+                if hit is not None:
+                    return hit
+                s = None
+                if grow and not gx and not gy:
+                    # Exact analytic Minkowski sum for standard pad shapes (half the vertices & zero polygon-buffer cost!)
+                    w2, h2 = w + 2.0 * grow, h + 2.0 * grow
+                    if w2 > 1e-9 and h2 > 1e-9:
+                        if shape == "circle":
+                            s = bc._pad_shape_cached("circle", round(w2, 6), round(h2, 6))
+                        elif shape == "oval":
+                            s = bc._pad_shape_cached("oval", round(w2, 6), round(h2, 6))
+                        elif shape == "rect":
+                            if grow > 0.0:
+                                s = bc._pad_shape_cached("roundrect", round(w2, 6), round(h2, 6), round(grow / min(w2, h2), 6))
+                            else:
+                                s = bc._pad_shape_cached("rect", round(w2, 6), round(h2, 6))
+                        elif shape == "roundrect" and grow > 0.0 and not chamfers:
+                            r_new = rratio * min(w, h) + grow
+                            s = bc._pad_shape_cached("roundrect", round(w2, 6), round(h2, 6), round(r_new / min(w2, h2), 6))
+                if s is None:
+                    s = base_raw
                     if gx or gy:
                         s = affinity.scale(s, (w + 2 * gx) / w, (h + 2 * gy) / h, origin=(0, 0))
                     if grow:
                         s = s.buffer(grow, bc.ROUND)
-                    if off:
-                        s = affinity.translate(s, float(off[1]), float(off[2]))
-                    return affinity.rotate(s, -spin, origin=(0, 0))
+                if off:
+                    s = affinity.translate(s, float(off[1]), float(off[2]))
+                if spin_key:
+                    s = affinity.rotate(s, -spin, origin=(0, 0))
+                pad_cache[ckey] = s
+                return s
 
-                names = [str(z) for z in (first_child(q, "layers") or [None])[1:]]
-                bare = kind == "np_thru_hole" and hole is not None and max(w, h) <= max(nums) * 1.01
-                n = net(q)
-                fn = "ComponentPad" if kind == "thru_hole" else "SMDPad,CuDef" if kind != "np_thru_hole" else "WasherPad"
-                if not bare:
-                    s = made()
-                    for ly in self.board.layers:
-                        if _on(names, ly):
-                            self.layers[ly].flashes.append((s, spot, fn, n, f"{ref},{num}"))
-                m = pick(q, "solder_mask_margin", mask0)
-                pm = pick(q, "solder_paste_margin", paste0)
-                # Explicit `is not None` check so `0.0` pad override isn't treated as falsy (KICAD-21)
-                pr = pick(q, "solder_paste_margin_ratio", None)
-                if pr is None:
-                    pr = pick(q, "solder_paste_ratio", ratio0)
-                m = 0.0 if m is None else m
-                pm = 0.0 if pm is None else pm
-                pr = 0.0 if pr is None else pr
-                for side in "FB":
-                    if _on(names, f"{side}.Mask"):
-                        s = made(m)
-                        if not s.is_empty:
-                            self.layers[f"{side}.Mask"].flashes.append((s, spot, "Material", "", ""))
-                    if _on(names, f"{side}.Paste") and w + 2 * (pm + pr * w) > 0 and h + 2 * (pm + pr * h) > 0:
-                        self.layers[f"{side}.Paste"].flashes.append((made(0.0, pm + pr * w, pm + pr * h), spot, "Material", "", ""))
-            elif t and (t.startswith("fp_") or t == "property"):
-                self._draw(q, at, rot, {"${REFERENCE}": ref, "${VALUE}": value})
+            bare = kind == "np_thru_hole" and hole is not None and max(w, h) <= max(nums) * 1.01
+            fn = "ComponentPad" if kind == "thru_hole" else "SMDPad,CuDef" if kind != "np_thru_hole" else "WasherPad"
+            base_s = None
+            if not bare:
+                base_s = made()
+                for ly in board_layers:
+                    if _on(names, ly):
+                        layers_dict[ly].flashes.append((base_s, spot, fn, n, f"{ref},{num}"))
+            m = p_m if p_m is not None else base_m
+            pm = p_pm if p_pm is not None else base_pm
+            # Explicit `is not None` check so `0.0` pad override isn't treated as falsy (KICAD-21)
+            pr = p_pr_mr if p_pr_mr is not None else fp_paste_mr
+            if pr is None:
+                pr = p_pr_r if p_pr_r is not None else (fp_paste_r if fp_paste_r is not None else ratio0)
+            for side in "FB":
+                if _on(names, f"{side}.Mask"):
+                    s = base_s if (m == 0.0 and base_s is not None) else made(m)
+                    if not s.is_empty:
+                        layers_dict[f"{side}.Mask"].flashes.append((s, spot, "Material", "", ""))
+                if _on(names, f"{side}.Paste") and w + 2 * (pm + pr * w) > 0 and h + 2 * (pm + pr * h) > 0:
+                    pgx, pgy = pm + pr * w, pm + pr * h
+                    ps = base_s if (pgx == 0.0 and pgy == 0.0 and base_s is not None) else made(0.0, pgx, pgy)
+                    layers_dict[f"{side}.Paste"].flashes.append((ps, spot, "Material", "", ""))
+
+        word_map = {"${REFERENCE}": ref, "${VALUE}": value}
+        for q in draw_nodes:
+            self._draw(q, at, rot, word_map)
 
     def _draw(self, g: Any, at: Tuple[float, float], rot: float, words: Optional[Dict[str, str]] = None) -> None:
-        ly = NAMES.get(str(child_val(g, "layer", "")), str(child_val(g, "layer", "")))
+        sym_cls = Sym
+        list_cls = list
+        ly_raw = ""
+        eff = None
+        at_node = None
+        stroke_node = None
+        width_val = 0.0
+        fill_val = "no"
+        start = (0.0, 0.0)
+        end = (0.0, 0.0)
+        mid = (0.0, 0.0)
+        center = (0.0, 0.0)
+        hide_flag = False
+        unlocked_flag = False
+        for ch in g[1:]:
+            if type(ch) is list_cls and ch:
+                h = ch[0]
+                ct = h.name if type(h) is sym_cls else str(h)
+                if ct == "layer" and len(ch) > 1:
+                    ly_raw = _val_str(ch[1])
+                elif ct == "effects":
+                    eff = ch
+                elif ct == "at":
+                    at_node = ch
+                elif ct == "stroke":
+                    stroke_node = ch
+                elif ct == "width" and len(ch) > 1:
+                    width_val = bc._val_float(ch[1], 0.0)
+                elif ct == "fill" and len(ch) > 1:
+                    fill_val = _val_str(ch[1])
+                elif ct == "start" and len(ch) > 2:
+                    start = (float(ch[1]), float(ch[2]))
+                elif ct == "end" and len(ch) > 2:
+                    end = (float(ch[1]), float(ch[2]))
+                elif ct == "mid" and len(ch) > 2:
+                    mid = (float(ch[1]), float(ch[2]))
+                elif ct == "center" and len(ch) > 2:
+                    center = (float(ch[1]), float(ch[2]))
+                elif ct == "hide" and (len(ch) == 1 or _val_str(ch[1]) == "yes"):
+                    hide_flag = True
+                elif ct == "unlocked" and (len(ch) == 1 or _val_str(ch[1]) == "yes"):
+                    unlocked_flag = True
+            elif type(ch) is sym_cls:
+                cn = ch.name
+                if cn == "hide":
+                    hide_flag = True
+                elif cn == "unlocked":
+                    unlocked_flag = True
+
+        ly = NAMES.get(ly_raw, ly_raw)
         if ly not in FILES:
             return
         L, t = self.layers[ly], tag_name(g)
@@ -286,29 +587,28 @@ class Fab:
             return (at[0] + q[0], at[1] + q[1])
 
         if t in ("fp_text", "gr_text", "property"):
-            eff = first_child(g, "effects") or []
-            if _yes(g, "hide") or _yes(eff, "hide"):
+            if hide_flag or (eff is not None and _yes(eff, "hide")):
                 return
             text = str(g[2] if t in ("fp_text", "property") else g[1])
-            for k, v in (words or {}).items():
-                text = text.replace(k, v)
-            f = first_child(eff, "font") or []
-            sz = first_child(f, "size")
+            if words:
+                for k, v in words.items():
+                    if k in text:
+                        text = text.replace(k, v)
+            f = first_child(eff, "font") if eff is not None else None
+            sz = first_child(f, "size") if f is not None else None
             h, w = (float(sz[1]), float(sz[2])) if sz else (1.0, 1.0)
-            pen = child_float(f, "thickness", 0.0) or 0.15 * h
-            just = [str(x) for x in (first_child(eff, "justify") or [None])[1:]]
-            a = first_child(g, "at")
-            deg = float(a[3]) if len(a) > 3 and isinstance(a[3], (int, float)) else 0.0
-            if t != "gr_text" and not _yes(g, "unlocked"):
+            pen = (child_float(f, "thickness", 0.0) if f is not None else 0.0) or 0.15 * h
+            just = [_val_str(x) for x in (first_child(eff, "justify") or [None])[1:]] if eff is not None else []
+            deg = float(at_node[3]) if at_node and len(at_node) > 3 and isinstance(at_node[3], (int, float)) else 0.0
+            if t != "gr_text" and not unlocked_flag:
                 deg = (deg + 90) % 180 - 90 or 0.0
                 deg = 90.0 if deg == -90 else deg
-            for s in letters(text, put((float(a[1]), float(a[2]))), (w, h), deg, just, "mirror" in just):
+            for s in letters(text, put((float(at_node[1]), float(at_node[2]))), (w, h), deg, just, "mirror" in just):
                 L.lines.append((s, pen, "Other", ""))
             return
-        st = first_child(g, "stroke")
-        pen = child_float(st, "width", 0.0) if st else child_float(g, "width", 0.0)
+        pen = child_float(stroke_node, "width", 0.0) if stroke_node is not None else width_val
         kind = t.split("_", 1)[1]
-        fill = str(child_val(g, "fill", "no")) in ("yes", "solid")
+        fill = fill_val in ("yes", "solid")
         s = bc._graphic(g) if fill else None
         if s is not None and not s.is_empty:
             from shapely import affinity
@@ -317,16 +617,16 @@ class Fab:
             return
         pen = pen or 0.1
         if kind == "line":
-            L.lines.append(([put(bc._pt(g, "start")), put(bc._pt(g, "end"))], pen, "Other", ""))
+            L.lines.append(([put(start), put(end)], pen, "Other", ""))
         elif kind == "arc":
-            L.arcs.append((put(bc._pt(g, "start")), put(bc._pt(g, "mid")), put(bc._pt(g, "end")), pen))
+            L.arcs.append((put(start), put(mid), put(end), pen))
         elif kind == "circle":
-            c, e = bc._pt(g, "center"), bc._pt(g, "end")
-            r = math.dist(c, e)
-            p = [put((c[0] + r * x, c[1] + r * y)) for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1))]
+            r = math.dist(center, end)
+            p = [put((center[0] + r * x, center[1] + r * y)) for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1))]
             L.arcs += [(p[0], p[1], p[2], pen), (p[2], p[3], p[0], pen)]
         elif kind == "rect":
-            (a, b), (c, d) = bc._pt(g, "start"), bc._pt(g, "end")
+            a, b = start
+            c, d = end
             L.lines.append(([put(x) for x in ((a, b), (c, b), (c, d), (a, d), (a, b))], pen, "Other", ""))
         elif kind == "poly":
             p = [put(x) for x in bc._pts(g)]
@@ -334,25 +634,75 @@ class Fab:
                 L.lines.append(([*p, p[0]], pen, "Other", ""))
 
     def _webs(self) -> None:
+        from shapely import STRtree
         from shapely.ops import unary_union
 
         for side in ("F.Mask", "B.Mask"):
             s = self.shape(side)
-            if not s.is_empty:
-                more = s.buffer(self.web / 2, 16).buffer(-self.web / 2, 16).difference(s.buffer(1e-4)).buffer(-0.002).buffer(0.003)
-                for p in getattr(more, "geoms", [more]):
-                    if not p.is_empty and p.area > 1e-3 and unary_union([x for x in getattr(s, "geoms", [s]) if x.distance(p) < 0.01]).geom_type == "MultiPolygon":
-                        self.layers[side].areas.append((p, "Other", ""))
+            if s.is_empty:
+                continue
+            geoms = list(getattr(s, "geoms", [s]))
+            if len(geoms) < 2:
+                continue
+            ix, iy = STRtree(geoms).query(geoms, predicate="dwithin", distance=self.web + 0.01)
+            close: set[int] = set()
+            for a_i, b_i in zip(ix, iy):
+                if a_i < b_i:
+                    close.add(int(a_i))
+                    close.add(int(b_i))
+            if not close:
+                continue
+            sub_geoms = [geoms[i] for i in sorted(close)]
+            sub = unary_union(sub_geoms)
+            more = sub.buffer(self.web / 2, 6).buffer(-self.web / 2, 6).difference(sub.buffer(1e-4, 4)).buffer(-0.002, 4).buffer(0.003, 4)
+            added = False
+            for p in getattr(more, "geoms", [more]):
+                if not p.is_empty and p.area > 1e-3 and unary_union([x for x in sub_geoms if x.distance(p) < 0.01]).geom_type == "MultiPolygon":
+                    self.layers[side].areas.append((p, "Other", ""))
+                    added = True
+            if added:
+                self._shape_cache.pop(side, None)
 
     def shape(self, layer: str) -> Any:
+        hit = self._shape_cache.get(layer)
+        if hit is not None:
+            return hit
         from shapely import affinity
-        from shapely.geometry import LineString
-        from shapely.ops import unary_union
+        from shapely.geometry import LineString, MultiLineString
 
         L = self.layers[layer]
-        out = [affinity.translate(s, *p) for s, p, *_ in L.flashes] + [s for s, *_ in L.areas]
-        out += [LineString(p).buffer(w / 2, 12) for p, w, *_ in L.lines if len(p) > 1] + [LineString(bc._arc(a, m, b)).buffer(w / 2, 12) for a, m, b, w in L.arcs]
-        return unary_union(out)
+        is_silk = layer.endswith(".SilkS")
+        qsegs = 2 if is_silk else 6
+        if L.flashes:
+            # Simplify unique flash templates (3 um tolerance) before translating/unioning for visual/web shapes.
+            # Never mutates L.flashes so Gerber aperture recognition remains 100% exact.
+            simp_cache: Dict[int, Any] = {}
+            out = []
+            for s, p, *_ in L.flashes:
+                sid = id(s)
+                ss = simp_cache.get(sid)
+                if ss is None:
+                    ss = s.simplify(0.003, preserve_topology=False)
+                    simp_cache[sid] = ss
+                out.append(affinity.translate(ss, p[0], p[1]))
+            if L.areas:
+                out.extend(s for s, *_ in L.areas)
+        else:
+            out = [s for s, *_ in L.areas]
+        by_w: Dict[float, List[Any]] = {}
+        for p, w, *_ in L.lines:
+            if len(p) > 1:
+                by_w.setdefault(round(w, 6), []).append(p)
+        for a, m, b, w in L.arcs:
+            by_w.setdefault(round(w, 6), []).append(bc._arc(a, m, b, 24))
+        for w_val, paths in by_w.items():
+            if len(paths) == 1:
+                out.append(LineString(paths[0]).buffer(w_val / 2, qsegs))
+            else:
+                out.append(MultiLineString(paths).buffer(w_val / 2, qsegs))
+        res = _fast_union(out)
+        self._shape_cache[layer] = res
+        return res
 
     # --- Gerber & Job File ----------------------------------------------------------------------
 
@@ -397,16 +747,20 @@ class Fab:
                 body.append(f"D{known[k]}*")
                 state["tool"] = known[k]
 
+        def _esc_cb(m: re.Match[str]) -> str:
+            return f"\\u{ord(m[0]):04X}"
+
         def about(net: str, pin: str) -> None:
             if not copper or (state["net"], state["pin"]) == (net, pin):
                 return
-            esc = lambda s: re.sub(r"[%*,\\]", lambda m: f"\\u{ord(m[0]):04X}", s)  # noqa: E731
             if state["net"] or state["pin"]:
                 body.append("%TD*%")
             if pin:
-                body.append("%TO.P," + ",".join(esc(x) for x in pin.split(",", 1)) + "*%")
+                p_esc = ",".join(x if not _GERBER_ESC_RE.search(x) else _GERBER_ESC_RE.sub(_esc_cb, x) for x in pin.split(",", 1))
+                body.append(f"%TO.P,{p_esc}*%")
             if net or pin:
-                body.append(f"%TO.N,{esc(net)}*%")
+                n_esc = net if not _GERBER_ESC_RE.search(net) else _GERBER_ESC_RE.sub(_esc_cb, net)
+                body.append(f"%TO.N,{n_esc}*%")
             state["net"], state["pin"] = net, pin
 
         def pen(w: float, fn: str) -> None:
@@ -415,21 +769,26 @@ class Fab:
         def region(p: Any) -> None:
             from cad_adapters.kicad.board_writer import _polys, one_ring
 
+            _round = round
             for q in _polys(p):
                 ring = one_ring(q)
                 body.append("G36*")
-                body.append(f"{xy(ring[0])}D02*")
-                body.extend(f"{xy(z)}D01*" for z in [*ring[1:], ring[0]])
+                r0 = ring[0]
+                body.append(f"X{int(_round(r0[0] * 1e6))}Y{int(_round(-r0[1] * 1e6))}D02*")
+                body.extend(f"X{int(_round(z[0] * 1e6))}Y{int(_round(-z[1] * 1e6))}D01*" for z in ring[1:])
+                body.append(f"X{int(_round(r0[0] * 1e6))}Y{int(_round(-r0[1] * 1e6))}D01*")
                 body.append("G37*")
 
+        _round = round
         for s, _, net in L.areas:
             about(net, "")
             region(s)
         for pts, w, fn, net in L.lines:
             about(net, "")
             pen(w, fn if copper else "Profile" if layer == "Edge.Cuts" else "Other")
-            body.append(f"{xy(pts[0])}D02*")
-            body.extend(f"{xy(p)}D01*" for p in pts[1:])
+            p0 = pts[0]
+            body.append(f"X{int(_round(p0[0] * 1e6))}Y{int(_round(-p0[1] * 1e6))}D02*")
+            body.extend(f"X{int(_round(p[0] * 1e6))}Y{int(_round(-p[1] * 1e6))}D01*" for p in pts[1:])
         for a, m, b, w in L.arcs:
             pen(w, "Profile" if layer == "Edge.Cuts" else "Other")
             ux, uy = _middle(a, m, b)
@@ -437,18 +796,39 @@ class Fab:
             if abs(turn) < 1e-12:
                 turn = (a[0] - ux) * (m[1] - uy) - (a[1] - uy) * (m[0] - ux)
             body += [f"{xy(a)}D02*", "G02*" if turn > 0 else "G03*", f"{xy(b)}I{c(ux - a[0])}J{c(-(uy - a[1]))}D01*", "G01*"]
+        import shapely
+
+        flash_spec_cache = self._gerber_flash_spec
         for s, at, fn, net, pin in L.flashes:
             about(net, pin)
-            x0, y0, x1, y1 = s.bounds
-            w, h = x1 - x0, y1 - y0
-            mid = max(abs(x0 + x1), abs(y0 + y1)) < 1e-6
-            if mid and abs(w - h) < 1e-6 and abs(s.area / (math.pi * w * w / 4) - 1) < 2e-3 and len(s.interiors if hasattr(s, "interiors") else [1]) == 0:
-                tool(("C", round(w, 6)), lambda d: [f"%ADD{d}C,{w:.6f}*%"], fn)
-            elif mid and abs(s.area - w * h) < 1e-9:
-                tool(("R", round(w, 6), round(h, 6)), lambda d: [f"%ADD{d}R,{w:.6f}X{h:.6f}*%"], fn)
-            elif s.geom_type == "Polygon" and not s.interiors and len(s.exterior.coords) < 1000:
-                ring = [(round(x, 6) + 0.0, round(-y, 6) + 0.0) for x, y in s.exterior.coords]
-                tool(tuple(ring), lambda d: [f"%AMP{d}*", f"4,1,{len(ring) - 1},", *[f"{x:.6f},{y:.6f}," for x, y in ring], "0*%", f"%ADD{d}P{d}*%"], fn)
+            sid = id(s)
+            spec = flash_spec_cache.get(sid)
+            if spec is None:
+                x0, y0, x1, y1 = s.bounds
+                w, h = x1 - x0, y1 - y0
+                mid = max(abs(x0 + x1), abs(y0 + y1)) < 1e-6
+                if mid and abs(w - h) < 1e-6 and abs(s.area / (math.pi * w * w / 4) - 1) < 2e-3 and len(s.interiors if hasattr(s, "interiors") else [1]) == 0:
+                    spec = ("C", ("C", round(w, 6)), f"{w:.6f}", None)
+                elif mid and abs(s.area - w * h) < 1e-9:
+                    spec = ("R", ("R", round(w, 6), round(h, 6)), f"{w:.6f}X{h:.6f}", None)
+                elif s.geom_type == "Polygon" and not s.interiors and shapely.get_num_coordinates(s.exterior) < 1000:
+                    arr = shapely.get_coordinates(s.exterior)
+                    ring_key = tuple((round(x, 6) + 0.0, round(-y, 6) + 0.0) for x, y in arr.tolist())
+                    coord_lines = [f"{x:.6f},{y:.6f}," for x, y in ring_key]
+                    spec = ("P", ring_key, len(ring_key) - 1, coord_lines)
+                else:
+                    spec = ("REG", None, None, None)
+                flash_spec_cache[sid] = spec
+            kind_s = spec[0]
+            if kind_s == "C":
+                w_str = spec[2]
+                tool(spec[1], lambda d, w_str=w_str: [f"%ADD{d}C,{w_str}*%"], fn)
+            elif kind_s == "R":
+                wh_str = spec[2]
+                tool(spec[1], lambda d, wh_str=wh_str: [f"%ADD{d}R,{wh_str}*%"], fn)
+            elif kind_s == "P":
+                n_pts, coord_lines = spec[2], spec[3]
+                tool(spec[1], lambda d, n_pts=n_pts, coord_lines=coord_lines: [f"%AMP{d}*", f"4,1,{n_pts},", *coord_lines, "0*%", f"%ADD{d}P{d}*%"], fn)
             else:
                 from shapely import affinity
 
@@ -513,31 +893,171 @@ class Fab:
 
     # --- A picture ------------------------------------------------------------------------------
 
+    def side_visual_layers(self, side: str) -> Tuple[Any, Any, Any]:
+        """Cached `(cu_masked, cu_open, silk_vis)` clipped to `board.outline`, shared by `picture()` and `board_model.scene()`."""
+        hit = self._side_vis_cache.get(side)
+        if hit is not None:
+            return hit
+        import shapely
+
+        edge = self.board.outline
+        shapely.prepare(edge)
+        cu_ly = self.board.layers[0] if side == "F" else self.board.layers[-1]
+        cu_raw = self.shape(cu_ly)
+        if cu_raw.is_empty:
+            copper = cu_raw
+        elif edge.contains(cu_raw):
+            copper = cu_raw
+        else:
+            copper = cu_raw.intersection(edge)
+        mask = self.shape(f"{side}.Mask")
+        silk_raw = self.shape(f"{side}.SilkS")
+        if silk_raw.is_empty:
+            silk = silk_raw
+        elif edge.contains(silk_raw):
+            silk = silk_raw
+        else:
+            silk = silk_raw.intersection(edge)
+        empty = edge.difference(edge)
+        cu_masked = copper if (copper.is_empty or mask.is_empty) else copper.difference(mask)
+        cu_open = empty if (copper.is_empty or mask.is_empty) else copper.intersection(mask)
+        silk_vis = silk if (silk.is_empty or mask.is_empty) else silk.difference(mask)
+        res = (cu_masked, cu_open, silk_vis)
+        self._side_vis_cache[side] = res
+        return res
+
     def picture(self, side: str = "F") -> str:
         """The board from above, or from below as you see it once it's turned over (honors stackup mask color)."""
-        from shapely.geometry import LineString
-        from shapely.ops import unary_union
+        import shapely
+        from shapely.geometry import LineString, Point
+        from cad_adapters.kicad.board_writer import _polys
 
         edge = self.board.outline
         x0, y0, x1, y1 = edge.bounds
         m = 2.0
-        copper, mask, silk = self.shape(f"{side}.Cu").intersection(edge), self.shape(f"{side}.Mask"), self.shape(f"{side}.SilkS").intersection(edge)
-        holes = unary_union([LineString([a, (b[0] + 1e-6, b[1])]).buffer(d / 2, 12) for d, a, b, _, _ in self.drills]) if self.drills else edge.difference(edge)
+        cu_masked, cu_open, silk_vis = self.side_visual_layers(side)
+        if self._holes_shape is None:
+            if self.drills:
+                hole_geoms = [
+                    Point(a).buffer(d / 2, 6) if a == b else LineString([a, b]).buffer(d / 2, 6)
+                    for d, a, b, _, _ in self.drills
+                ]
+                self._holes_shape = _fast_union(hole_geoms)
+            else:
+                self._holes_shape = edge.difference(edge)
+        holes = self._holes_shape
 
         def path(g: Any) -> str:
-            from cad_adapters.kicad.board_writer import _polys
+            parts: List[str] = []
+            for p in _polys(g.simplify(0.012, preserve_topology=False)):
+                for r in (p.exterior, *p.interiors):
+                    pts = shapely.get_coordinates(r)[:-1]
+                    if len(pts):
+                        parts.append("M" + "L".join(f"{x:.2f} {y:.2f}" for x, y in pts.tolist()) + "Z")
+            return "".join(parts)
 
-            return "".join("M" + "L".join(f"{x:.2f} {y:.2f}" for x, y in r.coords[:-1]) + "Z" for p in _polys(g.simplify(0.012)) for r in (p.exterior, *p.interiors))
+        if self._svg_edge_path is None:
+            self._svg_edge_path = "" if edge.is_empty else path(edge)
+        if self._svg_holes_path is None:
+            self._svg_holes_path = "" if holes.is_empty else path(holes)
 
         _, _, board_hex, cu_hex = solder_mask_palette(self.mask_color)
-        layers = [(edge, board_hex), (copper.difference(mask), cu_hex), (copper.intersection(mask), "#d9b45b"), (silk.difference(mask), "#f4f4ee"), (holes, "#17191c")]
+        svg_paths: List[str] = []
+        if self._svg_edge_path:
+            svg_paths.append(f'<path fill="{board_hex}" d="{self._svg_edge_path}"/>')
+        for g, c in ((cu_masked, cu_hex), (cu_open, "#d9b45b"), (silk_vis, "#f4f4ee")):
+            if not g.is_empty:
+                d_str = path(g)
+                if d_str:
+                    svg_paths.append(f'<path fill="{c}" d="{d_str}"/>')
+        if self._svg_holes_path:
+            svg_paths.append(f'<path fill="#17191c" d="{self._svg_holes_path}"/>')
         flip = f' transform="translate({x0 + x1:.3f} 0) scale(-1 1)"' if side == "B" else ""
         title = html.escape(f"{self.path.stem}, {'top' if side == 'F' else 'bottom'}")
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x0 - m:.2f} {y0 - m:.2f} {x1 - x0 + 2 * m:.2f} {y1 - y0 + 2 * m:.2f}" width="{(x1 - x0 + 2 * m) * 10:.0f}" height="{(y1 - y0 + 2 * m) * 10:.0f}" role="img" aria-label="{title}"><title>{title}</title><g fill-rule="evenodd"{flip}>'
-            + "".join(f'<path fill="{c}" d="{path(g)}"/>' for g, c in layers if not g.is_empty)
+            + "".join(svg_paths)
             + "</g></svg>\n"
         )
+
+
+def _fast_union(geoms: Sequence[Any]) -> Any:
+    """Exact Shapely union with fast paths for 0, 1, and strictly bounding-box-disjoint polygons."""
+    from shapely import STRtree
+    from shapely.geometry import GeometryCollection, MultiPolygon
+    from shapely.ops import unary_union
+
+    valid = [g for g in geoms if g is not None and not g.is_empty]
+    n = len(valid)
+    if n == 0:
+        return GeometryCollection()
+    if n == 1:
+        return valid[0]
+    if n <= 3:
+        bnds = [g.bounds for g in valid]
+        disjoint = True
+        for i in range(n):
+            bi = bnds[i]
+            for j in range(i + 1, n):
+                bj = bnds[j]
+                if not (bi[2] < bj[0] or bj[2] < bi[0] or bi[3] < bj[1] or bj[3] < bi[1]):
+                    disjoint = False
+                    break
+            if not disjoint:
+                break
+        if disjoint:
+            polys: List[Any] = []
+            for g in valid:
+                gt = g.geom_type
+                if gt == "Polygon":
+                    polys.append(g)
+                elif gt == "MultiPolygon":
+                    polys.extend(g.geoms)
+                else:
+                    return unary_union(valid)
+            return MultiPolygon(polys) if len(polys) > 1 else polys[0]
+        return unary_union(valid)
+
+    tree = STRtree(valid)
+    ix, iy = tree.query(valid)
+    overlapping: set[int] = set()
+    for a, b in zip(ix.tolist(), iy.tolist()):
+        if a < b:
+            overlapping.add(a)
+            overlapping.add(b)
+    if not overlapping:
+        polys = []
+        for g in valid:
+            gt = g.geom_type
+            if gt == "Polygon":
+                polys.append(g)
+            elif gt == "MultiPolygon":
+                polys.extend(g.geoms)
+            else:
+                return unary_union(valid)
+        return MultiPolygon(polys) if len(polys) > 1 else polys[0]
+    if len(overlapping) < n:
+        solo_polys: List[Any] = []
+        for i, g in enumerate(valid):
+            if i not in overlapping:
+                gt = g.geom_type
+                if gt == "Polygon":
+                    solo_polys.append(g)
+                elif gt == "MultiPolygon":
+                    solo_polys.extend(g.geoms)
+                else:
+                    return unary_union(valid)
+        merged = unary_union([valid[i] for i in sorted(overlapping)])
+        if not merged.is_empty:
+            mt = merged.geom_type
+            if mt == "Polygon":
+                solo_polys.append(merged)
+            elif mt == "MultiPolygon":
+                solo_polys.extend(merged.geoms)
+            else:
+                return unary_union([*solo_polys, merged])
+        return MultiPolygon(solo_polys) if len(solo_polys) > 1 else (solo_polys[0] if solo_polys else GeometryCollection())
+    return unary_union(valid)
 
 
 def _middle(a: Sequence[float], m: Sequence[float], b: Sequence[float]) -> Tuple[float, float]:
@@ -551,11 +1071,39 @@ def _middle(a: Sequence[float], m: Sequence[float], b: Sequence[float]) -> Tuple
     )
 
 
+def load_fab(pcb: Path) -> Fab:
+    """Thread-safe mtime+size keyed `Fab` cache so `board_model` and `fab.export` share layer shapes & board geometry."""
+    p = Path(pcb)
+    try:
+        tree, key, mtime_ns, size, digest = parse_sexpr_file_with_meta(p, coerce_numbers=True)
+    except OSError:
+        return Fab(p)
+
+    with _FAB_LOCK:
+        hit = _FAB_CACHE.get(key)
+    if hit is not None and hit[0] == mtime_ns and hit[1] == size and hit[2] == digest:
+        return hit[3]
+
+    b = bc.load_board(p)
+    f = Fab(p, tree=b.tree, board=b)
+    with _FAB_LOCK:
+        if len(_FAB_CACHE) >= _MAX_FAB_CACHE:
+            _FAB_CACHE.pop(next(iter(_FAB_CACHE)))
+        _FAB_CACHE[key] = (mtime_ns, size, digest, f)
+    return f
+
+
+def clear_fab_cache() -> None:
+    """Clear the cached `Fab` objects (primarily for tests)."""
+    with _FAB_LOCK:
+        _FAB_CACHE.clear()
+
+
 def export(pcb: Path, out: Optional[Path] = None) -> Dict[str, str]:
     """Write Gerbers, `.gbrjob`, `METRIC,TZ` drills, JLCPCB rotation-corrected CPL, BOM CSV, and SVGs."""
     pcb = Path(pcb)
     out = Path(out) if out else pcb.parent / "exports"
-    fab, name = Fab(pcb), pcb.stem
+    fab, name = load_fab(pcb), pcb.stem
     gerb = out / "gerbers"
     gerb.mkdir(parents=True, exist_ok=True)
     # Parenthesized suffix check so unrelated `.g1`/`.g2` files are NEVER deleted (KICAD-19)
@@ -567,7 +1115,7 @@ def export(pcb: Path, out: Optional[Path] = None) -> Dict[str, str]:
         ):
             old.unlink()
 
-    wrote: List[Path] = []
+    zip_entries: List[Tuple[str, bytes]] = []
     job_files: List[Tuple[str, str, str]] = []
     n_cu = len(fab.board.layers)
     for ly in fab.layers:
@@ -579,26 +1127,30 @@ def export(pcb: Path, out: Optional[Path] = None) -> Dict[str, str]:
             i = fab.board.layers.index(ly) + 1
             role = f"Copper,L{i},{'Top' if i == 1 else 'Bot' if i == n_cu else 'Inr'}"
             pol = "Positive"
-        p = gerb / f"{name}-{base}.{ext}"
-        p.write_text(fab.gerber(ly), encoding="utf-8")
-        wrote.append(p)
-        job_files.append((p.name, role, pol))
+        fname = f"{name}-{base}.{ext}"
+        data = fab.gerber(ly).encode("utf-8")
+        (gerb / fname).write_bytes(data)
+        zip_entries.append((fname, data))
+        job_files.append((fname, role, pol))
 
     for plated in (True, False):
         if any(d[3] == plated for d in fab.drills):
-            p = gerb / f"{name}-{'PTH' if plated else 'NPTH'}.drl"
-            p.write_text(fab.drill(plated), encoding="utf-8")
-            wrote.append(p)
+            fname = f"{name}-{'PTH' if plated else 'NPTH'}.drl"
+            data = fab.drill(plated).encode("utf-8")
+            (gerb / fname).write_bytes(data)
+            zip_entries.append((fname, data))
 
     # Emit Gerber `.gbrjob` file (KICAD-20)
-    gbrjob_p = gerb / f"{name}-job.gbrjob"
-    gbrjob_p.write_text(fab.gbrjob(name, job_files), encoding="utf-8")
-    wrote.append(gbrjob_p)
+    gbrjob_name = f"{name}-job.gbrjob"
+    gbrjob_p = gerb / gbrjob_name
+    gbrjob_data = fab.gbrjob(name, job_files).encode("utf-8")
+    gbrjob_p.write_bytes(gbrjob_data)
+    zip_entries.append((gbrjob_name, gbrjob_data))
 
     zp = out / f"{name}_gerbers.zip"
-    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in wrote:
-            z.write(p, p.name)
+    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        for fname, data in zip_entries:
+            z.writestr(fname, data)
 
     # JLCPCB/PCBWay rotation-corrected CPL (`Designator,Mid X,Mid Y,Layer,Rotation`, DNP/board_only excluded — KICAD-20)
     cpl = out / f"{name}_cpl.csv"

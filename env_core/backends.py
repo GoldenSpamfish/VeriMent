@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
+import importlib.metadata
 import importlib.util
 import os
 from pathlib import Path
@@ -37,6 +38,7 @@ class BackendProbe:
 _PROBE_CACHE_LOCK = threading.Lock()
 _PROBE_CACHE_TS: float = 0.0
 _PROBE_CACHE_DATA: Optional[Dict[str, Any]] = None
+_SC_VERSION_CACHE: Dict[str, Tuple[int, int, int]] = {}
 
 
 def _run_quick(cmd: List[str], timeout: float = 5.0) -> tuple[int, str]:
@@ -57,8 +59,11 @@ def _run_quick(cmd: List[str], timeout: float = 5.0) -> tuple[int, str]:
 
 def _detect_wsl_distro() -> Optional[str]:
     """Return preferred installed WSL2 distro name (preferring Ubuntu), or None."""
+    wsl_exe = shutil.which("wsl")
+    if not wsl_exe:
+        return None
     try:
-        p = subprocess.run(["wsl", "-l", "-q"], capture_output=True, timeout=5.0)
+        p = subprocess.run([wsl_exe, "-l", "-q"], capture_output=True, timeout=5.0)
     except Exception:
         return None
     raw = p.stdout or p.stderr or b""
@@ -78,15 +83,45 @@ def _detect_wsl_distro() -> Optional[str]:
     return distros[0] if distros else None
 
 
-def _probe_solidcraft() -> BackendProbe:
-    from env_core.stl_cache import find_solidcraft_cli
+def _find_solidcraft_cli_fast() -> Optional[str]:
+    """Locate `solidcraft-cli` using stdlib only (avoids importing `trimesh`/`numpy` via `stl_cache`)."""
+    env_exe = os.environ.get("SOLIDCRAFT_EXE")
+    if env_exe and Path(env_exe).exists():
+        return env_exe
+    found = shutil.which("solidcraft-cli")
+    if found:
+        return found
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        user_win = Path(local_app) / "Programs" / "SolidCraft" / "solidcraft-cli.exe"
+        if user_win.exists():
+            return str(user_win)
+    default_win = Path(r"C:\Program Files\SolidCraft\solidcraft-cli.exe")
+    if default_win.exists():
+        return str(default_win)
+    return None
 
-    sc_path = find_solidcraft_cli()
+
+def _get_solidcraft_version_fast(sc_path: str) -> Tuple[int, int, int]:
+    """Reuse `sc_client.get_solidcraft_version` cache if loaded, else cache locally without importing `cad_adapters`."""
+    sc_mod = sys.modules.get("cad_adapters.solidcraft.engine.sc_client")
+    if sc_mod is not None and hasattr(sc_mod, "get_solidcraft_version"):
+        return sc_mod.get_solidcraft_version(sc_path)
+    cached = _SC_VERSION_CACHE.get(sc_path)
+    if cached is not None:
+        return cached
+    rc, out = _run_quick([sc_path, "--version"], timeout=10.0)
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", out or "") if rc == 0 or out else None
+    ver = (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (0, 0, 0)
+    _SC_VERSION_CACHE[sc_path] = ver
+    return ver
+
+
+def _probe_solidcraft() -> BackendProbe:
+    sc_path = _find_solidcraft_cli_fast()
     sc_detail = "Not found"
     if sc_path:
-        from cad_adapters.solidcraft.engine.sc_client import get_solidcraft_version
-
-        ver = get_solidcraft_version(sc_path)
+        ver = _get_solidcraft_version_fast(sc_path)
         if ver >= (0, 68, 0):
             sc_detail = f"SolidCraft {ver[0]}.{ver[1]}.{ver[2]} — Warm HTTP MCP, Code Mode, G2 Fillets & --transparent"
         elif ver > (0, 0, 0):
@@ -101,12 +136,73 @@ def _probe_solidcraft() -> BackendProbe:
     )
 
 
-def _probe_kicad() -> BackendProbe:
-    from cad_adapters.kicad.libraries import find_kicad_bin, find_kicad_cli, find_ngspice_dll
+def _find_kicad_paths_fast() -> Tuple[Optional[Path], Optional[Path], Optional[Path]]:
+    """Pure-stdlib KiCad/ngspice locator (avoids importing `cad_adapters` -> `trimesh`/`numpy`)."""
+    libs_mod = sys.modules.get("cad_adapters.kicad.libraries")
+    if libs_mod is not None:
+        return libs_mod.find_kicad_bin(), libs_mod.find_ngspice_dll(), libs_mod.find_kicad_cli()
 
-    kicad_bin = find_kicad_bin()
-    ngspice_dll = find_ngspice_dll()
-    kicad_cli = find_kicad_cli()
+    kicad_bin: Optional[Path] = None
+    env_bin = os.environ.get("KICAD_BIN", "")
+    if env_bin:
+        p = Path(env_bin).expanduser()
+        if (p / "kicad-cli.exe").exists() or (p / "kicad-cli").exists() or (p / "ngspice.dll").exists():
+            kicad_bin = p.resolve()
+    cli_which = shutil.which("kicad-cli")
+    if kicad_bin is None and cli_which:
+        kicad_bin = Path(cli_which).resolve().parent
+    if kicad_bin is None:
+        candidates: List[Path] = []
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        for base in (
+            Path(local_app) / "Programs" / "KiCad" if local_app else None,
+            Path(r"C:\Program Files\KiCad"),
+            Path(r"C:\Program Files (x86)\KiCad"),
+        ):
+            if base and base.is_dir():
+                for sub in base.iterdir():
+                    b = sub / "bin"
+                    if b.is_dir() and ((b / "kicad-cli.exe").exists() or (b / "ngspice.dll").exists()):
+                        candidates.append(b)
+        if candidates:
+            candidates.sort(
+                key=lambda p: tuple(int(m) for m in re.findall(r"\d+", p.parent.name)) or (0,),
+                reverse=True,
+            )
+            kicad_bin = candidates[0].resolve()
+        else:
+            for unix_bin in (Path("/usr/bin"), Path("/usr/local/bin"), Path("/Applications/KiCad/KiCad.app/Contents/MacOS")):
+                if (unix_bin / "kicad-cli").exists():
+                    kicad_bin = unix_bin
+                    break
+
+    kicad_cli: Optional[Path] = None
+    if kicad_bin is not None:
+        for name in ("kicad-cli.exe", "kicad-cli"):
+            if (kicad_bin / name).exists():
+                kicad_cli = kicad_bin / name
+                break
+    if kicad_cli is None and cli_which:
+        kicad_cli = Path(cli_which)
+
+    ngspice_dll: Optional[Path] = None
+    if kicad_bin is not None:
+        for name in ("ngspice.dll", "libngspice.so", "libngspice.so.0"):
+            if (kicad_bin / name).exists():
+                ngspice_dll = kicad_bin / name
+                break
+    if ngspice_dll is None and os.name != "nt":
+        for pat in ("/usr/lib/*/libngspice.so*", "/usr/lib/libngspice.so*", "/usr/local/lib/libngspice.*", "/opt/homebrew/lib/libngspice*.dylib"):
+            for hit in sorted(Path("/").glob(pat[1:])):
+                ngspice_dll = hit
+                break
+            if ngspice_dll is not None:
+                break
+    return kicad_bin, ngspice_dll, kicad_cli
+
+
+def _probe_kicad() -> BackendProbe:
+    kicad_bin, ngspice_dll, kicad_cli = _find_kicad_paths_fast()
     return BackendProbe(
         name="KiCad 10 + ngspice" if kicad_bin else "ngspice (KiCad 10 not found)",
         available=bool(ngspice_dll and ngspice_dll.exists()),
@@ -122,13 +218,27 @@ def _probe_kicad() -> BackendProbe:
 
 
 def _probe_mujoco() -> BackendProbe:
+    mj_mod = sys.modules.get("mujoco")
+    if mj_mod is not None:
+        ver = getattr(mj_mod, "__version__", "installed")
+        return BackendProbe(name="MuJoCo Physics", available=True, detail=f"mujoco {ver}")
     try:
-        import mujoco  # type: ignore
+        if importlib.util.find_spec("mujoco") is None:
+            return BackendProbe(
+                name="MuJoCo Physics",
+                available=False,
+                detail="Install with: pip install mujoco",
+            )
+        try:
+            ver = importlib.metadata.version("mujoco")
+        except importlib.metadata.PackageNotFoundError:
+            import mujoco  # type: ignore
 
+            ver = getattr(mujoco, "__version__", "installed")
         return BackendProbe(
             name="MuJoCo Physics",
             available=True,
-            detail=f"mujoco {mujoco.__version__}",
+            detail=f"mujoco {ver}",
         )
     except Exception:
         return BackendProbe(
@@ -139,7 +249,14 @@ def _probe_mujoco() -> BackendProbe:
 
 
 def _probe_gpu() -> BackendProbe:
-    rc, out = _run_quick(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"])
+    nvidia_smi = shutil.which("nvidia-smi")
+    if not nvidia_smi:
+        return BackendProbe(
+            name="NVIDIA GPU",
+            available=False,
+            detail="No NVIDIA GPU detected",
+        )
+    rc, out = _run_quick([nvidia_smi, "--query-gpu=name,memory.total", "--format=csv,noheader"])
     return BackendProbe(
         name="NVIDIA GPU",
         available=(rc == 0 and bool(out)),
@@ -152,7 +269,9 @@ def _probe_bambu() -> BackendProbe:
         Path(r"C:\Program Files\Bambu Studio\bambu-studio.exe"),
         Path("/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"),
     ]
-    bambu_found = shutil.which("bambu-studio") or shutil.which("bambu-studio.exe")
+    bambu_found = shutil.which("bambu-studio")
+    if not bambu_found and os.name != "nt":
+        bambu_found = shutil.which("bambu-studio.exe")
     bambu_path = Path(bambu_found) if bambu_found else next((p for p in bambu_candidates if p.exists()), None)
     return BackendProbe(
         name="Bambu Studio CLI",
@@ -228,14 +347,14 @@ def _probe_wsl_docker_and_images() -> Tuple[BackendProbe, BackendProbe, bool, bo
     return wsl_probe, docker_probe, img_ok, sitl_ok, sitl_detail
 
 
-def _probe_base_cached(*, force: bool = False, ttl_s: float = 30.0) -> Dict[str, Any]:
+def _probe_base_cached(*, force: bool = False, ttl_s: float = 120.0) -> Dict[str, Any]:
     global _PROBE_CACHE_TS, _PROBE_CACHE_DATA
     now = time.monotonic()
     with _PROBE_CACHE_LOCK:
         if not force and _PROBE_CACHE_DATA is not None and (now - _PROBE_CACHE_TS) < ttl_s:
             return _PROBE_CACHE_DATA
 
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         f_sc = pool.submit(_probe_solidcraft)
         f_kc = pool.submit(_probe_kicad)
         f_mj = pool.submit(_probe_mujoco)
@@ -268,7 +387,7 @@ def probe_backends(
     include_emulation_images: Optional[bool] = None,
     force: bool = False,
     refresh: bool = False,
-    ttl_s: float = 30.0,
+    ttl_s: float = 120.0,
 ) -> Dict[str, BackendProbe]:
     base = _probe_base_cached(force=bool(force or refresh), ttl_s=ttl_s)
     probes: Dict[str, BackendProbe] = {

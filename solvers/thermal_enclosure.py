@@ -19,6 +19,7 @@ component-to-hull thermal bridges before hardware spend.
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -674,6 +675,19 @@ def _infer_thermal_medium(tcfg: Dict[str, Any], domain: str = "") -> Tuple[bool,
     return is_liq, lbl, h_wall, h_cap
 
 
+def _should_skip_plots(design: Optional[DesignIR] = None, cfg: Optional[Dict[str, Any]] = None) -> bool:
+    if os.environ.get("VERIMENT_SKIP_PLOTS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if cfg and cfg.get("_skip_plots"):
+        return True
+    if design is not None:
+        if getattr(design, "_skip_plots", False):
+            return True
+        if isinstance(design.raw, dict) and design.raw.get("_skip_plots"):
+            return True
+    return False
+
+
 def _plot_soak_curve(
     out_png: Path,
     res: Dict[str, Any],
@@ -685,7 +699,7 @@ def _plot_soak_curve(
     theme: str = "dark",
 ) -> None:
     pal = get_palette(theme)
-    fig, ax = plt.subplots(figsize=(6.8, 4.8), dpi=150)
+    fig, ax = plt.subplots(figsize=(6.8, 4.8), dpi=100)
     apply_veriment_plot_style(
         fig,
         ax,
@@ -714,7 +728,7 @@ def _plot_soak_curve(
     ax.legend(facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.0, loc="lower right")
     fig.tight_layout()
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_png, dpi=150, facecolor=pal["fig_bg"])
+    fig.savefig(out_png, dpi=100, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
     plt.close(fig)
 
 
@@ -919,67 +933,68 @@ def run_thermal_enclosure(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         status = Status.PASS
 
     # Render standalone Veriment `plot_style` charts (strictly 1 chart per PNG!)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    theme = str(tcfg.get("plot_theme", "dark"))
-    pal = get_palette(theme)
     artifacts: List[ArtifactRef] = []
+    if not _should_skip_plots(design, tcfg):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        theme = str(tcfg.get("plot_theme", "dark"))
+        pal = get_palette(theme)
 
-    plot_path = out_dir / "thermal_enclosure_soak.png"
-    _plot_soak_curve(
-        plot_path,
-        submerged,
-        title=f"{med_label} Thermal Soak ({op_amb_c:.0f}°C, {submerged['q_total_w']:.1f} W)",
-        max_ic_c=max_ic_c,
-        max_air_c=max_air_c,
-        trapped_air_case=trapped_air_case,
-        theme=theme,
-    )
-    artifacts.append(ArtifactRef(f"{med_label} Transient Thermal Soak", str(plot_path), "image"))
-
-    if bench_air is not None:
-        bench_png = out_dir / "thermal_enclosure_bench_air.png"
+        plot_path = out_dir / "thermal_enclosure_soak.png"
         _plot_soak_curve(
-            bench_png,
-            bench_air,
-            title=f"Sealed Bench-Air Soak ({air_amb_c:.0f}°C Air, {bench_air['q_total_w']:.1f} W)",
+            plot_path,
+            submerged,
+            title=f"{med_label} Thermal Soak ({op_amb_c:.0f}°C, {submerged['q_total_w']:.1f} W)",
             max_ic_c=max_ic_c,
             max_air_c=max_air_c,
+            trapped_air_case=trapped_air_case,
             theme=theme,
         )
-        artifacts.append(ArtifactRef("Bench-Air Thermal Soak", str(bench_png), "image"))
+        artifacts.append(ArtifactRef(f"{med_label} Transient Thermal Soak", str(plot_path), "image"))
 
-    if submerged["bridges"]:
-        br_png = out_dir / "thermal_enclosure_bridges.png"
-        brs = submerged["bridges"]
-        y_pos = np.arange(len(brs))
-        names = [b["name"][:22] for b in brs]
-        temps = [b["final_temp_c"] for b in brs]
-        lims = [b["max_temp_c"] for b in brs]
-        bar_cols = [pal["primary"] if b["passed"] else "#ef4444" for b in brs]
-        fig_b, ax_b = plt.subplots(figsize=(6.8, max(3.6, 0.55 * len(brs) + 1.6)), dpi=150)
-        apply_veriment_plot_style(
-            fig_b,
-            ax_b,
-            theme=theme,
-            title="Conduction Bridges (4-Stage Chain)",
-            xlabel="Final Junction/Case Temp (°C) | Red tick = Limit",
-            grid_axis="x",
-            despine_top_right=True,
-        )
-        ax_b.barh(y_pos, temps, color=bar_cols, height=0.55, edgecolor="none")
-        xmax_b = max(max(temps + lims) * 1.48, 100.0)
-        pad_b = xmax_b * 0.02
-        for idx, (t_v, lim_v, b) in enumerate(zip(temps, lims, brs)):
-            ax_b.plot([lim_v, lim_v], [idx - 0.35, idx + 0.35], color="#ef4444", lw=2.0)
-            ax_b.text(t_v + pad_b, idx, f"{t_v:.1f}°C ({b['r_bridge_k_w']:.2f} K/W)", va="center", ha="left", color=pal["fg"], fontsize=8.2)
-        ax_b.set_yticks(y_pos)
-        ax_b.set_yticklabels(names, color=pal["fg"], fontsize=8.8)
-        ax_b.invert_yaxis()
-        ax_b.set_xlim(0.0, xmax_b)
-        fig_b.tight_layout()
-        fig_b.savefig(br_png, dpi=150, facecolor=pal["fig_bg"])
-        plt.close(fig_b)
-        artifacts.append(ArtifactRef("Conduction Bridge Temperatures", str(br_png), "image"))
+        if bench_air is not None:
+            bench_png = out_dir / "thermal_enclosure_bench_air.png"
+            _plot_soak_curve(
+                bench_png,
+                bench_air,
+                title=f"Sealed Bench-Air Soak ({air_amb_c:.0f}°C Air, {bench_air['q_total_w']:.1f} W)",
+                max_ic_c=max_ic_c,
+                max_air_c=max_air_c,
+                theme=theme,
+            )
+            artifacts.append(ArtifactRef("Bench-Air Thermal Soak", str(bench_png), "image"))
+
+        if submerged["bridges"]:
+            br_png = out_dir / "thermal_enclosure_bridges.png"
+            brs = submerged["bridges"]
+            y_pos = np.arange(len(brs))
+            names = [b["name"][:22] for b in brs]
+            temps = [b["final_temp_c"] for b in brs]
+            lims = [b["max_temp_c"] for b in brs]
+            bar_cols = [pal["primary"] if b["passed"] else "#ef4444" for b in brs]
+            fig_b, ax_b = plt.subplots(figsize=(6.8, max(3.6, 0.55 * len(brs) + 1.6)), dpi=100)
+            apply_veriment_plot_style(
+                fig_b,
+                ax_b,
+                theme=theme,
+                title="Conduction Bridges (4-Stage Chain)",
+                xlabel="Final Junction/Case Temp (°C) | Red tick = Limit",
+                grid_axis="x",
+                despine_top_right=True,
+            )
+            ax_b.barh(y_pos, temps, color=bar_cols, height=0.55, edgecolor="none")
+            xmax_b = max(max(temps + lims) * 1.48, 100.0)
+            pad_b = xmax_b * 0.02
+            for idx, (t_v, lim_v, b) in enumerate(zip(temps, lims, brs)):
+                ax_b.plot([lim_v, lim_v], [idx - 0.35, idx + 0.35], color="#ef4444", lw=2.0)
+                ax_b.text(t_v + pad_b, idx, f"{t_v:.1f}°C ({b['r_bridge_k_w']:.2f} K/W)", va="center", ha="left", color=pal["fg"], fontsize=8.2)
+            ax_b.set_yticks(y_pos)
+            ax_b.set_yticklabels(names, color=pal["fg"], fontsize=8.8)
+            ax_b.invert_yaxis()
+            ax_b.set_xlim(0.0, xmax_b)
+            fig_b.tight_layout()
+            fig_b.savefig(br_png, dpi=100, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
+            plt.close(fig_b)
+            artifacts.append(ArtifactRef("Conduction Bridge Temperatures", str(br_png), "image"))
 
     margin_sub = (max_ic_c - submerged["final_hotspot_c"]) / max(max_ic_c - op_amb_c, 1.0)
     metrics = [

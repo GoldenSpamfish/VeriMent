@@ -10,10 +10,13 @@ so that every Go/No-Go Readiness Dossier explicitly exposes:
 
 from __future__ import annotations
 
+import copy
+import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-import yaml
+import threading
+from typing import Any, Dict, List, Optional, Tuple
 
+from env_core import fast_yaml
 from env_core.registry import SolverRegistry
 from env_core.schema import CoverageItem, CoverageReport, DesignIR, GradeCard, Status
 
@@ -76,29 +79,92 @@ def expand_disciplines(names: Optional[List[str]]) -> Optional[set[str]]:
     return out or None
 
 
-def load_domain_blueprint(domain: str, *, project_root: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Load domain checklist, recursively resolving `inherits` blueprints (built-in or project-local)."""
+_BLUEPRINT_CACHE_LOCK = threading.Lock()
+_BLUEPRINT_CACHE: Dict[Tuple[str, str], Tuple[Tuple[Tuple[str, int, int], ...], Tuple[Dict[str, Any], ...]]] = {}
+_MAX_BLUEPRINT_CACHE = 128
+
+
+def _copy_blueprint_items(items: Tuple[Dict[str, Any], ...]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for item in items:
+        d = dict(item)
+        for k, v in d.items():
+            if isinstance(v, (dict, list)):
+                d[k] = copy.deepcopy(v)
+        out.append(d)
+    return out
+
+
+def _resolve_blueprint_file(domain: str, project_root: Optional[Path]) -> Tuple[str, Path]:
     norm = "general" if str(domain).strip().lower() in ("general", "generic", "") else str(domain).strip()
     fp = DOMAINS_DIR / f"{norm}.yaml"
-    if not fp.exists() and project_root is not None:
+    if not fp.is_file() and project_root is not None:
         cand1 = Path(norm) if Path(norm).is_absolute() else (project_root / norm)
         cand2 = project_root / "domains" / f"{norm}.yaml"
-        if cand1.exists() and cand1.is_file():
+        if cand1.is_file():
             fp = cand1
-        elif cand2.exists() and cand2.is_file():
+        elif cand2.is_file():
             fp = cand2
-    if not fp.exists():
+    if not fp.is_file():
         raise FileNotFoundError(
             f"Unknown domain blueprint: {domain!r} (expected {DOMAINS_DIR / f'{norm}.yaml'} or project-local `project.domain_blueprint`)"
         )
-    data = yaml.safe_load(fp.read_text(encoding="utf-8")) or {}
+    return norm, fp
+
+
+def _load_blueprint_with_deps(
+    domain: str,
+    project_root: Optional[Path],
+    deps: List[Tuple[str, int, int]],
+    visited: set[str],
+) -> Dict[str, Dict[str, Any]]:
+    _norm, fp = _resolve_blueprint_file(domain, project_root)
+    fp_key = str(fp.resolve())
+    if fp_key in visited:
+        return {}
+    visited.add(fp_key)
+    st = os.stat(fp_key)
+    deps.append((fp_key, st.st_mtime_ns, st.st_size))
+    data = fast_yaml.load_yaml_file(fp, copy_result=False) or {}
     checks: Dict[str, Dict[str, Any]] = {}
     for parent in data.get("inherits", []):
-        for item in load_domain_blueprint(parent, project_root=project_root):
-            checks[item["id"]] = item
+        checks.update(_load_blueprint_with_deps(parent, project_root, deps, visited))
     for item in data.get("checks", []):
         checks[item["id"]] = item
-    return list(checks.values())
+    return checks
+
+
+def load_domain_blueprint(domain: str, *, project_root: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Load domain checklist, recursively resolving `inherits` blueprints (built-in or project-local)."""
+    norm = "general" if str(domain).strip().lower() in ("general", "generic", "") else str(domain).strip()
+    root_key = str(project_root.resolve()) if project_root is not None else ""
+    cache_key = (norm, root_key)
+
+    with _BLUEPRINT_CACHE_LOCK:
+        hit = _BLUEPRINT_CACHE.get(cache_key)
+    if hit is not None:
+        dep_sigs, cached_items = hit
+        valid = True
+        for p_str, mtime_ns, size in dep_sigs:
+            try:
+                st = os.stat(p_str)
+                if st.st_mtime_ns != mtime_ns or st.st_size != size:
+                    valid = False
+                    break
+            except OSError:
+                valid = False
+                break
+        if valid:
+            return _copy_blueprint_items(cached_items)
+
+    deps: List[Tuple[str, int, int]] = []
+    checks = _load_blueprint_with_deps(domain, project_root, deps, set())
+    frozen_items = tuple(_copy_blueprint_items(tuple(checks.values())))
+    with _BLUEPRINT_CACHE_LOCK:
+        if len(_BLUEPRINT_CACHE) >= _MAX_BLUEPRINT_CACHE:
+            _BLUEPRINT_CACHE.pop(next(iter(_BLUEPRINT_CACHE)))
+        _BLUEPRINT_CACHE[cache_key] = (tuple(deps), frozen_items)
+    return _copy_blueprint_items(frozen_items)
 
 
 def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:

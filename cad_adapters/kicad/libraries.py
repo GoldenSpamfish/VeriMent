@@ -36,9 +36,12 @@ def _env_key() -> Tuple[str, ...]:
         os.environ.get("KICAD_SHARE", ""),
         os.environ.get("VERIMENT_KICAD", ""),
         os.environ.get("PATH", ""),
+        os.environ.get("PATHEXT", ""),
         os.environ.get("LOCALAPPDATA", ""),
         os.environ.get("APPDATA", ""),
         os.environ.get("XDG_CONFIG_HOME", ""),
+        os.environ.get("HOME", ""),
+        os.environ.get("USERPROFILE", ""),
     )
 
 
@@ -55,7 +58,7 @@ def _find_kicad_bin_cached(env_key: Tuple[str, ...]) -> Optional[Path]:
         return Path(cli).resolve().parent
 
     candidates: List[Path] = []
-    local_app = env_key[4]
+    local_app = env_key[5]
     for base in (
         Path(local_app) / "Programs" / "KiCad" if local_app else None,
         Path(r"C:\Program Files\KiCad"),
@@ -145,9 +148,10 @@ def find_kicad_bin() -> Optional[Path]:
     return _find_kicad_bin_cached(_env_key())
 
 
-def find_kicad_cli() -> Optional[Path]:
-    kb = find_kicad_bin()
-    if kb:
+@functools.lru_cache(maxsize=16)
+def _find_kicad_cli_cached(kb_str: str, path_env: str, pathext_env: str) -> Optional[Path]:
+    if kb_str:
+        kb = Path(kb_str)
         for name in ("kicad-cli.exe", "kicad-cli"):
             if (kb / name).exists():
                 return kb / name
@@ -155,21 +159,45 @@ def find_kicad_cli() -> Optional[Path]:
     return Path(found) if found else None
 
 
-def find_kicad_python() -> Optional[Path]:
+def find_kicad_cli() -> Optional[Path]:
     kb = find_kicad_bin()
-    if kb:
+    return _find_kicad_cli_cached(
+        str(kb or ""),
+        os.environ.get("PATH", ""),
+        os.environ.get("PATHEXT", ""),
+    )
+
+
+@functools.lru_cache(maxsize=16)
+def _find_kicad_python_cached(kb_str: str) -> Optional[Path]:
+    if kb_str:
+        kb = Path(kb_str)
         for name in ("python.exe", "python3"):
             if (kb / name).exists():
                 return kb / name
     return None
 
 
+def find_kicad_python() -> Optional[Path]:
+    kb = find_kicad_bin()
+    return _find_kicad_python_cached(str(kb or ""))
+
+
+@functools.lru_cache(maxsize=16)
+def _kicad_can_build_cached(veriment_kicad: str, cli_str: str, py_str: str) -> bool:
+    if veriment_kicad.lower() in ("off", "0", "no"):
+        return False
+    return bool(cli_str and py_str) and _generation(cli_str) >= 10
+
+
 def kicad_can_build() -> bool:
     """KiCad 10 with its Python is here. If not, Veriment writes the board itself. `VERIMENT_KICAD=off` picks that on purpose."""
-    if os.environ.get("VERIMENT_KICAD", "").lower() in ("off", "0", "no"):
+    vk = os.environ.get("VERIMENT_KICAD", "")
+    if vk.lower() in ("off", "0", "no"):
         return False
     cli = find_kicad_cli()
-    return bool(cli and find_kicad_python()) and _generation(str(cli)) >= 10
+    py = find_kicad_python() if cli else None
+    return _kicad_can_build_cached(vk, str(cli or ""), str(py or ""))
 
 
 @functools.lru_cache(maxsize=4)
@@ -190,9 +218,10 @@ LIBRARY_HELP = (
 )
 
 
-def find_ngspice_dll() -> Optional[Path]:
-    kb = find_kicad_bin()
-    if kb:
+@functools.lru_cache(maxsize=16)
+def _find_ngspice_dll_cached(kb_str: str) -> Optional[Path]:
+    if kb_str:
+        kb = Path(kb_str)
         for name in ("ngspice.dll", "libngspice.so", "libngspice.so.0"):
             if (kb / name).exists():
                 return kb / name
@@ -202,23 +231,47 @@ def find_ngspice_dll() -> Optional[Path]:
     return None
 
 
-def find_kicad_share() -> Optional[Path]:
-    env_share = os.environ.get("KICAD_SHARE")
+def find_ngspice_dll() -> Optional[Path]:
+    kb = find_kicad_bin()
+    return _find_ngspice_dll_cached(str(kb or ""))
+
+
+@functools.lru_cache(maxsize=16)
+def _find_kicad_share_cached(env_share: str, can_build: bool, kb_str: str, home_str: str) -> Optional[Path]:
     if env_share and Path(env_share).is_dir():
         return Path(env_share).resolve()
-    if not kicad_can_build():
-        for own in (Path("/opt/veriment/kicad"), Path.home() / ".veriment" / "kicad"):
+    if not can_build:
+        for own in (Path("/opt/veriment/kicad"), Path(home_str) / ".veriment" / "kicad"):
             if (own / "parts.zip").is_file() or ((own / "symbols").is_dir() and (own / "footprints").is_dir()):
                 return own
-    kb = find_kicad_bin()
-    if kb:
-        cand = kb.parent / "share" / "kicad"
+    if kb_str:
+        cand = Path(kb_str).parent / "share" / "kicad"
         if cand.is_dir():
             return cand.resolve()
     for unix_share in (Path("/usr/share/kicad"), Path("/usr/local/share/kicad")):
         if unix_share.is_dir():
             return unix_share
     return None
+
+
+def find_kicad_share() -> Optional[Path]:
+    env_share = os.environ.get("KICAD_SHARE", "")
+    can_build = kicad_can_build()
+    kb = find_kicad_bin()
+    return _find_kicad_share_cached(env_share, can_build, str(kb or ""), str(Path.home()))
+
+
+def clear_discovery_cache() -> None:
+    """Clear KiCad discovery LRU caches (primarily for tests)."""
+    _find_kicad_bin_cached.cache_clear()
+    _find_kicad_cli_cached.cache_clear()
+    _find_kicad_python_cached.cache_clear()
+    _kicad_can_build_cached.cache_clear()
+    _find_kicad_share_cached.cache_clear()
+    _find_ngspice_dll_cached.cache_clear()
+    _detect_kicad_ver_cached.cache_clear()
+    _ensure_lib_tables_cached.cache_clear()
+    _generation.cache_clear()
 
 
 def find_symbol_dir() -> Optional[Path]:

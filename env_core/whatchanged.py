@@ -16,15 +16,122 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
-from typing import Any, Dict, List, Mapping, Optional
+import time
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import yaml
 
-from env_core import waits
+from env_core import fast_yaml, waits
 
 HISTORY = "build_history.json"
 _LOCK = threading.Lock()
 _BUSY: Dict[str, threading.Thread] = {}
+_CACHE_LOCK = threading.Lock()
+_BASE_CACHE: Dict[str, Tuple[Tuple[Any, ...], float, Optional[Dict[str, str]]]] = {}
+_COMPARE_CACHE: Dict[Tuple[str, str], Tuple[Tuple[Any, ...], float, Dict[str, Any]]] = {}
+_CACHE_TTL_S = 1.0
+_MAX_CACHE = 64
+_SKIP_SCAN_DIRS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", "reports", ".sc_backups", ".pytest_cache"})
+
+
+def _stat_pair(p: Path) -> Tuple[int, int]:
+    try:
+        st = p.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (-1, -1)
+
+
+def _find_git_dir(root: Path) -> Optional[Path]:
+    """Locate the enclosing `.git` directory without spawning a `git` subprocess."""
+    cur = Path(root).resolve()
+    for cand_parent in (cur, *cur.parents):
+        gd = cand_parent / ".git"
+        if gd.is_dir():
+            return gd
+        if gd.is_file():
+            try:
+                txt = gd.read_text(encoding="utf-8", errors="ignore").strip()
+                if txt.startswith("gitdir:"):
+                    raw = txt.split(":", 1)[1].strip()
+                    p = Path(raw)
+                    return p.resolve() if p.is_absolute() else (cand_parent / p).resolve()
+            except OSError:
+                return None
+    return None
+
+
+def _branch_from_git_dir(git_dir: Optional[Path]) -> Optional[str]:
+    if git_dir is None:
+        return None
+    try:
+        head = (git_dir / "HEAD").read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return None
+    if head.startswith("ref: refs/heads/"):
+        return head[len("ref: refs/heads/"):]
+    return ""
+
+
+def _git_watch_sig(root: Path) -> Optional[Tuple[Any, ...]]:
+    """Fast stat signature of Git refs/index and project worktree (zero staleness for normal projects)."""
+    root_p = Path(root).resolve()
+    git_dir = _find_git_dir(root_p)
+    if git_dir is None:
+        return None
+    head_p = git_dir / "HEAD"
+    probes = [
+        head_p,
+        git_dir / "index",
+        git_dir / "packed-refs",
+        git_dir / "refs" / "heads",
+        git_dir / "refs" / "remotes",
+    ]
+    head_txt = ""
+    try:
+        head_txt = head_p.read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        pass
+    if head_txt.startswith("ref: "):
+        probes.append(git_dir / head_txt[5:].strip())
+    git_sig = tuple(_stat_pair(p) for p in probes)
+
+    # Bounded worktree stat walk: exact for <= 256 files/dirs (every test & typical project), TTL-bounded for huge repos
+    entries: List[Tuple[str, int, int]] = []
+    truncated = False
+    stack = [root_p]
+    while stack:
+        cur_dir = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for ent in it:
+                    name = ent.name
+                    if name in _SKIP_SCAN_DIRS:
+                        continue
+                    try:
+                        if ent.is_dir(follow_symlinks=False):
+                            st = ent.stat(follow_symlinks=False)
+                            entries.append((ent.path, st.st_mtime_ns, -1))
+                            stack.append(Path(ent.path))
+                        elif ent.is_file(follow_symlinks=False):
+                            st = ent.stat(follow_symlinks=False)
+                            entries.append((ent.path, st.st_mtime_ns, st.st_size))
+                    except OSError:
+                        continue
+                    if len(entries) > 256:
+                        truncated = True
+                        break
+        except OSError:
+            continue
+        if truncated:
+            break
+
+    if truncated:
+        wt_sig: Any = ("ttl", _stat_pair(root_p), int(time.monotonic() / _CACHE_TTL_S))
+    else:
+        entries.sort()
+        wt_sig = ("exact", _stat_pair(root_p), tuple(entries))
+    return (str(git_dir), head_txt, git_sig, wt_sig)
 
 
 def _git(root: Path, *args: str, raw: bool = False) -> Any:
@@ -39,10 +146,34 @@ def _git(root: Path, *args: str, raw: bool = False) -> Any:
 
 def base(root: Path) -> Optional[Dict[str, str]]:
     """The commit to compare with, and what to call it."""
+    root_p = Path(root).resolve()
+    sig = _git_watch_sig(root_p)
+    if sig is None and "GIT_DIR" not in os.environ:
+        return None
+    cache_key = str(root_p)
+    now_mono = time.monotonic()
+    if sig is not None:
+        with _CACHE_LOCK:
+            hit = _BASE_CACHE.get(cache_key)
+            if hit is not None and hit[0] == sig and (now_mono - hit[1]) < _CACHE_TTL_S:
+                return dict(hit[2]) if hit[2] is not None else None
+
+    res = _compute_base(root_p, _find_git_dir(root_p))
+    if sig is not None:
+        with _CACHE_LOCK:
+            if len(_BASE_CACHE) >= _MAX_CACHE:
+                _BASE_CACHE.pop(next(iter(_BASE_CACHE)))
+            _BASE_CACHE[cache_key] = (sig, time.monotonic(), dict(res) if res is not None else None)
+    return res
+
+
+def _compute_base(root: Path, git_dir: Optional[Path]) -> Optional[Dict[str, str]]:
     here = _git(root, "rev-parse", "HEAD")
     if not here:
         return None
-    own = _git(root, "branch", "--show-current") or ""
+    own = _branch_from_git_dir(git_dir)
+    if own is None:
+        own = _git(root, "branch", "--show-current") or ""
     # Fast path: check upstream tracking branch first if HEAD is ahead of it
     upstream = _git(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
     if upstream and upstream != own:
@@ -64,11 +195,14 @@ def base(root: Path) -> Optional[Dict[str, str]]:
         "refs/remotes",
         "refs/heads",
     ) or ""
-    for line in refs_out.splitlines():
+    refs_lines = refs_out.splitlines()
+    known_refs: Dict[str, str] = {}
+    for line in refs_lines:
         parts_ln = line.split(" ", 1)
         if len(parts_ln) != 2:
             continue
         sha, m = parts_ln
+        known_refs[m] = sha
         name = m.split("/", 3)[3] if m.startswith("refs/remotes/") and m.count("/") > 2 else m.replace("refs/heads/", "")
         if name in (own, "HEAD") or sha in seen_shas:
             continue
@@ -82,25 +216,44 @@ def base(root: Path) -> Optional[Dict[str, str]]:
     if near:
         _, _, name, b = min(near)
         return {"rev": b, "name": name}
-    main = next((m for m in (_git(root, "rev-parse", "--abbrev-ref", "origin/HEAD"), "origin/main", "origin/master", "main", "master") if m and _git(root, "rev-parse", "--verify", "-q", f"{m}^{{commit}}")), None)
-    if main:
-        b = _git(root, "merge-base", "HEAD", main)
-        if b and b != here:
-            return {"rev": b, "name": main.replace("origin/", "")}
+    if len(refs_lines) < 30:
+        # We already saw all local and remote refs in for-each-ref; skip redundant rev-parse probes
+        main_sha: Optional[str] = None
+        main_name: Optional[str] = None
+        for full_ref, short_name in (
+            ("refs/remotes/origin/main", "main"),
+            ("refs/remotes/origin/master", "master"),
+            ("refs/heads/main", "main"),
+            ("refs/heads/master", "master"),
+        ):
+            if full_ref in known_refs:
+                main_sha = known_refs[full_ref]
+                main_name = short_name
+                break
+        if main_sha and main_name and main_sha != here:
+            b = _git(root, "merge-base", "HEAD", main_sha)
+            if b and b != here:
+                return {"rev": b, "name": main_name}
+    else:
+        main = next((m for m in (_git(root, "rev-parse", "--abbrev-ref", "origin/HEAD"), "origin/main", "origin/master", "main", "master") if m and _git(root, "rev-parse", "--verify", "-q", f"{m}^{{commit}}")), None)
+        if main:
+            b = _git(root, "merge-base", "HEAD", main)
+            if b and b != here:
+                return {"rev": b, "name": main.replace("origin/", "")}
     if _git(root, "status", "--porcelain", "--untracked-files=no"):
         return {"rev": here, "name": "the last commit"}
     b = _git(root, "rev-parse", "-q", "--verify", "HEAD~1")
     return {"rev": b, "name": "the commit before"} if b else None
 
 
-def _old(root: Path, rev: str, rel: str) -> Optional[bytes]:
-    top = _git(root, "rev-parse", "--show-prefix")
+def _old(root: Path, rev: str, rel: str, *, prefix: Optional[str] = None) -> Optional[bytes]:
+    top = _git(root, "rev-parse", "--show-prefix") if prefix is None else prefix
     return _git(root, "show", f"{rev}:{top or ''}{rel}", raw=True)
 
 
 def _yaml(b: Optional[bytes]) -> Dict[str, Any]:
     try:
-        d = yaml.safe_load((b or b"").decode("utf-8")) or {}
+        d = fast_yaml.safe_load((b or b"").decode("utf-8")) or {}
         return d if isinstance(d, dict) else {}
     except (yaml.YAMLError, UnicodeDecodeError):
         return {}
@@ -116,15 +269,21 @@ def _wires(n: int) -> str:
     return f"{n} wire{'' if n == 1 else 's'}"
 
 
-def wiring(root: Path, rev: str) -> List[Dict[str, Any]]:
+def wiring(root: Path, rev: str, *, prefix: Optional[str] = None) -> List[Dict[str, Any]]:
     """Harnesses that are new, gone or different, and how many problems each had and has."""
     from env_core import views
 
+    vdir = Path(root) / views.DIR
+    if not vdir.is_dir():
+        return []
     out: List[Dict[str, Any]] = []
-    now_files = {p.name for p in (Path(root) / views.DIR).glob("*.yaml")}
+    now_files = {p.name for p in vdir.glob("*.yaml")}
+    if not now_files:
+        return []
+    eff_prefix = _git(root, "rev-parse", "--show-prefix") if prefix is None else prefix
     for name in sorted(now_files):
-        b = _old(root, rev, f"{views.DIR}/{name}")
-        if b is None or b == (Path(root) / views.DIR / name).read_bytes():
+        b = _old(root, rev, f"{views.DIR}/{name}", prefix=eff_prefix)
+        if b is None or b == (vdir / name).read_bytes():
             continue
         with tempfile.TemporaryDirectory(prefix="veriment_old_") as td:
             (Path(td) / views.DIR).mkdir()
@@ -147,14 +306,14 @@ def wiring(root: Path, rev: str) -> List[Dict[str, Any]]:
     return out
 
 
-def build(root: Path, live_dir: Path, rev: str) -> Optional[Dict[str, Any]]:
+def build(root: Path, live_dir: Path, rev: str, *, prefix: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Steps that are new, gone, moved or changed, with the results of both plans if they were kept."""
     from env_core import assembly
 
     p = Path(root) / assembly.FILE
-    b = _old(root, rev, assembly.FILE)
     if not p.is_file():
         return None
+    b = _old(root, rev, assembly.FILE, prefix=prefix)
     now_b = p.read_bytes()
     now = assembly.clean(_yaml(now_b))[0].get("steps") or []
     if b is None:
@@ -250,11 +409,11 @@ def _is_assembly_sc(f: Path) -> bool:
         return False
 
 
-def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
+def parts(root: Path, live_dir: Path, rev: str, *, prefix: Optional[str] = None) -> Dict[str, Any]:
     """CAD files that changed. Volumes are measured in the background, once per version of a file."""
-    prefix = _git(root, "rev-parse", "--show-prefix") or ""
+    eff_prefix = (_git(root, "rev-parse", "--show-prefix") or "") if prefix is None else prefix
     rows = [r.split("\t") for r in (_git(root, "diff", "--name-status", "--no-renames", rev, "--", ".") or "").splitlines()]
-    files = [(r[0][0], r[1][len(prefix):] if r[1].startswith(prefix) else r[1]) for r in rows if len(r) > 1]
+    files = [(r[0][0], r[1][len(eff_prefix):] if r[1].startswith(eff_prefix) else r[1]) for r in rows if len(r) > 1]
     keep = Path(live_dir) / "part_volumes.json"
     with _LOCK:
         try:
@@ -269,7 +428,7 @@ def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
         row: Dict[str, Any] = {"path": rel, "state": {"A": "new", "D": "gone"}.get(how, "changed"), "volume": None}
         f = Path(root) / rel
         if how == "M" and f.is_file() and not _is_assembly_sc(f):
-            a, z = _git(root, "rev-parse", f"{rev}:{prefix}{rel}"), _id(root, f)
+            a, z = _git(root, "rev-parse", f"{rev}:{eff_prefix}{rel}"), _id(root, f)
             if a in known and z in known:
                 if known[a] and known[z]:
                     row["volume"] = [known[a]["volume"], known[z]["volume"]]
@@ -302,7 +461,7 @@ def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
 
         if not rel or not find_solidcraft_cli():
             return
-        for k, data in ((a, _old(root, rev, rel)), (z, (Path(root) / rel).read_bytes())):
+        for k, data in ((a, _old(root, rev, rel, prefix=eff_prefix)), (z, (Path(root) / rel).read_bytes())):
             if not k or k in known or k in updates:
                 continue
             try:
@@ -328,14 +487,48 @@ def parts(root: Path, live_dir: Path, rev: str) -> Dict[str, Any]:
 
 
 def compare(root: Path, live_dir: Path) -> Dict[str, Any]:
+    import copy
+
     root = Path(root).resolve()
+    live_p = Path(live_dir).resolve()
+    sig = _git_watch_sig(root)
+    if sig is None and "GIT_DIR" not in os.environ:
+        return {"found": False}
+    cache_key = (str(root), str(live_p))
+    full_sig = (sig, _stat_pair(live_p / HISTORY), _stat_pair(live_p / "part_volumes.json")) if sig is not None else None
+    now_mono = time.monotonic()
+    if full_sig is not None:
+        with _CACHE_LOCK:
+            hit = _COMPARE_CACHE.get(cache_key)
+            if hit is not None and hit[0] == full_sig and (now_mono - hit[1]) < _CACHE_TTL_S:
+                return copy.deepcopy(hit[2])
+
     b = base(root)
     if not b:
-        return {"found": False}
-    said = (_git(root, "log", "--format=%s", f"{b['rev']}..HEAD") or "").splitlines()
-    p = parts(root, live_dir, b["rev"])
-    out = {"found": True, "from": b["name"], "branch": _git(root, "branch", "--show-current") or "", "said": said[:6], **p, "wiring": wiring(root, b["rev"]), "build": build(root, live_dir, b["rev"])}
-    out["empty"] = not (out["parts"] or out["wiring"] or out["build"] or out["others"])
+        out: Dict[str, Any] = {"found": False}
+    else:
+        prefix = _git(root, "rev-parse", "--show-prefix") or ""
+        branch = _branch_from_git_dir(_find_git_dir(root))
+        if branch is None:
+            branch = _git(root, "branch", "--show-current") or ""
+        said = (_git(root, "log", "--format=%s", f"{b['rev']}..HEAD") or "").splitlines()
+        p = parts(root, live_p, b["rev"], prefix=prefix)
+        out = {
+            "found": True,
+            "from": b["name"],
+            "branch": branch,
+            "said": said[:6],
+            **p,
+            "wiring": wiring(root, b["rev"], prefix=prefix),
+            "build": build(root, live_p, b["rev"], prefix=prefix),
+        }
+        out["empty"] = not (out["parts"] or out["wiring"] or out["build"] or out["others"])
+
+    if full_sig is not None and not out.get("measuring"):
+        with _CACHE_LOCK:
+            if len(_COMPARE_CACHE) >= _MAX_CACHE:
+                _COMPARE_CACHE.pop(next(iter(_COMPARE_CACHE)))
+            _COMPARE_CACHE[cache_key] = (full_sig, time.monotonic(), copy.deepcopy(out))
     return out
 
 

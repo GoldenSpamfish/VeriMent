@@ -40,6 +40,8 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import yaml
 
+from env_core import fast_yaml
+
 FILE = "evidence.yaml"
 STATUSES = ("fixed", "flexible", "open")
 HOW = ("calculation", "cad", "simulation", "test", "measurement", "inspection", "quote", "user")
@@ -50,7 +52,7 @@ _SIGN = {"<=": "or less", ">=": "or more", "<": "less than", ">": "more than"}
 
 def _yaml(p: Path) -> Dict[str, Any]:
     try:
-        d = yaml.safe_load(p.read_text(encoding="utf-8")) if p.is_file() else None
+        d = fast_yaml.load_yaml_file(p, copy_result=False) if p.is_file() else None
     except (OSError, yaml.YAMLError, UnicodeDecodeError):
         return {}
     return d if isinstance(d, dict) else {}
@@ -133,12 +135,18 @@ def _raw(root: Path) -> List[Dict[str, Any]]:
 def load(root: Path, cards: Sequence[Dict[str, Any]] = (), outdated: Sequence[str] = ()) -> Dict[str, Any]:
     """Every requirement with where it stands. `cards` are Veriment's own results, for requirements that name one."""
     root = Path(root).resolve()
-    reqs, ev = _raw(root), _entries(root)
+    has_sys = (root / "system.yaml").is_file()
+    reqs = _raw(root) if has_sys else []
+    ev = _entries(root)
+    ev_by_id: Dict[str, List[Dict[str, Any]]] = {}
+    for entry in ev:
+        ev_by_id.setdefault(str(entry["id"]).lower(), []).append(entry)
     by_card = {str(c.get("check_id")): c for c in cards if isinstance(c, dict)}
+    outdated_set = set(outdated)
     items = []
     for i, r in enumerate(reqs):
         rid = str(r.get("id") or r.get("name") or f"requirement {i + 1}")
-        mine = [e for e in ev if str(e["id"]).lower() == rid.lower()]
+        mine = ev_by_id.get(rid.lower()) or ()
         # The real check outranks an estimate, however new the estimate is
         e = next((x for x in reversed(mine) if x.get("final") is True), mine[-1] if mine else None)
         final, met, old, why = False, None, [], ""
@@ -151,7 +159,7 @@ def load(root: Path, cards: Sequence[Dict[str, Any]] = (), outdated: Sequence[st
                 why = f"Veriment check returned {card_st}."
             elif card_st == "ERROR":
                 why = "Veriment check crashed with ERROR."
-            old = ["the CAD"] if card.get("check_id") in outdated else []
+            old = ["the CAD"] if card.get("check_id") in outdated_set else []
             d.update(says=str(card.get("summary") or ""), how="veriment", date=str(card.get("timestamp_utc") or "")[:10])
         elif e:
             final = e.get("final") is True
@@ -171,15 +179,11 @@ def load(root: Path, cards: Sequence[Dict[str, Any]] = (), outdated: Sequence[st
             "source": str(r.get("source") or "user_primary").lower(), "notes": str(r.get("notes") or ""), "state": state, "word": WORD[state], "outdated": old, "why": why, **d,
         })
     count = {k: sum(1 for x in items if x["state"] == k) for k in WORD}
-    return {"items": items, "count": count, "total": len(items), "problems": problems(root)}
+    return {"items": items, "count": count, "total": len(items), "problems": _problems(root, reqs, ev) if has_sys else []}
 
 
-def problems(root: Path) -> List[str]:
-    """What keeps the list from being trusted. Empty when it is in order."""
-    root = Path(root).resolve()
-    if not (root / "system.yaml").is_file():
-        return []
-    reqs, out, seen = _raw(root), [], set()
+def _problems(root: Path, reqs: List[Dict[str, Any]], ev: List[Dict[str, Any]]) -> List[str]:
+    out, seen = [], set()
     if not reqs:
         return [NONE_WRITTEN]
     for r in reqs:
@@ -193,7 +197,7 @@ def problems(root: Path) -> List[str]:
             out.append(f"{rid} doesn't say what will show that it is met (check).")
         if r.get("status") and str(r["status"]).lower() not in STATUSES:
             out.append(f"{rid} has the status {r['status']!r}. Use fixed, flexible or open.")
-    for e in _entries(root):
+    for e in ev:
         rid = str(e["id"])
         if rid.lower() not in seen:
             out.append(f"{FILE} has a result for {rid}, which isn't a requirement.")
@@ -205,6 +209,14 @@ def problems(root: Path) -> List[str]:
             if not (root / str(f)).is_file():
                 out.append(f"{rid}: {f} is gone.")
     return out
+
+
+def problems(root: Path) -> List[str]:
+    """What keeps the list from being trusted. Empty when it is in order."""
+    root = Path(root).resolve()
+    if not (root / "system.yaml").is_file():
+        return []
+    return _problems(root, _raw(root), _entries(root))
 
 
 def summary(d: Dict[str, Any]) -> str:
@@ -262,7 +274,7 @@ def record(root: Path, rid: str, *, how: str, result: Any = None, met: Optional[
     e["date"] = date.today().isoformat()
     kept = [x for x in _entries(root) if not (str(x["id"]).lower() == rid.lower() and (x.get("final") is True) == final)]  # one estimate and one real check each
     (root / FILE).write_text("# What shows that each requirement is met. Written by `env-reqs --record`. Format: env_core/requirement_checks.py\n"
-                             + yaml.safe_dump({"evidence": [*kept, e]}, sort_keys=False, allow_unicode=True, width=160), encoding="utf-8")
+                             + fast_yaml.safe_dump({"evidence": [*kept, e]}, sort_keys=False, allow_unicode=True, width=160), encoding="utf-8")
     return e
 
 

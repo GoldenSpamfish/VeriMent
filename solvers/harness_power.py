@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -224,6 +225,19 @@ def _format_connector_recs(
         for r in recs
     )
     return f"Replace with a rated connector such as: {names}."
+
+
+def _should_skip_plots(design: Optional[DesignIR] = None, cfg: Optional[Dict[str, Any]] = None) -> bool:
+    if os.environ.get("VERIMENT_SKIP_PLOTS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if cfg and cfg.get("_skip_plots"):
+        return True
+    if design is not None:
+        if getattr(design, "_skip_plots", False):
+            return True
+        if isinstance(design.raw, dict) and design.raw.get("_skip_plots"):
+            return True
+    return False
 
 
 @REGISTRY.register(
@@ -729,70 +743,74 @@ def run_harness_power(design: DesignIR, out_dir: Path) -> List[GradeCard]:
         })
 
     # Veriment standard 1-chart-per-image plots via `env_core.plot_style`
-    plot_theme = str(hcfg.get("plot_theme", "dark"))
-    names = [r["name"] for r in results]
-    y_pos = np.arange(len(names))
-    fig_h = max(4.2, 0.55 * len(names) + 1.8)
+    artifacts: List[ArtifactRef] = []
+    if not _should_skip_plots(design, hcfg):
+        plot_theme = str(hcfg.get("plot_theme", "dark"))
+        names = [r["name"] for r in results]
+        y_pos = np.arange(len(names))
+        fig_h = max(4.2, 0.55 * len(names) + 1.8)
 
-    # Chart 1: Peak Voltage Drop (%) (also written to `harness_power_flow.png` for backwards compatibility)
-    vdrop_plot = out_dir / "harness_power_flow.png"
-    fig1, ax1 = plt.subplots(figsize=(6.8, fig_h), dpi=150)
-    pal = apply_veriment_plot_style(
-        fig1, ax1, theme=plot_theme,
-        title="Harness Peak Voltage Drop (Wire + Connectors + Temp)",
-        xlabel="Peak Voltage Drop (%)",
-        grid_axis="x", despine_top_right=True,
-    )
-    dv_pcts = [r["dv_peak_pct"] for r in results]
-    bar_colors = [
-        "#ef4444" if r["status"] == "FAIL" else ("#f59e0b" if r["status"] == "WARN" else pal["primary"])
-        for r in results
-    ]
-    ax1.barh(y_pos, dv_pcts, color=bar_colors, height=0.52)
-    ax1.axvline(5.0, color=pal["limit"], ls="--", lw=1.2, label="5% guideline")
-    ax1.set_yticks(y_pos)
-    ax1.set_yticklabels(names)
-    ax1.invert_yaxis()
-    vmax_dv = max(max(dv_pcts, default=5.0), 5.5)
-    ax1.set_xlim(0, vmax_dv * 1.32)
-    ax1.legend(facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.5, loc="lower right")
-    for i, r in enumerate(results):
-        ax1.text(
-            dv_pcts[i] + vmax_dv * 0.02, i,
-            f"{r['dv_peak_v']:.2f}V ({r['v_load_peak']:.2f}V)",
-            va="center", ha="left", color=pal["fg"], fontsize=8.5,
+        # Chart 1: Peak Voltage Drop (%) (also written to `harness_power_flow.png` for backwards compatibility)
+        vdrop_plot = out_dir / "harness_power_flow.png"
+        fig1, ax1 = plt.subplots(figsize=(6.8, fig_h), dpi=100)
+        pal = apply_veriment_plot_style(
+            fig1, ax1, theme=plot_theme,
+            title="Harness Peak Voltage Drop (Wire + Connectors + Temp)",
+            xlabel="Peak Voltage Drop (%)",
+            grid_axis="x", despine_top_right=True,
         )
-    fig1.tight_layout()
-    fig1.savefig(vdrop_plot, dpi=150, facecolor=pal["fig_bg"])
-    plt.close(fig1)
+        dv_pcts = [r["dv_peak_pct"] for r in results]
+        bar_colors = [
+            "#ef4444" if r["status"] == "FAIL" else ("#f59e0b" if r["status"] == "WARN" else pal["primary"])
+            for r in results
+        ]
+        ax1.barh(y_pos, dv_pcts, color=bar_colors, height=0.52)
+        ax1.axvline(5.0, color=pal["limit"], ls="--", lw=1.2, label="5% guideline")
+        ax1.set_yticks(y_pos)
+        ax1.set_yticklabels(names)
+        ax1.invert_yaxis()
+        vmax_dv = max(max(dv_pcts, default=5.0), 5.5)
+        ax1.set_xlim(0, vmax_dv * 1.32)
+        ax1.legend(facecolor=pal["ax_bg"], edgecolor=pal["spine"], labelcolor=pal["fg"], fontsize=8.5, loc="lower right")
+        for i, r in enumerate(results):
+            ax1.text(
+                dv_pcts[i] + vmax_dv * 0.02, i,
+                f"{r['dv_peak_v']:.2f}V ({r['v_load_peak']:.2f}V)",
+                va="center", ha="left", color=pal["fg"], fontsize=8.5,
+            )
+        fig1.tight_layout()
+        fig1.savefig(vdrop_plot, dpi=100, facecolor=pal["fig_bg"], pil_kwargs={"compress_level": 1})
+        plt.close(fig1)
+        artifacts.append(ArtifactRef("Harness Peak Voltage Drop Chart", str(vdrop_plot), "image"))
 
-    # Chart 2: Conductor Ampacity Safety Factor & Peak I²R Loss
-    amp_plot = out_dir / "harness_ampacity_margin.png"
-    fig2, ax2 = plt.subplots(figsize=(6.8, fig_h), dpi=150)
-    pal2 = apply_veriment_plot_style(
-        fig2, ax2, theme=plot_theme,
-        title="Conductor Ampacity Safety Factor & Peak I²R Loss",
-        xlabel="Ampacity Safety Factor (capped at 6x)",
-        grid_axis="x", despine_top_right=True,
-    )
-    amp_sfs = [min(r["amp_sf"], 6.0) for r in results]
-    sf_colors = ["#ef4444" if r["amp_sf"] < 1.25 else pal2["tertiary"] for r in results]
-    ax2.barh(y_pos, amp_sfs, color=sf_colors, height=0.52)
-    ax2.axvline(1.25, color="#ef4444", ls="--", lw=1.3, label="Min SF 1.25x")
-    ax2.set_yticks(y_pos)
-    ax2.set_yticklabels([f"{r['name']} ({r.get('conductor') or str(r['min_awg']) + ' AWG'})" for r in results])
-    ax2.invert_yaxis()
-    ax2.set_xlim(0, 7.6)
-    ax2.legend(facecolor=pal2["ax_bg"], edgecolor=pal2["spine"], labelcolor=pal2["fg"], fontsize=8.5, loc="lower right")
-    for i, r in enumerate(results):
-        ax2.text(
-            amp_sfs[i] + 0.12, i,
-            f"{r['amp_sf']:.2f}x ({r['p_loss_peak_w']:.1f}W pk)",
-            va="center", ha="left", color=pal2["fg"], fontsize=8.5,
+        # Chart 2: Conductor Ampacity Safety Factor & Peak I²R Loss
+        amp_plot = out_dir / "harness_ampacity_margin.png"
+        fig2, ax2 = plt.subplots(figsize=(6.8, fig_h), dpi=100)
+        pal2 = apply_veriment_plot_style(
+            fig2, ax2, theme=plot_theme,
+            title="Conductor Ampacity Safety Factor & Peak I²R Loss",
+            xlabel="Ampacity Safety Factor (capped at 6x)",
+            grid_axis="x", despine_top_right=True,
         )
-    fig2.tight_layout()
-    fig2.savefig(amp_plot, dpi=150, facecolor=pal2["fig_bg"])
-    plt.close(fig2)
+        amp_sfs = [min(r["amp_sf"], 6.0) for r in results]
+        sf_colors = ["#ef4444" if r["amp_sf"] < 1.25 else pal2["tertiary"] for r in results]
+        ax2.barh(y_pos, amp_sfs, color=sf_colors, height=0.52)
+        ax2.axvline(1.25, color="#ef4444", ls="--", lw=1.3, label="Min SF 1.25x")
+        ax2.set_yticks(y_pos)
+        ax2.set_yticklabels([f"{r['name']} ({r.get('conductor') or str(r['min_awg']) + ' AWG'})" for r in results])
+        ax2.invert_yaxis()
+        ax2.set_xlim(0, 7.6)
+        ax2.legend(facecolor=pal2["ax_bg"], edgecolor=pal2["spine"], labelcolor=pal2["fg"], fontsize=8.5, loc="lower right")
+        for i, r in enumerate(results):
+            ax2.text(
+                amp_sfs[i] + 0.12, i,
+                f"{r['amp_sf']:.2f}x ({r['p_loss_peak_w']:.1f}W pk)",
+                va="center", ha="left", color=pal2["fg"], fontsize=8.5,
+            )
+        fig2.tight_layout()
+        fig2.savefig(amp_plot, dpi=100, facecolor=pal2["fig_bg"], pil_kwargs={"compress_level": 1})
+        plt.close(fig2)
+        artifacts.append(ArtifactRef("Harness Ampacity Safety Factor Chart", str(amp_plot), "image"))
 
     has_fail = any(c.severity == Status.FAIL for c in culprits)
     has_warn = any(c.severity in (Status.WARN, Status.MARGINAL) for c in culprits)
@@ -826,10 +844,7 @@ def run_harness_power(design: DesignIR, out_dir: Path) -> List[GradeCard]:
                 Metric("Peak Burst Harness Loss", round(tot_peak_loss_w, 2), "W"),
             ],
             culprits=culprits,
-            artifacts=[
-                ArtifactRef("Harness Peak Voltage Drop Chart", str(vdrop_plot), "image"),
-                ArtifactRef("Harness Ampacity Safety Factor Chart", str(amp_plot), "image"),
-            ],
+            artifacts=artifacts,
             raw={"branches": results},
         )
     ]

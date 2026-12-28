@@ -122,6 +122,7 @@ def cmd_grade(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--force", action="store_true", help="Bypass cache and recompute all solvers")
     ap.add_argument("--live-cad", action="store_true", help="Re-run live SolidCraft B-Rep checks (sketch/retention)")
+    ap.add_argument("--no-plots", action="store_true", help="Skip generating matplotlib PNG plots for fast headless edit-grade loops")
     ap.add_argument("--open", action="store_true", help="Open readiness_dossier.html in browser when done")
     ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON verdict, coverage, and grade cards")
     _add_on(ap)
@@ -141,6 +142,8 @@ def cmd_grade(argv: list[str] | None = None) -> int:
         design.mechanical["run_live_cad"] = True
     if args.body:
         design.mechanical["target_bodies"] = list(args.body)
+    if args.no_plots or os.environ.get("VERIMENT_SKIP_PLOTS", "").strip().lower() in ("1", "true", "yes", "on"):
+        design.raw["_skip_plots"] = True
     out_dir = _default_out_dir(design, args.out)
 
     known_solvers = {s.solver_id for s in REGISTRY.all_specs()}
@@ -231,6 +234,7 @@ def cmd_grade(argv: list[str] | None = None) -> int:
         out_dir,
         filename=html_filename,
         coverage_filename=cov_filename,
+        force=args.force,
     )
 
     if args.json:
@@ -792,7 +796,7 @@ def cmd_profile(argv: list[str] | None = None) -> int:
 
     args = ap.parse_args(argv)
     import json as _json
-    import yaml as _yaml
+    from env_core import fast_yaml as _yaml
     from env_core.user_profile import (
         init_personal_workspace,
         install_personal_stack,

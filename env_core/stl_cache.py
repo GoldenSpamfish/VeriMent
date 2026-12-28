@@ -394,72 +394,138 @@ def compute_crease_normals(
     while sharp machined/printed edges (`> crease_angle_deg`) remain crisp with zero shading bleed.
     """
     verts = np.asarray(mesh.vertices, dtype=np.float64)
-    faces = np.asarray(mesh.faces, dtype=np.int64)
-    if len(faces) == 0:
+    faces = np.asarray(mesh.faces, dtype=np.intp)
+    n_faces = len(faces)
+    if n_faces == 0:
         empty = np.zeros((0, 3), dtype=np.float32)
         return empty, empty
 
-    v0 = verts[faces[:, 0]]
-    v1 = verts[faces[:, 1]]
-    v2 = verts[faces[:, 2]]
-    cross = np.cross(v1 - v0, v2 - v0)
-    dbl_area = np.linalg.norm(cross, axis=1)
-    safe_len = np.maximum(dbl_area, 1e-12)
-    f_normals = cross / safe_len[:, None]
-    w_normals = cross * 0.5  # area-weighted normal = 0.5 * cross(e1, e2)!
+    f0 = faces[:, 0]
+    f1 = faces[:, 1]
+    f2 = faces[:, 2]
+    v0 = verts[f0]
+    e1 = verts[f1] - v0
+    e2 = verts[f2] - v0
 
-    cos_thresh = math.cos(math.radians(float(crease_angle_deg)))
-    n_faces = len(faces)
+    # Component-wise cross product (3-4x faster than np.cross)
+    cx = e1[:, 1] * e2[:, 2] - e1[:, 2] * e2[:, 1]
+    cy = e1[:, 2] * e2[:, 0] - e1[:, 0] * e2[:, 2]
+    cz = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
 
-    # Vectorized vertex-corner incidence grouping (O(F) memory, <50ms for 100k triangles)
+    inv_len = 1.0 / np.maximum(np.sqrt(cx * cx + cy * cy + cz * cz), 1e-12)
+    fnx = cx * inv_len
+    fny = cy * inv_len
+    fnz = cz * inv_len
+
+    wx = cx * 0.5  # area-weighted normal = 0.5 * cross(e1, e2)
+    wy = cy * 0.5
+    wz = cz * 0.5
+
+    n_verts = len(verts)
+    vx = (
+        np.bincount(f0, weights=wx, minlength=n_verts)
+        + np.bincount(f1, weights=wx, minlength=n_verts)
+        + np.bincount(f2, weights=wx, minlength=n_verts)
+    )
+    vy = (
+        np.bincount(f0, weights=wy, minlength=n_verts)
+        + np.bincount(f1, weights=wy, minlength=n_verts)
+        + np.bincount(f2, weights=wy, minlength=n_verts)
+    )
+    vz = (
+        np.bincount(f0, weights=wz, minlength=n_verts)
+        + np.bincount(f1, weights=wz, minlength=n_verts)
+        + np.bincount(f2, weights=wz, minlength=n_verts)
+    )
+
+    v_len = np.sqrt(vx * vx + vy * vy + vz * vz)
+    v_good = v_len > 1e-12
+    v_inv = np.where(v_good, 1.0 / np.where(v_good, v_len, 1.0), 0.0)
+    vnx = vx * v_inv
+    vny = vy * v_inv
+    vnz = vz * v_inv
+
+    rad = max(0.0, min(math.pi, math.radians(float(crease_angle_deg))))
+    cos_thresh = math.cos(rad)
+    # By spherical triangle inequality, if every incident face normal at vertex v is within
+    # crease_angle/2 of the average vertex normal v_nrm[v], then every pair of incident faces
+    # at v is guaranteed within crease_angle — no sorting or pairwise dot products needed!
+    cos_half_safe = min(1.0, math.cos(0.5 * rad) + 1e-9)
+
+    d0 = fnx * vnx[f0] + fny * vny[f0] + fnz * vnz[f0]
+    d1 = fnx * vnx[f1] + fny * vny[f1] + fnz * vnz[f1]
+    d2 = fnx * vnx[f2] + fny * vny[f2] + fnz * vnz[f2]
+
+    crease_v = ~v_good
+    bad0 = d0 < cos_half_safe
+    if bad0.any():
+        crease_v[f0[bad0]] = True
+    bad1 = d1 < cos_half_safe
+    if bad1.any():
+        crease_v[f1[bad1]] = True
+    bad2 = d2 < cos_half_safe
+    if bad2.any():
+        crease_v[f2[bad2]] = True
+
     corner_verts = faces.ravel()
-    corner_faces = np.repeat(np.arange(n_faces, dtype=np.int64), 3)
-    order = np.argsort(corner_verts, kind="mergesort")
-    v_sorted = corner_verts[order]
-    f_sorted = corner_faces[order]
+    out_pos = np.asarray(verts, dtype=np.float32)[corner_verts]
 
-    _, starts, counts = np.unique(v_sorted, return_index=True, return_counts=True)
-    corner_start = np.repeat(starts, counts)
-    corner_k = np.repeat(counts, counts)
+    v_nrm = np.empty((n_verts, 3), dtype=np.float32)
+    v_nrm[:, 0] = vnx
+    v_nrm[:, 1] = vny
+    v_nrm[:, 2] = vnz
+    out_nrm = v_nrm[corner_verts]
 
-    fn_sorted = f_normals[f_sorted]
-    wn_sorted = w_normals[f_sorted]
-    acc = np.zeros((len(order), 3), dtype=np.float64)
+    if not crease_v.any():
+        return out_pos, out_nrm
 
-    # Normal-valence vertices (<= 32 incident corners): vectorized offset sweeps with O(F) memory
-    low_val_cap = 32
-    low_corners = corner_k <= low_val_cap
-    max_low_k = int(counts[counts <= low_val_cap].max()) if np.any(counts <= low_val_cap) else 0
-    for d in range(max_low_k):
-        ci = np.flatnonzero(low_corners & (corner_k > d))
-        if ci.size == 0:
-            break
-        cj = corner_start[ci] + d
-        dots = np.einsum("ij,ij->i", fn_sorted[ci], fn_sorted[cj])
-        hit = dots >= cos_thresh
-        if np.any(hit):
-            acc[ci[hit]] += wn_sorted[cj[hit]]
+    c_idx = np.flatnonzero(crease_v[corner_verts])
+    if c_idx.size == 0:
+        return out_pos, out_nrm
 
-    # High-valence hub vertices (> 32 incident corners): BLAS matrix multiply per hub
-    high_idx = np.flatnonzero(counts > low_val_cap)
-    for u in high_idx:
-        s = int(starts[u])
-        k = int(counts[u])
-        sl = slice(s, s + k)
-        fn_g = fn_sorted[sl]
-        wn_g = wn_sorted[sl]
-        mask = (fn_g @ fn_g.T) >= cos_thresh
-        acc[sl] = mask.astype(np.float64) @ wn_g
+    c_verts = corner_verts[c_idx]
+    c_faces = c_idx // 3
+    order = np.argsort(c_verts, kind="quicksort")
+    v_sorted = c_verts[order]
+    f_sorted = c_faces[order]
 
-    al = np.linalg.norm(acc, axis=1)
+    change = np.empty(len(v_sorted), dtype=bool)
+    change[0] = True
+    change[1:] = v_sorted[1:] != v_sorted[:-1]
+    starts = np.flatnonzero(change)
+    counts = np.diff(np.append(starts, len(v_sorted)))
+
+    fn_sorted = np.column_stack((fnx[f_sorted], fny[f_sorted], fnz[f_sorted]))
+    wn_sorted = np.column_stack((wx[f_sorted], wy[f_sorted], wz[f_sorted]))
+    acc = np.empty((len(order), 3), dtype=np.float64)
+
+    # Valence-bucketed batched BLAS matmul for crease vertices (k <= 24), per-hub BLAS for > 24
+    for k in np.unique(counts):
+        k_int = int(k)
+        g_idx = np.flatnonzero(counts == k_int)
+        if k_int == 1:
+            idx1 = starts[g_idx]
+            acc[idx1] = wn_sorted[idx1]
+        elif k_int <= 24:
+            idx_2d = starts[g_idx, None] + np.arange(k_int, dtype=np.intp)[None, :]
+            fn_k = fn_sorted[idx_2d]
+            wn_k = wn_sorted[idx_2d]
+            dots = np.matmul(fn_k, fn_k.swapaxes(1, 2))
+            mask = (dots >= cos_thresh).astype(np.float64)
+            acc[idx_2d] = np.matmul(mask, wn_k)
+        else:
+            for u in g_idx:
+                s = int(starts[u])
+                sl = slice(s, s + k_int)
+                fn_g = fn_sorted[sl]
+                wn_g = wn_sorted[sl]
+                mask = (fn_g @ fn_g.T) >= cos_thresh
+                acc[sl] = mask.astype(np.float64) @ wn_g
+
+    al = np.sqrt(acc[:, 0] ** 2 + acc[:, 1] ** 2 + acc[:, 2] ** 2)
     good = al > 1e-12
     res_sorted = np.where(good[:, None], acc / np.where(good, al, 1.0)[:, None], fn_sorted)
-
-    out_nrm_f64 = np.empty((len(order), 3), dtype=np.float64)
-    out_nrm_f64[order] = res_sorted
-
-    out_pos = verts[corner_verts].astype(np.float32)
-    out_nrm = out_nrm_f64.astype(np.float32)
+    out_nrm[c_idx[order]] = res_sorted.astype(np.float32)
     return out_pos, out_nrm
 
 

@@ -24,8 +24,10 @@ import numpy as np
 from cad_adapters.kicad.sexpr import (
     Sym,
     child_val,
+    first_child,
     iter_children,
     parse_sexpr,
+    parse_sexpr_file,
     tag_name,
 )
 from cad_adapters.kicad.stackup import STACKUP_PRESETS, StackupLayer, StackupSpec
@@ -403,10 +405,7 @@ def _parse_net_field(
     name_to_net_id: Optional[Dict[str, int]] = None,
 ) -> Tuple[int, str]:
     """Handle both `(net 1 "GND")` and KiCad 10 `(net "GND")` or `(net 1)`."""
-    n = None
-    for ch in iter_children(node, "net"):
-        n = ch
-        break
+    n = first_child(node, "net")
     if not n or len(n) < 2:
         return 0, ""
     if len(n) >= 3 and isinstance(n[1], (int, float)):
@@ -435,7 +434,7 @@ def _parse_stackup(
     nominal_thickness: float,
     copper_roles: Optional[Dict[str, str]] = None,
 ) -> Tuple[StackupSpec, bool]:
-    tb_node = next(iter_children(tree, "title_block"), None)
+    tb_node = first_child(tree, "title_block")
     rough_map: Dict[str, float] = {}
     if tb_node is not None:
         for cm in iter_children(tb_node, "comment"):
@@ -449,8 +448,8 @@ def _parse_stackup(
                         except ValueError:
                             pass
 
-    setup = next(iter_children(tree, "setup"), None)
-    su_node = next(iter_children(setup, "stackup"), None) if setup else None
+    setup = first_child(tree, "setup")
+    su_node = first_child(setup, "stackup") if setup else None
     if su_node is not None:
         raw_layers: List[Tuple[str, str, Optional[float], float, float, str, str]] = []
         copper_set = set(copper_names)
@@ -675,16 +674,15 @@ def _fp_board_point(fx: float, fy: float, fp_rot_deg: float, lx: float, ly: floa
 def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
     """Parse any KiCad `.kicad_pcb` file into a complete `PCBGeometry` model."""
     p = Path(pcb_path).resolve()
-    text = p.read_text(encoding="utf-8")
-    tree = parse_sexpr(text, coerce_numbers=True)
+    tree = parse_sexpr_file(p, coerce_numbers=True)
 
     # 1. Board thickness & declared layers
-    gen_node = next(iter_children(tree, "general"), None)
+    gen_node = first_child(tree, "general")
     thick = float(child_val(gen_node, "thickness", 1.6) or 1.6) if gen_node else 1.6
 
     copper_names: List[str] = []
     copper_roles: Dict[str, str] = {}
-    layers_node = next(iter_children(tree, "layers"), None)
+    layers_node = first_child(tree, "layers")
     if layers_node:
         cu_items: List[Tuple[int, str, str]] = []
         for ch in layers_node[1:]:
@@ -784,8 +782,8 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                     outline_chains.append(ppts)
 
         elif t == "segment":
-            st = next(iter_children(item, "start"), None)
-            en = next(iter_children(item, "end"), None)
+            st = first_child(item, "start")
+            en = first_child(item, "end")
             w = float(child_val(item, "width", 0.25) or 0.25)
             ly = str(child_val(item, "layer", "F.Cu"))
             nid, nname = _parse_net_field(item, net_map, name_to_net_id)
@@ -793,9 +791,9 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                 tracks.append(TrackSeg(float(st[1]), float(st[2]), float(en[1]), float(en[2]), w, ly, nname, nid))
 
         elif t == "arc":
-            st = next(iter_children(item, "start"), None)
-            md = next(iter_children(item, "mid"), None)
-            en = next(iter_children(item, "end"), None)
+            st = first_child(item, "start")
+            md = first_child(item, "mid")
+            en = first_child(item, "end")
             w = float(child_val(item, "width", 0.25) or 0.25)
             ly = str(child_val(item, "layer", "F.Cu"))
             nid, nname = _parse_net_field(item, net_map, name_to_net_id)
@@ -810,10 +808,10 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                     tracks.append(TrackSeg(pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], w, ly, nname, nid))
 
         elif t == "via":
-            at = next(iter_children(item, "at"), None)
+            at = first_child(item, "at")
             sz = float(child_val(item, "size", 0.6) or 0.6)
             dr = float(child_val(item, "drill", 0.3) or 0.3)
-            ly_n = next(iter_children(item, "layers"), None)
+            ly_n = first_child(item, "layers")
             lys = tuple(str(v) for v in ly_n[1:]) if ly_n else ("F.Cu", "B.Cu")
             nid, nname = _parse_net_field(item, net_map, name_to_net_id)
             vtype = "through"
@@ -939,15 +937,15 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                 pnum = str(pd[1]) if len(pd) > 1 else ""
                 ptype = str(pd[2]) if len(pd) > 2 else "smd"
                 pshape = str(pd[3]) if len(pd) > 3 else "rect"
-                pat = next(iter_children(pd, "at"), None)
+                pat = first_child(pd, "at")
                 lx = float(pat[1]) if pat and len(pat) >= 3 else 0.0
                 ly = float(pat[2]) if pat and len(pat) >= 3 else 0.0
                 pang = float(pat[3]) if pat and len(pat) >= 4 else 0.0
                 bx, by = _fp_board_point(fx, fy, frot, lx, ly)
-                sz = next(iter_children(pd, "size"), None)
+                sz = first_child(pd, "size")
                 sx = float(sz[1]) if sz and len(sz) >= 2 else 0.5
                 sy = float(sz[2]) if sz and len(sz) >= 3 else sx
-                dr = next(iter_children(pd, "drill"), None)
+                dr = first_child(pd, "drill")
                 dx = dy = 0.0
                 if dr:
                     nums = [float(v) for v in dr[1:] if isinstance(v, (int, float))]
@@ -955,7 +953,7 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                         dx = dy = nums[0]
                     elif len(nums) >= 2:
                         dx, dy = nums[0], nums[1]
-                ly_n = next(iter_children(pd, "layers"), None)
+                ly_n = first_child(pd, "layers")
                 raw_lys = [str(v) for v in ly_n[1:]] if ly_n else [fp_layer]
                 exp_lys: List[str] = []
                 for rly in raw_lys:
@@ -970,7 +968,7 @@ def extract_pcb_geometry(pcb_path: Path | str) -> PCBGeometry:
                         exp_lys.append(rly)
                 pnid, pnname = _parse_net_field(pd, net_map, name_to_net_id)
                 rr_val = float(child_val(pd, "roundrect_rratio", 0.25) or 0.25)
-                off_n = next(iter_children(pd, "offset"), None)
+                off_n = first_child(pd, "offset")
                 off_x = float(off_n[1]) if off_n and len(off_n) >= 3 and isinstance(off_n[1], (int, float)) else 0.0
                 off_y = float(off_n[2]) if off_n and len(off_n) >= 3 and isinstance(off_n[2], (int, float)) else 0.0
                 pads.append(
