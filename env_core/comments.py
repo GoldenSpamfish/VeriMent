@@ -90,7 +90,7 @@ def _nums(v: Any, n: int) -> Optional[List[float]]:
 def _mark(m: Dict[str, Any]) -> Dict[str, Any]:
     """One mark on a drawing: its color and shape, and the parts under it."""
     out: Dict[str, Any] = {"tool": m.get("tool") if m.get("tool") in MARKS else "pen", "color": m.get("color") if m.get("color") in COLORS else "red"}
-    for k in ("text", "body"):
+    for k in ("text", "body", "near"):
         if m.get(k):
             out[k] = _line(m[k])
     if isinstance(m.get("parts"), list):
@@ -263,10 +263,10 @@ def _xyz(v: Any) -> str:
 
 
 def _say_mark(m: Dict[str, Any]) -> str:
-    parts = ", ".join(m.get("parts") or []) or "empty space"
+    parts = ", ".join(m.get("parts") or [])
     say = f"{m['color']} {MARKS[m['tool']]}" + (f" \"{m['text']}\"" if m.get("text") else "")
     say += f" from {m['from']['body']} at {_xyz(m['from']['xyz_mm'])}" if m.get("from") else ""
-    say += (" pointing at " if m["tool"] == "arrow" else " " if MARKS[m["tool"]].endswith("around") else " on ") + parts + (f" at {_xyz(m['xyz_mm'])}" if m.get("xyz_mm") else "")
+    say += ((" pointing at " if m["tool"] == "arrow" else " " if MARKS[m["tool"]].endswith("around") else " on ") + parts if parts else f", next to {m['near']}" if m.get("near") else ", on empty space") + (f" at {_xyz(m['xyz_mm'])}" if m.get("xyz_mm") else "")
     where = "along" if m["tool"] in ("pen", "loop") else "corners"
     return say + (f", {where} " + " ".join(_xyz(p)[:-3] for p in m["path_mm"]) + " mm" if m.get("path_mm") else "")
 

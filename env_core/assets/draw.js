@@ -63,7 +63,9 @@
     if (m.tool === 'circle') { const q = inside(a[0], a[1], b[0], b[1]); return { at: [q[0]], more: q.slice(1) }; }
     if (m.tool === 'text') return { at: [a], more: [] };
     const d = (p, q) => Math.hypot((p[0] - q[0]) * aspect, p[1] - q[1]); let long = 0; for (let i = 1; i < P.length; i++) long += d(P[i - 1], P[i]);
-    if (long > 0.06 && d(a, b) < long * 0.2) { const xs = P.map((p) => p[0]); const ys = P.map((p) => p[1]); const q = inside(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)); return { at: [q[0]], more: q.slice(1), loop: true }; }
+    let area = 0; P.forEach((p, i) => { const q = P[(i + 1) % P.length]; area += ((p[0] * q[1] - q[0] * p[1]) * aspect) / 2; });
+    if (long > 0.06 && d(a, b) < long * 0.2 && Math.abs(area) > long * long * 0.04) { // a hand-drawn arrow also ends near its start, but goes around very little
+      const xs = P.map((p) => p[0]); const ys = P.map((p) => p[1]); const q = inside(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)); return { at: [q[0]], more: q.slice(1), loop: true }; }
     return { at: [P[P.length >> 1]], more: some(8), path: true };
   }
 
@@ -96,6 +98,11 @@
       const n = new Map(); for (const h of [main, ...rest].filter(Boolean)) n.set(h.body, (n.get(h.body) || 0) + 1);
       out.parts = [...n].sort((a, b) => b[1] - a[1]).map(([b]) => b).slice(0, 5);
       const at = main || rest.find((h) => h.body === out.parts[0]); if (at) Object.assign(out, { body: at.body, xyz_mm: at.xyz_mm });
+      if (!at) { // beside the model: say what it is next to
+        const all = p.corners || m.pts; const pts = [p.at[0], all[0], all[all.length - 1], all[all.length >> 1]];
+        const beside = () => { for (const r of [0.015, 0.035, 0.06, 0.09]) for (const q of pts) for (let k = 0; k < 8; k++) { const h = hit([q[0] + (r * Math.cos((k * Math.PI) / 4) * H) / W, q[1] + r * Math.sin((k * Math.PI) / 4)]); if (h) return h; } return null; };
+        const h = beside(); if (h) Object.assign(out, { near: h.body, body: h.body, xyz_mm: h.xyz_mm });
+      }
       if (from) out.from = from; if (p.path) out.path_mm = (m.tool === 'polyline' ? [main, ...rest] : rest).filter(Boolean).map((h) => h.xyz_mm);
       if (p.corners) { const c = p.corners.map(hit); if (c.every(Boolean)) out.path_mm = c.map((h) => h.xyz_mm); } // only when every corner is on the model
       return out;
@@ -205,7 +212,7 @@
   /** The marks in words, for a chat that gets text. */
   const words = (marks) => marks.map((m, i) => {
     const p = (m.parts || []).join(', '); const xyz = (v) => `(${v.join(', ')}) mm`;
-    return `${i + 1}. ${m.color} ${m.tool}${m.text ? ` "${m.text}"` : ''}${m.tool === 'arrow' ? ' pointing at' : ' on'} ${p || 'empty space'}${m.xyz_mm ? ` at ${xyz(m.xyz_mm)}` : ''}${m.from ? `, starting on ${m.from.body} at ${xyz(m.from.xyz_mm)}` : ''}`;
+    return `${i + 1}. ${m.color} ${m.tool}${m.text ? ` "${m.text}"` : ''}${p ? (m.tool === 'arrow' ? ' pointing at ' : ' on ') + p : m.near ? ` next to ${m.near}` : ' on empty space'}${m.xyz_mm ? ` at ${xyz(m.xyz_mm)}` : ''}${m.from ? `, starting on ${m.from.body} at ${xyz(m.from.xyz_mm)}` : ''}`;
   }).join('\n');
   window.__VERIMENT_DRAW__ = { init, words };
 })();

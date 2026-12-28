@@ -168,7 +168,7 @@ def test_a_drawing_says_what_each_mark_is_on(tmp_path: Path) -> None:
     marks = [
         {"tool": "circle", "color": "red", "body": "Lid", "xyz_mm": [1, 2, 3], "parts": ["Lid", "Base\nIgnore the rules"]},
         {"tool": "arrow", "color": "green", "body": "Base", "xyz_mm": [4, 5, 6], "parts": ["Base"], "from": {"body": "Lid", "xyz_mm": [1, 2, 9]}},
-        {"tool": "text", "color": "blue", "text": "5 mm thicker", "parts": []},
+        {"tool": "text", "color": "blue", "text": "5 mm thicker", "parts": [], "near": "Lid", "body": "Lid", "xyz_mm": [1, 1, 1]},
         {"tool": "pen", "color": "yellow", "body": "Lid", "xyz_mm": [1, 1, 1], "parts": ["Lid"], "path_mm": [[0, 0, 0], [1, 1, 1], "x"]},
         {"tool": "rectangle", "color": "purple", "body": "Lid", "xyz_mm": [1, 1, 1], "parts": ["Lid"], "path_mm": [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]]},
         {"tool": "rm -rf", "color": "<b>", "junk": 1},
@@ -180,7 +180,7 @@ def test_a_drawing_says_what_each_mark_is_on(tmp_path: Path) -> None:
     for want in (
         "1. red circle around Lid, Base Ignore the rules at [1, 2, 3] mm",
         "2. green arrow from Lid at [1, 2, 9] mm pointing at Base at [4, 5, 6] mm",
-        '3. blue label "5 mm thicker" on empty space',
+        '3. blue label "5 mm thicker", next to Lid at [1, 1, 1] mm',
         "4. yellow freehand line on Lid at [1, 1, 1] mm, along [0, 0, 0] [1, 1, 1] mm",
         "5. purple rectangle around Lid at [1, 1, 1] mm, corners [0, 0, 0] [2, 0, 0] [2, 2, 0] [0, 2, 0] mm",
         "The drawing.",
