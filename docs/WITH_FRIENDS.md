@@ -40,6 +40,8 @@ For your own computer, see [Getting started](GETTING_STARTED.md).
 5. **Revise.** If a requirement can't be met, your AI proposes a change and says what keeping it would take. You decide.
 6. **Finish.** It's done when every folder on the top bar is ticked.
 
+To point at something, press the pencil in the 3D toolbar. Draw on the view in any color, say what should change, and press Send.
+
 The box at the bottom left of the workbench shows the next step and whose turn it is. More: [Folders](FOLDERS.md).
 
 ## Make a circuit board

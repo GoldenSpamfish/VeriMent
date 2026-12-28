@@ -93,6 +93,7 @@ WORKBENCH_HTML_PATH = ENV_CORE_DIR / "workbench.html"
 
 ALLOWED_ASSETS: Dict[str, Tuple[Path, str]] = {
     "guide_markdown.js": (ASSETS_DIR / "guide_markdown.js", "application/javascript; charset=utf-8"),
+    "draw.js": (ASSETS_DIR / "draw.js", "application/javascript; charset=utf-8"),
     "comments.js": (ASSETS_DIR / "comments.js", "application/javascript; charset=utf-8"),
     "views.js": (ASSETS_DIR / "views.js", "application/javascript; charset=utf-8"),
     "modes.js": (ASSETS_DIR / "modes.js", "application/javascript; charset=utf-8"),
