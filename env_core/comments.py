@@ -29,7 +29,10 @@ from typing import Any, Dict, List, Optional, Sequence
 MAX_TEXT = 8000
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
 MAX_MARKS = 40
-MARKS = {"pen": "line", "loop": "loop drawn around", "arrow": "arrow", "circle": "circle around", "text": "label"}  # what assets/draw.js can draw
+MARKS = {
+    "pen": "freehand line", "loop": "loop drawn around", "polyline": "straight-sided line", "polygon": "closed outline around",
+    "arrow": "arrow", "rectangle": "rectangle around", "circle": "circle around", "triangle": "triangle around", "text": "label",
+}  # what assets/draw.js can draw
 COLORS = ("red", "orange", "yellow", "green", "blue", "purple", "white", "black")
 STATUSES = ("open", "done", "resolved")  # an agent may say "done"; only the user resolves
 
@@ -97,7 +100,7 @@ def _mark(m: Dict[str, Any]) -> Dict[str, Any]:
     f = m.get("from") if isinstance(m.get("from"), dict) else {}
     if f.get("body") and _nums(f.get("xyz_mm"), 3):
         out["from"] = {"body": _line(f["body"]), "xyz_mm": _nums(f["xyz_mm"], 3)}
-    path = [p for p in (_nums(q, 3) for q in (m["path_mm"][:8] if isinstance(m.get("path_mm"), list) else [])) if p]
+    path = [p for p in (_nums(q, 3) for q in (m["path_mm"][:24] if isinstance(m.get("path_mm"), list) else [])) if p]
     if len(path) > 1:
         out["path_mm"] = path
     return out
@@ -263,8 +266,9 @@ def _say_mark(m: Dict[str, Any]) -> str:
     parts = ", ".join(m.get("parts") or []) or "empty space"
     say = f"{m['color']} {MARKS[m['tool']]}" + (f" \"{m['text']}\"" if m.get("text") else "")
     say += f" from {m['from']['body']} at {_xyz(m['from']['xyz_mm'])}" if m.get("from") else ""
-    say += {"arrow": " pointing at ", "loop": " ", "circle": " "}.get(m["tool"], " on ") + parts + (f" at {_xyz(m['xyz_mm'])}" if m.get("xyz_mm") else "")
-    return say + (", along " + " ".join(_xyz(p)[:-3] for p in m["path_mm"]) + " mm" if m.get("path_mm") else "")
+    say += (" pointing at " if m["tool"] == "arrow" else " " if MARKS[m["tool"]].endswith("around") else " on ") + parts + (f" at {_xyz(m['xyz_mm'])}" if m.get("xyz_mm") else "")
+    where = "along" if m["tool"] in ("pen", "loop") else "corners"
+    return say + (f", {where} " + " ".join(_xyz(p)[:-3] for p in m["path_mm"]) + " mm" if m.get("path_mm") else "")
 
 
 def describe(c: Dict[str, Any], live_dir: str | Path) -> str:

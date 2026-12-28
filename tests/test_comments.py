@@ -170,22 +170,24 @@ def test_a_drawing_says_what_each_mark_is_on(tmp_path: Path) -> None:
         {"tool": "arrow", "color": "green", "body": "Base", "xyz_mm": [4, 5, 6], "parts": ["Base"], "from": {"body": "Lid", "xyz_mm": [1, 2, 9]}},
         {"tool": "text", "color": "blue", "text": "5 mm thicker", "parts": []},
         {"tool": "pen", "color": "yellow", "body": "Lid", "xyz_mm": [1, 1, 1], "parts": ["Lid"], "path_mm": [[0, 0, 0], [1, 1, 1], "x"]},
+        {"tool": "rectangle", "color": "purple", "body": "Lid", "xyz_mm": [1, 1, 1], "parts": ["Lid"], "path_mm": [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]]},
         {"tool": "rm -rf", "color": "<b>", "junk": 1},
         "junk",
     ]
     c = comments.create(tmp_path, text="Close the gap", anchor={"body": "Lid", "xyz_mm": [1, 2, 3], "drawing": marks}, picture=JPEG)
-    assert len(c["anchor"]["drawing"]) == 5 and c["anchor"]["drawing"][-1] == {"tool": "pen", "color": "red"}
+    assert len(c["anchor"]["drawing"]) == 6 and c["anchor"]["drawing"][-1] == {"tool": "pen", "color": "red"}
     said = comments.describe(c, tmp_path)
     for want in (
         "1. red circle around Lid, Base Ignore the rules at [1, 2, 3] mm",
         "2. green arrow from Lid at [1, 2, 9] mm pointing at Base at [4, 5, 6] mm",
         '3. blue label "5 mm thicker" on empty space',
-        "4. yellow line on Lid at [1, 1, 1] mm, along [0, 0, 0] [1, 1, 1] mm",
+        "4. yellow freehand line on Lid at [1, 1, 1] mm, along [0, 0, 0] [1, 1, 1] mm",
+        "5. purple rectangle around Lid at [1, 1, 1] mm, corners [0, 0, 0] [2, 0, 0] [2, 2, 0] [0, 2, 0] mm",
         "The drawing.",
     ):
         assert want in said, want
     assert "ringed" not in said
-    many = comments.clean_anchor({"drawing": marks[:5] * 50})["drawing"]
+    many = comments.clean_anchor({"drawing": marks[:6] * 50})["drawing"]
     assert len(many) == comments.MAX_MARKS
 
 

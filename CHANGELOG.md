@@ -1,7 +1,7 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
-- **Draw on the model.** The pencil in the 3D toolbar takes a picture of the view to draw on: pen, arrow, circle and text in eight colors. Add a note and send it. Your AI gets the picture, and for every mark its color, the parts under it and where they are in the CAD.
+- **Draw on the model.** The pencil in the 3D toolbar takes a picture of the view to draw on: pen, polyline, arrow, rectangle, circle, triangle and text in eight colors. Hold Shift for squares and even angles. Add a note and send it. Your AI gets the picture, and for every mark its color, the parts under it and where they are in the CAD.
 
 ## v0.13.0 — 2026-12-27
 - **Git from the start.** Every project is in Git from the first time Veriment sees its `system.yaml`, with small CAD files and a first version saved. Projects that share an `interfaces.yaml` get one repository. Nothing is pushed. `env-init --no-git` still opts out.
