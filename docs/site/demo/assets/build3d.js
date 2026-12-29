@@ -4,9 +4,10 @@
   'use strict';
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const CSS = `
-#b3{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:22;display:flex;gap:6px;align-items:center;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:6px 10px;color:var(--ink);font-size:13px;width:min(560px,calc(100% - 24px))}#b3[hidden]{display:none}
+#b3{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:31;display:flex;gap:6px;align-items:center;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:6px 10px;color:var(--ink);font-size:13px;width:min(560px,calc(100% - 24px))}#b3[hidden]{display:none}
 #b3 button{border:0;background:none;color:var(--ink);font:inherit;min-width:32px;height:32px;border-radius:8px;cursor:pointer}#b3 button:hover{background:var(--raise)}#b3 button:disabled{opacity:.35}#b3 .go{background:var(--accent);color:#fff;font-size:14px}#b3 .go:hover{filter:brightness(1.08);background:var(--accent)}#b3 input{flex:1;min-width:60px;accent-color:var(--accent)}#b3 span{font-variant-numeric:tabular-nums;color:var(--ink2);white-space:nowrap}
-#b3say{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);z-index:21;pointer-events:none;background:var(--glass);border:1px solid var(--line);border-radius:9px;padding:6px 12px;font-size:13.5px;color:var(--ink);text-align:center;max-width:calc(100% - 40px)}#b3say:empty{display:none}#b3say b{font-weight:600}`;
+#b3say{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);z-index:21;pointer-events:none;background:var(--glass);border:1px solid var(--line);border-radius:9px;padding:6px 12px;font-size:13.5px;color:var(--ink);text-align:center;max-width:calc(100% - 40px)}#b3say:empty{display:none}#b3say b{font-weight:600}
+@media(max-width:860px){.modes.tooling.building #b3{bottom:calc(var(--sheet,0px) + 68px)!important}.modes.tooling.building #b3say{bottom:calc(var(--sheet,0px) + 126px)!important}}`;
   const ease = (t) => (t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t));
 
   /** bridge: vp(), host, spot(bodies|null) lights parts. on: {step(i), end()} */
@@ -254,8 +255,14 @@
       if (vp && vp._activeClipPlanes && vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
       if (vp && vp.requestRender) vp.requestRender();
     }
-    function stop() { running = false; play.textContent = '▶'; play.title = 'Play'; if (on.moving) on.moving(false); }
-    function start() { if (running) return; running = true; last = performance.now(); play.textContent = '⏸'; play.title = 'Pause'; if (on.moving) on.moving(true); requestAnimationFrame(tick); }
+    function syncPlay() {
+      const lbl = running ? 'Pause' : 'Play';
+      play.textContent = running ? '⏸' : '▶';
+      play.title = lbl;
+      play.setAttribute('aria-label', lbl);
+    }
+    function stop() { running = false; syncPlay(); if (on.moving) on.moving(false); }
+    function start() { if (running) return; running = true; last = performance.now(); syncPlay(); if (on.moving) on.moving(true); requestAnimationFrame(tick); }
     function tick(t) { if (!running) return; const d = Math.min(0.12, (t - last) / 1000); last = t; seek(now + d * rate); if (now >= total) { stop(); if (auto && at < R.steps.length - 1) on.step(at + 1); return; } requestAnimationFrame(tick); }
 
     return {

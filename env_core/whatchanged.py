@@ -26,6 +26,8 @@ from env_core import fast_yaml, waits
 HISTORY = "build_history.json"
 _LOCK = threading.Lock()
 _BUSY: Dict[str, threading.Thread] = {}
+_FAILED_MEASURES: Dict[str, float] = {}
+_FAILED_MEASURE_TTL_S = 60.0
 _CACHE_LOCK = threading.Lock()
 _BASE_CACHE: Dict[str, Tuple[Tuple[Any, ...], float, Optional[Dict[str, str]]]] = {}
 _COMPARE_CACHE: Dict[Tuple[str, str], Tuple[Tuple[Any, ...], float, Dict[str, Any]]] = {}
@@ -136,7 +138,7 @@ def _git_watch_sig(root: Path) -> Optional[Tuple[Any, ...]]:
 
 def _git(root: Path, *args: str, raw: bool = False) -> Any:
     try:
-        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=30)
+        r = subprocess.run(["git", "--no-optional-locks", "-c", "core.quotepath=off", "-C", str(root), *args], capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode:
@@ -421,6 +423,10 @@ def parts(root: Path, live_dir: Path, rev: str, *, prefix: Optional[str] = None)
             known: Dict[str, Any] = raw_known if isinstance(raw_known, dict) else {}
         except (OSError, ValueError):
             known = {}
+    from env_core.stl_cache import find_solidcraft_cli
+
+    has_cli = bool(find_solidcraft_cli())
+    now_mono = time.monotonic()
     out, todo = [], []
     for how, rel in files:
         if not rel.lower().endswith(".sc"):
@@ -432,9 +438,19 @@ def parts(root: Path, live_dir: Path, rev: str, *, prefix: Optional[str] = None)
             if a in known and z in known:
                 if known[a] and known[z]:
                     row["volume"] = [known[a]["volume"], known[z]["volume"]]
-            else:
-                todo.append((rel, a, z))
+            elif has_cli and a and z:
+                with _LOCK:
+                    a_failed = (now_mono - _FAILED_MEASURES.get(a, -1e9)) < _FAILED_MEASURE_TTL_S
+                    z_failed = (now_mono - _FAILED_MEASURES.get(z, -1e9)) < _FAILED_MEASURE_TTL_S
+                if not (a_failed or z_failed):
+                    todo.append((rel, a, z))
         out.append(row)
+
+    def _mark_failed(k: str) -> None:
+        with _LOCK:
+            if len(_FAILED_MEASURES) >= 256:
+                _FAILED_MEASURES.pop(next(iter(_FAILED_MEASURES)))
+            _FAILED_MEASURES[k] = time.monotonic()
 
     def work() -> None:
         updates: Dict[str, Any] = {}
@@ -457,9 +473,7 @@ def parts(root: Path, live_dir: Path, rev: str, *, prefix: Optional[str] = None)
                 os.replace(tmp, keep)
 
     def measure(rel: str, a: str, z: str, updates: Dict[str, Any]) -> None:
-        from env_core.stl_cache import find_solidcraft_cli
-
-        if not rel or not find_solidcraft_cli():
+        if not rel or not has_cli:
             return
         for k, data in ((a, _old(root, rev, rel, prefix=eff_prefix)), (z, (Path(root) / rel).read_bytes())):
             if not k or k in known or k in updates:
@@ -471,7 +485,10 @@ def parts(root: Path, live_dir: Path, rev: str, *, prefix: Optional[str] = None)
                     measured = _measure(q)
                     if measured is not None:
                         updates[k] = measured
+                    else:
+                        _mark_failed(k)
             except Exception:  # noqa: BLE001 - transient SolidCraft error; do not poison cache with None
+                _mark_failed(k)
                 continue
 
     busy = False

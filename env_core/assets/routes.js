@@ -75,7 +75,7 @@
         const dv = V[e.dir];
         if (dv) {
           let cx = ix; let cy = iy;
-          for (let s = 0; s < 4; s++) {
+          for (let s = 0; s < 16; s++) {
             cx += dv[0]; cy += dv[1];
             if (cx < 0 || cy < 0 || cx >= nx || cy >= ny) break;
             const q = cy * nx + cx;

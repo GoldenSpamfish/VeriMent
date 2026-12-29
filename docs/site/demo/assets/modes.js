@@ -22,7 +22,7 @@
 .modes #peekWrap{width:calc(100% - 20px)}
 .modes #cmPanel{position:static;width:auto;border:0;border-radius:0;background:none;flex:1;min-height:0}.modes #cmHead{display:none}.modes #cmNew{max-height:none;overflow:visible}.modes #cmPanel,.modes #cmList{overflow:visible}
 #mdFind{margin:8px;width:auto}
-#mdParts,#mdBody{overflow-y:auto;flex:1;min-height:0}
+#mdParts,#mdBody{overflow-y:auto;flex:1;min-height:0}#mdParts{padding-bottom:8px}#mdBody{padding-bottom:12px}
 #mdBody{overflow-wrap:anywhere;overflow-x:hidden}.modes #cmNew>.b:first-child,.modes.inDesign #cmBtn{display:none}
 .mdRow{display:flex;align-items:center;gap:4px;padding:0 6px 0 4px;min-height:26px}
 .mdRow:hover{background:var(--raise)}.mdRow.on{background:var(--pick)}.mdRow.off .mdName{color:var(--ink3);text-decoration:line-through}
@@ -35,10 +35,10 @@
 .mdBox h2{font-size:15px;margin:0 0 6px}.mdBox h3{font-size:13px;margin:12px 0 4px;color:var(--ink2)}
 .mdNote{color:var(--ink3);font-size:13px}
 .mdBtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.mdFacts{display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);gap:3px 12px;font-size:13px;margin:6px 0 0}.mdFacts dt{color:var(--ink3);min-width:0;overflow-wrap:anywhere}.mdFacts dd{margin:0;min-width:0;overflow-wrap:anywhere}.mdCp{border:0;background:none;color:var(--link);font:inherit;font-size:12px;padding:0 4px;margin-left:4px;border-radius:4px;cursor:pointer}.mdCp:hover{background:var(--raise)}
+.mdFacts{display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);gap:3px 12px;font-size:13px;margin:6px 0 0}.mdFacts dt{color:var(--ink3);min-width:0;overflow-wrap:anywhere}.mdFacts dd{margin:0;min-width:0;overflow-wrap:anywhere}.mdFacts dd.mdFactCp{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:normal}.mdFactVal{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mdCp{border:0;background:none;color:var(--link);font:inherit;font-size:12px;padding:0 4px;margin-left:0;border-radius:4px;cursor:pointer;flex-shrink:0;white-space:nowrap}.mdCp:hover{background:var(--raise)}
 .mdItem{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:9px 12px}
 .mdItem:hover{background:var(--raise)}.mdItem.on{background:var(--pick)}
-.mdHead{display:flex;gap:10px;align-items:baseline}.mdHead b{flex:1;min-width:0;overflow-wrap:anywhere}
+.mdHead{display:flex;gap:10px;align-items:baseline}.mdHead b{flex:1;min-width:0;overflow-wrap:anywhere}.mdChev{color:var(--ink3);font-size:12px;flex-shrink:0;width:10px;text-align:center}
 .mdSt{font-size:13px;color:var(--ink3);overflow-wrap:anywhere;line-height:1.4}.mdHead>.mdSt,.mdLinks .mdSt,.mdBand .mdSt{white-space:nowrap;flex-shrink:0}div.mdSt{margin-top:6px;white-space:normal}.mdSt.bad{color:var(--bad)}.mdSt.warn{color:var(--warn)}.mdSt.ok{color:var(--ok)}
 .mdMore{padding:2px 12px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
 .mdFind{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:4px;background:var(--panel);padding:7px 8px;margin-top:6px;font-size:13px}
@@ -84,13 +84,18 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 .mdTag{font-size:12px;font-weight:600;color:var(--link);margin-left:7px}.mdLinks .mdTag{margin-left:0;flex-shrink:0}.modes #mTb{overflow-x:auto;scrollbar-width:none}.modes .mb{flex-shrink:0;white-space:nowrap}.modes #mTb select{height:32px;max-width:150px;margin:auto 6px;border:1px solid transparent;border-radius:7px;background:none;color:var(--ink2);font-weight:500}.modes #mTb select.on{color:var(--ink);background:var(--pick)}
 .mdCount:empty{display:none}@media(min-width:861px){#shell.modes #topbar>.tbs{min-width:max-content}#shell.modes #topbar>.tbs:first-child{flex:0 0 auto;margin-right:14px}#shell.modes #mTb{flex:0 1 auto;min-width:0}}#mdArea{height:32px;max-width:170px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:0 8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#mdArea.on{border-color:var(--accent);background:var(--pick)}#mdArea[hidden]{display:none}
 .mdArea{margin:12px 0 2px;font-size:13px;color:var(--ink3)}
-.mdGrip{position:absolute;z-index:3;touch-action:none}.mdGrip.right{right:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.left{left:0;top:12px;bottom:12px;width:9px;cursor:ew-resize}.mdGrip.low{left:12px;right:12px;bottom:0;height:9px;cursor:ns-resize}.mdGrip::after{content:'';position:absolute;border-radius:2px;background:var(--ink3);opacity:.45;transition:background .12s}.mdGrip.right::after,.mdGrip.left::after{top:calc(50% - 18px);height:36px;width:3px;left:3px}.mdGrip.low::after{left:calc(50% - 18px);width:36px;height:3px;top:3px}.mdGrip:hover::after,.mdGrip:focus-visible::after,.mdGrip.on::after{background:var(--accent);opacity:1}.mdGrip.up{display:none;left:0;right:0;top:0;height:22px;cursor:ns-resize}.mdGrip.up::after{left:calc(50% - 24px);width:48px;height:4px;top:6px;opacity:.7}.mdGrip:focus-visible{outline:none}@media(max-width:860px){.mdGrip:not(.up){display:none}.modes:not(.tall) .mdGrip.up{display:block}.modes #mdTree,.modes #mdSide{max-width:none}}
+.mdGrip{position:absolute;z-index:3;touch-action:none}.mdGrip.right{right:0;top:12px;bottom:14px;width:9px;cursor:ew-resize}.mdGrip.left{left:0;top:12px;bottom:14px;width:9px;cursor:ew-resize}.mdGrip.low{left:0;right:0;bottom:0;height:14px;cursor:ns-resize;background:var(--panel);border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}.mdGrip::after{content:'';position:absolute;border-radius:2px;background:var(--ink3);opacity:.45;transition:background .12s}.mdGrip.right::after,.mdGrip.left::after{top:calc(50% - 18px);height:36px;width:3px;left:3px}.mdGrip.low::after{left:calc(50% - 18px);width:36px;height:3px;top:5px}.mdGrip:hover::after,.mdGrip:focus-visible::after,.mdGrip.on::after{background:var(--accent);opacity:1}.mdGrip.up{display:none;left:0;right:0;top:0;height:22px;cursor:ns-resize}.mdGrip.up::after{left:calc(50% - 24px);width:48px;height:4px;top:6px;opacity:.7}.mdGrip:focus-visible{outline:none}@media(max-width:860px){.mdGrip:not(.up){display:none}.modes:not(.tall) .mdGrip.up{display:block}.modes #mdTree,.modes #mdSide{max-width:none}}
 .modes #mdTree{container-type:inline-size}@container (max-width:262px){.mdMat{display:none}}.mdGroup.on{background:var(--pick)}
 /* The model fills the window. Everything else floats over it, and stays away until it is needed. */
-.modes #pane3d{left:0;right:0}.modes #mdTree,.modes #mdSide{top:12px;bottom:auto;border:1px solid var(--line);border-radius:12px;background:var(--glass);box-shadow:0 8px 28px rgba(0,0,0,.18);overflow:hidden;display:none}
+.modes #pane3d{left:0;right:0}.modes #mdTree,.modes #mdSide{top:12px;bottom:auto;border:1px solid var(--line);border-radius:12px;background:var(--glass);box-shadow:0 8px 28px rgba(0,0,0,.18);overflow:hidden;display:none;padding-bottom:14px}
 .modes #mdTree{left:12px;width:318px;max-height:calc(100% - 24px)}.modes #mdSide{right:12px;top:62px;width:344px;max-height:calc(100% - 74px)}
 .modes.treeOpen #mdTree,.modes.info #mdSide{display:flex}.modes.page #mdTree,.modes.page #mdSide{display:none}.modes #mdBody{overflow:auto}
-.modes #topbar{background:var(--panel)}.modes #mdPill{position:absolute;left:12px;top:12px;z-index:20;display:flex;gap:6px}.modes.treeOpen #mdPill,.modes.info #mdPill,.modes.page #mdPill{display:none}.modes.hasView #mdPill{left:132px;top:12px}#mdPill button{height:34px;padding:0 13px;border:1px solid var(--line);border-radius:17px;background:var(--glass);font-size:13px;font-weight:600}#mdPill button:hover{background:var(--raise)}#mdPill .bad{color:var(--bad)}#mdPill .warn{color:var(--warn)}
+.modes #topbar{background:var(--panel)}.modes #mdPill{position:absolute;left:12px;top:12px;z-index:20;display:flex;gap:6px}.modes.treeOpen #mdPill,.modes.info #mdPill,.modes.page #mdPill,.modes.viewPage #mdPill{display:none}.modes.hasView #mdPill{left:132px;top:12px}#mdPill button{height:34px;padding:0 13px;border:1px solid var(--line);border-radius:17px;background:var(--glass);font-size:13px;font-weight:600}#mdPill button:hover{background:var(--raise)}#mdPill .bad{color:var(--bad)}#mdPill .warn{color:var(--warn)}
+@media(min-width:861px){.modes.viewPage.info #mdView{right:calc(var(--sideW,344px) + 24px)}.modes.hasNext:not(.page):not(.hasView):not(.tooling):not(.drawing):not(.comparing):not(.cmFloat):not(.flagOpen):not(.stepPlay) #mdTree{max-height:calc(100% - var(--nextH,72px) - 34px)}}
+.modes.page #mdNext,.modes.hasView:not(.swap) #mdNext,.modes.tooling #mdNext,.modes.drawing #mdNext,.modes.comparing #mdNext,.modes.cmFloat #mdNext,.modes.hasBar #mdNext,.modes.flagOpen #mdNext,.modes.stepPlay #mdNext{display:none}
+.drawing .inBar,.drawing #inMs,.drawing #mdNext,.drawing #peekWrap,.drawing #mdCmDock{display:none!important}
+.modes.cmFloat #mdCmDock{position:absolute;top:62px;right:12px;width:min(360px,calc(100% - 24px));max-height:calc(100% - 74px);z-index:38;background:var(--glass);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.22);display:flex;flex-direction:column;overflow:hidden}
+.modes.cmFloat #cmHead{display:flex}.modes.cmFloat #cmPanel{overflow-y:auto;flex:1;min-height:0}
 .modes #pane3d .ftr{border-radius:11px;padding:4px}.modes #pane3d .ftr .fl{height:32px;display:inline-flex;align-items:center;justify-content:center}.modes #pane3d .ftr .fl[hidden],.modes #pane3d .ftr .fl.hi{display:none}
 .mdIc::before,#ctB:not(.on)::before,#msB::before{content:'';width:18px;height:18px;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}.modes .mdIc,.modes #ctB:not(.on),.modes #msB{font-size:0!important;width:34px;padding:0!important}
 #ctB{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 20L20 4'/%3E%3C/svg%3E")}#msB{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l3 3M13 6l2 2'/%3E%3C/svg%3E")}
@@ -123,9 +128,12 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 @media(prefers-reduced-motion:reduce){#mdLoad>i{animation:none}}
 @media(max-width:860px){
 #shell.modes #topbar{height:auto;flex-wrap:wrap;padding-bottom:0}#shell.modes #mTb{order:3;width:100%;overflow-x:auto;scrollbar-width:none}#shell.modes #mTb .mb{flex:0 0 auto;justify-content:center;height:40px}
-.modes #mdSide{left:8px;right:8px;width:auto;top:auto;bottom:8px;max-height:38%;padding-top:14px}.modes.building #b3{bottom:calc(var(--sheet,0px) + 10px)!important}.modes.building #b3say{bottom:calc(var(--sheet,0px) + 68px)!important}.modes #mdPill,.modes.hasView #mdPill{left:8px;top:58px}
+.modes #mdSide{left:8px;right:8px;width:auto;top:auto;bottom:8px;max-height:38%;padding-top:14px;padding-bottom:0}.modes.building #b3{bottom:calc(var(--sheet,0px) + 10px)!important}.modes.building #b3say{bottom:calc(var(--sheet,0px) + 68px)!important}.modes #mdPill,.modes.hasView #mdPill{left:8px;top:58px}
 .modes.tall #mdSide{top:8px;max-height:none!important}
-.modes #mdTree{left:8px;top:8px;width:min(318px,calc(100% - 16px));max-height:calc(100% - 16px);z-index:45}
+html body #shell.modes #mdTree{left:8px;top:52px;width:min(300px,calc(100% - 16px));max-height:min(54dvh,calc(100% - 128px));z-index:45;padding-bottom:0}
+html body #shell.modes #mdSide #mdBody{padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
+html body #shell.modes #mdTree #mdParts{padding-bottom:16px}
+.modes.cmFloat #mdCmDock{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:62%}
 .modes #mdTreeB{display:inline-flex}.modes #peekWrap{display:none}.modes #hoverChip{display:none}
 .mdName{padding:9px 0;font-size:14px}.mdEye{visibility:visible;padding:8px}.modes .bt{min-height:40px}#mdExp span{display:none!important}.modes #pane3d .ftr{top:8px;right:8px}#mdExp input{width:74px}.modes #topbar{padding:0 8px}
 .modes.hasView:not(.swap):not(.page) #mdInfoV{top:10px;right:8px;min-height:30px;height:30px;padding:0 9px;font-size:12.5px}
@@ -229,7 +237,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const body = el('div'); body.id = 'mdBody';
     side.append(body);
     bridge.main.append(tree, side);
-    const dock = el('div'); // the comments panel lives here
+    const dock = el('div'); dock.id = 'mdCmDock'; // the comments panel lives here
     let nav = null;
 
     const S = {
@@ -329,6 +337,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
     addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '') && document.activeElement.type !== 'range') return;
+      if (shell.classList.contains('cmFloat')) { e.preventDefault(); closeCmFloat(); return; }
       if (document.getElementById('mdMenu') || pop || !more.hidden || (INS && (INS.measuring() || INS.cutting()))) return;
       clearAll();
     });
@@ -347,17 +356,27 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (vp) for (const r of vp._bodyRecords || []) if (!r.isPrevGhost) vp._applyBodyVisualState(r);
     }
 
+    function syncPanelBtns() {
+      const tOn = shell.classList.contains('treeOpen');
+      treeB.classList.toggle('on', tOn);
+      treeB.setAttribute('aria-pressed', String(tOn));
+      const iOn = shell.classList.contains('info');
+      infoB.classList.toggle('on', iOn);
+      infoB.setAttribute('aria-pressed', String(iOn));
+      infoV.classList.toggle('on', iOn);
+      infoV.setAttribute('aria-pressed', String(iOn));
+    }
     /** Show or hide the details card. Each tab decides whether it needs it, and the person can always change that. */
     function info(on) {
       if (on && innerWidth <= 860 && shell.classList.contains('treeOpen')) {
         shell.classList.remove('treeOpen');
-        treeB.classList.remove('on');
       }
-      requestAnimationFrame(() => barNow()); shell.classList.toggle('info', !!on); infoB.classList.toggle('on', !!on); infoV.classList.toggle('on', !!on); aside();
+      requestAnimationFrame(() => barNow()); shell.classList.toggle('info', !!on); syncPanelBtns(); aside();
     }
     /** Keep the model in the middle of whatever space the floating panels leave, and small enough to fit there. */
     const cam = { dx: 0, dy: 0, zoom: 1, key: '', run: 0, fx: 1, fy: 1, fit: 1 };
     function aside() {
+      if (side.offsetWidth) shell.style.setProperty('--sideW', `${side.offsetWidth}px`);
       const vp = bridge.vp(); const c = vp && vp.camera; if (!c || !c.setViewOffset) return;
       const w = bridge.host.clientWidth; const h = bridge.host.clientHeight; if (!w || !h) return;
       const inset = shell.classList.contains('hasView') && !shell.classList.contains('swap');
@@ -385,9 +404,16 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     function grip(panel, name, edge) {
       const g = el('div', `mdGrip ${edge}`); g.tabIndex = 0; g.setAttribute('role', 'separator'); g.setAttribute('aria-label', `Resize ${name}`); g.title = 'Drag to resize. Double-click to reset';
       const key = `veriment_size_${panel.id}_${edge}`; const up = edge === 'up'; const tall = up || edge === 'low'; const prop = tall ? 'maxHeight' : 'width'; // `up` is the top edge of the sheet in a narrow window
-      const room = () => (up ? bridge.host.clientHeight - 90 : tall ? bridge.host.clientHeight - panel.offsetTop - 12 : Math.min(720, bridge.host.clientWidth * 0.6));
+      const room = () => {
+        if (up) return bridge.host.clientHeight - 90;
+        if (tall) {
+          const nextPad = panel === tree && shell.classList.contains('hasNext') && nextB && !nextB.hidden && nextB.offsetHeight ? nextB.offsetHeight + 22 : 0;
+          return bridge.host.clientHeight - panel.offsetTop - 12 - nextPad;
+        }
+        return Math.min(720, bridge.host.clientWidth * 0.6);
+      };
       const set = (v) => { const n = Math.round(Math.min(room(), Math.max(up ? 90 : tall ? 120 : 190, v))); panel.style[prop] = `${n}px`; aside(); return n; };
-      const mine = () => small.matches === up; const load = () => { if (!mine()) { if (prop !== 'maxHeight' || up) panel.style[prop] = ''; return; } const v = store(key); panel.style[prop] = v ? `${up ? Math.min(v, room()) : v}px` : ''; }; if (mine()) load(); small.addEventListener('change', () => { if (mine()) requestAnimationFrame(load); else load(); });
+      const mine = () => small.matches === up; const load = () => { if (!mine()) { if (prop !== 'maxHeight' || up || panel !== side) panel.style[prop] = ''; return; } const v = store(key); panel.style[prop] = v ? `${up ? Math.min(v, room()) : v}px` : ''; }; if (mine()) load(); small.addEventListener('change', () => { if (mine()) requestAnimationFrame(load); else load(); });
       g.onpointerdown = (e) => {
         e.preventDefault(); g.setPointerCapture(e.pointerId); dragging = true; g.classList.add('on');
         const x = e.clientX; const y = e.clientY; const w0 = panel.offsetWidth; const h0 = panel.offsetHeight; let n = 0; let gone = false;
@@ -625,7 +651,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (owner && owner.bodies.length > 1 && !fromTree) S.open.add(owner.name);
       if (S.mode === 'design') info(!!S.picked && !small.matches);
       drawings.hidden = !!(S.picked || S.group);
-      if (fromTree) { if (innerWidth <= 860) { shell.classList.remove('treeOpen'); const tb = document.getElementById('mdTreeB'); if (tb) tb.classList.remove('on'); } const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
+      if (fromTree) { if (innerWidth <= 860) { shell.classList.remove('treeOpen'); syncPanelBtns(); } const vp = bridge.vp(); if (vp && vp._selectedMarker) vp._selectedMarker.visible = false; bridge.select(p); }
       S.scroll = !fromTree;
       if (S.mode === 'wiring' && S.picked && !fromTree) { const id = harnessOf(S.picked); if (id) { S.picked = ''; if (S.openItem !== id) { toSheet(id); if (D) D.pick('link', id); pickIn('link', id); } else info(true); return; } }
       if (S.mode === 'build' && S.asm && S.asm.steps && !fromTree) { const k = S.asm.steps.findIndex((q) => q.screws.some((x) => x.body === S.picked)); S.screw = k >= 0 ? S.picked : ''; if (k >= 0 && k !== S.step) toStep(k); else { if (S.step >= 0) lightStep(); else repaint(); drawTree(); drawBuild(); } return; }
@@ -652,8 +678,12 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     function facts(pairs) {
       const d = el('dl', 'mdFacts');
       for (const [k, v, cp] of pairs) if (v) {
-        const dd = el('dd', '', v);
-        if (cp) { const c = btn('Copy', () => copyText(typeof cp === 'string' ? cp : v, k.toLowerCase()), 'mdCp'); c.title = `Copy ${k.toLowerCase()}`; dd.append(c); }
+        const dd = el('dd', cp ? 'mdFactCp' : '');
+        if (cp) {
+          const val = el('span', 'mdFactVal', v); val.title = v;
+          const c = btn('Copy', () => copyText(typeof cp === 'string' ? cp : v, k.toLowerCase()), 'mdCp'); c.title = `Copy ${k.toLowerCase()}`;
+          dd.append(val, c);
+        } else dd.textContent = v;
         d.append(el('dt', '', k), dd);
       }
       return d;
@@ -996,9 +1026,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const visible = qStr ? q.items.filter((r) => `${r.id} ${r.name} ${r.target} ${r.group} ${r.says || ''} ${r.check || ''}`.toLowerCase().includes(qStr)) : q.items;
       const row = (r) => {
         const key = `req:${r.id}`; const on = S.openItem === key;
-        const it = el('button', `mdItem${on ? ' on' : ''}`); const hd = el('div', 'mdHead');
-        hd.append(el('b', '', r.name), el('span', `mdSt ${rTone(r)}`, r.word)); it.append(hd, el('div', 'mdNote', r.target));
-        it.onclick = () => { S.openItem = on ? '' : key; const at = body.scrollTop; drawChecks(); body.scrollTop = at; };
+        const it = el('button', `mdItem${on ? ' on' : ''}`); it.setAttribute('aria-expanded', String(on)); const hd = el('div', 'mdHead');
+        hd.append(el('span', 'mdChev', on ? '▾' : '▸'), el('b', '', r.name), el('span', `mdSt ${rTone(r)}`, r.word)); it.append(hd, el('div', 'mdNote', r.target));
+        it.onclick = () => { S.openItem = on ? '' : key; const at = body.scrollTop; drawChecks(); body.scrollTop = at; if (S.openItem === key) requestAnimationFrame(() => { const onEl = body.querySelector('.mdItem.on'); const det = onEl && onEl.nextElementSibling; const tgt = det && det.classList.contains('mdMore') ? det : onEl; if (tgt) tgt.scrollIntoView({ block: 'nearest' }); }); };
         if (!on) return [it];
         const more = el('div', 'mdMore');
         if (r.says) more.append(el('div', '', r.says));
@@ -1068,14 +1098,28 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (!ran) { if (reqs().total) top.replaceChildren(acts, computeBox()); host.append(reqList(cq)); }
       host.append(top, ...(showing ? [] : res));
       const item = (k) => {
-        const it = el('button', `mdItem${S.openItem === k.check_id ? ' on' : ''}`);
+        const open = S.openItem === k.check_id;
+        const it = el('button', `mdItem${open ? ' on' : ''}`);
+        it.setAttribute('aria-expanded', String(open));
         const hd = el('div', 'mdHead');
-        hd.append(el('b', '', plainCheck(k)), el('span', `mdSt ${TONE[k.status] || ''}`, k.findings.length ? plural(k.findings.length, 'finding') : WORD[k.status] || k.status));
+        hd.append(el('span', 'mdChev', open ? '▾' : '▸'), el('b', '', plainCheck(k)), el('span', `mdSt ${TONE[k.status] || ''}`, k.findings.length ? plural(k.findings.length, 'finding') : WORD[k.status] || k.status));
         it.title = k.title;
         it.append(hd);
         if (k.outdated) it.append(el('div', 'mdNote', k.outdated.sure ? 'The CAD has changed since. Run it again.' : 'May be from older CAD'));
-        it.onclick = () => { S.openItem = S.openItem === k.check_id ? '' : k.check_id; const at = body.scrollTop; drawChecks(); body.scrollTop = at; showCheck(); };
-        return S.openItem === k.check_id ? [it, checkDetail(k)] : [it];
+        it.onclick = () => {
+          S.openItem = open ? '' : k.check_id;
+          const at = body.scrollTop;
+          drawChecks();
+          body.scrollTop = at;
+          showCheck();
+          if (S.openItem === k.check_id) requestAnimationFrame(() => {
+            const onEl = body.querySelector('.mdItem.on');
+            const det = onEl && onEl.nextElementSibling;
+            if (det && det.classList.contains('mdMore')) det.scrollIntoView({ block: 'nearest' });
+            else if (onEl) onEl.scrollIntoView({ block: 'nearest' });
+          });
+        };
+        return open ? [it, checkDetail(k)] : [it];
       };
       const section = (title, list) => { if (list.length) host.append(el('div', 'mdSec', title), ...list.flatMap(item)); };
       if (cf !== 'reqs') {
@@ -1371,11 +1415,22 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       return out;
     }
 
+    function resolveFindingBodies(f) {
+      if (f.bodies && f.bodies.length) return f.bodies;
+      const ent = String(f.entity || '').trim();
+      if (!ent) return [];
+      const low = ent.toLowerCase();
+      for (const p of S.parts) {
+        if (p.name && p.name.toLowerCase() === low) return p.bodies || [];
+        for (const b of p.bodies || []) if (b.toLowerCase() === low) return [b];
+      }
+      return [];
+    }
     function showCheck() {
       const k = ((S.checks || {}).checks || []).find((x) => x.check_id === S.openItem);
       const bad = new Set();
       const all = [];
-      for (const f of k ? k.findings : []) for (const b of f.bodies) { all.push(b); if (/FAIL|CRIT|ERROR/i.test(f.severity)) bad.add(b); }
+      for (const f of k ? k.findings : []) for (const b of resolveFindingBodies(f)) { all.push(b); if (/FAIL|CRIT|ERROR/i.test(f.severity)) bad.add(b); }
       show(all, 'warn');
       for (const b of bad) if (marks.has(b)) marks.set(b, (isLight() ? LIGHT : COLORS).fail);
       repaint();
@@ -1429,21 +1484,39 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         more.append(d);
       }
       for (const f of k.findings) {
-        const n = el(f.bodies.length ? 'button' : 'div', 'mdFind');
+        const fbodies = resolveFindingBodies(f);
+        const n = el('button', 'mdFind');
+        n.type = 'button';
+        n.setAttribute('aria-pressed', 'false');
         const msg = el('div', 'mdClamp', f.message);
-        n.append(el('b', '', f.bodies.length === 1 && whole(f.entity, f.bodies[0]) ? called(f.bodies[0]) : f.entity), msg);
+        n.append(el('b', '', fbodies.length === 1 && whole(f.entity, fbodies[0]) ? called(fbodies[0]) : f.entity), msg);
         n.title = f.entity;
-        if (f.bodies.length) spots.push(n); else { n.style.cursor = 'pointer'; n.onclick = () => msg.classList.toggle('mdClamp'); }
+        if (fbodies.length) spots.push(n);
         if (f.fix) n.append(el('div', 'mdNote', `Fix: ${f.fix}`));
-        if (f.bodies.length) n.onclick = () => {
-          at = spots.indexOf(n);
-          for (const o of more.querySelectorAll('.mdFind.on')) o.classList.remove('on');
-          n.classList.add('on');
-          msg.classList.remove('mdClamp');
-          show(f.bodies, /FAIL|CRIT|ERROR/i.test(f.severity) ? 'fail' : 'warn', !f.xyz_mm);
-          if (f.xyz_mm) point(f.xyz_mm);
+        n.onclick = () => {
+          const wasOn = n.classList.contains('on');
+          for (const o of more.querySelectorAll('.mdFind.on')) { o.classList.remove('on'); o.setAttribute('aria-pressed', 'false'); }
+          if (fbodies.length) {
+            if (wasOn) {
+              at = -1;
+              msg.classList.add('mdClamp');
+              showCheck();
+            } else {
+              at = spots.indexOf(n);
+              n.classList.add('on');
+              n.setAttribute('aria-pressed', 'true');
+              msg.classList.remove('mdClamp');
+              show(fbodies, /FAIL|CRIT|ERROR/i.test(f.severity) ? 'fail' : 'warn', !f.xyz_mm);
+              if (f.xyz_mm) point(f.xyz_mm);
+            }
+          } else {
+            const onNow = !wasOn;
+            n.classList.toggle('on', onNow);
+            n.setAttribute('aria-pressed', String(onNow));
+            msg.classList.toggle('mdClamp', !onNow);
+          }
         };
-        const w = el('div', 'mdF1'); w.append(n, tell('check', k.check_id, plainCheck(k), `${f.entity}: ${f.message}`, f.bodies)); more.append(w);
+        const w = el('div', 'mdF1'); w.append(n, tell('check', k.check_id, plainCheck(k), `${f.entity}: ${f.message}`, fbodies)); more.append(w);
       }
       if (!k.findings.length || k.findings.length > 1) more.append(tell('check', k.check_id, plainCheck(k), k.summary || k.title, []));
       if (k.when) more.append(el('div', 'mdNote', `Checked ${new Date(k.when).toLocaleString()}${k.ran_on ? ` on ${k.ran_on}` : ''}`));
@@ -1635,7 +1708,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const box = el('div', 'mdBox'); box.append(el('h2', '', 'Fasteners')); const spot1 = (l) => { lightStep(); const on1 = isLight() ? LIGHT.show : PICKED; for (const b of l) marks.set(b, on1); repaint(); };
       for (const g of groups.values()) {
         const f = el('div', 'mdFast'); const top = btn('', () => { S.screw = S.screw === g.x.body ? '' : g.x.body; spot1([...g.all, ...g.raw]); }, 'mdFastTop'); const w = el('div'); w.append(el('b', '', `${g.all.length} × ${A.named(g.x)}`)); const say = [g.x.bit, g.x.torque ? `${g.x.torque} N·m` : '', { metal: 'into tapped metal', insert: 'into a brass insert', plastic: 'cuts its own thread' }[g.x.kind === 'screw' ? q.thread : ''] || ''].filter(Boolean).join(', '); if (say) w.append(el('div', 'mdNote', say)); top.append(w, A.fastener(g.x)); f.append(top);
-        if (g.h.length) { const p = el('div', 'mdThru'); g.h.forEach((n, i) => { const last = i === g.h.length - 1; const bs = (S.parts.find((z) => z.name === n) || { bodies: [n] }).bodies; const c = btn('', () => spot1(bs), ''); const sw = el('i', 'mdSw'); sw.style.background = bs.map((z) => paint.get(z)).find(Boolean) || 'var(--ink3)'; c.append(sw, el('span', '', partName(n))); p.append(el('em', '', g.h.length === 1 ? 'in' : last ? 'into' : i ? 'and' : 'through'), c); }); f.append(p); }
+        if (g.h.length) { const p = el('div', 'mdThru'); g.h.forEach((n, i) => { const last = i === g.h.length - 1; const bs = (S.parts.find((z) => z.name === n) || { bodies: [n] }).bodies; const c = btn('', () => spot1(bs), ''); const sw = el('i', 'mdSw'); sw.style.background = bs.map((z) => paint.get(z)).find(Boolean) || 'var(--ink3)'; c.append(sw, el('span', '', partName(n))); if (i) p.append(document.createTextNode(' ')); p.append(el('em', '', g.h.length === 1 ? 'in' : last ? 'into' : i ? 'and' : 'through'), document.createTextNode(' '), c); }); f.append(p); }
         box.append(f);
       }
       return box;
@@ -1657,7 +1730,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         if (later.length) {
           const names = new Map(); for (const b of later) { const n = called(b); names.set(n, [...(names.get(n) || []), b]); }
           w.append(el('div', 'mdNote', B3 && !B3.around ? 'These wires go around parts that join later.' : 'The see-through parts join later. The wires go around them.'));
-          const c = el('div', 'mdThru'); for (const [n, bs] of [...names].slice(0, 3)) c.append(btn(n, () => { lightStep(); for (const b of bs) marks.set(b, isLight() ? LIGHT.show : PICKED); repaint(); }, '')); if (names.size > 3) c.append(el('span', 'mdNote', `and ${names.size - 3} more`)); w.append(c);
+          const c = el('div', 'mdThru'); for (const [n, bs] of [...names].slice(0, 3)) { if (c.childNodes.length) c.append(document.createTextNode(' ')); c.append(btn(n, () => { lightStep(); for (const b of bs) marks.set(b, isLight() ? LIGHT.show : PICKED); repaint(); }, '')); } if (names.size > 3) c.append(document.createTextNode(' '), el('span', 'mdNote', `and ${names.size - 3} more`)); w.append(c);
           if (B3) w.append(btn(B3.around ? 'Hide them' : 'Show them', () => { B3.around = !B3.around; B3.step(S.step, false); lightStep(); drawBuild(); }, 'bt gh'));
         } for (const h of q.wires) { const f = el('div', 'mdFind'); f.append(el('b', '', h.id)); const ol = el('ol'); ol.style.cssText = 'margin:6px 0 0;padding-left:20px'; for (const o of h.order) ol.append(el('li', '', o)); if (h.order.length) f.append(ol); for (const x of h.issues) f.append(el('div', 'mdNote', x.text)); f.append(btn('Pins and plugs', () => { S.openItem = h.id; go('wiring'); toSheet(h.id); if (D) D.pick('link', h.id); pickIn('link', h.id); }, 'bt gh')); w.append(f); } body.append(w); }
       const foot = el('div', 'mdBox'); if (q.robot || q.robot_ok) foot.append(el('div', 'mdNote', q.robot_ok ? 'A robot could do this step. That is an estimate from reach, size and flat faces.' : `Not for a robot: ${q.robot || (q.wires.length ? 'wires bend' : q.do.length ? 'it includes handwork' : 'its tools don\'t reach every screw')}.`));
@@ -1675,7 +1748,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
     function drawBuild() {
       const a = S.asm; const on1 = !!(a && a.steps && a.steps.length && !S.guideOn);
-      shell.classList.toggle('building', on1); treeB.textContent = on1 ? 'Steps' : 'Parts';
+      shell.classList.toggle('building', on1); shell.classList.toggle('stepPlay', on1 && S.step >= 0); treeB.textContent = on1 ? 'Steps' : 'Parts';
       if (!a && !S.guideOn) { const w1 = el('div', 'mdBox'); w1.append(waiting('plan', S.asmWait ? 'Measuring where tools fit' : 'Reading the build plan')); body.replaceChildren(w1); if (!S.asmWait) loadPlan(); return Promise.resolve(); }
       if (!on1) { if (B3) B3.close(); return drawGuide(); }
       body.replaceChildren(); if (S.step < 0) planOverview(); else planStep(); return Promise.resolve();
@@ -2028,7 +2101,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const W = 16; const wide = Math.min(6, Math.max(...t.commits.map((c) => c.wide))); const x = (n) => 10 + Math.min(n, 5) * W; const NS = 'http://www.w3.org/2000/svg'; const s = (tag, at) => { const n = document.createElementNS(NS, tag); for (const k in at) n.setAttribute(k, at[k]); return n; };
       const list = el('div', 'mdVer'); list.style.setProperty('--g', `${x(wide - 1) + 12}px`); const row = new Map(); const at = new Map(t.commits.map((c, i) => [c.id, i]));
       const few = !S.treeAll && t.commits.length > 24 ? t.commits.slice(0, 24) : t.commits;
-      if (t.dirty || (S.changes && S.changes.git.files || []).some((f) => /\.sc$/i.test(f.path))) { const h = t.commits.find((c) => c.here) || t.commits[0]; const r = btn('', () => { S.openItem = 'now'; compareCad(h.id, 'now', 'now'); }, `mdV now${S.openItem === 'now' ? ' on' : ''}`); r.append(el('b', '', 'Not saved yet'), el('div', 'mdNote', 'CAD changes since the last commit')); list.append(r); if (S.openItem === 'now' && S.cmp) list.append(cadRows()); }
+      if (t.dirty || (S.changes && S.changes.git && S.changes.git.files || []).some((f) => /\.sc$/i.test(f.path))) { const h = t.commits.find((c) => c.here) || t.commits[0]; const r = btn('', () => { S.openItem = 'now'; compareCad(h.id, 'now', 'now'); }, `mdV now${S.openItem === 'now' ? ' on' : ''}`); r.append(el('b', '', 'Not saved yet'), el('div', 'mdNote', 'CAD changes since the last commit')); list.append(r); if (S.openItem === 'now' && S.cmp) list.append(cadRows()); }
       few.forEach((c) => {
         const open = S.openItem === c.id; const cad = c.cad.length > 0 || (c.from.length > 1); const r = btn('', () => { if (S.openItem === c.id) { S.openItem = ''; endCompare(); drawChanges(); return; } S.openItem = c.id; if (cad && c.from.length) compareCad(c.from[0], c.id, c.id); else { endCompare(); drawChanges(); } }, `mdV${open ? ' on' : ''}${cad ? ' cad' : ''}`);
         const tags = el('span', 'mdTags'); for (const q of c.refs) { const g = el('span', c.here ? 'here' : '', q); tags.append(g); }
@@ -2077,14 +2150,15 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         }, 4000);
       }
       body.append(...sharing(line), ...oldLinks(c.links));
-      if (c.outdated.length) {
+      const outdatedList = c.outdated || [];
+      if (outdatedList.length) {
         const box = el('div', 'mdBox');
-        const sure = c.outdated.filter((o) => o.sure).length;
-        box.append(el('h2', '', 'Checks to run again'), el('div', 'mdNote', sure === c.outdated.length ? 'The CAD changed after these ran.' : 'The CAD files are newer than these results, so they may not match.'));
-        box.append(...c.outdated.map((o) => btn(plainCheck(o), () => { S.openItem = o.check_id; go('checks'); }, 'mdFind')));
+        const sure = outdatedList.filter((o) => o.sure).length;
+        box.append(el('h2', '', 'Checks to run again'), el('div', 'mdNote', sure === outdatedList.length ? 'The CAD changed after these ran.' : 'The CAD files are newer than these results, so they may not match.'));
+        box.append(...outdatedList.map((o) => btn(plainCheck(o), () => { S.openItem = o.check_id; go('checks'); }, 'mdFind')));
         body.append(box);
       }
-      const ed = c.edits.filter((e) => !e.undone);
+      const ed = (c.edits || []).filter((e) => !e.undone);
       if (ed.length) {
         const box = el('div', 'mdBox');
         box.append(el('h2', '', 'Dimensions changed here'));
@@ -2103,13 +2177,14 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         }
         body.append(box);
       }
-      const g = c.git;
+      const g = c.git || { found: false };
       if (!g.found) return void body.append(el('div', 'mdBox mdNote', 'This project has no Git history, so earlier versions can’t be shown.'));
       const box = el('div', 'mdBox');
       box.append(el('h2', '', g.file_count ? `${plural(g.file_count, 'file')} not committed yet` : 'Everything is committed'));
       box.append(el('div', 'mdNote', [`Branch ${g.branch || '(none)'}`, g.to_send ? `${plural(g.to_send, 'commit')} not pushed` : '', g.to_get && !(S.sync && S.sync.shared) ? `${plural(g.to_get, 'commit')} to pull, as of the last fetch` : ''].filter(Boolean).join(' · ')));
-      const cad = g.files.filter((f) => /\.sc$/i.test(f.path));
-      const rest = g.files.filter((f) => !/\.sc$/i.test(f.path));
+      const gitFiles = g.files || [];
+      const cad = gitFiles.filter((f) => /\.sc$/i.test(f.path));
+      const rest = gitFiles.filter((f) => !/\.sc$/i.test(f.path));
       const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
       box.append(...cad.slice(0, 40).map((f) => line(f.path, cap(f.kind))), ...rest.slice(0, 12).map((f) => line(f.path, cap(f.kind))));
       const left = g.file_count - Math.min(cad.length, 40) - Math.min(rest.length, 12);
@@ -2199,6 +2274,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const was = shell.className;
       const has3d = v && (S.mode === 'wiring' ? S.wiring && S.wiring.wires.length : 0 || partsIn(v).length || S.lit === v.id);
       shell.classList.toggle('hasView', !!v);
+      shell.classList.toggle('viewPage', !!(v && v.kind === 'page'));
       shell.classList.toggle('no3d', !!v && !has3d);
       if (!v || v.kind !== 'harness') shell.classList.remove('quiet');
       if (!v) shell.classList.remove('swap');
@@ -2381,14 +2457,15 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
 
     nav = bridge.nav;
     const badge = nav.querySelector('#sfC');
-    const plus = btn('', () => (menu ? shut() : openMenu()), ''); plus.id = 'mdPlus'; plus.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'; plus.title = 'New view'; plus.setAttribute('aria-label', 'New view');
+    const plus = btn('', () => (menu ? shut() : openMenu()), ''); plus.id = 'mdPlus'; plus.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'; plus.title = 'New view'; plus.setAttribute('aria-label', 'New view'); plus.setAttribute('aria-haspopup', 'dialog'); plus.setAttribute('aria-expanded', 'false');
     let menu = null;
     const away = (e) => { if (menu && !menu.contains(e.target) && e.target !== plus) shut(); };
-    function shut() { if (menu) menu.remove(); menu = null; plus.classList.remove('on'); removeEventListener('pointerdown', away, true); }
+    function shut() { if (menu) menu.remove(); menu = null; plus.classList.remove('on'); plus.setAttribute('aria-expanded', 'false'); removeEventListener('pointerdown', away, true); }
     /** Closing hides a tab in this browser only. The view stays in the project, and + brings it back. */
     function closeTab(k) { const key = `veriment_closed_${bridge.pid()}`; store(key, [...new Set([...(store(key) || []), ...(S.views || []).filter((v) => `view:${v.tab}` === k).map((v) => v.id)])]); go('design'); }
     function openMenu() {
-      menu = el('div'); menu.id = 'mdMenu'; menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-label', 'New view'); document.body.append(menu); plus.classList.add('on');
+      closeMore(); editing = false; closeFolder(); closeGroupPops();
+      menu = el('div'); menu.id = 'mdMenu'; menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-label', 'New view'); document.body.append(menu); plus.classList.add('on'); plus.setAttribute('aria-expanded', 'true');
       const r = plus.getBoundingClientRect(); menu.style.top = `${r.bottom + 8}px`; menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 318))}px`;
       const opt = (t, note, run) => { const b = btn('', run, 'opt'); b.append(el('b', '', t), el('span', 'mdNote', note)); menu.append(b); return b; };
       const kind = S.area && S.area !== WHOLE ? S.area : '';
@@ -2435,7 +2512,15 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     let popFor = ''; let pop = null; let editing = false; let P = null;
     const folderDrafts = new Map();
     let folderEditQueue = Promise.resolve();
-    function closeFolder() { if (pop) pop.remove(); pop = null; popFor = ''; }
+    function closeGroupPops() {
+      for (const o of document.querySelectorAll('.mbPop:not(.fdPop)')) o.hidden = true;
+      for (const g of nav.querySelectorAll('.mbG')) g.setAttribute('aria-expanded', 'false');
+    }
+    function closeFolder() {
+      if (pop) pop.remove();
+      pop = null; popFor = '';
+      for (const fb of nav.querySelectorAll('.fdB[aria-expanded="true"]')) fb.setAttribute('aria-expanded', 'false');
+    }
     function editFolder(op, a) {
       const pid = bridge.pid();
       folderEditQueue = folderEditQueue.then(async () => {
@@ -2461,7 +2546,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const hide = (f, on) => { store(`veriment_hidden_${bridge.pid()}`, on ? [...new Set([...hiddenNow(), f.id])] : hiddenNow().filter((x) => x !== f.id)); if (!on) { tabs(); if (f.tabs[0]) go(f.tabs[0]); return; } closeFolder(); if (folderOf(S.mode) === f.id) { const to = S.folders.folders.find((x) => x.id === S.folders.at && x.id !== f.id && x.tabs.length); go(to ? to.tabs[0] : f.id === 'design' ? 'goals' : 'design'); } tabs(); bridge.toast(`${f.name} is hidden. + brings it back.`); };
     /** What a folder is for and what is left. Edit lets the person change it. */
     function openFolder(id, h) {
+      closeMore(); shut(); closeGroupPops();
       const was = popFor === id && pop; const prevAct = was && document.activeElement && was.contains(document.activeElement) ? document.activeElement.dataset.fld : ''; const keep = was ? pop.scrollTop : 0; closeFolder(); const f = S.folders.folders.find((x) => x.id === id); if (!f) return; popFor = id;
+      if (h) h.setAttribute('aria-expanded', 'true');
       pop = el('div', 'mbPop fdPop'); pop.style.setProperty('--fc', `var(--f-${f.color})`); pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', f.name); document.body.append(pop);
       const again = () => openFolder(id, h); const snap = !!window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__;
       if (!editing) {
@@ -2490,13 +2577,13 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
     addEventListener('pointerdown', (e) => {
       if (pop && !e.target.closest('.fdPop,.fd.open .fdB') && !(e.target.closest('.fdB') && e.target.closest('.fd').dataset.folder === popFor)) { editing = false; closeFolder(); }
-      if (!e.target.closest('.mbPop:not(.fdPop),.mbG')) { for (const o of document.querySelectorAll('.mbPop:not(.fdPop)')) o.hidden = true; for (const g of nav.querySelectorAll('.mbG')) g.setAttribute('aria-expanded', 'false'); }
+      if (!e.target.closest('.mbPop:not(.fdPop),.mbG')) closeGroupPops();
     }, true);
     addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (pop) { e.preventDefault(); editing = false; closeFolder(); return; }
       const openG = [...document.querySelectorAll('.mbPop:not(.fdPop)')].filter((o) => !o.hidden);
-      if (openG.length) { e.preventDefault(); openG.forEach((o) => { o.hidden = true; }); for (const g of nav.querySelectorAll('.mbG')) g.setAttribute('aria-expanded', 'false'); }
+      if (openG.length) { e.preventDefault(); closeGroupPops(); }
     });
     addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu) { e.preventDefault(); shut(); plus.focus(); } });
     /** Tabs come from what the project holds: the built-in ones that have something to show, then the project's own. */
@@ -2528,7 +2615,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
               const g = btn('', () => { const was = !gPop.hidden; for (const o of document.querySelectorAll('.mbPop:not(.fdPop)')) o.hidden = true; for (const ob of nav.querySelectorAll('.mbG')) ob.setAttribute('aria-expanded', 'false'); if (was) return; const r = g.getBoundingClientRect(); gPop.hidden = false; gPop.style.top = `${r.bottom + 6}px`; gPop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - gPop.offsetWidth - 8))}px`; g.setAttribute('aria-expanded', 'true'); }, 'mb mbG');
               g.dataset.group = l; g.append(el('span', '', l)); if (inside.some(([q]) => news.has(q))) g.append(el('span', 'mdTag', 'New')); g.setAttribute('aria-expanded', 'false');
               const gPop = el('div', 'mbPop'); gPop.hidden = true; gPop.dataset.group = l;
-              for (const [q, t] of inside) { const it = el('div', 'mbItem'); const b = btn(t, () => { gPop.hidden = true; g.setAttribute('aria-expanded', 'false'); go(q); }, ''); b.dataset.mode = q; if (news.has(q)) b.append(el('span', 'mdTag', 'New')); it.append(b); if (q.startsWith('view:')) { it.append(pin(q)); const x = btn('×', () => { gPop.hidden = true; closeTab(q); }, 'mbPin'); x.title = 'Close this view'; x.setAttribute('aria-label', x.title); it.append(x); } gPop.append(it); }
+              for (const [q, t] of inside) { const it = el('div', 'mbItem'); const b = btn(t, () => { gPop.hidden = true; g.setAttribute('aria-expanded', 'false'); go(q); }, ''); b.dataset.mode = q; if (news.has(q)) b.append(el('span', 'mdTag', 'New')); it.append(b); if (q.startsWith('view:')) { it.append(pin(q)); const x = btn('×', () => { gPop.hidden = true; g.setAttribute('aria-expanded', 'false'); closeTab(q); }, 'mbPin'); x.title = 'Close this view'; x.setAttribute('aria-label', x.title); it.append(x); } gPop.append(it); }
               document.body.append(gPop); return g;
             }
             const b = btn(l, () => go(k), 'mb'); b.dataset.mode = k; if (news.has(k)) b.append(el('span', 'mdTag', 'New')); if (k === 'checks' && badge) b.append(badge);
@@ -2537,7 +2624,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
           sub.replaceChildren(); sub.hidden = true; nav.replaceChildren(...flat.map(makeFlat), plus); mark();
         }
       } else {
-        const at = folderOf(S.mode);
+        const at = bridge.tab() !== '3d' ? '' : folderOf(S.mode);
         const list = S.folders.folders.map((f) => ({ ...f, show: f.tabs.filter((t) => can.has(t)) })).filter((f) => f.show.length || (f.own && !S.area));
         const lost = [...can.keys()].filter((k) => !list.some((f) => f.show.includes(k))); if (lost.length && list.length) list[list.length - 1].show.push(...lost); // never lose a tab
         const needs = S.folders.next && S.folders.next.who !== 'done' ? S.folders.next.go : ''; const put = hiddenNow(); if (put.length) { const keep = list.filter((f) => !put.includes(f.id) || f.id === at || f.show.includes(needs)); if (keep.length) list.splice(0, list.length, ...keep); }
@@ -2552,9 +2639,9 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
           };
           const make = (f) => {
             const open = f.id === at; const n = el('div', `fd${open ? ' open' : ''}`); n.dataset.folder = f.id; n.style.setProperty('--fc', `var(--f-${f.color})`); const one = f.show.length === 1;
-            const h = btn('', () => { if (folderOf(S.mode) === f.id || !f.show.length) { if (popFor === f.id) { editing = false; closeFolder(); } else { editing = !f.show.length && f.own; openFolder(f.id, h); } return; } const last = (store(`veriment_last_${bridge.pid()}`) || {})[f.id]; go(f.show.includes(last) ? last : f.show[0]); }, 'fdB');
+            const h = btn('', () => { if ((bridge.tab() === '3d' && folderOf(S.mode) === f.id) || !f.show.length) { if (popFor === f.id) { editing = false; closeFolder(); } else { editing = !f.show.length && f.own; openFolder(f.id, h); } return; } const last = (store(`veriment_last_${bridge.pid()}`) || {})[f.id]; go(f.show.includes(last) ? last : f.show[0]); }, 'fdB');
             h.innerHTML = symbol(f.symbol); h.append(el('span', '', f.name)); if (f.done) { const d = el('i', 'fdOk'); d.innerHTML = TICK; d.title = 'Done'; h.append(d); } if (f.show.includes('checks') && badge) h.append(badge); if (!open && f.show.some((t) => news.has(t))) h.append(el('span', 'mdTag', 'New'));
-            h.title = open ? `${f.name}: what goes here, and what is left` : `${f.name}${f.for ? `. ${f.for}` : ''}`; h.setAttribute('aria-label', `${f.name} folder${f.done ? ', done' : ''}`); if (open) { h.append(el('i', 'fdV')); h.setAttribute('aria-haspopup', 'dialog'); } h.setAttribute('aria-expanded', open);
+            h.title = open ? `${f.name}: what goes here, and what is left` : `${f.name}${f.for ? `. ${f.for}` : ''}`; h.setAttribute('aria-label', `${f.name} folder${f.done ? ', done' : ''}`); if (open) { h.append(el('i', 'fdV')); h.setAttribute('aria-haspopup', 'dialog'); } h.setAttribute('aria-expanded', 'false');
             n.append(h, ...f.show.map((k) => { const b = tab(k, can.get(k), one); if (!open && !pins.includes(k)) b.hidden = true; return b; }));
             n.ondragover = (e) => { if ([...e.dataTransfer.types].includes('text/veriment-tab')) { e.preventDefault(); n.classList.add('over'); } }; n.ondragleave = (e) => { if (!n.contains(e.relatedTarget)) n.classList.remove('over'); };
             n.ondrop = (e) => { e.preventDefault(); n.classList.remove('over'); nav.classList.remove('drag'); const t = e.dataTransfer.getData('text/veriment-tab'); if (t && !f.tabs.includes(t)) editFolder('move', { id: f.id, tab: t }); };
@@ -2574,10 +2661,11 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const treeB = btn('Parts', () => {
       const opening = !shell.classList.contains('treeOpen');
       if (opening && innerWidth <= 860 && shell.classList.contains('info')) info(false);
-      treeB.classList.toggle('on', shell.classList.toggle('treeOpen', opening));
+      shell.classList.toggle('treeOpen', opening);
+      syncPanelBtns();
       drawTree(); aside();
-    }, 'fl'); treeB.id = 'mdTreeB';
-    const infoB = btn('Details', () => { info(!shell.classList.contains('info')); if (S.mode === 'design' && shell.classList.contains('info')) card(); }, 'fl'); infoB.id = 'mdInfoB';
+    }, 'fl'); treeB.id = 'mdTreeB'; treeB.setAttribute('aria-pressed', 'false');
+    const infoB = btn('Details', () => { info(!shell.classList.contains('info')); if (S.mode === 'design' && shell.classList.contains('info')) card(); }, 'fl'); infoB.id = 'mdInfoB'; infoB.setAttribute('aria-pressed', 'false');
     const exB = btn('Explode', () => { const on = shell.classList.toggle('exp'); exB.classList.toggle('on', on); if (!on) { expR.value = 0; const vp = bridge.vp(); if (vp) vp.setExplode(0); } }, 'fl mdIc'); exB.id = 'mdExB'; exB.title = 'Explode'; exB.setAttribute('aria-label', 'Explode');
     const fit = btn('Fit', () => { const vp = bridge.vp(); if (!vp) return; home = null; if (only) show(null); roomy(vp, true); }, 'fl');
     /** The usual view, a little further back when the 3D area is narrow, so nothing is cut off. */
@@ -2650,11 +2738,13 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     const nextB = el('div'); nextB.id = 'mdNext'; nextB.setAttribute('role', 'status'); nextB.hidden = true; bridge.shell.append(nextB);
     function drawNext() {
       const n = (S.folders || {}).next; const key = `veriment_next_${bridge.pid()}`; const id = n ? `${n.who}:${n.text}` : '';
-      if (!n || (window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__) || store(key) === id || (n.who !== 'ai' && S.mode === n.go)) { nextB.hidden = true; nextB.dataset.step = ''; return; }
-      if (!nextB.hidden && nextB.dataset.step === id) return; nextB.dataset.step = id; nextB.className = n.who;
-      const t = el('div'); t.append(el('b', '', n.who === 'you' ? 'Your turn' : n.who === 'ai' ? 'Next' : 'Done'), el('span', '', n.text)); const close = () => { store(key, id); nextB.hidden = true; };
+      if (!n || (window.__VERIMENT_SNAPSHOT__ && !window.__VERIMENT_TRY__) || store(key) === id || (n.who !== 'ai' && S.mode === n.go)) { nextB.hidden = true; nextB.dataset.step = ''; shell.classList.remove('hasNext'); return; }
+      if (!nextB.hidden && nextB.dataset.step === id) { shell.classList.add('hasNext'); return; }
+      nextB.dataset.step = id; nextB.className = n.who;
+      const t = el('div'); t.append(el('b', '', n.who === 'you' ? 'Your turn' : n.who === 'ai' ? 'Next' : 'Done'), el('span', '', n.text)); const close = () => { store(key, id); nextB.hidden = true; shell.classList.remove('hasNext'); };
       const run = n.who === 'ai' ? btn('Ask my AI', async () => { run.disabled = true; try { await bridge.api('/comments', { text: n.ask, anchor: {}, picture: '' }); bridge.toast('Sent to your AI'); close(); } catch (_) { run.disabled = false; bridge.toast('That didn’t send. Try again.'); } }, 'bt pri') : btn(n.who === 'you' ? 'Go' : 'See', () => { go(n.go); }, 'bt pri');
-      const x = btn('×', close, 'mdNextX'); x.setAttribute('aria-label', 'Hide until the next step'); nextB.replaceChildren(t, run, x); nextB.hidden = false;
+      const x = btn('×', close, 'mdNextX'); x.setAttribute('aria-label', 'Hide until the next step'); nextB.replaceChildren(t, run, x); nextB.hidden = false; shell.classList.add('hasNext');
+      requestAnimationFrame(() => { if (!nextB.hidden && nextB.offsetHeight) shell.style.setProperty('--nextH', `${nextB.offsetHeight}px`); });
     }
     const pill = el('div'); pill.id = 'mdPill'; bridge.host.parentElement.append(pill);
     /** The one or two things worth knowing before anything is opened. */
@@ -2671,16 +2761,71 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
     shell.classList.add('modes');
 
-    const infoV = btn('Details', () => { info(!shell.classList.contains('info')); }, 'bt'); infoV.id = 'mdInfoV'; bridge.host.parentElement.append(infoV);
+    const infoV = btn('Details', () => { info(!shell.classList.contains('info')); }, 'bt'); infoV.id = 'mdInfoV'; infoV.setAttribute('aria-pressed', 'false'); bridge.host.parentElement.append(infoV);
+    if (window.MutationObserver) {
+      new MutationObserver(() => syncPanelBtns()).observe(shell, { attributes: true, attributeFilter: ['class'] });
+      const pdEl = document.getElementById('peekDrawer');
+      if (pdEl) new MutationObserver(() => shell.classList.toggle('flagOpen', !pdEl.classList.contains('hi'))).observe(pdEl, { attributes: true, attributeFilter: ['class'] });
+    }
+    const isFlagOpen = () => { const pd = document.getElementById('peekDrawer'); return !!(pd && !pd.classList.contains('hi')); };
+    function closeFlag() { if (isFlagOpen()) { const tg = document.getElementById('pTg'); if (tg) tg.click(); } }
+    function closeCmFloat() {
+      if (!shell.classList.contains('cmFloat')) return;
+      shell.classList.remove('cmFloat');
+      if (dock.parentNode === bridge.main) dock.remove();
+      bridge.docked(false);
+      const cb = document.getElementById('cmBtn');
+      if (cb) cb.setAttribute('aria-pressed', 'false');
+    }
+    function closeBottomTools(keep) {
+      if (keep !== 'cut' && INS && INS.cutting()) INS.cut(false);
+      if (keep !== 'measure' && INS && INS.measuring()) INS.measure(false);
+      if (keep !== 'draw' && bridge.cm && bridge.cm.closeDraw) bridge.cm.closeDraw();
+      if (keep !== 'flag') closeFlag();
+      if (keep !== 'comments') { closeCmFloat(); if (bridge.cm && bridge.cm.close) bridge.cm.close(); }
+    }
+    dock.addEventListener('click', (e) => {
+      if (shell.classList.contains('cmFloat') && e.target.closest('#cmHead button')) closeCmFloat();
+    });
+    bridge.bar.addEventListener('click', (e) => {
+      const cb = e.target.closest('#cmBtn');
+      if (cb && S.mode !== 'design') {
+        e.stopPropagation(); e.preventDefault();
+        if (shell.classList.contains('cmFloat')) { closeCmFloat(); return; }
+        closeBottomTools('comments');
+        shell.classList.add('cmFloat');
+        bridge.main.append(dock);
+        bridge.docked(true);
+        cb.setAttribute('aria-pressed', 'true');
+        const ta = dock.querySelector('#cmNew textarea');
+        if (ta) requestAnimationFrame(() => ta.focus());
+        return;
+      }
+      const dw = e.target.closest('#dwBtn');
+      if (dw && !shell.classList.contains('drawing')) closeBottomTools('draw');
+    }, true);
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('#mFlg')) { closeBottomTools('flag'); return; }
+      if (e.target.closest('#pTg') && !isFlagOpen()) { closeBottomTools('flag'); return; }
+      if (e.target.closest('#pFl')) {
+        closeBottomTools('comments');
+        queueMicrotask(() => { if (S.mode === 'design') { info(true); shell.classList.add('writing'); const ta = side.querySelector('#cmNew textarea'); if (ta) ta.focus(); } });
+        return;
+      }
+      if (e.target.closest('.cmPin')) {
+        queueMicrotask(() => { if (S.mode === 'design') info(true); });
+      }
+    }, true);
     const areaB = el('select'); areaB.id = 'mdArea'; areaB.hidden = true; areaB.setAttribute('aria-label', 'Show work from');
     areaB.onchange = () => { S.area = areaB.value; store(`veriment_area_${bridge.pid()}`, S.area); tabs(); if (S.mode.startsWith('view:') && !inTab(S.mode).length) go('design'); else { DRAWN(); if (S.mode === 'wiring' || S.mode.startsWith('view:')) rest(); } };
     /** The buttons nobody needs all the time live in one menu, so the folders get the room. */
     const more = el('div'); more.id = 'mdMore'; more.hidden = true; more.setAttribute('role', 'dialog'); more.setAttribute('aria-label', 'More');
-    const moreB = btn('', () => { more.hidden = !more.hidden; moreB.setAttribute('aria-expanded', !more.hidden); if (!more.hidden) { const r = moreB.getBoundingClientRect(); more.style.top = `${r.bottom + 6}px`; more.style.left = `${Math.max(8, Math.min(r.right - 236, innerWidth - 244))}px`; } }, 'bt gh'); moreB.id = 'mdMoreB'; moreB.setAttribute('aria-expanded', 'false');
+    function closeMore() { more.hidden = true; moreB.setAttribute('aria-expanded', 'false'); }
+    const moreB = btn('', () => { const opening = more.hidden; if (opening) { shut(); editing = false; closeFolder(); closeGroupPops(); } more.hidden = !opening; moreB.setAttribute('aria-expanded', String(opening)); if (opening) { const r = moreB.getBoundingClientRect(); more.style.top = `${r.bottom + 6}px`; more.style.left = `${Math.max(8, Math.min(r.right - 236, innerWidth - 244))}px`; } }, 'bt gh'); moreB.id = 'mdMoreB'; moreB.setAttribute('aria-expanded', 'false');
     const label = (b, t) => { if (b) { b.classList.remove('sq'); b.append(el('span', '', t)); more.append(b); } };
     more.append(areaB); label(document.getElementById('bgB'), 'Something’s wrong?'); label(themeB, 'Light or dark'); label(document.getElementById('fsB'), 'Full screen');
-    more.addEventListener('click', (e) => { if (e.target.closest('button')) { more.hidden = true; moreB.setAttribute('aria-expanded', 'false'); } }); areaB.addEventListener('change', () => { more.hidden = true; });
-    addEventListener('pointerdown', (e) => { if (!more.hidden && !more.contains(e.target) && !moreB.contains(e.target)) more.hidden = true; }, true); addEventListener('keydown', (e) => { if (e.key === 'Escape' && !more.hidden) { e.preventDefault(); more.hidden = true; moreB.focus(); } });
+    more.addEventListener('click', (e) => { if (e.target.closest('button')) closeMore(); }); areaB.addEventListener('change', () => closeMore());
+    addEventListener('pointerdown', (e) => { if (!more.hidden && !more.contains(e.target) && !moreB.contains(e.target)) closeMore(); }, true); addEventListener('keydown', (e) => { if (e.key === 'Escape' && !more.hidden) { e.preventDefault(); closeMore(); moreB.focus(); } });
     document.body.append(more); nav.nextElementSibling.append(moreB);
     const moreNow = () => { moreB.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>'; if (S.area) moreB.append(el('span', '', S.area)); moreB.classList.toggle('on', !!S.area); moreB.title = S.area ? `Showing ${S.area} only` : 'More'; moreB.setAttribute('aria-label', moreB.title); }; moreNow();
     const swap = btn('Larger 3D', () => { const on = shell.classList.toggle('swap'); swap.textContent = on ? 'Back to diagram' : 'Larger 3D'; requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) { vp.resize(); if (only) frame([...only]); else roomy(vp, true); } if (D && !on) D.fit(); }); }, 'fl'); swap.id = 'vwSwap';
@@ -2691,20 +2836,23 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     if (window.__VERIMENT_INSPECT__) {
       const c = document.getElementById('ctB'); const m = document.getElementById('msB');
       INS = window.__VERIMENT_INSPECT__.init({ vp: hook, host: bridge.host }, () => { c.classList.toggle('on', INS.cutting()); m.classList.toggle('on', INS.measuring()); shell.classList.toggle('tooling', INS.cutting() || INS.measuring()); });
-      if (INS) for (const [b, run] of [[c, () => INS.cut(!INS.cutting())], [m, () => INS.measure(!INS.measuring())]]) if (b) b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); run(); }, true);
+      if (INS) for (const [b, run] of [
+        [c, () => { const want = !INS.cutting(); if (want) closeBottomTools('cut'); INS.cut(want); }],
+        [m, () => { const want = !INS.measuring(); if (want) closeBottomTools('measure'); INS.measure(want); }],
+      ]) if (b) b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); run(); }, true);
     }
     P = window.__VERIMENT_PLAN__ ? window.__VERIMENT_PLAN__.init(bridge, { split: divide, go: (k) => go(k), loading: showLoading, fit: () => { const v = bridge.vp(); if (v) { v.resize(); roomy(v, true); } }, changed: async () => { try { S.folders = await bridge.api('/folders'); tabs(); } catch (_) { /* the next look gets it */ } } }) : null;
     tabs();
 
     function mark() {
-      const off = /^(inventory|profile)$/.test(bridge.tab());
+      const off = bridge.tab() !== '3d';
       for (const b of [...nav.querySelectorAll('[data-mode]'), ...sub.children, ...document.querySelectorAll('.mbPop:not(.fdPop) .mbItem>[data-mode]')]) {
         const on = !off && b.dataset.mode === S.mode;
         (b.closest('.mbItem') || b).classList.toggle('on', on);
         if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
       }
       for (const g of nav.querySelectorAll('.mbG')) {
-        const at1 = [...document.querySelectorAll('.mbPop:not(.fdPop)')].filter((o) => o.dataset.group === g.dataset.group).map((o) => o.querySelector('.mbItem.on>button'))[0];
+        const at1 = off ? null : [...document.querySelectorAll('.mbPop:not(.fdPop)')].filter((o) => o.dataset.group === g.dataset.group).map((o) => o.querySelector('.mbItem.on>button'))[0];
         const inside = !!at1;
         g.classList.toggle('on', inside);
         if (g.firstChild) g.firstChild.textContent = inside ? at1.firstChild.textContent : g.dataset.group;
@@ -2715,7 +2863,10 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     function top() {
       if (!shell.classList.contains('swap')) swap.textContent = 'Larger 3D';
       const page = bridge.tab() !== '3d';
-      if (page && pcb) { pcb.stop(); pcb = null; delete viewBox.dataset.key; }
+      if (page) {
+        closeMore(); shut(); editing = false; closeFolder(); closeGroupPops(); closeCmFloat(); closeFlag();
+        if (pcb) { pcb.stop(); pcb = null; delete viewBox.dataset.key; }
+      }
       shell.classList.toggle('page', page);
       shell.classList.toggle('inDesign', S.mode === 'design');
       tabs(); drawPill();
@@ -2723,17 +2874,19 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
     }
 
     function go(mode, stay) {
+      closeMore(); shut(); editing = false; closeFolder(); closeGroupPops(); closeCmFloat(); closeFlag();
       const same = mode === S.mode;
       if (!same) {
         if (bridge.cm && bridge.cm.closeDraw) bridge.cm.closeDraw();
         const v = bridge.vp(); if (v && v.setHoveredTarget) v.setHoveredTarget(null, false); const chip = document.getElementById('hoverChip'); if (chip) chip.classList.add('hi');
       }
       if (!same && S.group) { S.group = null; drawTree(); }
-      if (!same && mode === 'build') { S.hadTree = shell.classList.contains('treeOpen'); if (innerWidth > 860) { shell.classList.add('treeOpen'); treeB.classList.add('on'); } }
-      if (!same && S.mode === 'build') { if (B3) B3.close(); S.screw = ''; shell.classList.remove('building'); treeB.textContent = 'Parts'; if (!S.hadTree) { shell.classList.remove('treeOpen'); treeB.classList.remove('on'); } }
+      if (!same && mode === 'build') { S.hadTree = shell.classList.contains('treeOpen'); if (innerWidth > 860) { shell.classList.add('treeOpen'); syncPanelBtns(); } }
+      if (!same && S.mode === 'build') { if (B3) B3.close(); S.screw = ''; shell.classList.remove('building', 'stepPlay'); treeB.textContent = 'Parts'; if (!S.hadTree) { shell.classList.remove('treeOpen'); syncPanelBtns(); } }
       const page = bridge.tab() !== '3d';
       const leaving = S.mode; S.mode = mode; shell.classList.toggle('making', mode === 'make'); { const h = folderOf(mode); if (h) store(`veriment_last_${bridge.pid()}`, { ...(store(`veriment_last_${bridge.pid()}`) || {}), [h]: mode }); }
       const plan = /^(goals|blockouts)$/.test(mode); shell.classList.toggle('planning', plan); if (P) P.show(plan ? mode : '');
+      if (plan && INS) { if (INS.cutting()) INS.cut(false); if (INS.measuring()) INS.measure(false); }
       if (leaving === 'blockouts' && !same) { const l = bridge.scenes(); const m = Math.max(0, l.findIndex((x) => isModel(x) && !rough(x))); if (l[m] && l[m].scene_id !== (bridge.scene() || {}).scene_id) { showLoading(); bridge.openScene(m); } } // back to the real model
       if (!same) {
         turn++;
@@ -2755,8 +2908,8 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       if (!same && mode === 'make') info(true);
       if (!same && mode === 'build' && S.asm && S.asm.steps) { info(true); if (!S.guideOn) play(S.step, false); }
       if (!same) endCompare();
-      if (!same && mode === 'changes') { S.changes = null; S.tree = null; S.openItem = ''; drawChanges(); }
-      if (!same) load(mode === 'changes' || mode === 'checks');
+      if ((!same || !S.changes) && mode === 'changes') { S.changes = null; S.tree = null; S.openItem = ''; lastPayloads.delete('changes'); lastPayloads.delete('cad_tree'); drawChanges(); }
+      if (!same || (mode === 'changes' && !S.changes)) load(mode === 'changes' || mode === 'checks');
       requestAnimationFrame(() => { const vp = bridge.vp(); if (vp) vp.resize(); });
     }
 
@@ -2775,16 +2928,16 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
       const get = async (p, fallback) => { try { return await bridge.api(p); } catch (_) { return fallback; } };
       const jobs = [];
       let changed = false;
-      const track = (k, val) => { const s = JSON.stringify(val); if (lastPayloads.get(k) !== s) { lastPayloads.set(k, s); changed = true; return true; } return false; };
-      if (fresh_ || !S.parts.length) jobs.push(get(`/tree?model=${model}`, { parts: [], measures: {} }).then((r) => () => { if (track('tree', r)) { S.parts = r.parts; S.sizes = r.measures; S.groups = r.groups || []; learnPrefix(); } }));
-      if (fresh_ || !S.checks) jobs.push(get(`/checks?model=${model}`, { checks: [], never: [] }).then((r) => () => { if (track('checks', r)) S.checks = r; }));
-      if (fresh_ || !S.wiring) jobs.push(get(`/wiring?model=${model}`, { harnesses: [], wires: [], tables: [] }).then((r) => () => { if (track('wiring', r)) S.wiring = r; }));
-      if (fresh_ || !S.views) jobs.push(get('/views', { views: [] }).then((r) => () => { if (track('views', r.views)) S.views = r.views; }));
-      if (fresh_ || !S.folders) jobs.push(get('/folders', S.folders).then((r) => () => { if (r && track('folders', r)) S.folders = r; }));
+      const track = (k, val, force) => { const s = JSON.stringify(val); if (force || lastPayloads.get(k) !== s) { lastPayloads.set(k, s); changed = true; return true; } return false; };
+      if (fresh_ || !S.parts.length) jobs.push(get(`/tree?model=${model}`, { parts: [], measures: {} }).then((r) => () => { if (track('tree', r, !S.parts.length)) { S.parts = r.parts; S.sizes = r.measures; S.groups = r.groups || []; learnPrefix(); } }));
+      if (fresh_ || !S.checks) jobs.push(get(`/checks?model=${model}`, { checks: [], never: [] }).then((r) => () => { if (track('checks', r, !S.checks)) S.checks = r; }));
+      if (fresh_ || !S.wiring) jobs.push(get(`/wiring?model=${model}`, { harnesses: [], wires: [], tables: [] }).then((r) => () => { if (track('wiring', r, !S.wiring)) S.wiring = r; }));
+      if (fresh_ || !S.views) jobs.push(get('/views', { views: [] }).then((r) => () => { if (track('views', r.views, !S.views)) S.views = r.views; }));
+      if (fresh_ || !S.folders) jobs.push(get('/folders', S.folders).then((r) => () => { if (r && track('folders', r, !S.folders)) S.folders = r; }));
       const t0 = ticks;
       jobs.push(get('/progress', { progress: S.progress }).then((r) => () => { if (t0 === ticks && track('progress', r.progress)) S.progress = r.progress; })); // a step ticked meanwhile is newer
-      if (S.mode === 'changes') jobs.push(get('/changes', { edits: [], outdated: [], git: { found: false } }).then((r) => () => { if (track('changes', r)) S.changes = r; }));
-      if (S.mode === 'changes') jobs.push(get('/cad_tree', { commits: [] }).then((r) => () => { const first1 = !S.tree; if (track('cad_tree', r)) S.tree = r; if (first1 && !S.cmp && r.commits) { const c = r.commits.find((q) => q.cad.length && q.from.length); if (c) { S.openItem = c.id; compareCad(c.from[0], c.id, c.id, true); } } }));
+      if (S.mode === 'changes') jobs.push(get('/changes', { edits: [], outdated: [], links: [], git: { found: false } }).then((r) => () => { if (track('changes', r, !S.changes)) S.changes = r; }));
+      if (S.mode === 'changes') jobs.push(get('/cad_tree', { commits: [] }).then((r) => () => { const first1 = !S.tree; if (track('cad_tree', r, !S.tree)) S.tree = r; if (first1 && !S.cmp && r.commits) { const c = r.commits.find((q) => q.cad.length && q.from.length); if (c) { S.openItem = c.id; compareCad(c.from[0], c.id, c.id, true); } } }));
       inFlight++;
       const set = await Promise.all(jobs).finally(() => { inFlight--; });
       if (mine !== loading || pid !== bridge.pid()) return;
@@ -2863,11 +3016,10 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
         if (INS) INS.reset();
         if (motion) motion.project();
         if (treeRO) { treeRO.disconnect(); treeRO = null; }
-        shut(); editing = false; closeFolder(); folderDrafts.clear();
-        more.hidden = true; moreB.setAttribute('aria-expanded', 'false');
+        shut(); editing = false; closeFolder(); closeGroupPops(); closeMore(); closeCmFloat(); closeFlag(); folderDrafts.clear();
         D = null; frameEl = null; painted = null; delete viewBox.dataset.key; viewBox.replaceChildren(); viewBox.hidden = true;
-        shell.classList.remove('hasView', 'no3d', 'quiet', 'swap', 'building', 'making', 'planning', 'picked', 'writing', 'tall', 'comparing', 'exp');
-        exB.classList.remove('on'); expR.value = 0; treeB.textContent = 'Parts';
+        shell.classList.remove('hasView', 'viewPage', 'no3d', 'quiet', 'swap', 'building', 'stepPlay', 'making', 'planning', 'picked', 'writing', 'tall', 'comparing', 'exp', 'hasNext', 'cmFloat', 'flagOpen');
+        exB.classList.remove('on'); expR.value = 0; treeB.textContent = 'Parts'; syncPanelBtns();
         nextB.hidden = true; nextB.dataset.step = '';
         usedIn.clear(); drafts.clear(); talks.clear(); svgCache.clear(); lastPayloads.clear();
         bodyToPart = new Map(); worstCache = { ref: null, val: null };

@@ -49,14 +49,17 @@ can pass both to `write_values`. Fields and helpers: `env_core/method.py`. A pag
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import hashlib
+import html
 import json
 from pathlib import Path
 import re
 import sys
 import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import unquote
 
 import yaml
 
@@ -65,7 +68,7 @@ from env_core import connectors, method as how
 DIR = "views"
 KINDS = ("diagram", "harness", "page", "board", "play")
 BUNDLES = ("braid", "ribbon", "twisted", "shielded", "mains", "heatshrink", "flex", "hose", "plain")
-PICTURES = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg"}
+PICTURES = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 SYMBOLS = ("board", "supply", "motor", "sensor", "switch", "heater", "fan", "camera", "tank", "valve", "regulator", "relief", "check", "filter", "pump", "nozzle", "connector")
 COLORS = ("RED", "ORG", "YLW", "GRN", "BLU", "VIO", "BRN", "BLK", "WHT", "GRY", "PNK", "PE")
 WHOLE = "Whole project"
@@ -85,6 +88,20 @@ _CACHE_LOCK = threading.Lock()
 _SHA_CACHE: Dict[str, Tuple[int, int, str]] = {}
 _VIEW_CACHE: Dict[Tuple[str, str], Tuple[List[Tuple[str, int, int]], Dict[str, Any]]] = {}
 _ASSET_CACHE: Dict[str, Tuple[int, int, str]] = {}
+_IMG_B64_CACHE: Dict[str, Tuple[int, int, str]] = {}
+_PAGE_IMG_MIMES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+}
+_PAGE_IMG_SRC = re.compile(
+    r"""(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"'<>]+?\.(?:png|jpe?g|webp|gif|svg)(?:\?[^"'<>]*)?)\2""",
+    re.IGNORECASE,
+)
+_PAGE_IMG_MAX_BYTES = 24 * 1024 * 1024
 
 
 def _stat_sig(p: Path) -> Tuple[int, int]:
@@ -459,11 +476,12 @@ def write_values(root: Path, vid: str, items: Mapping[str, Mapping[str, Any]], *
 
 
 _TOKENS = re.compile(r"^:root\{color-scheme:light dark;.*$|^:root\[data-theme=light\].*$", re.M)
-KIT = """*{box-sizing:border-box}html{height:100%}body{margin:0;padding:20px;min-height:100%;background:var(--view);color:var(--ink);font:14px/1.45 Inter,Segoe UI,system-ui,sans-serif}
-h1{font-size:20px;line-height:1.25;margin:0 0 4px}h2{font-size:15px;margin:20px 0 8px}p{margin:0 0 10px;color:var(--ink2);max-width:70ch}
+KIT = """*{box-sizing:border-box}html{height:100%}body{margin:0;padding:20px 20px 36px;min-height:100%;background:var(--view);color:var(--ink);font:14px/1.45 Inter,Segoe UI,system-ui,sans-serif}
+h1{font-size:20px;line-height:1.25;margin:0 0 4px;padding-right:96px}h2{font-size:15px;margin:20px 0 8px}p{margin:0 0 10px;color:var(--ink2);max-width:70ch}
+img{max-width:100%;height:auto}
 button,select,input,textarea{font:inherit;color:inherit}button,select,input:not([type=range]):not([type=checkbox]){min-height:34px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel)}button:hover{background:var(--raise)}button.main{background:var(--accent);border-color:transparent;color:#fff}
 input[type=range],input[type=checkbox]{accent-color:var(--accent)}label{color:var(--ink2)}label output{float:right;color:var(--ink);font-variant-numeric:tabular-nums}label input[type=range]{display:block;width:100%;margin:6px 0 14px}
-table{border-collapse:collapse}th,td{text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid var(--line)}th{color:var(--ink3);font-weight:400}.panel{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:16px 18px}
+table{border-collapse:collapse;max-width:100%}th,td{text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid var(--line)}th{color:var(--ink3);font-weight:400}.panel{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:16px 18px;overflow-x:auto}
 .big{font-size:20px;font-weight:600}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}:focus-visible{outline:2px solid var(--accent);outline-offset:1px}"""
 # A page talks to the 3D view through `window.veriment`:
 #   show([names])            light these parts and fade the rest. show() puts the model back
@@ -491,6 +509,53 @@ def _cached_asset_text(path: Path, transform: Any = None) -> Tuple[str, Tuple[in
     return val, (mt, sz)
 
 
+def _inline_page_images(body: str, page_file: Path, views_root: Path) -> Tuple[str, List[Tuple[str, int, int]]]:
+    """Inline relative local images inside `views/` as data URIs so sandboxed pages render with zero CSP errors."""
+    vroot = views_root.resolve()
+    left = _PAGE_IMG_MAX_BYTES
+    sigs: List[Tuple[str, int, int]] = []
+
+    def put(m: "re.Match[str]") -> str:
+        nonlocal left
+        raw = unquote(html.unescape(m[3])).split("?", 1)[0]
+        if re.match(r"[a-z][a-z0-9+.-]*:|[/\\]", raw, re.IGNORECASE):
+            return m[0]
+        try:
+            cand = (page_file.parent / raw).resolve()
+            cand.relative_to(vroot)
+        except (OSError, ValueError):
+            return m[0]
+        mime = _PAGE_IMG_MIMES.get(cand.suffix.lower())
+        if not mime or not cand.is_file():
+            return m[0]
+        mt, sz = _stat_sig(cand)
+        if mt < 0 or sz < 0 or sz > left:
+            return m[0]
+        key = str(cand)
+        b64: Optional[str] = None
+        with _CACHE_LOCK:
+            hit = _IMG_B64_CACHE.get(key)
+            if hit is not None and hit[0] == mt and hit[1] == sz:
+                b64 = hit[2]
+        if b64 is None:
+            try:
+                data = cand.read_bytes()
+            except OSError:
+                return m[0]
+            if len(data) > left:
+                return m[0]
+            b64 = base64.b64encode(data).decode("ascii")
+            with _CACHE_LOCK:
+                if len(_IMG_B64_CACHE) >= 128:
+                    _IMG_B64_CACHE.clear()
+                _IMG_B64_CACHE[key] = (mt, sz, b64)
+        left -= sz
+        sigs.append((key, mt, sz))
+        return f"{m[1]}{m[2]}data:{mime};base64,{b64}{m[2]}"
+
+    return _PAGE_IMG_SRC.sub(put, body), sigs
+
+
 def page_html_with_etag(root: Path, vid: str) -> Optional[Tuple[str, str]]:
     """Like `page_html`, returning `(html, etag)` with cached workbench tokens/method.js."""
     root = Path(root).resolve()
@@ -510,7 +575,9 @@ def page_html_with_etag(root: Path, vid: str) -> Optional[Tuple[str, str]]:
     card = "body{padding:16px 18px;min-height:0;background:transparent}html{background:transparent}h1{padding-right:0}" if v.get("layout") == "card" else ""
     head = f"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><style>{tokens}\n{KIT}{card}</style><script>{BRIDGE}window.veriment.values={data};</script>{block}</head>"
     body = re.sub(r"(?is)^\s*<!doctype[^>]*>", "", f.read_text(encoding="utf-8", errors="replace"))
-    etag_src = f"{v.get('stamp','')}:{wb_sig[0]}:{wb_sig[1]}:{mjs_sig[0]}:{mjs_sig[1]}"
+    body, img_sigs = _inline_page_images(body, f, root / DIR)
+    img_part = ";".join(f"{p}:{mt}:{sz}" for p, mt, sz in img_sigs)
+    etag_src = f"{v.get('stamp','')}:{wb_sig[0]}:{wb_sig[1]}:{mjs_sig[0]}:{mjs_sig[1]}:{img_part}"
     etag = f'"{hashlib.sha256(etag_src.encode()).hexdigest()[:16]}"'
     return head + body, etag
 

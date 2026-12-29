@@ -132,16 +132,16 @@ def product_tree(root: Path, sc: Path) -> List[Dict[str, Any]]:
         for f in doc.get("features") or []:
             if f.get("suppressed") or not f.get("body_names"):
                 continue
-            new_bodies = [b for b in f["body_names"] if b and b not in seen_bodies]
-            if not new_bodies:
-                continue
-            seen_bodies.update(new_bodies)
-            out.append({
-                "name": str(f.get("name") or new_bodies[0]),
-                "bodies": new_bodies,
-                "part_file": self_rel,
-                "missing": False,
-            })
+            for b in f["body_names"]:
+                if not b or b in seen_bodies:
+                    continue
+                seen_bodies.add(b)
+                out.append({
+                    "name": str(b),
+                    "bodies": [b],
+                    "part_file": self_rel,
+                    "missing": False,
+                })
     return out
 
 

@@ -156,7 +156,7 @@ svg.art .w{fill:none;stroke-width:3.8;stroke-linecap:round}svg.art .o{fill:none;
     // Sealed automotive (Deutsch)
     'deutsch-dt': DEUTSCH_DT, 'deutsch-dtm': DEUTSCH_DTM, 'deutsch-dtp': DEUTSCH_DTP,
     // Terminal blocks & WAGO
-    'phoenix-381': PHOENIX_381, 'phoenix-508': PHOENIX_508, screw: PHOENIX_508,
+    'phoenix-381': PHOENIX_381, 'phoenix-508': PHOENIX_508, kf301: PHOENIX_508, screw: PHOENIX_508,
     'wago-221': WAGO_221, lever: WAGO_221,
     // Circular industrial / aviation / subsea
     'binder-m8': CIRC_M8, m8: CIRC_M8, 'binder-m12': CIRC_M12, m12: CIRC_M12,
@@ -168,6 +168,9 @@ svg.art .w{fill:none;stroke-width:3.8;stroke-linecap:round}svg.art .o{fill:none;
     // Data, headers & D-Sub
     rj45: { profile: 'rj45', body: 'clear' },
     'pin-header': { body: 'black', step: 22, cav: [12, 12], pad: 5 },
+    'pin-header-254': { body: 'black', step: 22, cav: [12, 12], pad: 5 },
+    'pin-header-200': { body: 'black', step: 20, cav: [11, 11], pad: 4 },
+    'pin-header-127': { body: 'black', step: 18, cav: [10, 10], pad: 4 },
     dupont: { body: 'black', step: 22, cav: [12, 12], pad: 5 },
     idc: { body: 'black', step: 22, cav: [12, 12], pad: 7, shroud: true },
     'swd-10': { body: 'black', step: 20, cav: [11, 11], pad: 7, shroud: true },
@@ -191,9 +194,9 @@ svg.art .w{fill:none;stroke-width:3.8;stroke-linecap:round}svg.art .o{fill:none;
   const family = (t) => {
     const raw = String(t || '').toLowerCase();
     if (KINDS[raw]) return KINDS[raw];
-    const stripped = raw.replace(/-\d+$/, '');
+    const stripped = raw.replace(/-\d+(?:x\d+)?p?$/, '');
     if (KINDS[stripped]) return KINDS[stripped];
-    const stripped2 = stripped.replace(/-\d+p$/, '');
+    const stripped2 = stripped.replace(/-\d+(?:x\d+)?p?$/, '');
     return KINDS[stripped2] || KINDS.plug;
   };
   const FILLS = { body: 'hs gray', white: 'hs white', black: 'hs black', yellow: 'hs yellow', orange: 'hs orange', red: 'hs red', blue: 'hs blue', green: 'hs green', gray: 'hs gray', clear: 'hs clear', metal: 'hs metal', brass: 'hs brass', dark: 'dark' };
@@ -622,5 +625,5 @@ svg.art .w{fill:none;stroke-width:3.8;stroke-linecap:round}svg.art .o{fill:none;
     return s('svg', { class: 'art', viewBox: `0 -4 ${W} ${H + 6}`, width: '100%', role: 'img', 'aria-label': `${h.id}: both connectors from the wire side, with every wire` }, g);
   }
 
-  window.__VERIMENT_ART__ = { CSS, fastener, named, tool, plug, harness, KINDS };
+  window.__VERIMENT_ART__ = { CSS, fastener, named, tool, plug, harness, family, KINDS };
 })();

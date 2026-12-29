@@ -153,6 +153,7 @@ a:hover {
   padding: 0 24px;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
   overflow-x: auto;
 }
@@ -452,6 +453,8 @@ a:hover {
   border-radius: 5px;
   padding: 1px 6px;
   color: var(--text);
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 /* Clean Tables */
@@ -474,6 +477,12 @@ a:hover {
   padding: 10px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.vm-table td:first-child {
+  min-width: 140px;
 }
 
 .vm-table tr:last-child td {

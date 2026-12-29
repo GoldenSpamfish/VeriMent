@@ -3,10 +3,11 @@
   'use strict';
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const CSS = `
-.inBar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:22;display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center;background:var(--glass);border:1px solid var(--line);border-radius:11px;padding:6px 8px;font-size:13px;color:var(--ink);max-width:calc(100% - 24px)}.inBar[hidden]{display:none}
+.inBar{position:absolute;left:50%;bottom:calc(var(--sheet,0px) + var(--inBase,0px) + 14px);transform:translateX(-50%);z-index:32;display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center;background:var(--glass);border:1px solid var(--line);border-radius:11px;padding:6px 8px;font-size:13px;color:var(--ink);max-width:calc(100% - 24px)}.inBar[hidden]{display:none}
 .inBar button{border:0;background:none;color:var(--ink);font:inherit;padding:5px 10px;border-radius:7px;min-height:30px;cursor:pointer}.inBar button:hover{background:var(--raise)}.inBar button.on{background:var(--pick);font-weight:600}.inBar input[type=range]{width:190px;accent-color:var(--accent)}.inBar input[type=number]{width:76px;font:inherit;background:var(--sunk);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px 6px}.inBar i{width:1px;height:18px;background:var(--line)}
-#inMs{position:absolute;left:12px;bottom:14px;z-index:24;width:252px;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--ink)}#inMs[hidden]{display:none}#inMs h3{margin:0;font-size:13px;font-weight:600;color:var(--ink2)}#inMs .big{font-size:22px;font-weight:650;margin:4px 0 6px;font-variant-numeric:tabular-nums}#inMs dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}#inMs dt{color:var(--ink3)}#inMs dd{margin:0;font-variant-numeric:tabular-nums}#inMs .row{display:flex;gap:4px;margin-top:9px;flex-wrap:wrap}#inMs .row button{border:1px solid var(--line);background:none;color:var(--ink);font:inherit;padding:4px 9px;border-radius:7px;cursor:pointer}#inMs .row button.on{background:var(--pick);border-color:transparent}#inMs p{margin:0;color:var(--ink3)}
+#inMs{position:absolute;left:12px;bottom:calc(var(--sheet,0px) + var(--inBase,0px) + 14px);z-index:33;width:252px;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--ink)}#inMs[hidden]{display:none}#inMs.inAboveBar{bottom:calc(var(--sheet,0px) + var(--inBase,0px) + var(--inBarH,58px) + 22px)}#inMs h3{margin:0;font-size:13px;font-weight:600;color:var(--ink2)}#inMs .big{font-size:22px;font-weight:650;margin:4px 0 6px;font-variant-numeric:tabular-nums}#inMs dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}#inMs dt{color:var(--ink3)}#inMs dd{margin:0;font-variant-numeric:tabular-nums}#inMs .row{display:flex;gap:4px;margin-top:9px;flex-wrap:wrap}#inMs .row button{border:1px solid var(--line);background:none;color:var(--ink);font:inherit;padding:4px 9px;border-radius:7px;cursor:pointer}#inMs .row button.on{background:var(--pick);border-color:transparent}#inMs p{margin:0;color:var(--ink3)}
 .inTag{position:absolute;left:0;top:0;z-index:21;pointer-events:none;background:var(--accent);color:#fff;border-radius:6px;padding:2px 7px;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;will-change:transform}
+@media (max-width:860px){.inBar{bottom:calc(var(--sheet,0px) + var(--inBase,0px) + 10px)}#inMs{bottom:calc(var(--sheet,0px) + var(--inBase,0px) + 10px)}#inMs.inAboveBar{bottom:calc(var(--sheet,0px) + var(--inBase,0px) + var(--inBarH,58px) + 18px)}}
 @media (max-width:640px){.inBar input[type=range]{width:120px}#inMs{width:auto;right:12px}}`;
   const mm = (v) => `${(Math.abs(v) < 1e-3 ? 0 : v).toLocaleString(undefined, { maximumFractionDigits: Math.abs(v) < 100 ? 2 : 1 })} mm`;
   const deg = (v) => `${v.toFixed(1)}°`;
@@ -18,6 +19,18 @@
     const v3 = (a) => new T.Vector3(a[0], a[1], a[2]);
     const host = bridge.host;
     let vp = null; let group = null; let tags = []; let tagRev = 0;
+    const listeners = new Set();
+    if (typeof changed === 'function') listeners.add(changed);
+    const notify = () => {
+      for (const fn of listeners) {
+        try { fn({ cutting: C.on, measuring: on }); } catch (_) { /* listener error */ }
+      }
+    };
+    const onChange = (fn) => {
+      if (typeof fn !== 'function') return () => {};
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    };
     const canvas = () => vp.renderer.domElement;
     const colorOf = (name, back) => { const c = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); const m = c.match(/^light-dark\(([^,]+),([^)]+)\)$/); const t = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light'); return m ? (t === 'dark' ? m[2] : m[1]).trim() : c || back; };
     function ready() {
@@ -75,11 +88,53 @@
       const p = new T.Vector3(); vp._bounds.getCenter(p); p.addScaledVector(C.n, C.d - p.dot(C.n)); cutG.position.copy(p); cutG.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), C.n);
       slide.value = C.d; if (document.activeElement !== box) box.value = C.d.toFixed(1);
       for (const b of axes) b.classList.toggle('on', C.axis === b.dataset.a);
+      if (vp.requestRender) vp.requestRender();
     }
-    function cut(on) {
-      if (!ready()) return; C.on = on; bar.hidden = !on; facing = false; faceB.classList.remove('on'); canvas().style.cursor = '';
-      if (on) { if (!C.n) setAxis('x'); else { span(); place(); } } else { vp.sectionAxis = 'off'; vp._activeClipPlanes.length = 0; vp._syncSectionCapAndStencils(); if (cutG) { drop(cutG); cutG = null; } }
-      changed();
+    function syncLayout() {
+      let base = 0;
+      const peek = host.querySelector('#peekWrap:not(.hi)');
+      if (peek && peek.offsetHeight) base = Math.max(base, peek.offsetHeight + 10);
+      const mdBar = host.querySelector('#mdBar:not([hidden])');
+      if (mdBar && mdBar.offsetHeight) base = Math.max(base, mdBar.offsetHeight + 10);
+      const basePx = `${base}px`;
+      bar.style.setProperty('--inBase', basePx);
+      ms.style.setProperty('--inBase', basePx);
+      if (!on || ms.hidden) { ms.classList.remove('inAboveBar'); return; }
+      if (C.on && !bar.hidden) {
+        const h = bar.offsetHeight || 52;
+        ms.style.setProperty('--inBarH', `${h}px`);
+        const br = bar.getBoundingClientRect();
+        const mr = ms.getBoundingClientRect();
+        ms.classList.toggle('inAboveBar', !br.width || !mr.width || mr.right + 8 > br.left);
+      } else {
+        ms.classList.remove('inAboveBar');
+      }
+    }
+    function cut(want) {
+      const next = Boolean(want);
+      if (!next) {
+        const was = C.on;
+        C.on = false; bar.hidden = true; facing = false; faceB.classList.remove('on');
+        releasePull(); down = null;
+        const v = vp || bridge.vp();
+        if (v) {
+          v.sectionAxis = 'off';
+          if (v._activeClipPlanes) v._activeClipPlanes.length = 0;
+          if (v._syncSectionCapAndStencils) v._syncSectionCapAndStencils();
+          if (v.renderer && v.renderer.domElement) v.renderer.domElement.style.cursor = on ? 'crosshair' : '';
+          if (v.requestRender) v.requestRender();
+        }
+        if (cutG) { drop(cutG); cutG = null; }
+        syncLayout();
+        if (was) notify();
+        return;
+      }
+      if (!ready()) return;
+      C.on = true; bar.hidden = false; facing = false; faceB.classList.remove('on');
+      canvas().style.cursor = on ? 'crosshair' : '';
+      if (!C.n) setAxis('x'); else { span(); place(); }
+      notify();
+      requestAnimationFrame(syncLayout);
     }
 
     // --- What was pointed at ---------------------------------------------------
@@ -282,7 +337,31 @@
       const w = btn('Whole parts', 'Measure between whole parts, for clearance', () => { whole = !whole; A = B = null; draw(); }); w.classList.toggle('on', whole); row.append(w); if (copyText) { const cp = btn('Copy', `Copy ${copyText}`, () => copyVal(copyText, cp)); row.append(cp); } if (A) row.append(btn('Clear', 'Start again', () => { A = B = null; draw(); })); row.append(btn('Close', 'Stop measuring', () => measure(false))); ms.append(row);
     }
     function measure(want) {
-      if (!ready()) return; on = want; ms.hidden = !on; A = B = null; hover = null; drop(hoverG); hoverG = null; if (on) draw(); else { drop(drawnG); drawnG = null; tags.forEach(([n]) => n.remove()); tags = []; tagRev++; } canvas().style.cursor = on ? 'crosshair' : ''; changed();
+      const next = Boolean(want);
+      if (!next) {
+        const was = on;
+        on = false; ms.hidden = true; A = B = null; hover = null; down = null;
+        drop(hoverG); hoverG = null; drop(drawnG); drawnG = null;
+        tags.forEach(([n]) => n.remove()); tags = []; tagRev++;
+        const v = vp || bridge.vp();
+        if (v && v.renderer && v.renderer.domElement) v.renderer.domElement.style.cursor = facing ? 'crosshair' : '';
+        if (v && v.requestRender) v.requestRender();
+        syncLayout();
+        if (was) notify();
+        return;
+      }
+      if (!ready()) return;
+      on = true; ms.hidden = false; A = B = null; hover = null; drop(hoverG); hoverG = null;
+      draw();
+      canvas().style.cursor = 'crosshair';
+      if (vp.requestRender) vp.requestRender();
+      notify();
+      requestAnimationFrame(syncLayout);
+    }
+    function close() {
+      if (on) measure(false); else ms.hidden = true;
+      if (C.on) cut(false); else bar.hidden = true;
+      syncLayout();
     }
 
     // --- Pointer. Taken before the view's own handlers when a tool is in use -----
@@ -317,7 +396,13 @@
     host.addEventListener('pointercancel', cancel, true);
     host.addEventListener('lostpointercapture', cancel, true);
     addEventListener('blur', cancel);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape' && (on || C.on) && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) { if (on) measure(false); else cut(false); } });
+    addEventListener('resize', syncLayout);
+    if (window.ResizeObserver) {
+      const layoutRO = new ResizeObserver(() => { if (on || C.on) syncLayout(); });
+      layoutRO.observe(host);
+      layoutRO.observe(bar);
+    }
+    addEventListener('keydown', (e) => { if (!e.defaultPrevented && e.key === 'Escape' && (on || C.on) && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) { e.preventDefault(); if (on) measure(false); else cut(false); } });
     const scratch = new T.Vector3();
     let lastCamKey = '';
     (function follow() {
@@ -337,20 +422,27 @@
     })();
 
     return {
-      cut, measure, cutting: () => C.on, measuring: () => on,
+      cut, measure, close, onChange, cutting: () => C.on, measuring: () => on,
       reset: () => {
         releasePull(); down = null; facing = false; faceB.classList.remove('on'); A = B = null; hover = null;
         if (vp && vp.renderer && vp.renderer.domElement) canvas().style.cursor = '';
         drop(cutG); cutG = null; drop(drawnG); drawnG = null; drop(hoverG); hoverG = null;
-        if (on || C.on) {
-          on = false; ms.hidden = true; C.on = false; bar.hidden = true;
-          tags.forEach(([n]) => n.remove()); tags = []; tagRev++;
-          if (group) while (group.children.length) drop(group.children[0]);
-          const v = bridge.vp();
-          if (v && v._activeClipPlanes.length) { v._activeClipPlanes.length = 0; v._syncSectionCapAndStencils(); }
-          changed();
+        const had = on || C.on;
+        on = false; ms.hidden = true; C.on = false; bar.hidden = true;
+        tags.forEach(([n]) => n.remove()); tags = []; tagRev++;
+        if (group) while (group.children.length) drop(group.children[0]);
+        const v = bridge.vp();
+        if (v) {
+          v.sectionAxis = 'off';
+          if (v._activeClipPlanes && v._activeClipPlanes.length) {
+            v._activeClipPlanes.length = 0;
+            if (v._syncSectionCapAndStencils) v._syncSectionCapAndStencils();
+          }
+          if (v.requestRender) v.requestRender();
         }
         C.n = null; lastCamKey = '';
+        syncLayout();
+        if (had) notify();
       },
       _test: { entity, between: (a, b) => between(a, b), topo, faceAt, circle },
     };

@@ -61,8 +61,15 @@
 #cmPins{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4}
 .cmPin{position:absolute;left:0;top:0;min-width:22px;height:22px;padding:0 6px;border-radius:11px;border:1px solid #fff;background:var(--accent);color:#fff;font:600 12px/20px inherit;text-align:center;pointer-events:auto;cursor:pointer}
 .cmPin.done{background:#2e7d4f;color:#fff}.cmPin.resolved{background:var(--line);color:var(--ink);opacity:.75}.cmPin.on{outline:2px solid #fff;outline-offset:1px}
-#cmPanel{position:absolute;top:44px;right:8px;bottom:8px;width:min(340px,calc(100% - 16px));background:var(--panel);border:1px solid var(--line);border-radius:6px;z-index:20;display:flex;flex-direction:column}
+#cmPanel{position:absolute;top:44px;right:8px;bottom:8px;width:min(340px,calc(100% - 16px));background:var(--panel);border:1px solid var(--line);border-radius:6px;z-index:36;display:flex;flex-direction:column}
 #cmPanel[hidden]{display:none}
+.modes #cmPanel.cmPop,#cmPanel.cmPop{position:absolute;top:56px;right:12px;bottom:12px;left:auto;width:min(340px,calc(100% - 24px));background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.22);z-index:36;display:flex;flex-direction:column;overflow:hidden}
+.modes #cmPanel.cmPop[hidden],#cmPanel.cmPop[hidden]{display:none}
+.modes #cmPanel.cmPop #cmHead,#cmPanel.cmPop #cmHead{display:flex}
+.modes.inDesign #cmPanel.cmPop #cmNew,.modes #cmPanel.cmPop #cmNew,#cmPanel.cmPop #cmNew{display:flex;max-height:60%;overflow:auto;padding:10px}
+.modes #cmPanel.cmPop #cmNew>.b:first-child,#cmPanel.cmPop #cmNew>.b:first-child{display:block}
+.modes #cmPanel.cmPop #cmList,#cmPanel.cmPop #cmList{overflow:auto;flex:1;min-height:0}
+.modes #cmPanel.cmPop>#cmList>.cmNote:only-child{display:block}
 #cmHead{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
 #cmFilt{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink3)}#cmFilt[hidden]{display:none}
 #cmNew{padding:10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
@@ -84,7 +91,7 @@
 .cmItem img{width:100%;border-radius:4px;margin-top:6px;display:block}
 .psNote:empty{display:none}.psNote{margin-top:8px}.psNote textarea{display:block;width:100%;min-height:72px;margin-top:6px}
 .cmSt{font-size:13px;color:var(--ink3);white-space:nowrap}.cmSt.done{color:var(--ok)}
-@media(max-width:640px){#cmPanel{top:auto;height:62%;left:8px;width:auto}}`;
+@media(max-width:640px){#cmPanel,.modes #cmPanel.cmPop,#cmPanel.cmPop{top:auto;left:8px;right:8px;bottom:8px;width:auto;height:min(62%,calc(100% - 64px))}}`;
 
   /**
    * bridge: { pid(), vp(), pick(), scene(), measured(), step(), chats(), sceneIndex(id), openScene(i), synced(), drawn(), dims(host, located), api(path, body), toast(text), host, bar, dock?, reveal?() }
@@ -92,6 +99,7 @@
   function init(bridge) {
     let list = [];
     let open = false;
+    let docked = false;
     let active = null;
     let target = null; // what the new comment is about
     let loadedFor = null;
@@ -100,16 +108,21 @@
     let hideResolved = false;
     let drawCtl = null;
     let pinsRev = 0;
+    const listeners = new Set();
+    const notify = () => { for (const fn of listeners) { try { fn(open); } catch (_) { /* listener error */ } } };
+    const onChange = (fn) => { if (typeof fn !== 'function') return () => {}; listeners.add(fn); return () => listeners.delete(fn); };
 
     document.head.appendChild(el('style', '', CSS));
     const button = el('button', 'fl');
     button.id = 'cmBtn';
+    button.type = 'button';
+    button.setAttribute('aria-expanded', 'false');
     bridge.bar.prepend(button);
     const pins = el('div'); pins.id = 'cmPins';
     const panel = el('aside'); panel.id = 'cmPanel'; panel.hidden = true;
     panel.setAttribute('aria-label', 'Comments');
     const head = el('div'); head.id = 'cmHead';
-    const close = el('button', 'bt', '×'); close.title = 'Close';
+    const close = el('button', 'bt', '×'); close.type = 'button'; close.title = 'Close'; close.setAttribute('aria-label', 'Close comments');
     head.append(el('b', '', 'Comments'), close);
     const compose = el('div'); compose.id = 'cmNew';
     const about = el('div', 'b');
@@ -275,7 +288,7 @@
       if (bridge.pid() !== pid) return false;
       active = r.comment.number; await refresh(true); bridge.toast(`Drawing sent as comment #${active}`); return true;
     }
-    if (window.__VERIMENT_DRAW__) drawCtl = window.__VERIMENT_DRAW__.init(bridge, { anchor: () => anchorNow(null), home: homeOf, send: sendDrawing });
+    if (window.__VERIMENT_DRAW__) drawCtl = window.__VERIMENT_DRAW__.init(bridge, { anchor: () => anchorNow(null), home: homeOf, send: sendDrawing, onOpen: () => { if (open && !isDocked()) toggle(false); } });
 
     async function act(n, body, ctrls) {
       const nodes = ctrls || [];
@@ -407,24 +420,56 @@
       drawChats();
     }
 
+    const isDocked = () => !!(docked && bridge.dock && bridge.dock.isConnected);
+
     function toggle(on) {
-      if (on && bridge.reveal) bridge.reveal(); // the panel is part of a page that may not be showing
-      open = on;
-      panel.hidden = !on;
-      button.classList.toggle('on', on);
+      const next = Boolean(on);
+      if (next) {
+        if (drawCtl && drawCtl.busy()) drawCtl.close(true);
+        if (isDocked()) {
+          panel.classList.remove('cmPop');
+          if (panel.parentNode !== bridge.dock) bridge.dock.append(panel);
+          if (bridge.shell && bridge.shell.classList.contains('inDesign') && !bridge.shell.classList.contains('cmFloat') && !bridge.shell.classList.contains('info')) {
+            const ib = document.getElementById('mdInfoB');
+            if (ib) ib.click();
+          }
+        } else {
+          if (panel.parentNode !== bridge.host) bridge.host.append(panel);
+          if (bridge.dock) panel.classList.add('cmPop');
+        }
+      } else {
+        panel.classList.remove('cmPop');
+        if (isDocked() && panel.parentNode !== bridge.dock) bridge.dock.append(panel);
+      }
+      const changed = open !== next;
+      open = next;
+      panel.hidden = !next;
+      button.classList.toggle('on', next);
+      button.setAttribute('aria-expanded', String(next));
+      if (changed) notify();
     }
 
     function openComposer() {
       toggle(true);
+      if (isDocked() && bridge.shell && bridge.shell.classList.contains('inDesign')) bridge.shell.classList.add('writing');
       setTarget(bridge.pick());
       drawChats();
       text.focus();
     }
 
-    button.onclick = () => (open && !bridge.dock ? toggle(false) : openComposer());
+    button.onclick = () => (open && !isDocked() ? toggle(false) : openComposer());
     close.onclick = () => toggle(false);
     send.onclick = submit;
     text.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit(); };
+    addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || e.key !== 'Escape') return;
+      if (drawCtl && drawCtl.busy()) return;
+      if (open && !isDocked()) {
+        e.preventDefault();
+        toggle(false);
+        if (button.isConnected && button.offsetParent) button.focus();
+      }
+    });
 
     let lastPinKey = '';
     (function frame() {
@@ -468,10 +513,35 @@
         bridge.toast(`Sent to the AI as comment #${active}`);
       },
       open: openComposer,
+      close: () => { if (!isDocked()) toggle(false); },
+      isOpen: () => open,
+      onChange,
       /** The page showed or hid the panel itself. */
-      dock: (on) => { open = on; panel.hidden = !on; button.classList.toggle('on', on); if (on) { setTarget(bridge.pick()); drawChats(); } },
+      dock: (on) => {
+        docked = Boolean(on);
+        if (docked && bridge.dock) {
+          panel.classList.remove('cmPop');
+          if (panel.parentNode !== bridge.dock) bridge.dock.append(panel);
+          const changed = !open;
+          open = true;
+          panel.hidden = false;
+          button.classList.toggle('on', true);
+          button.setAttribute('aria-expanded', 'true');
+          setTarget(bridge.pick());
+          drawChats();
+          if (changed) notify();
+        } else {
+          const changed = open;
+          open = false;
+          panel.hidden = true;
+          panel.classList.remove('cmPop');
+          button.classList.toggle('on', false);
+          button.setAttribute('aria-expanded', 'false');
+          if (changed) notify();
+        }
+      },
       picked: (p) => { if (open) setTarget(p); },
-      project: () => { if (drawCtl) drawCtl.close(true); list = []; active = null; loadedFor = null; lastPinKey = ''; setTarget(null); draw(true); refresh(); },
+      project: () => { if (drawCtl) drawCtl.close(true); if (!isDocked() && open) toggle(false); list = []; active = null; loadedFor = null; lastPinKey = ''; setTarget(null); draw(true); refresh(); },
       write: (t) => { openComposer(); if (t) text.value = t; },
     };
   }

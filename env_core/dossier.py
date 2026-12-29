@@ -64,8 +64,19 @@ def _stage_asset(src_path: str | Path, assets_dir: Path, prefix: str = "") -> Op
     return f"assets/{quote(safe_name, safe='._-')}"
 
 
+_INLINE_CODE_RE = re.compile(r"`([^`\r\n]+)`")
+
+
 def _esc(val: Any) -> str:
     return html.escape(str(val))
+
+
+def _esc_md(val: Any) -> str:
+    """HTML-escape text FIRST, then render inline markdown `code` spans as <code>...</code> safely."""
+    escaped = html.escape(str(val))
+    if "`" not in escaped:
+        return escaped
+    return _INLINE_CODE_RE.sub(r'<code class="inline-code">\1</code>', escaped)
 
 
 _STAMP_CACHE_LOCK = threading.Lock()
@@ -304,12 +315,12 @@ def generate_dossier(
                 <span class="badge" style="color:{col};background:{bg};border-color:{col}">{_esc(lbl)}</span>
                 <div class="check-main">
                   <div class="check-title">{_esc(item.title)} <span class="cid">{_esc(item.check_id)}</span></div>
-                  <div class="check-sub">{_esc(item.rationale)}</div>
+                  <div class="check-sub">{_esc_md(item.rationale)}</div>
                 </div>
                 <div class="check-tags">{tags_html}</div>
               </summary>
               <div class="check-body">
-                <p class="unv-note"><strong>Status:</strong> Not yet verified. {_esc(hint)}.</p>
+                <p class="unv-note"><strong>Status:</strong> Not yet verified. {_esc_md(hint)}.</p>
               </div>
             </details>"""
 
@@ -337,12 +348,12 @@ def generate_dossier(
             c_items = []
             for c in card.culprits:
                 cc, cbg, clbl = STATUS_META.get(c.severity.value, STATUS_META["WARN"])
-                fix = f'<div class="culp-fix"><strong>Suggested Fix:</strong> {_esc(c.suggested_fix)}</div>' if c.suggested_fix else ""
+                fix = f'<div class="culp-fix"><strong>Suggested Fix:</strong> {_esc_md(c.suggested_fix)}</div>' if c.suggested_fix else ""
                 pct = f' <span class="tag">{c.contribution_pct:.0f}% impact</span>' if c.contribution_pct is not None else ""
                 c_items.append(
                     f"""<div class="culprit" style="border-left-color:{cc};background:{cbg}" data-entity="{_esc(c.entity)}" data-sev="{_esc(clbl)}" data-msg="{_esc(c.message)}" data-fix="{_esc(c.suggested_fix or '')}">
                       <div class="culp-head"><span class="mini-badge" style="color:{cc};border-color:{cc}">{_esc(clbl)}</span> <strong>{_esc(c.entity)}</strong>{pct}</div>
-                      <div class="culp-msg">{_esc(c.message)}</div>
+                      <div class="culp-msg">{_esc_md(c.message)}</div>
                       {fix}
                     </div>"""
                 )
@@ -367,7 +378,7 @@ def generate_dossier(
                     )
             arts_html = f'<div class="art-grid">{"".join(a_cards)}</div>'
 
-        conf_html = f'<div class="conf-note"><strong>Solver &amp; Confidence:</strong> <code>{_esc(card.solver)}</code> ({card.elapsed_s:.2f}s) — {_esc(card.confidence_note)}</div>' if card.confidence_note else f'<div class="conf-note"><strong>Solver:</strong> <code>{_esc(card.solver)}</code> ({card.elapsed_s:.2f}s)</div>'
+        conf_html = f'<div class="conf-note"><strong>Solver &amp; Confidence:</strong> <code>{_esc(card.solver)}</code> ({card.elapsed_s:.2f}s) — {_esc_md(card.confidence_note)}</div>' if card.confidence_note else f'<div class="conf-note"><strong>Solver:</strong> <code>{_esc(card.solver)}</code> ({card.elapsed_s:.2f}s)</div>'
         open_attr = " open" if st_val in ("FAIL", "ERROR", "MARGINAL") else ""
 
         return f"""<details class="check-card" data-disc="{_esc(item.discipline)}" data-status="{_esc(st_val)}" data-cid="{_esc(item.check_id)}" data-title="{_esc(card.title)}" data-summary="{_esc(card.summary)}"{open_attr}>
@@ -375,7 +386,7 @@ def generate_dossier(
             <span class="badge" style="color:{col};background:{bg};border-color:{col}">{_esc(lbl)}</span>
             <div class="check-main">
               <div class="check-title">{_esc(card.title)} <span class="cid">{_esc(item.check_id)}</span></div>
-              <div class="check-sub">{_esc(card.summary)}</div>
+              <div class="check-sub">{_esc_md(card.summary)}</div>
             </div>
             <div class="check-tags">{tags_html}</div>
           </summary>
@@ -420,10 +431,10 @@ def generate_dossier(
             dj_tr.append(
                 f"<tr>"
                 f"<td><strong>{_esc(r.get('a', ''))}</strong> &harr; <strong>{_esc(r.get('b', ''))}</strong>"
-                f"<div style='color:#9a9a9a;font-size:11.5px'>{_esc(str(r.get('note', ''))[:130])}</div></td>"
+                f"<div style='color:#9a9a9a;font-size:11.5px'>{_esc_md(str(r.get('note', ''))[:130])}</div></td>"
                 f"<td><code>{_esc(r.get('mechanism', ''))}</code></td>"
                 f"<td>{_esc(r.get('force_source', '—'))}</td>"
-                f"<td class='num'>{_esc(r.get('proof_summary', '—'))}</td>"
+                f"<td class='num'>{_esc_md(r.get('proof_summary', '—'))}</td>"
                 f"<td>{lk_badge}</td>"
                 f"<td><span class='mini-badge' style='color:{rc};background:{rbg};border-color:{rc}'>{_esc(rlbl)}</span></td>"
                 f"</tr>"
@@ -487,7 +498,7 @@ def generate_dossier(
                     bg_o = "rgba(148,163,184,0.14)"
                     lbl_o = "TRACKING"
                 opt_rows.append(
-                    f"<tr><td>{src_badge}</td><td><strong>{_esc(name)}</strong><div style='color:#9a9a9a;font-size:11.5px'>{_esc(notes)}</div></td>"
+                    f"<tr><td>{src_badge}</td><td><strong>{_esc(name)}</strong><div style='color:#9a9a9a;font-size:11.5px'>{_esc_md(notes)}</div></td>"
                     f"<td><code>{arrow}</code></td><td><code>{_esc(prio)}</code></td>"
                     f"<td class='num'><strong>{_esc(cur_txt)}</strong></td><td>{_esc(ref_txt)}</td>"
                     f"<td><span class='mini-badge' style='color:{col_o};background:{bg_o};border-color:{col_o}'>{_esc(lbl_o)}</span></td></tr>"
@@ -523,9 +534,9 @@ def generate_dossier(
                 st_col = {"met": "#22c55e", "failed": "#ef4444", "failed_paper": "#ef4444", "open": "#f59e0b"}.get(st_state, "#cbd5e1")
                 st_bg = {"met": "rgba(34,197,94,0.14)", "failed": "rgba(239,68,68,0.16)", "failed_paper": "rgba(239,68,68,0.16)", "open": "rgba(245,158,11,0.16)"}.get(st_state, "rgba(148,163,184,0.14)")
                 cust_rows.append(
-                    f"<tr><td>{src_badge}</td><td><strong>{_esc(rname)}</strong><div style='color:#9a9a9a;font-size:11.5px'>{_esc(notes)}</div></td>"
+                    f"<tr><td>{src_badge}</td><td><strong>{_esc(rname)}</strong><div style='color:#9a9a9a;font-size:11.5px'>{_esc_md(notes)}</div></td>"
                     f"<td>{_esc(x.get('target', ''))}</td>"
-                    f"<td><strong>{_esc(x.get('result') or '')}</strong> {_esc(x.get('check', ''))}</td>"
+                    f"<td><strong>{_esc(x.get('result') or '')}</strong> {_esc_md(x.get('check', ''))}</td>"
                     f"<td><span class='mini-badge' style='color:{st_col};background:{st_bg};border-color:{st_col}'>{_esc(st_lbl)}</span></td></tr>"
                 )
             if cust_rows:
@@ -552,14 +563,14 @@ def generate_dossier(
                 continue
             cost = float(stg.get("estimated_cost_usd", 0.0))
             total_est += cost
-            items_li = "".join(f"<li>{_esc(x)}</li>" for x in stg.get("items", []))
+            items_li = "".join(f"<li>{_esc_md(x)}</li>" for x in stg.get("items", []))
             stage_blocks.append(
                 f"""<div class="bom-stage">
                   <div class="bom-stage-head">
                     <h3>{_esc(stage_label)}</h3>
                     <span class="bom-cost">${cost:,.0f}</span>
                   </div>
-                  <p class="bom-goal">{_esc(stg.get('goal', ''))}</p>
+                  <p class="bom-goal">{_esc_md(stg.get('goal', ''))}</p>
                   <ul>{items_li}</ul>
                 </div>"""
             )
@@ -575,7 +586,7 @@ def generate_dossier(
         bbg = "rgba(34,197,94,0.14)" if b.available else "rgba(148,163,184,0.14)"
         bl = "READY" if b.available else "OPTIONAL / NOT INSTALLED"
         backend_rows.append(
-            f"<tr><td><strong>{_esc(b.name)}</strong></td><td><span class='mini-badge' style='color:{bc};background:{bbg};border-color:{bc}'>{bl}</span></td><td>{_esc(b.detail)}</td></tr>"
+            f"<tr><td><strong>{_esc(b.name)}</strong></td><td><span class='mini-badge' style='color:{bc};background:{bbg};border-color:{bc}'>{bl}</span></td><td>{_esc_md(b.detail)}</td></tr>"
         )
 
     # Interactive Pilot & Requirements Launch Banner
@@ -653,7 +664,12 @@ def generate_dossier(
     .pilot-callout code {{
       background: #101010; border: 1px solid #3c3c3c; padding: 3px 8px; border-radius: 2px;
       color: #93c5fd; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px;
-      overflow-wrap: anywhere; word-break: break-word; max-width: 100%; display: inline-block;
+      overflow-wrap: break-word; word-break: normal; max-width: 100%; display: inline-block;
+    }}
+    code.inline-code {{
+      background: #141820; border: 1px solid #30363d; padding: 1px 5px; border-radius: 3px;
+      color: #93c5fd; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em;
+      overflow-wrap: break-word; word-break: normal;
     }}
     .panel {{
       background: var(--panel); border: 1px solid var(--border);
@@ -724,7 +740,7 @@ def generate_dossier(
     }}
     details.check-card summary:hover {{ background: #232323; }}
     details.check-card summary::-webkit-details-marker {{ display: none; }}
-    .check-main {{ min-width: 0; overflow-wrap: anywhere; }}
+    .check-main {{ min-width: 0; overflow-wrap: break-word; word-break: normal; }}
     .badge {{
       display: inline-block; text-align: center; font-size: 11px; font-weight: 700;
       padding: 2px 6px; border-radius: 2px; border: 1px solid; letter-spacing: 0.03em; white-space: nowrap;
@@ -733,9 +749,9 @@ def generate_dossier(
       display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px;
       border-radius: 2px; border: 1px solid transparent; white-space: nowrap;
     }}
-    .check-title {{ font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }}
+    .check-title {{ font-weight: 600; font-size: 13px; overflow-wrap: break-word; word-break: normal; }}
     .cid {{ font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--muted); font-weight: 400; margin-left: 6px; }}
-    .check-sub {{ color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }}
+    .check-sub {{ color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: break-word; word-break: normal; }}
     .check-tags {{ display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }}
     .tag {{
       font-size: 11px; padding: 2px 7px; border-radius: 2px; font-weight: 500;
@@ -748,13 +764,13 @@ def generate_dossier(
     .metrics-tbl tr:nth-child(even) td {{ background: #161616; }}
     .metrics-tbl td.num {{ font-variant-numeric: tabular-nums; }}
     .culprits-wrap h4 {{ margin: 8px 0 6px; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}
-    .culprit {{ padding: 7px 10px; border-left: 3px solid; margin-bottom: 6px; font-size: 12.5px; overflow-wrap: anywhere; }}
+    .culprit {{ padding: 7px 10px; border-left: 3px solid; margin-bottom: 6px; font-size: 12.5px; overflow-wrap: break-word; word-break: normal; }}
     .culp-msg {{ margin-top: 3px; }}
     .culp-fix {{ margin-top: 4px; color: #93c5fd; font-size: 12px; }}
     .art-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 10px; }}
     .art-thumb img {{ height: 190px; object-fit: contain; background: #101010; }}
     .art-link {{ display: inline-block; padding: 5px 10px; background: var(--panel-2); border: 1px solid var(--border); color: #93c5fd; text-decoration: none; font-size: 12.5px; }}
-    .conf-note {{ margin-top: 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }}
+    .conf-note {{ margin-top: 8px; font-size: 12px; color: var(--muted); overflow-wrap: break-word; word-break: normal; }}
     .conf-note code {{ font-family: ui-monospace, Menlo, Consolas, monospace; }}
     .unv-note {{ margin: 8px 0 0; color: var(--muted); font-size: 12.5px; }}
     .bom-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }}
@@ -797,7 +813,7 @@ def generate_dossier(
   <section class="verdict-box">
     <div>
       <div class="verdict-title">{v_banner}</div>
-      <p class="verdict-reason">{_esc(coverage.verdict_reason)}</p>
+      <p class="verdict-reason">{_esc_md(coverage.verdict_reason)}</p>
     </div>
     <div class="kpi-strip">
       <div class="kpi"><span class="v" style="color:var(--accent-bright)">{coverage.coverage_pct:.0f}%</span><span class="k">CDR Coverage</span></div>

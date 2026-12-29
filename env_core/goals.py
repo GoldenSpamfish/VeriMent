@@ -170,9 +170,25 @@ def _locked(root: Path) -> Dict[str, Any]:
     return {"locked": True, "changed": changed, "on": str(lock.get("locked_utc") or "")[:10]}
 
 
+def _rule_op(field: Mapping[str, Any], directions: Mapping[str, str]) -> str:
+    """Comparison operator for a built-in numeric limit (`<=` for ceilings, `>=` for floors)."""
+    path = str(field.get("path") or "")
+    direction = field.get("direction") or directions.get(path)
+    if direction == "lower_is_stricter":
+        return "<="
+    if direction == "higher_is_stricter":
+        return ">="
+    leaf = path.rsplit(".", 1)[-1].lower()
+    label = str(field.get("label") or "").strip().lower()
+    if leaf.startswith("max_") or leaf.endswith("_max") or label.startswith("max ") or " max " in f" {label} ":
+        return "<="
+    return ">="
+
+
 def load(root: Path) -> Dict[str, Any]:
     """The Requirements tab: goal, requirements, what to push for, questions and the lock."""
     from env_core.reqs_studio import FIELD_CATALOG
+    from env_core.requirements_lock import _NUMERIC_DIRECTIONS
 
     root = Path(root).resolve()
     d = _doc(root)
@@ -191,7 +207,7 @@ def load(root: Path) -> Dict[str, Any]:
         for k in path:
             at = at.get(k) if isinstance(at, dict) else None
         if number(at) is not None:
-            rules.append({"id": f["path"], "name": f["label"], "op": "<=" if f.get("direction") == "lower_is_stricter" else ">=", "value": number(at), "unit": f.get("unit") or "", "why": "", "agreed": src.get(f["path"]) == "user_primary", "built_in": True})
+            rules.append({"id": f["path"], "name": f["label"], "op": _rule_op(f, _NUMERIC_DIRECTIONS), "value": number(at), "unit": f.get("unit") or "", "why": "", "agreed": src.get(f["path"]) == "user_primary", "built_in": True})
     push = [{"id": str(t.get("id") or _slug(t.get("name"))), "name": str(t.get("name") or t.get("id") or ""), "way": "lower" if str(t.get("direction")).startswith("min") else "higher", "value": number(t.get("reference")), "unit": str(t.get("unit") or ""), "agreed": str(t.get("source") or "user_primary") == "user_primary"} for t in _rows(req.get("optimization_targets"))]
     return {"file": (root / "system.yaml").is_file(), "about": "" if about == STARTER else about, "rows": rows, "rules": rules, "push": push, "questions": questions(root), "changes": changes(root), "lock": _locked(root)}
 

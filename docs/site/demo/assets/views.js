@@ -3,25 +3,28 @@
   'use strict';
   const INK = { RED: '#d62f2f', ORG: '#ee7d18', YLW: '#e8c400', GRN: '#2f9e4f', BLU: '#2c6fd6', VIO: '#8447c9', BRN: '#855230', BLK: '#1b1b1b', WHT: '#fafafa', GRY: '#8f9499', PNK: '#ee8fb4', PE: '#7cb518' };
   const CSS = `
-#mdView{position:absolute;left:0;top:0;right:0;bottom:0;background:var(--view);z-index:4;overflow:hidden;touch-action:none}#mdView[hidden]{display:none}#mdView iframe{width:100%;height:100%;border:0;display:block}
+#mdView{position:absolute;left:0;top:0;right:0;bottom:0;background:var(--view);z-index:4;overflow:hidden;touch-action:none}#mdView[hidden]{display:none}#mdView iframe{width:100%;height:100%;border:0;display:block;transition:width .16s ease,height .16s ease}
+@media(min-width:861px){.modes.hasView.info:not(.page) #mdView iframe{width:calc(100% - 368px)}}
+@media(max-width:860px){.modes.hasView.info:not(.page) #mdView iframe{height:60%}}
 #mdView svg.vw{width:100%;height:100%;display:block;cursor:grab;user-select:none;-webkit-user-select:none}#mdView svg.vw.drag{cursor:grabbing}
 .vwBar{position:absolute;top:12px;left:12px;z-index:2;display:flex;gap:2px;align-items:center;max-width:calc(100% - 24px);background:var(--glass);border:1px solid var(--line);border-radius:9px;padding:3px}.vwBar .fl{position:static;border:0;background:none;border-radius:6px;height:30px;padding:0 10px;color:var(--ink);font-size:13px;white-space:nowrap;flex-shrink:0}.vwBar .fl:hover{background:var(--raise)}
 .vwN{cursor:pointer}.vwN rect{fill:var(--panel);stroke:var(--line);stroke-width:1.2}.vwN:hover rect,.vwN.on rect{stroke:var(--accent);stroke-width:2}.vwN.bad rect{stroke:var(--bad);stroke-width:2}.vwN .t{fill:var(--ink);font-size:16px;font-weight:600}.vwN .s{fill:var(--ink2);font-size:14px}.vwN .g{stroke:var(--ink2);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.vwN .v{fill:var(--ink);font-size:15px;font-weight:600}.vwN .v.bad{fill:var(--bad)}.vwN .v.warn{fill:var(--warn)}
 .vwL{cursor:pointer}.vwL .hit{stroke:transparent;stroke-width:16;fill:none}.vwL .edge{stroke:light-dark(rgba(0,0,0,.28),rgba(255,255,255,.62));fill:none}.vwL .ln{fill:none}.vwL text{font-size:14px;fill:var(--ink2);paint-order:stroke;stroke:var(--view);stroke-width:4px;stroke-linejoin:round}.vwL:hover text,.vwL.on text{fill:var(--ink);font-weight:600}.vwL .nm{opacity:0}.vwL:hover .nm,.vwL.on .nm,.vwL:focus-visible .nm{opacity:1}.vwL .bad{fill:var(--bad)}.vwL .warn{fill:var(--warn)}.vwL .glow{stroke:var(--accent);opacity:0;fill:none}.vwL:hover .glow{opacity:.25}.vwL.on .glow{opacity:.5}
 .vwL,.vwN{transition:opacity .15s}svg.vw.pick .vwL:not(.on){opacity:.12}svg.vw.pick .vwN:not(.on){opacity:.35}.vwL:focus-visible,.vwN:focus-visible{outline:none}.vwL:focus-visible .glow{opacity:.5}.vwN:focus-visible rect{stroke:var(--accent);stroke-width:3}
-.vwBar select{height:30px;line-height:30px;max-width:190px;min-width:0;flex:0 1 auto;border:0;border-radius:6px;background:none;color:var(--ink);font-size:13px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vwBar select:hover{background:var(--raise)}@media (max-width:640px){.vwBar{top:10px;left:8px;max-width:calc(100% - 92px);gap:1px}.vwBar [data-zoom]{display:none}.vwBar .fl{padding:0 7px;font-size:12.5px}.vwBar select{max-width:118px;font-size:12.5px;padding:0 4px}}.vwBar .fl.on{background:var(--pick)}
+.vwBar select{height:30px;line-height:30px;max-width:190px;min-width:0;flex:0 1 auto;border:0;border-radius:6px;background:none;color:var(--ink);font-size:13px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vwBar select:hover{background:var(--raise)}@media (max-width:640px){.vwBar{top:10px;left:8px;max-width:calc(100% - 86px);gap:1px;padding:2px;flex-wrap:wrap}.vwBar .fl{height:28px;padding:0 6px;font-size:12px}.vwBar select{height:28px;line-height:28px;max-width:108px;font-size:12px;padding:0 4px}}.vwBar .fl.on{background:var(--pick)}
 svg.hn text{font-size:calc(var(--fs,14)*1px);paint-order:stroke;stroke:var(--view);stroke-width:calc(var(--fs,14)*.28px);stroke-linejoin:round}svg.hn .vwN .t{font-size:calc(var(--fs,14)*1px);font-weight:600}svg.hn .vwN .s{font-size:calc(var(--fs,14)*.92px);fill:var(--ink3)}svg.hn.far .vwN .s,svg.hn .vwN .s[hidden]{display:none}
 .wmap{width:100%;height:auto;display:block;margin:10px 0 4px}.wmap text,.pface text{font:11.5px system-ui,sans-serif;fill:var(--ink)}.wmap .h{font-weight:650}.wmap .q{fill:var(--ink3);font-size:10.5px}.wmap .m{fill:var(--bad)}.wmap .c,.pface .c{fill:var(--raise);stroke:var(--line)}.wmap .p{stroke:var(--ink3);stroke-width:.7}.wmap .p.e,.pface .v.e{fill:none;stroke:var(--ink3);stroke-dasharray:2 2}.wmap .n,.pface .n{font-size:10px;font-weight:650}.wmap .w{fill:none;stroke-width:3}.wmap .o{fill:none;stroke:var(--ink3);stroke-width:4.4}.pface .v{stroke:var(--ink3);stroke-width:.7}.pface .k{fill:var(--ink)}
 svg.hn .plate{fill:light-dark(#fff,#a3aab4);stroke:light-dark(#d5d9df,#c5cad2);stroke-width:.8}svg.hn .cn .fit{transform:scale(min(1,calc(15 / (var(--s) * var(--k,1)))))}svg.hn .cn.port .fit{transform:scale(min(1,calc(17 / (var(--s) * var(--k,1)))))}svg.hn .cn{display:none;pointer-events:none}svg.hn .cn.see{display:inline}svg.hn .cn text{paint-order:normal;stroke:none;font-size:inherit;fill:var(--ink)}svg.hn .cn rect{fill:var(--panel);stroke:var(--line);stroke-width:.4;opacity:.95}svg.hn .cn.port text{font-weight:700}svg.hn .cn.port rect{fill:var(--ink);stroke:none}svg.hn .cn.port text{fill:var(--view)}svg.hn.pick .cn:not(.on){display:none}svg.hn image{filter:saturate(.5) brightness(var(--dim,1));transition:filter .15s}svg.hn .vwN:hover image{filter:saturate(.75) brightness(var(--dim,1))}svg.hn .aim{fill:transparent;stroke:transparent}svg.hn .vwN .body{fill:var(--panel);stroke:var(--ink3);stroke-width:1.2}svg.hn .plug{fill:var(--raise);stroke:var(--ink3);stroke-width:.8}
 svg.hn.simple .vwN text{stroke:var(--panel)}svg.hn .pin{stroke:var(--view);stroke-width:.8;pointer-events:none}svg.hn .dot{stroke:var(--panel);stroke-width:1.4}svg.hn .boot{fill:#1d1f22;stroke:light-dark(rgba(0,0,0,.4),rgba(255,255,255,.6));stroke-width:.8}
-svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{font-weight:600;fill:var(--ink);font-size:calc(var(--fs,14)*.95px)}svg.hn .nm{font-weight:600;opacity:0;pointer-events:none}svg.hn .nm rect.pill{fill:var(--panel);fill-opacity:.92;stroke:var(--line);stroke-width:.8}svg.hn .vwL:hover .nm rect.pill,svg.hn .vwL.on .nm rect.pill{stroke:var(--accent);fill-opacity:.98}svg.hn .nm text{fill:var(--ink);paint-order:normal;stroke:none;font-weight:600}svg.hn .vwN.words rect.pill{fill:var(--view);fill-opacity:.88;stroke:none}svg.hn:not(.far) .nm.room{opacity:.95}.vwN.words{pointer-events:none}svg.hn .vwL:hover .nm,svg.hn .vwL.on .nm{opacity:1}svg.hn.pick .pin{opacity:.25}svg.hn.pick .vwL:not(.on) .nm.room{opacity:0}
+svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{font-weight:600;fill:var(--ink);font-size:calc(var(--fs,14)*.95px)}svg.hn .nm{font-weight:600;opacity:0;pointer-events:none}svg.hn .nm rect.pill{fill:var(--panel);fill-opacity:.94;stroke:var(--line);stroke-width:.9}svg.hn .vwL:hover .nm rect.pill,svg.hn .vwL.on .nm rect.pill{stroke:var(--accent);fill-opacity:.99}svg.hn .nm text{fill:var(--ink);paint-order:normal;stroke:none;font-weight:600}svg.hn .vwN.words rect.pill{fill:var(--view);fill-opacity:.88;stroke:none}svg.hn .nm.room{opacity:.96}.vwN.words{pointer-events:none}svg.hn .vwL:hover .nm,svg.hn .vwL.on .nm{opacity:1}svg.hn.pick .pin{opacity:.25}svg.hn.pick .vwL:not(.on) .nm.room{opacity:0}
+svg.hn .vwN .cardHead{fill:var(--raise);stroke:none}svg.hn .vwN .cardDiv{stroke:var(--line);stroke-width:.8}svg.hn .vwN .cardTitle{fill:var(--ink);font-weight:650;paint-order:normal;stroke:none}svg.hn .vwN .cardSub{fill:var(--ink2);font-weight:400;paint-order:normal;stroke:none}svg.hn .vwN .portBg{fill:var(--sunk);stroke:var(--line);stroke-width:.75}svg.hn .vwN .portName{fill:var(--ink);font-weight:650;paint-order:normal;stroke:none}svg.hn .vwN .portType{fill:var(--ink3);font-weight:500;paint-order:normal;stroke:none}svg.hn .vwN .pinNum{font-weight:700;paint-order:normal;stroke:none;text-anchor:middle}svg.hn .vwN .pinSig{fill:var(--ink2);font-weight:500;paint-order:normal;stroke:none}svg.hn.simple .vwN .blkTitle{fill:var(--ink);font-weight:650;paint-order:normal;stroke:none}svg.hn.simple .vwN .blkSub{fill:var(--ink2);font-weight:400;paint-order:normal;stroke:none}
 .modes.page #mdView,.modes.page #mdInfoV,.modes.hasView.quiet:not(.swap) #pane3d{display:none!important}
 .modes.hasView:not(.swap) #mdTree{display:none}
 .modes.hasView:not(.swap) #pane3d{top:auto;right:auto;left:12px;bottom:12px;width:min(300px,34%);height:min(230px,36%);z-index:6;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.22)}
 .modes.hasView:not(.swap) #pane3d .ftr>*:not(#vwSwap){display:none!important}.modes.hasView:not(.swap) #pane3d .ftr{top:6px;right:6px}.modes.hasView:not(.swap) #pane3d #scB{display:none}
 .modes.hasView.swap #mdView{display:none}.modes.no3d #pane3d{display:none}#pane3d .ftr #vwSwap.fl{display:none}.modes.hasView #pane3d .ftr #vwSwap.fl{display:inline-flex}
 @media(max-width:860px){.modes.hasView:not(.swap) #pane3d{left:auto;right:8px;top:58px;bottom:auto;width:118px;height:104px}.modes.hasView:not(.swap) #pane3d .ftr{display:none}}
-@media(prefers-reduced-motion:reduce){.vwL,.vwN{transition:none}}
+@media(prefers-reduced-motion:reduce){.vwL,.vwN,#mdView iframe{transition:none}}
 `;
   /** Small symbols, 24 by 24. Fluid ones follow the usual P&ID shapes. */
   const GLYPH = {
@@ -108,16 +111,36 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
   /** Drag to move, wheel or pinch to zoom, for anything drawn in `root`. `bounds()` gives [x0, y0, x1, y1]. */
   function panzoom(host, svg, root, bounds, most, closest, onZoom) {
     let k = 1; let px = 0; let py = 0; let moved = false;
+    let lastW = 0; let lastH = 0; let onResize = null;
     const put = () => { root.setAttribute('transform', `translate(${px} ${py}) scale(${k})`); if (onZoom) onZoom(k); };
     function fit() {
       const r = host.getBoundingClientRect(); if (!r.width || !r.height) return;
+      lastW = r.width; lastH = r.height;
       const [x0, y0, x1, y1] = bounds(); if (!Number.isFinite(x0 + y0 + x1 + y1)) return;
       const card = document.querySelector('#mdSide'); const cr = card && r.width > 860 ? card.getBoundingClientRect() : null; const w = r.width - (cr && cr.width ? cr.width + 12 : 0); // leave room for the floating card
       if (w <= 40 || r.height <= 84) return;
       const spanX = Math.max(1, x1 - x0); const spanY = Math.max(1, y1 - y0);
-      k = Math.max(0.1, Math.min(most, (w - 40) / spanX, (r.height - 84) / spanY));
+      const padX = r.width <= 480 ? 16 : 40;
+      k = Math.max(0.05, Math.min(most, (w - padX) / spanX, (r.height - 84) / spanY));
       px = (w - spanX * k) / 2 - x0 * k; py = 58 + (r.height - 76 - spanY * k) / 2 - y0 * k; put();
     }
+    if (host._vwRO) { host._vwRO.disconnect(); host._vwRO = null; }
+    if (host._vwResize) { removeEventListener('resize', host._vwResize); host._vwResize = null; }
+    const maybeRefit = () => {
+      if (!svg.isConnected || host.hidden) return;
+      const r = host.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      if (Math.abs(r.width - lastW) <= 2 && Math.abs(r.height - lastH) <= 2) return;
+      lastW = r.width; lastH = r.height;
+      (onResize || fit)();
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(maybeRefit);
+      ro.observe(host);
+      host._vwRO = ro;
+    }
+    host._vwResize = maybeRefit;
+    addEventListener('resize', host._vwResize);
     function zoom(f, x, y) { const r = host.getBoundingClientRect(); const cx = x == null ? r.width / 2 : x - r.left; const cy = y == null ? r.height / 2 : y - r.top; const n = Math.min(closest || 5, Math.max(0.1, k * f)); px = cx - ((cx - px) * n) / k; py = cy - ((cy - py) * n) / k; k = n; put(); }
     svg.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX, e.clientY); }, { passive: false });
     const fingers = new Map(); let far = 0;
@@ -151,10 +174,14 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     };
     addEventListener('keydown', host._vwKey);
     const button = (text, label, run) => { const b = document.createElement('button'); b.className = 'fl'; b.textContent = text; b.title = label; b.setAttribute('aria-label', label); if (text === '−' || text === '+') b.setAttribute('data-zoom', ''); b.onclick = run; return b; };
-    return { fit, zoom, reveal, button, moved: () => moved, buttons: () => [button('Fit', 'See the whole drawing', fit), button('−', 'Zoom out', () => zoom(0.8)), button('+', 'Zoom in', () => zoom(1.25))] };
+    return { fit, zoom, reveal, button, setOnResize: (fn) => { onResize = fn; }, moved: () => moved, buttons: () => [button('Fit', 'See the whole drawing', fit), button('−', 'Zoom out', () => zoom(0.8)), button('+', 'Zoom in', () => zoom(1.25))] };
   }
 
   const DIR = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] };
+  const OPP = { L: 'R', R: 'L', U: 'D', D: 'U' };
+  const BODY_HEX = { yellow: '#e2b71f', orange: '#ea6a1f', red: '#c93b3b', blue: '#3b74c9', green: '#4c8f63', white: '#e8e5dc', black: '#2f343c', gray: '#8a929d', metal: '#b4bcc6', brass: '#d2a84e', clear: '#9aa4b0' };
+  const connColor = (type) => { const art = window.__VERIMENT_ART__; const fam = art && art.family ? art.family(type) : null; return (fam && BODY_HEX[fam.body]) || '#8a929d'; };
+  const lightPin = (c) => /^(WHT|YLW|PE)$/.test(c || '');
   /** Straight runs with rounded corners. */
   function bends(pts, rad) {
     let d = `M${pts[0]}`;
@@ -179,7 +206,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
   function harness(host, view, opts, onPick) {
     const sheet = (view.sheets || [])[opts.sheet] || (view.sheets || [])[0];
     if (!sheet) return { fit: () => {}, reveal: () => {}, has: () => false, pick: () => {} };
-    const root = s('g', {}); const svg = s('svg', { class: `vw hn ${opts.simple ? 'simple' : 'full'}`, role: 'group', 'aria-label': `${view.title}, ${sheet.title}` }, root);
+    const defs = s('defs', {}); const root = s('g', {}); const svg = s('svg', { class: `vw hn ${opts.simple ? 'simple' : 'full'}`, role: 'group', 'aria-label': `${view.title}, ${sheet.title}` }, defs, root);
     /** Loose ends can be drawn a little shorter or longer, so their label has room. `opts.ends` says by how much. */
     const ends = opts.ends || new Map(); const endKey = (r, side, p) => `${r.harness}|${side}|${p}`;
     const pulled = (path, moves) => { const out = path.slice(); for (const [side, by] of moves) { if (!by) continue; const i = side ? out.length - 1 : 0; const q = out[side ? i - 1 : 1]; const v = DIR[heading(q, out[i])]; out[i] = [out[i][0] + v[0] * by, out[i][1] + v[1] * by]; } return out; };
@@ -263,12 +290,23 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       const net = (id, key, ends) => { if (ends.length > 1) nets.push({ id: key, ends }); spots.set(key, id); };
       sheet.runs.forEach((r, i) => {
         const key = `r${i}`; extra.set(key, []); const ends = [];
-        for (const e of [r.a, r.b]) {
+        const Z = (p) => [Math.round(p[0]), Math.round(p[1])];
+        for (const [idx, e] of [[0, r.a], [1, r.b]]) {
           if (!e) continue; const by = new Map();
-          for (const q of e.wires) { const p = where(q.to); if (!p) continue; lands(r.harness, p); const k = Array.isArray(q.to) ? `${Math.round(p[0] / 40)},${Math.round(p[1] / 40)}` : `${q.to.replace(/_[^_]*$/, '')}|${q.dir}`; if (!by.has(k)) by.set(k, []); by.get(k).push({ p, color: q.color, dir: q.dir, via: q.via }); }
-          for (const pins of by.values()) { ends.push(end(key, pins, wayOut(pins, DIR[pins[0].dir] ? pins[0].dir : e.at[2]))); }
+          for (const q of e.wires || []) { const p = where(q.to); if (!p) continue; lands(r.harness, p); const k = Array.isArray(q.to) ? `${Math.round(p[0] / 40)},${Math.round(p[1] / 40)}` : `${q.to.replace(/_[^_]*$/, '')}|${q.dir}`; if (!by.has(k)) by.set(k, []); by.get(k).push({ p, color: q.color, dir: q.dir, via: q.via }); }
+          if (by.size) {
+            for (const pins of by.values()) ends.push(end(key, pins, wayOut(pins, DIR[pins[0].dir] ? pins[0].dir : e.at[2])));
+          } else if (e.at && e.at.length >= 2) {
+            lands(r.harness, e.at);
+            const pt = Z(e.at);
+            const outDir = r.trunk && r.trunk.length >= 2
+              ? heading(idx === 0 ? r.trunk[0] : r.trunk[r.trunk.length - 1], idx === 0 ? r.trunk[1] : r.trunk[r.trunk.length - 2])
+              : (OPP[e.at[2]] || 'R');
+            extra.get(key).push({ anchor: pt });
+            ends.push({ at: pt, dir: outDir });
+          }
         }
-        const Z = (p) => p.map(Math.round); if (!r.a) ends.push({ at: Z(r.trunk[0]), dir: heading(r.trunk[0], r.trunk[1]) }); if (!r.b) ends.push({ at: Z(r.trunk[r.trunk.length - 1]), dir: heading(r.trunk[r.trunk.length - 1], r.trunk[r.trunk.length - 2]) });
+        if (!r.a) ends.push({ at: Z(r.trunk[0]), dir: heading(r.trunk[0], r.trunk[1]) }); if (!r.b) ends.push({ at: Z(r.trunk[r.trunk.length - 1]), dir: heading(r.trunk[r.trunk.length - 1], r.trunk[r.trunk.length - 2]) });
         net(r.harness, key, ends);
       });
       // A wire that starts on a bundle, not on a connector, is one more end of that bundle
@@ -281,14 +319,16 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       return { got, extra, spots };
     };
     const drawPlain = () => {
-      const plan = view.plain || (view.plain = new Map()); const at = sheet.title; const { got, extra, spots } = plan.get(at) || plain(); if (!plan.has(at)) plan.set(at, { got, extra, spots }); else for (const [k, id] of spots) for (const e of extra.get(k)) for (const q of e.pins) lands(id, q.p);
+      const plan = view.plain || (view.plain = new Map()); const at = sheet.title; const { got, extra, spots } = plan.get(at) || plain(); if (!plan.has(at)) plan.set(at, { got, extra, spots }); else for (const [k, id] of spots) for (const e of extra.get(k)) { if (e.anchor) lands(id, e.anchor); else for (const q of e.pins || []) lands(id, q.p); }
       const moved = leaving().filter((e) => ends.get(e.key)).map((e) => [e, e.p.map(Math.round)]);
       for (const [key, paths0] of got) {
         const paths = paths0.map((l) => pulled(l, [0, 1].map((n) => { const z = l[n ? l.length - 1 : 0]; const m = moved.find(([e, q]) => e.r.harness === spots.get(key) && q[0] === z[0] && q[1] === z[1]); return [n, m ? ends.get(m[0].key) : 0]; })));
         const g = group(spots.get(key)); const c = lead(g.h); const k = g.h.type === 'hose' ? 7 : 3.4; const ds = paths.map((p) => bends(p, 9));
         for (const p of paths) label(g, p); for (const d of ds) run(g, d, k); for (const d of ds) g.over.append(s('path', { class: 'ln', d, stroke: c, 'stroke-width': k }));
         for (const p of paths.slice(1)) g.over.append(s('circle', { cx: p[p.length - 1][0], cy: p[p.length - 1][1], r: 4, fill: c }));
-        for (const { pins, dir, m } of extra.get(key)) {
+        for (const item of extra.get(key)) {
+          if (item.anchor) { top.append(s('circle', { class: 'dot', cx: item.anchor[0], cy: item.anchor[1], r: 3.6, fill: c })); continue; }
+          const { pins, dir, m } = item;
           const v = DIR[dir]; if (g.h.type === 'hose') { const d = `M${m}L${pins[0].p}`; run(g, d, k); g.over.append(s('path', { class: 'ln', d, stroke: c, 'stroke-width': k })); continue; }
           for (const q of pins) { const run1 = Math.abs((m[0] - q.p[0]) * v[0] + (m[1] - q.p[1]) * v[1]); const f = Math.min(FAN, run1) * 0.6; const side = v[0] ? m[1] - q.p[1] : m[0] - q.p[0]; const st = Math.max(0, run1 - Math.max(FAN, Math.abs(side) * 1.3)); const a = [q.p[0] + v[0] * st, q.p[1] + v[1] * st]; const ink = INK[q.color] || INK.GRY; const d = `M${q.p}L${a}C${a[0] + v[0] * f} ${a[1] + v[1] * f} ${m[0] - v[0] * f} ${m[1] - v[1] * f} ${m}`;
             g.over.append(s('path', { class: 'edge', d, 'stroke-width': 2.8 }), s('path', { class: 'ln', d, stroke: ink, 'stroke-width': 1.9 })); top.append(s('circle', { class: 'pin', cx: q.p[0], cy: q.p[1], r: 2.4, fill: ink })); }
@@ -296,10 +336,46 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
         }
       }
     };
+    /** Wire colors connecting two device boxes (for anchor-only runs without explicit per-pin wires). */
+    const runColors = (h, aAt, bAt) => {
+      const b1 = aAt ? inBox(aAt) : null; const b2 = bAt ? inBox(bAt) : null;
+      const d1 = b1 && b1.device; const d2 = b2 && b2.device;
+      const devOf = (ref) => String(ref || '').split('.')[0];
+      const pins = h.pins || [];
+      let picked = [];
+      if (d1 && d2) picked = pins.filter((wp) => (devOf(wp.a) === d1 && devOf(wp.b) === d2) || (devOf(wp.a) === d2 && devOf(wp.b) === d1)).map((wp) => wp.color).filter(Boolean);
+      if (!picked.length && d1) picked = pins.filter((wp) => devOf(wp.a) === d1 || devOf(wp.b) === d1).map((wp) => wp.color).filter(Boolean);
+      if (!picked.length) picked = (h.colors || []).slice();
+      return (picked.length ? picked : ['GRY']).slice(0, 6);
+    };
     /** One end of a bundle: every wire curves from where the bundle opens to its own pin. */
-    const open = (g, e, w) => {
+    const open = (g, e, w, otherEnd) => {
       if (!e) return;
-      const [x, y, side] = e.at; const v = DIR[side]; const valid = e.wires.map((q) => [q, where(q.to)]).filter(([, p]) => !!p); if (!valid.length) return;
+      const [x, y, side] = e.at; const v = DIR[side] || [0, 0]; const valid = (e.wires || []).map((q) => [q, where(q.to)]).filter(([, p]) => !!p);
+      if (!valid.length) {
+        lands(g.h.id, e.at);
+        if (opts.simple) { top.append(s('circle', { class: 'dot', cx: x, cy: y, r: 3.6, fill: lead(g.h) })); return; }
+        const cols = runColors(g.h, e.at, otherEnd && otherEnd.at);
+        const horiz = v[0] !== 0; const bx = x - v[0] * 11; const by = y - v[1] * 11;
+        const step = cols.length > 4 ? 3.8 : 4.8;
+        cols.forEach((col, i) => {
+          const off = (i - (cols.length - 1) / 2) * step;
+          const boff = (i - (cols.length - 1) / 2) * Math.min(1.6, (w || 6) / Math.max(1, cols.length));
+          const sx = horiz ? bx : bx + boff; const sy = horiz ? by + boff : by;
+          const tx = horiz ? x : x + off; const ty = horiz ? y + off : y;
+          const mx = (sx + tx) / 2; const my = (sy + ty) / 2;
+          const d = `M${sx} ${sy}C${horiz ? mx : sx} ${horiz ? sy : my} ${horiz ? mx : tx} ${horiz ? ty : my} ${tx} ${ty}`;
+          const c = INK[col] || INK.GRY;
+          g.over.append(s('path', { class: 'edge', d, 'stroke-width': 3 }), s('path', { class: 'ln', d, stroke: c, 'stroke-width': 2 }));
+          if (col === 'PE') g.over.append(s('path', { class: 'ln', d, stroke: '#f2d21b', 'stroke-width': 1, 'stroke-dasharray': '4 4' }));
+          top.append(s('circle', { class: 'pin', cx: tx, cy: ty, r: 2.5, fill: c }));
+        });
+        if (g.h.type !== 'ribbon' && w) {
+          const long = 7;
+          g.cap.push(s('rect', { class: 'boot', x: bx - (horiz ? long / 2 : w / 2 + 1), y: by - (horiz ? w / 2 + 1 : long / 2), width: horiz ? long : w + 2, height: horiz ? w + 2 : long, rx: 1.6 }));
+        }
+        return;
+      }
       const pts = valid.map(([, p]) => p); pts.forEach((p) => lands(g.h.id, p));
       if (opts.simple) {
         const by = new Map(); valid.forEach(([q], k) => { const key = typeof q.to === 'string' ? q.to.replace(/_[^_]*$/, '') : `${Math.round(pts[k][0] / 60)},${Math.round(pts[k][1] / 60)}`; if (!by.has(key)) by.set(key, []); by.get(key).push(k); });
@@ -331,7 +407,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
         // Offsetting the points keeps the wires side by side round corners
         c.forEach((q, i) => { const o = (i - (c.length - 1) / 2) * 2.1; g.over.append(s('path', { class: 'ln', d: bends(beside(trunk, o), 10), stroke: INK[q] || INK.GRY, 'stroke-width': 2.2 })); });
       } else { run(g, d, wide); const all = []; line(all, d, jacket, wide); for (const [c, w, dash] of marks) line(all, d, c, w, dash); g.over.append(...all); }
-      const w = opts.simple ? 0 : wide || h.colors.length * 2.1; open(g, r.a, w); open(g, r.b, w); g.over.append(...g.cap);
+      const w = opts.simple ? 0 : wide || h.colors.length * 2.1; open(g, r.a, w, r.b); open(g, r.b, w, r.a); g.over.append(...g.cap);
       if (!r.a) lands(h.id, r.trunk[0]); if (!r.b) lands(h.id, r.trunk[r.trunk.length - 1]);
     }
     for (const w of routed ? [] : sheet.wires) {
@@ -343,21 +419,128 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     drawLeaving();
     const names = [];
     const plugBoxes = [];
-    for (const b of sheet.boxes) {
+    const pinColors = new Map();
+    for (const h of view.links || []) for (const wp of h.pins || []) if (wp.color) { if (wp.a) pinColors.set(String(wp.a), wp.color); if (wp.b) pinColors.set(String(wp.b), wp.color); }
+    sheet.boxes.forEach((b, bi) => {
       const [x, y, w, h] = b.at; const im = view.images[b.image]; const n = s('g', { class: 'vwN' });
+      const dev = (view.devices || {})[b.device] || null;
       n.append(s('title', {}, [b.label, b.note].filter(Boolean).join('. ')));
-      if (!opts.simple && im && im.url) n.append(s('rect', { class: 'aim', x: x - 4, y: y - 4, width: w + 8, height: h + 8, rx: 6 }), s('rect', { class: 'plate', x: x - 5, y: y - 5, width: w + 10, height: h + 10, rx: 7 }), s('image', { href: im.url, x, y, width: w, height: h, preserveAspectRatio: 'none' }));
-      else {
+      let selfLabeled = false;
+      if (!opts.simple && im && im.url) {
+        n.append(s('rect', { class: 'aim', x: x - 4, y: y - 4, width: w + 8, height: h + 8, rx: 6 }), s('rect', { class: 'plate', x: x - 5, y: y - 5, width: w + 10, height: h + 10, rx: 7 }), s('image', { href: im.url, x, y, width: w, height: h, preserveAspectRatio: 'none' }));
+      } else if (!opts.simple) {
+        // Detailed device card when no board photo is supplied: header, note, connector strips, and wired pins
+        selfLabeled = true;
+        const clipId = `hnc_${bi}_${Math.round(x)}_${Math.round(y)}`;
+        defs.append(s('clipPath', { id: clipId }, s('rect', { x: x + 0.8, y: y + 0.8, width: Math.max(1, w - 1.6), height: Math.max(1, h - 1.6), rx: 5.5 })));
+        n.append(s('rect', { class: 'body', x, y, width: w, height: h, rx: 6 }));
+        const card = s('g', { 'clip-path': `url(#${clipId})` });
+        const hdrH = b.note ? (h <= 64 ? 25 : 28) : (h <= 64 ? 17 : 20);
+        card.append(
+          s('rect', { class: 'cardHead', x, y, width: w, height: hdrH }),
+          s('line', { class: 'cardDiv', x1: x, y1: y + hdrH, x2: x + w, y2: y + hdrH }),
+        );
+        const titleFs = Math.min(11, Math.max(8.5, (w - 14) / Math.max(8, b.label.length * 0.56)));
+        card.append(s('text', { class: 'cardTitle', x: x + 7, y: y + (b.note ? 12 : hdrH / 2 + 3.5), style: `font-size:${titleFs.toFixed(1)}px` }, cut(b.label, Math.max(12, Math.floor((w - 14) / (titleFs * 0.56))))));
+        if (b.note) {
+          const subFs = Math.min(8.4, Math.max(7.2, titleFs * 0.78));
+          card.append(s('text', { class: 'cardSub', x: x + 7, y: y + hdrH - 4.5, style: `font-size:${subFs.toFixed(1)}px` }, cut(b.note, Math.max(14, Math.floor((w - 14) / (subFs * 0.54))))));
+        }
+        const portEntries = Object.entries((dev && dev.ports) || {});
+        const bodyY = y + hdrH + 4; const bodyH = h - hdrH - 7;
+        if (portEntries.length && bodyH >= 14) {
+          const cols2 = portEntries.length === 2 && bodyH < 36 && w >= 110;
+          const rows = cols2 ? 1 : portEntries.length;
+          const gapY = rows > 1 ? 3 : 0;
+          const rowH = Math.min(24, Math.max(13, (bodyH - gapY * (rows - 1)) / rows));
+          const startY = bodyY + Math.max(0, (bodyH - (rowH * rows + gapY * (rows - 1))) / 2);
+          portEntries.forEach(([portName, P], pi) => {
+            const px = cols2 ? x + 5 + pi * ((w - 14) / 2 + 4) : x + 5;
+            const pw = cols2 ? (w - 14) / 2 : w - 10;
+            const py = cols2 ? startY : startY + pi * (rowH + gapY);
+            const ph = rowH;
+            const cy = py + ph / 2;
+            const pg = s('g', {});
+            const pinKeys = Object.keys((P && P.pins) || {});
+            const pinList = pinKeys.length ? pinKeys : Array.from({ length: Math.min(8, (P && P.count) || 2) }, (_, k) => String(k + 1));
+            const pinTip = pinList.map((pn) => `${pn}:${(P && P.pins && P.pins[pn]) || ''}`).join(', ');
+            pg.append(
+              s('title', {}, `${portName}${P && P.label ? ` (${P.label})` : ''}${pinTip ? ` — ${pinTip}` : ''}`),
+              s('rect', { class: 'portBg', x: px, y: py, width: pw, height: ph, rx: 3 }),
+              s('rect', { x: px, y: py, width: 3.5, height: ph, rx: 1.5, fill: connColor(P && P.type) }),
+            );
+            const nameFs = Math.min(8.2, Math.max(6.8, ph * 0.45));
+            const pLabel = cut(portName, cols2 ? 5 : 8);
+            pg.append(s('text', { class: 'portName', x: px + 6.5, y: cy + nameFs * 0.35, style: `font-size:${nameFs.toFixed(1)}px` }, pLabel));
+            const pinsX0 = px + 6.5 + pLabel.length * nameFs * 0.62 + 5;
+            const availW = px + pw - 4 - pinsX0;
+            if (availW >= 12) {
+              const show = pinList.slice(0, Math.min(6, Math.max(1, Math.floor(availW / 12))));
+              const r = Math.min(4.8, Math.max(3.2, ph * 0.32));
+              const slotW = availW / show.length;
+              const showSig = slotW >= 42 && !cols2;
+              show.forEach((pn, ki) => {
+                const cx = pinsX0 + ki * slotW + r + 1;
+                const wc = pinColors.get(`${b.device}.${portName}.${pn}`) || '';
+                const fill = wc ? (INK[wc] || INK.GRY) : 'var(--panel)';
+                const stroke = wc ? 'light-dark(rgba(0,0,0,.35),rgba(255,255,255,.55))' : 'var(--ink3)';
+                pg.append(s('circle', { cx, cy, r, fill, stroke, 'stroke-width': wc ? 0.7 : 0.8, ...(wc ? {} : { 'stroke-dasharray': '2 1.5' }) }));
+                const nf = Math.min(7.2, r * 1.45);
+                pg.append(s('text', { class: 'pinNum', x: cx, y: cy + nf * 0.36, style: `font-size:${nf.toFixed(1)}px;fill:${wc ? (lightPin(wc) ? '#111' : '#fff') : 'var(--ink3)'}` }, cut(pn, 2)));
+                if (showSig) {
+                  const sig = ((P && P.pins && P.pins[pn]) || '').split(/[,(]/)[0].trim();
+                  if (sig) {
+                    const sf = Math.min(7.4, Math.max(6.4, ph * 0.38));
+                    const maxC = Math.max(3, Math.floor((slotW - r * 2 - 4) / (sf * 0.56)));
+                    pg.append(s('text', { class: 'pinSig', x: cx + r + 2.5, y: cy + sf * 0.35, style: `font-size:${sf.toFixed(1)}px` }, cut(sig, maxC)));
+                  }
+                }
+              });
+            }
+            card.append(pg);
+          });
+        }
+        n.append(card);
+      } else {
         n.append(s('rect', { class: 'body', x, y, width: w, height: h, rx: 6 }));
         const by = new Map(); for (const [p, uv] of Object.entries((im && im.pins) || {})) { const key = p.replace(/_[^_]*$/, '') || p; if (!by.has(key)) by.set(key, []); by.get(key).push(uv); }
         for (const [key, l] of by) { const X = l.map((q) => x + q[0] * w); const Y = l.map((q) => y + q[1] * h); const x0 = Math.min(...X) - 5; const y0 = Math.min(...Y) - 5; const pw = Math.max(...X) - x0 + 5; const ph = Math.max(...Y) - y0 + 5; n.append(s('rect', { class: 'plug', x: x0, y: y0, width: pw, height: ph, rx: 2 }, s('title', {}, key.replace(/_/g, ' ')))); plugBoxes.push([x0 - 2, y0 - 2, x0 + pw + 2, y0 + ph + 2]); }
+        if (!by.size && w >= 64 && h >= 36) {
+          // Uniform schematic block label cleanly centered inside the box in Simple mode
+          selfLabeled = true;
+          const clipId = `hns_${bi}_${Math.round(x)}_${Math.round(y)}`;
+          defs.append(s('clipPath', { id: clipId }, s('rect', { x: x + 3, y: y + 2, width: Math.max(1, w - 6), height: Math.max(1, h - 4), rx: 4 })));
+          const wrapped = window.VMLabels ? window.VMLabels.wrap(b.label) : [b.label];
+          const oneLen = b.label.length;
+          const useLines = oneLen * 7.2 > w - 16 && wrapped.length > 1 ? wrapped : [b.label];
+          const longest = Math.max(...useLines.map((ln) => ln.length));
+          const titleFs = Math.min(12, Math.max(8.8, (w - 16) / Math.max(7, longest * 0.6)));
+          const subFs = Math.min(9.2, Math.max(7.4, titleFs * 0.78));
+          const showSub = !!b.note && h >= useLines.length * titleFs * 1.25 + subFs * 1.6 + 10;
+          const totalH = useLines.length * titleFs * 1.22 + (showSub ? subFs * 1.45 : 0);
+          let cy = y + (h - totalH) / 2 + titleFs * 0.88;
+          const bg = s('g', { 'clip-path': `url(#${clipId})` });
+          for (const ln of useLines) {
+            bg.append(s('text', { class: 'blkTitle', x: x + w / 2, y: cy, 'text-anchor': 'middle', style: `font-size:${titleFs.toFixed(1)}px` }, cut(ln, Math.max(10, Math.floor((w - 12) / (titleFs * 0.56))))));
+            cy += titleFs * 1.22;
+          }
+          if (showSub) {
+            bg.append(s('text', { class: 'blkSub', x: x + w / 2, y: cy + subFs * 0.2, 'text-anchor': 'middle', style: `font-size:${subFs.toFixed(1)}px` }, cut(b.note, Math.max(12, Math.floor((w - 12) / (subFs * 0.54))))));
+          }
+          n.append(bg);
+        }
       }
-      const inside = opts.simple && h > 40 && w > b.label.length * 12.5; let [tx, ty, al] = !inside && b.text ? b.text : [x + w / 2, inside ? y + h / 2 : y - 8, 'middle'];
-      if (!inside && b.note && ty < y && ty > y - 30) ty = y - 30; // the note goes under the name, not onto the picture
-      const pill = s('rect', { class: 'pill', rx: 4, width: 0, height: 0 });
-      const w1 = s('g', { class: 'vwN words' }, pill, s('text', { class: 't', x: tx, y: ty, 'text-anchor': al }, b.label)); if (b.note) w1.append(s('text', { class: 's', x: tx, y: ty, dy: '1.25em', 'text-anchor': al }, b.note)); names.push({ b, w1, pill, inside, first: [tx, ty, al] });
-      act(n, b.label, () => pick('node', b.id, true)); mid.append(n); words.append(w1); N.set(b.id, { classList: { add: (c) => { n.classList.add(c); w1.classList.add(c); } } });
-    }
+      let w1 = null;
+      if (!selfLabeled) {
+        const inside = opts.simple && h > 40 && w > b.label.length * 12.5; let [tx, ty, al] = !inside && b.text ? b.text : [x + w / 2, inside ? y + h / 2 : y - 8, 'middle'];
+        if (!inside && b.note && ty < y && ty > y - 30) ty = y - 30; // the note goes under the name, not onto the picture
+        const pill = s('rect', { class: 'pill', rx: 4, width: 0, height: 0 });
+        w1 = s('g', { class: 'vwN words' }, pill, s('text', { class: 't', x: tx, y: ty, 'text-anchor': al }, b.label)); if (b.note) w1.append(s('text', { class: 's', x: tx, y: ty, dy: '1.25em', 'text-anchor': al }, b.note)); names.push({ b, w1, pill, inside, first: [tx, ty, al] });
+        words.append(w1);
+      }
+      act(n, b.label, () => pick('node', b.id, true)); mid.append(n);
+      N.set(b.id, { classList: { add: (c) => { n.classList.add(c); if (w1) w1.classList.add(c); } } });
+    });
     // Wires are drawn over the boards, because that is where they end
     root.append(mid, low, top, words);
     const fontFamily = getComputedStyle(host).fontFamily || 'system-ui,sans-serif';
@@ -448,36 +631,64 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       ];
       names.forEach((q, i) => items.push({ id: `n${i}`, spots: nameSpots(q, fs, far) }));
       l2.forEach((l, i) => { const room = Math.min(...l.map((q) => q.room)) - 40; const back = room > 0 ? [0.25, 0.5, 0.75, 1].map((u) => -Math.min(room, 260) * u) : []; items.push({ id: `e${i}`, spots: endSpots(l, fs, mayMove ? [0, ...back, 18, 36, 60, 90, 130] : [0]) }); });
-      if (!far) {
+      const hfs = Math.min(10.5, Math.max(8, fs * 0.68));
+      const hCands = new Map();
+      const rawBoxRects = sheet.boxes.map((b) => [b.at[0] - 1, b.at[1] - 1, b.at[0] + b.at[2] + 1, b.at[1] + b.at[3] + 1]);
+      {
         let hIdx = 0;
         for (const [id, g] of L) {
           if (!g.at) continue;
-          const w = wide(g.labelStr, fs, true); const pillH = fs * 1.38; const padX = Math.max(5, fs * 0.42); const pillW = w + padX * 2;
-          const candSegs = (g.segs && g.segs.length ? [...g.segs].sort((a, b) => b.len - a.len).slice(0, 3) : [{ len: g.long, x: g.at[0], y: g.at[1], up: g.at[2] }]);
+          const variants = g.h.length
+            ? [[g.labelStr, hfs, 0], [g.h.id, hfs, 6], [g.h.id, Math.max(7.4, hfs * 0.84), 12]]
+            : [[g.h.id, hfs, 0], [g.h.id, Math.max(7.4, hfs * 0.84), 10]];
+          const candSegs = (g.segs && g.segs.length ? [...g.segs].sort((a, b) => b.len - a.len).slice(0, 5) : [{ len: g.long, x: g.at[0], y: g.at[1], up: g.at[2] }]);
           const spots = [];
-          const phase = [0, -0.22, 0.22][hIdx++ % 3];
-          for (const seg of candSegs) {
-            if (seg.len < pillW + 12) continue;
-            const span = Math.max(0, seg.len - pillW - 8);
-            const shifts = [phase, 0, -0.22, 0.22, -0.38, 0.38];
-            const off = pillH * 0.5 + 9;
-            for (const u of shifts) {
-              if (!seg.up) {
-                const cx = seg.x + u * span;
-                for (const [side, sc] of [[-1, 0], [1, 5]]) {
-                  const cy = seg.y + side * off;
-                  spots.push({ x: cx, y: cy, up: false, pillW, pillH, cost: Math.abs(u) * 10 + sc, box: [cx - pillW / 2 - 4, cy - pillH / 2 - 4, cx + pillW / 2 + 4, cy + pillH / 2 + 4] });
-                }
-              } else {
-                const cy = seg.y + u * span;
-                for (const [side, sc] of [[-1, 0], [1, 4]]) {
-                  const cx = seg.x + side * off;
-                  spots.push({ x: cx, y: cy, up: true, pillW, pillH, cost: Math.abs(u) * 10 + sc + 2, box: [cx - pillH / 2 - 4, cy - pillW / 2 - 4, cx + pillH / 2 + 4, cy + pillW / 2 + 4] });
+          const phase = [0, -0.2, 0.2][hIdx++ % 3];
+          for (const [txt, tfs, vCost] of variants) {
+            const w = wide(txt, tfs, true); const pillH = tfs * 1.42; const padX = Math.max(4, tfs * 0.38); const pillW = w + padX * 2;
+            for (const seg of candSegs) {
+              if (seg.len < 24) continue;
+              const span = Math.max(0, seg.len - pillW - 4);
+              const shifts = span > 8 ? [phase, 0, -0.25, 0.25] : [0];
+              const off = pillH * 0.5 + 7.5;
+              for (const u of shifts) {
+                if (!seg.up) {
+                  const cx = seg.x + u * span;
+                  for (const [side, sc] of [[-1, 0], [1, 3], [0, 14]]) {
+                    const cy = seg.y + side * off;
+                    spots.push({ x: cx, y: cy, up: false, txt, tfs, pillW, pillH, cost: vCost + Math.abs(u) * 10 + sc, box: [cx - pillW / 2 - 1.5, cy - pillH / 2 - 1.5, cx + pillW / 2 + 1.5, cy + pillH / 2 + 1.5] });
+                  }
+                  if (seg.len < pillW + 6) {
+                    const farOff = Math.max(off + pillH + 14, 34);
+                    for (const [side, sc] of [[-1, 16], [1, 18]]) {
+                      const cy = seg.y + side * farOff;
+                      spots.push({ x: cx, y: cy, up: false, txt, tfs, pillW, pillH, cost: vCost + sc, box: [cx - pillW / 2 - 1.5, cy - pillH / 2 - 1.5, cx + pillW / 2 + 1.5, cy + pillH / 2 + 1.5] });
+                    }
+                    spots.push({ x: cx, y: seg.y, up: true, txt, tfs, pillW, pillH, cost: vCost + 22, box: [cx - pillH / 2 - 1.5, seg.y - pillW / 2 - 1.5, cx + pillH / 2 + 1.5, seg.y + pillW / 2 + 1.5] });
+                  }
+                } else {
+                  const cy = seg.y + u * span;
+                  // Horizontal pill beside a vertical run reads cleanly first
+                  const hxOff = pillW * 0.5 + 8;
+                  for (const [side, sc] of [[1, 1], [-1, 3]]) {
+                    const cx = seg.x + side * hxOff;
+                    spots.push({ x: cx, y: cy, up: false, txt, tfs, pillW, pillH, cost: vCost + Math.abs(u) * 10 + sc, box: [cx - pillW / 2 - 1.5, cy - pillH / 2 - 1.5, cx + pillW / 2 + 1.5, cy + pillH / 2 + 1.5] });
+                  }
+                  if (seg.len >= pillW * 0.7) {
+                    for (const [side, sc] of [[-1, 8], [1, 10], [0, 18]]) {
+                      const cx = seg.x + side * off;
+                      spots.push({ x: cx, y: cy, up: true, txt, tfs, pillW, pillH, cost: vCost + Math.abs(u) * 10 + sc, box: [cx - pillH / 2 - 1.5, cy - pillW / 2 - 1.5, cx + pillH / 2 + 1.5, cy + pillW / 2 + 1.5] });
+                    }
+                  }
                 }
               }
             }
           }
-          if (spots.length) items.push({ id: `h${id}`, optional: true, spots });
+          if (spots.length) {
+            spots.sort((a, b) => a.cost - b.cost);
+            hCands.set(id, spots);
+            items.push({ id: `h${id}`, optional: true, spots });
+          }
         }
       }
       const got = window.VMLabels.place(samples, parts, items); const move = new Map(); l2.forEach((l, i) => { const { spot } = got.get(`e${i}`); if (spot.by) for (const e of l) move.set(e.key, spot.by); }); if (move.size) return move;
@@ -496,15 +707,25 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       });
       const tags2 = []; l2.forEach((l, i) => { const { spot } = got.get(`e${i}`); extent.push(spot.box); l.forEach((e) => { e.t.replaceChildren(); if (e.tag) e.tag.remove(); }); if (!spot.tag) { write(l[0].t, spot.lines, spot); return; } let k = tags2.indexOf(l[0].text); if (k < 0) k = tags2.push(l[0].text) - 1; const e = l[0]; e.tag = s('g', { class: 'tag' }, s('circle', { cx: spot.tag[0], cy: spot.tag[1], r: fs * 0.78 }), s('text', { class: 'to', x: spot.tag[0], y: spot.tag[1], dy: '.35em', 'text-anchor': 'middle' }, String(k + 1))); e.g.append(e.tag); });
       const all = [...parts.map((p) => p.box), ...extent, ...samples.map((q) => [q[0], q[1], q[0], q[1]])]; const x0 = all.reduce((m, q) => Math.min(m, q[0]), 1e9); const y1 = all.reduce((m, q) => Math.max(m, q[3]), -1e9); legend.replaceChildren(...tags2.map((t, i) => s('text', { class: 't', x: x0, y: y1 + fs * (1.9 + i * 1.35) }, `${i + 1}   ${t}`))); tags2.forEach((t, i) => extent.push([x0, y1, x0 + wide(t, fs, true) + 3 * fs, y1 + fs * (2.2 + i * 1.35)]));
+      const hitBox = (a, b) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 0.5 && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 0.5;
+      const usedPillBoxes = [...extent];
       for (const [id, g] of L) if (g.name) {
-        const o = got.get(`h${id}`); const q = o && o.spot;
+        const o = got.get(`h${id}`); let q = o && o.spot;
+        if (!q && hCands.has(id)) {
+          // Fallback for narrow wire corridors: allow pill over its own wire if clear of every box and other label
+          q = hCands.get(id).find((cand) => !rawBoxRects.some((rb) => hitBox(cand.box, rb)) && !usedPillBoxes.some((ub) => hitBox(cand.box, ub))) || null;
+        }
         g.name.classList.toggle('room', !!q);
-        const w = q ? q.pillW : wide(g.labelStr, fs, true) + Math.max(5, fs * 0.42) * 2;
-        const h = q ? q.pillH : fs * 1.38;
+        const showTxt = (q && q.txt) || g.labelStr;
+        const showFs = (q && q.tfs) || hfs;
+        g.nameText.textContent = showTxt;
+        g.nameText.style.fontSize = `${showFs.toFixed(1)}px`;
+        const w = q ? q.pillW : wide(showTxt, showFs, true) + Math.max(4, showFs * 0.38) * 2;
+        const h = q ? q.pillH : showFs * 1.42;
         g.namePill.setAttribute('x', -w / 2); g.namePill.setAttribute('y', -h / 2);
         g.namePill.setAttribute('width', w); g.namePill.setAttribute('height', h);
         if (q) {
-          extent.push(q.box);
+          extent.push(q.box); usedPillBoxes.push(q.box);
           g.name.setAttribute('transform', `translate(${q.x} ${q.y})${q.up ? ' rotate(-90)' : ''}`);
         }
       }
@@ -530,7 +751,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
     const bar = document.createElement('div'); bar.className = 'vwBar';
     for (const [text, simple, tip] of [['Simple', true, 'Plain outlines, one line per harness'], ['Detailed', false, 'Board pictures, every wire and pin']]) { const b = pz.button(text, tip, () => opts.change({ simple })); b.setAttribute('aria-pressed', String(!!opts.simple === simple)); if (!!opts.simple === simple) b.classList.add('on'); bar.append(b); }
     if (view.sheets.length > 1) { const q = document.createElement('select'); q.setAttribute('aria-label', 'Sheet'); view.sheets.forEach((x, i) => q.append(new Option(x.title, i, false, x === sheet))); q.onchange = () => opts.change({ sheet: +q.value }); bar.append(q); }
-    { const l = pz.buttons(); l[0].setAttribute('data-zoom', ''); bar.append(...l); } const q3 = pz.button('3D', 'Show or hide the small 3D view', () => opts.corner()); q3.setAttribute('data-corner', ''); bar.append(q3); host.replaceChildren(svg, bar);
+    bar.append(...pz.buttons()); const q3 = pz.button('3D', 'Show or hide the small 3D view', () => opts.corner()); q3.setAttribute('data-corner', ''); bar.append(q3); host.replaceChildren(svg, bar);
     let placed = 0;
     /** See all of it, with the labels set for that size. Their size and the zoom depend on each other, so it settles in a few rounds. */
     const fit = () => {
@@ -538,6 +759,7 @@ svg.hn .ln,svg.hn .edge,svg.hn .glow{stroke-linejoin:round;fill:none}svg.hn .to{
       for (let i = 0; i < 3; i++) { const fs = Math.min(26, Math.max(6, 12.5 / zoomed)); if (Math.abs(fs / placed - 1) < 0.04) break; const move = plan(fs, zoomed < 0.72, !opts.ends); if (move.size) return move; placed = fs; pz.fit(); }
       return null;
     };
+    pz.setOnResize(() => fit());
     const move = fit(); if (move) return harness(host, view, { ...opts, ends: move }, onPick);
     return { fit, reveal: pz.reveal, has: (id) => L.has(id), pick: (kind, id) => pick(kind, id, false) };
   }

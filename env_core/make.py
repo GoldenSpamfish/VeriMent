@@ -36,6 +36,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -49,6 +50,11 @@ _WORDS = {"step": "STEP", "stl": "STL", "3mf": "3MF", "obj": "OBJ", "iges": "IGE
 FORMATS = ("step", "stl", "3mf", "obj", "iges", "glb", "3dm", "usdz")
 _KIND = (("print", r"print|fdm|fff|sla|sls|mjf"), ("cnc", r"cnc|mill|lathe|turn|machin"), ("sheet", r"sheet|laser|water ?jet|plasma|bend|bent"), ("cut", r"\bcut\b|saw|extru|tube|stock"), ("buy", r"bought|buy|cots|purchas|off.the.shelf"))
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_GMSH_MISSING_RE = re.compile(r"no module named ['\"]?gmsh['\"]?", re.I)
+
+
+def _is_gmsh_missing(exc: BaseException) -> bool:
+    return isinstance(exc, ImportError) and (getattr(exc, "name", None) == "gmsh" or "gmsh" in str(exc).lower())
 
 
 def kind_of(process: str, material: str = "") -> str:
@@ -159,7 +165,8 @@ def plan(root: Path, model: Optional[Path] = None, sets: int = 1) -> Dict[str, A
         parts_info.describe(root, tree, {})
         rules = _rules(root)
         for t in tree:
-            say = next((m for m, pats in rules if any(fnmatchcase(t["name"], x) for x in pats)), {})
+            names_for_rule = [t["name"], *(t.get("bodies") or ())]
+            say = next((m for m, pats in rules if any(fnmatchcase(n, x) for x in pats for n in names_for_rule)), {})
             whole = kind_of(t.get("process") or "", t.get("material") or "") == "buy"  # a bought unit is one thing, however many bodies it has
             for b in [(t["bodies"] or [t["name"]])[0]] if whole else t["bodies"] or [t["name"]]:
                 if harnesses.is_wire(b):
@@ -391,6 +398,7 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
         return out / kind
 
     tools = machines()
+    cached_measures = _live_scene_measures(root, d.get("model") or "")
     cuts: Dict[Tuple[str, float], List[Tuple[float, str]]] = {}
     todo = sorted((r for r in d["parts"] if r["kind"] in want and r["kind"] != "buy"), key=lambda r: r["file"])
     open_: Dict[str, Any] = {}
@@ -410,7 +418,7 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
             tell(f"{n + 1} of {len(todo)}: {r['body']}")
             r["files"], r["problems"] = [], []
             try:
-                _part(cad(r["file"]), r, folder(r["kind"]), formats, tools, cuts, out_name=out_names.get((r["file"], r["body"])))
+                _part(cad(r["file"]), r, folder(r["kind"]), formats, tools, cuts, out_name=out_names.get((r["file"], r["body"])), cached=cached_measures.get(r["body"]))
             except Exception as exc:  # noqa: BLE001 - one bad part mustn't lose the rest, and it's reported
                 r["problems"].append(str(exc).splitlines()[0][:240] if str(exc) else type(exc).__name__)
     finally:
@@ -446,6 +454,8 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
     from env_core import buying
 
     bom = buying.rows(root, sets) if "buy" in want else []
+    if not bom and "buy" in want:
+        bom = _buying_rows_from_yaml(root, sets)
     if bom:  # the project's own BOM knows the real part numbers
         with open(out / "shopping_list.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
@@ -485,7 +495,7 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
     return d
 
 
-def _part(s: Any, r: Dict[str, Any], to: Path, formats: Sequence[str], tools: Sequence[Mapping[str, Any]], cuts: Dict[Tuple[str, float], List[Tuple[float, str]]], *, out_name: Optional[str] = None) -> None:
+def _part(s: Any, r: Dict[str, Any], to: Path, formats: Sequence[str], tools: Sequence[Mapping[str, Any]], cuts: Dict[Tuple[str, float], List[Tuple[float, str]]], *, out_name: Optional[str] = None, cached: Optional[Mapping[str, Any]] = None) -> None:
     from env_core import drawings
 
     name, kind, say = out_name or _name(r["body"]), r["kind"], dict(r["say"])
@@ -494,14 +504,21 @@ def _part(s: Any, r: Dict[str, Any], to: Path, formats: Sequence[str], tools: Se
     for f in dict.fromkeys([*formats, *(["3mf"] if kind == "print" else [])]):
         if f != "step":
             s.call_command("file.export", {"path": str(to / f"{name}.{f}"), "bodies": [r["body"]]})
-    size, volume = _size(step)
+    stl = to / f"{name}.stl"
+    size, volume = _size(step, session=s, body=r["body"], stl=stl if stl.is_file() else None, cached=cached)
     r["size_mm"], r["volume_cm3"] = [round(x, 1) for x in size], round(volume / 1000, 2)
     if kind in ("cnc", "sheet"):
-        got = drawings.draw(s, step, to / name, title=r["body"].replace("_", " "), number=Path(r["file"]).stem, body=r["body"], say={**say, "material": r["material"], "process": r["process"]}, qty=r["qty"])
-        r["problems"] += [f"Drawing: {m}" for m in got["missed"]]
+        try:
+            got = drawings.draw(s, step, to / name, title=r["body"].replace("_", " "), number=Path(r["file"]).stem, body=r["body"], say={**say, "material": r["material"], "process": r["process"]}, qty=r["qty"])
+            r["problems"] += [f"Drawing: {m}" for m in got["missed"]]
+        except ImportError as exc:
+            if _is_gmsh_missing(exc):
+                r["problems"].append("2D drawing skipped: install optional 'gmsh' package for dimensioned PDF/SVG drawings")
+            else:
+                raise
     if kind == "sheet":
         try:
-            r["problems"] += _flat(step, to / f"{name}_flat.dxf", r, min(size))
+            r["problems"] += _flat(step, to / f"{name}_flat.dxf", r, min(size), stl=stl if stl.is_file() else None, cached=cached)
         except Exception as exc:  # noqa: BLE001
             r["problems"].append(f"No flat DXF: {str(exc).splitlines()[0][:160]}")
     if kind == "cut":
@@ -514,30 +531,152 @@ def _part(s: Any, r: Dict[str, Any], to: Path, formats: Sequence[str], tools: Se
     r["files"] = sorted(p.relative_to(to.parent).as_posix() for p in to.glob(f"{name}*") if p.stem in (name, f"{name}_flat"))
 
 
-def _size(step: Path) -> Tuple[List[float], float]:
-    from env_core.drawings import gmsh_session
+def _measure_mesh(mesh_path: Path) -> Optional[Tuple[List[float], float, float]]:
+    """Measure bounding box (mm), volume (mm^3), and surface area (mm^2) from an STL/mesh via trimesh."""
+    try:
+        import math
+        import trimesh
 
-    with gmsh_session() as gmsh:
-        gmsh.model.occ.importShapes(str(step))
-        gmsh.model.occ.synchronize()
-        solids = gmsh.model.getEntities(3)
-        if not solids:
-            raise ValueError("the part isn't a closed solid")
-        x = gmsh.model.getBoundingBox(-1, -1)
-        return [x[k + 3] - x[k] for k in range(3)], sum(gmsh.model.occ.getMass(3, t) for _, t in solids)
+        mesh = trimesh.load(str(mesh_path), force="mesh")
+        if mesh is None or getattr(mesh, "is_empty", True):
+            return None
+        ext = [float(x) for x in mesh.extents]
+        if len(ext) != 3 or not all(math.isfinite(x) and x >= 0 for x in ext):
+            return None
+        vol = abs(float(getattr(mesh, "volume", 0.0) or 0.0))
+        area = abs(float(getattr(mesh, "area", 0.0) or 0.0))
+        return ext, vol if math.isfinite(vol) else 0.0, area if math.isfinite(area) else 0.0
+    except Exception:
+        return None
 
 
-def _flat(step: Path, dxf: Path, r: Dict[str, Any], _thin: float) -> List[str]:
+def _live_scene_measures(root: Path, model_rel: str = "") -> Dict[str, Dict[str, Any]]:
+    """Read cached per-body bounding-box & volume measurements from the workbench live scene JSON, if present."""
+    try:
+        from env_core.live_viewer import resolve_project_live_dir
+
+        models_dir = Path(resolve_project_live_dir(root)) / "models"
+        if not models_dir.is_dir():
+            return {}
+        norm_rel = str(model_rel or "").replace("\\", "/").lower()
+        candidates = sorted(models_dir.glob("*.scene.json"))
+        # Prefer the scene whose source_file matches the main assembly model
+        ordered: List[Path] = []
+        others: List[Path] = []
+        for p in candidates:
+            if norm_rel and Path(norm_rel).stem.lower() in p.name.lower():
+                ordered.append(p)
+            else:
+                others.append(p)
+        for p in [*ordered, *others]:
+            try:
+                doc = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(doc, dict):
+                continue
+            src = str(doc.get("source_file") or "").replace("\\", "/").lower()
+            if norm_rel and src and not src.endswith(norm_rel) and ordered:
+                continue
+            out: Dict[str, Dict[str, Any]] = {}
+            for b in doc.get("bodies") or []:
+                if isinstance(b, dict) and b.get("name") and isinstance(b.get("measure"), dict):
+                    out[str(b["name"])] = b["measure"]
+            if out:
+                return out
+    except Exception:
+        pass
+    return {}
+
+
+def _measure_from_session(s: Any, body: str) -> Optional[Tuple[List[float], float]]:
+    """Measure one body from an open SolidCraft session without gmsh (B-Rep measure or temp STL via trimesh)."""
+    if s is None or not body:
+        return None
+    if hasattr(s, "measure"):
+        try:
+            res = s.measure(body=body)
+            entries = res.get("bodies") if isinstance(res, dict) and isinstance(res.get("bodies"), list) else ([res] if isinstance(res, dict) else [])
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("name") and str(item["name"]) != body:
+                    continue
+                size: Optional[List[float]] = None
+                if isinstance(item.get("size_mm"), list) and len(item["size_mm"]) == 3:
+                    size = [float(x) for x in item["size_mm"]]
+                elif isinstance(item.get("bbox"), dict):
+                    bb = item["bbox"]
+                    lo, hi = bb.get("min"), bb.get("max")
+                    if isinstance(lo, list) and isinstance(hi, list) and len(lo) == 3 and len(hi) == 3:
+                        size = [abs(float(hi[i]) - float(lo[i])) for i in range(3)]
+                elif isinstance(item.get("bounds"), list) and len(item["bounds"]) == 6:
+                    b6 = item["bounds"]
+                    size = [abs(float(b6[i + 3]) - float(b6[i])) for i in range(3)]
+                vol = item.get("volume_mm3")
+                if size is not None and vol is not None:
+                    return size, abs(float(vol))
+        except Exception:
+            pass
+    if hasattr(s, "call_command"):
+        try:
+            with tempfile.TemporaryDirectory(prefix="veriment_size_") as td:
+                tmp_stl = Path(td) / "part.stl"
+                s.call_command("file.export", {"path": str(tmp_stl), "bodies": [body]})
+                if tmp_stl.is_file():
+                    got = _measure_mesh(tmp_stl)
+                    if got is not None:
+                        return got[0], got[1]
+        except Exception:
+            pass
+    return None
+
+
+def _size(step: Path, *, session: Any = None, body: Optional[str] = None, stl: Optional[Path] = None, cached: Optional[Mapping[str, Any]] = None) -> Tuple[List[float], float]:
+    try:
+        from env_core.drawings import gmsh_session
+
+        with gmsh_session() as gmsh:
+            gmsh.model.occ.importShapes(str(step))
+            gmsh.model.occ.synchronize()
+            solids = gmsh.model.getEntities(3)
+            if not solids:
+                raise ValueError("the part isn't a closed solid")
+            x = gmsh.model.getBoundingBox(-1, -1)
+            return [x[k + 3] - x[k] for k in range(3)], sum(gmsh.model.occ.getMass(3, t) for _, t in solids)
+    except ImportError as exc:
+        if not _is_gmsh_missing(exc):
+            raise
+    for cand in (stl, step.with_suffix(".stl")):
+        if cand is not None and cand.is_file():
+            got = _measure_mesh(cand)
+            if got is not None:
+                return got[0], got[1]
+    if cached and isinstance(cached.get("size_mm"), list) and len(cached["size_mm"]) == 3:
+        return [float(x) for x in cached["size_mm"]], abs(float(cached.get("volume_mm3") or 0.0))
+    got_s = _measure_from_session(session, body or "")
+    if got_s is not None:
+        return got_s
+    raise ValueError("could not measure part dimensions (gmsh not installed and no STL/mesh available)")
+
+
+def _flat(step: Path, dxf: Path, r: Dict[str, Any], _thin: float, *, stl: Optional[Path] = None, cached: Optional[Mapping[str, Any]] = None) -> List[str]:
     from cad_adapters.solidcraft.engine import sheetmetal_dfm as sm
 
-    thick = _thickness(step)
-    r["thickness_mm"] = round(thick, 2)
-    if _plate(step, thick, dxf):
-        return []
-    alloy = re.match(r"\s*(\d{3,4})\b", r["material"] or "")
-    known = {"5052": "5052 Aluminum", "304": "304 Stainless Steel", "316": "316 Stainless Steel", "4130": "4130 Chromoly"}
-    sm.audit_sendcutsend_sheetmetal(step, known.get(alloy[1], r["material"]) if alloy else r["material"] or "5052 Aluminum", thick / 25.4, export_dxf_path=dxf)
-    return [] if dxf.is_file() else ["No flat DXF, because it has more than one bend. Send the STEP file, which bending shops take, or unfold it in CAD"]
+    thick = _thickness(step, stl=stl, size=[_thin], cached=cached)
+    if thick > 0:
+        r["thickness_mm"] = round(thick, 2)
+    try:
+        if _plate(step, thick, dxf):
+            return []
+        alloy = re.match(r"\s*(\d{3,4})\b", r["material"] or "")
+        known = {"5052": "5052 Aluminum", "304": "304 Stainless Steel", "316": "316 Stainless Steel", "4130": "4130 Chromoly"}
+        sm.audit_sendcutsend_sheetmetal(step, known.get(alloy[1], r["material"]) if alloy else r["material"] or "5052 Aluminum", thick / 25.4, export_dxf_path=dxf)
+        return [] if dxf.is_file() else ["No flat DXF, because it has more than one bend. Send the STEP file, which bending shops take, or unfold it in CAD"]
+    except ImportError as exc:
+        if _is_gmsh_missing(exc):
+            return ["Flat DXF skipped: install optional 'gmsh' package for 2D flat-pattern DXF"]
+        raise
 
 
 def _plate(step: Path, thick: float, dxf: Path) -> bool:
@@ -580,34 +719,59 @@ def _plate(step: Path, thick: float, dxf: Path) -> bool:
         return True
 
 
-def _thickness(step: Path) -> float:
+def _thickness(step: Path, *, stl: Optional[Path] = None, size: Optional[Sequence[float]] = None, cached: Optional[Mapping[str, Any]] = None) -> float:
     """Sheet thickness: twice the volume over the area of its two faces, nearly exact for sheet."""
-    from env_core.drawings import gmsh_session
+    try:
+        from env_core.drawings import gmsh_session
 
-    with gmsh_session() as gmsh:
-        gmsh.model.occ.importShapes(str(step))
-        gmsh.model.occ.synchronize()
-        v = sum(gmsh.model.occ.getMass(3, t) for _, t in gmsh.model.getEntities(3))
-        total_area = sum(gmsh.model.occ.getMass(2, t) for _, t in gmsh.model.getEntities(2))
-        if total_area <= 0:
-            return 0.0
-        guess = 2 * v / total_area
-        flat = sorted((gmsh.model.occ.getMass(2, t), t) for _, t in gmsh.model.getEntities(2) if gmsh.model.getType(2, t) == "Plane")
-        if not flat:
-            return guess
-        t = flat[-1][1]
-        box = gmsh.model.getParametrizationBounds(2, t)
-        mid = [(a + b) / 2 for a, b in zip(*box)]
-        n, p = gmsh.model.getNormal(t, mid), gmsh.model.getValue(2, t, mid)
-        away = []
-        for _, u in flat[:-1]:
-            umid = [(a + b) / 2 for a, b in zip(*gmsh.model.getParametrizationBounds(2, u))]
-            nu = gmsh.model.getNormal(u, umid)
-            if abs(abs(sum(a * b for a, b in zip(nu, n))) - 1) < 1e-6:
-                pu = gmsh.model.getValue(2, u, umid)
-                away.append(abs(sum((q - w) * m for q, w, m in zip(pu, p, n))))
-        near = [a for a in away if a > 0.2 and abs(a - guess) < 0.35 * guess]
-        return min(near, key=lambda a: abs(a - guess)) if near else guess
+        with gmsh_session() as gmsh:
+            gmsh.model.occ.importShapes(str(step))
+            gmsh.model.occ.synchronize()
+            v = sum(gmsh.model.occ.getMass(3, t) for _, t in gmsh.model.getEntities(3))
+            total_area = sum(gmsh.model.occ.getMass(2, t) for _, t in gmsh.model.getEntities(2))
+            if total_area <= 0:
+                return 0.0
+            guess = 2 * v / total_area
+            flat = sorted((gmsh.model.occ.getMass(2, t), t) for _, t in gmsh.model.getEntities(2) if gmsh.model.getType(2, t) == "Plane")
+            if not flat:
+                return guess
+            t = flat[-1][1]
+            box = gmsh.model.getParametrizationBounds(2, t)
+            mid = [(a + b) / 2 for a, b in zip(*box)]
+            n, p = gmsh.model.getNormal(t, mid), gmsh.model.getValue(2, t, mid)
+            away = []
+            for _, u in flat[:-1]:
+                umid = [(a + b) / 2 for a, b in zip(*gmsh.model.getParametrizationBounds(2, u))]
+                nu = gmsh.model.getNormal(u, umid)
+                if abs(abs(sum(a * b for a, b in zip(nu, n))) - 1) < 1e-6:
+                    pu = gmsh.model.getValue(2, u, umid)
+                    away.append(abs(sum((q - w) * m for q, w, m in zip(pu, p, n))))
+            near = [a for a in away if a > 0.2 and abs(a - guess) < 0.35 * guess]
+            return min(near, key=lambda a: abs(a - guess)) if near else guess
+    except ImportError as exc:
+        if not _is_gmsh_missing(exc):
+            raise
+    for cand in (stl, step.with_suffix(".stl")):
+        if cand is not None and cand.is_file():
+            got = _measure_mesh(cand)
+            if got is not None:
+                ext, vol, area = got
+                thin = min(ext) if ext else 0.0
+                if area > 0 and vol > 0:
+                    est = 2.0 * vol / area
+                    return thin if thin > 0 and abs(thin - est) < 0.35 * max(thin, est) else est
+                return thin
+    if cached:
+        sz = cached.get("size_mm")
+        thin = min(float(x) for x in sz) if isinstance(sz, list) and len(sz) == 3 else 0.0
+        vol = abs(float(cached.get("volume_mm3") or 0.0))
+        area = abs(float(cached.get("area_mm2") or 0.0))
+        if area > 0 and vol > 0:
+            est = 2.0 * vol / area
+            return thin if thin > 0 and abs(thin - est) < 0.35 * max(thin, est) else est
+        if thin > 0:
+            return thin
+    return float(min(size)) if size else 0.0
 
 
 def _cut_list(cuts: Mapping[Tuple[str, float], List[Tuple[float, str]]], to: Path, d: Dict[str, Any]) -> None:
@@ -643,18 +807,112 @@ def last(root: Path) -> Dict[str, Any]:
         return {}
 
 
+def _buying_rows_from_yaml(root: Path, sets: int = 1) -> List[Dict[str, Any]]:
+    """Fallback bought-parts rows from `buying.yaml` when the project has no separate BOM CSV."""
+    from env_core import buying
+
+    book = buying._book(root)
+    raw_links = book.get("links")
+    if not isinstance(raw_links, dict) or not raw_links:
+        return []
+    set_prices = buying.prices(root)
+    wrong_map = book.get("wrong") if isinstance(book.get("wrong"), dict) else {}
+    sets = max(1, int(sets))
+    out: List[Dict[str, Any]] = []
+    for raw_key in raw_links:
+        key = str(raw_key).strip()
+        if not key:
+            continue
+        links = buying._links(book, key)
+        if not links:
+            continue
+        primary = next((q for q in links if q["checked"]), links[0])
+        part = primary["title"] or key
+        shop = primary["shop"]
+        cost = buying.cost_of(set_prices, key, None, links)
+        if cost is None and primary["price"] is not None:
+            cost = {"by": "bom", "total": round(primary["price"] * sets, 4), "from": shop}
+        row: Dict[str, Any] = {
+            "part": part,
+            "sku": key,
+            "key": key,
+            "shop": shop,
+            "group": "",
+            "qty": sets,
+            "order": None,
+            "cost": cost,
+            "note": "",
+            "links": links,
+            "wrong": str(wrong_map.get(key) or "")[:200],
+        }
+        row["search"] = {k: buying.search(k, buying.words(row)) for k in buying.SHOPS}
+        out.append(row)
+    return out
+
+
+def _recover_part_files(make_dir: Path, kind: str, stem: str) -> List[str]:
+    """Find already-exported shop files for a part under `make/<kind>` or `make/undecided`."""
+    for sub in dict.fromkeys((kind, "undecided")):
+        d = make_dir / sub
+        if not d.is_dir():
+            continue
+        found = sorted(
+            p.relative_to(make_dir).as_posix()
+            for p in d.glob(f"{stem}*")
+            if p.is_file() and p.stem in (stem, f"{stem}_flat")
+        )
+        if found:
+            return found
+    return []
+
+
 def ask(root: Path) -> Dict[str, Any]:
     """For the Make tab: what there is to make, with the files already written for it."""
     from env_core import buying
 
+    root = Path(root).resolve()
     d, was = plan(root), last(root)
     rows = {(r["file"], r["body"]): r for r in was.get("parts") or []}
+    cached_measures = _live_scene_measures(root, d.get("model") or "")
+    out_names = _out_names(d["parts"])
+    make_dir = root / "make"
     for r in d["parts"]:
-        r.update({k: v for k, v in rows.get((r["file"], r["body"]), {}).items() if k in ("files", "problems", "size_mm", "thickness_mm", "tool", "have")})
+        prev = rows.get((r["file"], r["body"]), {})
+        r.update({k: v for k, v in prev.items() if k in ("files", "problems", "size_mm", "thickness_mm", "tool", "have")})
+        if r.get("problems"):
+            r["problems"] = [p for p in r["problems"] if not _GMSH_MISSING_RE.search(str(p))]
+        if r["kind"] != "buy":
+            stem = out_names.get((r["file"], r["body"]), _name(r["body"]))
+            if not r.get("files") and make_dir.is_dir():
+                r["files"] = _recover_part_files(make_dir, r["kind"], stem)
+            if not r.get("size_mm"):
+                meas = cached_measures.get(r["body"])
+                if meas and isinstance(meas.get("size_mm"), list) and len(meas["size_mm"]) == 3:
+                    sz = [round(float(x), 1) for x in meas["size_mm"]]
+                    r["size_mm"] = sz
+                    if meas.get("volume_mm3") is not None:
+                        r["volume_cm3"] = round(abs(float(meas["volume_mm3"])) / 1000.0, 2)
+                    if r["kind"] == "sheet" and not r.get("thickness_mm"):
+                        r["thickness_mm"] = round(min(sz), 2)
+                else:
+                    stl_rel = next((f for f in r.get("files") or [] if f.lower().endswith(".stl")), None)
+                    if stl_rel and (make_dir / stl_rel).is_file():
+                        got = _measure_mesh(make_dir / stl_rel)
+                        if got is not None:
+                            r["size_mm"] = [round(x, 1) for x in got[0]]
+                            r["volume_cm3"] = round(got[1] / 1000.0, 2)
+                            if r["kind"] == "sheet" and not r.get("thickness_mm"):
+                                r["thickness_mm"] = round(min(got[0]), 2)
         r.pop("say", None)
     for b, o in ((b, o) for b in d["boards"] for o in was.get("boards") or [] if o["file"] == b["file"]):
         b.update({k: o.get(k) for k in ("files", "problems")})
     buy = buying.ask(root)
+    if not buy["rows"]:
+        yaml_rows = _buying_rows_from_yaml(root)
+        if yaml_rows:
+            buy["rows"] = yaml_rows
+            buy["bom"] = buying.FILE
+            buy["checked"] = sum(any(q["checked"] for q in r["links"]) for r in yaml_rows)
     only = buying.add_costs(root, d, buy["rows"])
     return {**d, "only_bom": only, "kinds": KINDS, "formats": FORMATS, "written": bool(was), "old": was.get("old") or [], "wrote_sets": was.get("sets", 1), "machines": [m["name"] for m in machines()], "format_names": _WORDS, "buying": buy, **{k: f for k, f in (("wire_pdf", "wires/harness_drawings.pdf"), ("wire_csv", "wires/wire_cut_list.csv")) if (root / "make" / f).is_file()}}
 
