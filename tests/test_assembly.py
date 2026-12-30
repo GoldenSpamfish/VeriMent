@@ -192,3 +192,65 @@ def test_a_leaning_tool_is_checked_all_the_way_down():
     assert room(2.0) == [{}, {}]
     js = open(reach.__file__.replace("reach.py", "assets/build3d.js"), encoding="utf-8").read()
     assert re.search(rf"1 - a\) \* {reach.OUT:g};", js)  # the animation backs off exactly as far as was checked
+
+
+def test_populated_pcbs_drop_in_as_single_units_not_individual_smt_parts(tmp_path):
+    """Both KiCad-style RefDes PCBs and COTS Ref_* modules drop in as one rigid unit, not chip-by-chip."""
+    book = tools.load(tmp_path)
+    # 1) Flat-tree scene: one chassis + one KiCad PCB (Board + U1/R1/C1/J1) + one Ref_* module + one switch with separate panel nut
+    sc = {"bodies": [
+        body("Base_Chassis", tube(0, 0, -5, 0, 80, square=True)),
+        # KiCad PCB at x=-25
+        body("Main_PCB", tube(-25, 0, 2, 3.6, 15, square=True)),
+        body("U1 LM5164", tube(-25, 0, 3.6, 5.2, 3, square=True)),
+        body("C1 10uF", tube(-20, 4, 3.6, 4.8, 1.5, square=True)),
+        body("R1 10k", tube(-20, -4, 3.6, 4.4, 1.0, square=True)),
+        body("J1 USB-C", tube(-35, 0, 3.6, 6.8, 4.0, square=True)),
+        # COTS module at x=+25
+        body("Ref_IP2368_PD", tube(25, 0, 2, 3.6, 14, square=True)),
+        body("Ref_IP2368_IC", tube(25, 0, 3.6, 4.8, 3, square=True)),
+        body("Ref_IP2368_Cap0", tube(30, 3, 3.6, 5.6, 2.0, square=True)),
+        body("Ref_IP2368_USBC", tube(15, 0, 3.6, 6.8, 3.5, square=True)),
+        # Panel-mount switch + separate hollow panel nut at x=0, y=35
+        body("Ref_Power_Switch", tube(0, 35, 2, 10, 6)),
+        body("Ref_Power_Switch_LED", tube(0, 35, 10, 11, 5)),
+        body("Ref_Power_Switch_Nut", tube(0, 35, 3, 6, 8, inner=6.2)),
+    ]}
+    flat_tree = [{"name": b["name"], "bodies": [b["name"]]} for b in sc["bodies"]]
+    m = assembly.Model(sc, flat_tree)
+    m.measure(book)
+
+    assert set(m.units["Main_PCB"]) == {"Main_PCB", "U1 LM5164", "C1 10uF", "R1 10k", "J1 USB-C"}
+    assert set(m.units["Ref_IP2368_PD"]) == {"Ref_IP2368_PD", "Ref_IP2368_IC", "Ref_IP2368_Cap0", "Ref_IP2368_USBC"}
+    assert set(m.units["Ref_Power_Switch"]) == {"Ref_Power_Switch", "Ref_Power_Switch_LED"}
+    assert m.units["Ref_Power_Switch_Nut"] == ["Ref_Power_Switch_Nut"]
+    assert m.units["Base_Chassis"] == ["Base_Chassis"]
+
+    plan, bad = assembly.clean({"steps": [
+        {"id": "base", "title": "Base", "place": ["Base_Chassis"]},
+        {"id": "pcbs", "title": "Install PCBs", "place": [b["name"] for b in sc["bodies"][1:]]},
+    ]})
+    assert not bad
+    res = assembly.Check(m, book, {}).run(plan, "hand")
+    step = res["steps"][1]
+    assert step["units"] == ["Main_PCB", "Ref_IP2368_PD", "Ref_Power_Switch", "Ref_Power_Switch_Nut"]
+    # Each populated PCB moves as one lot containing all its SMT parts (4 lots total, never 12!)
+    assert len(step["each"]) == 4
+    by_unit = {e["unit"]: set(e["bodies"]) for e in step["each"]}
+    assert by_unit["Main_PCB"] == {"Main_PCB", "U1 LM5164", "C1 10uF", "R1 10k", "J1 USB-C"}
+    assert by_unit["Ref_IP2368_PD"] == {"Ref_IP2368_PD", "Ref_IP2368_IC", "Ref_IP2368_Cap0", "Ref_IP2368_USBC"}
+
+    # 2) Linked/imported KiCad PCB STEP containing onboard pins & screw terminals must NOT be shattered by bag-of-hardware logic
+    linked_sc = {"bodies": [
+        body("Board", tube(0, 0, 0, 1.6, 20, square=True)),
+        body("U1 MCU", tube(0, 0, 1.6, 3.0, 4, square=True)),
+        body("C1 100nF", tube(6, 0, 1.6, 2.4, 1, square=True)),
+        body("Pin_1", tube(-10, 0, 1.6, 6.0, 0.8)),
+        body("Pin_2", tube(-10, 2.54, 1.6, 6.0, 0.8)),
+        body("ScrewTerminal_1", tube(10, 0, 1.6, 9.0, 4, square=True)),
+    ]}
+    linked_tree = [{"name": "Toolhead_PCB", "bodies": [b["name"] for b in linked_sc["bodies"]]}]
+    m2 = assembly.Model(linked_sc, linked_tree)
+    assert list(m2.units.keys()) == ["Toolhead_PCB"]
+    assert set(m2.units["Toolhead_PCB"]) == {b["name"] for b in linked_sc["bodies"]}
+    assert m2.small == []

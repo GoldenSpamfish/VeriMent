@@ -59,13 +59,70 @@ FILE = "assembly.yaml"
 ROUND_MM = 14.0  # a part this close to a wire is one the wire goes around
 VERSION = 15  # change it when the measurements change meaning
 KINDS = {
-    "screw": r"^(bolt|screw|shcs|bhcs|fhcs|capscrew)|(_|\b)screw", "nut": r"^nut|hex_?nut", "insert": r"heat_?set|(^|_)insert", "press": r"^(dowel|pin|mag|magnet)(_|\d|$)",
+    "screw": r"^(bolt|screw(?!_?term)|shcs|bhcs|fhcs|capscrew)|(_|\b)screw(?!_?term)", "nut": r"^nut|hex_?nut", "insert": r"heat_?set|(^|_)insert", "press": r"^(dowel|pin(?!_?hdr|_?head)|mag|magnet)(_|\d|$)",
     "wire": r"^(wire|harness|cable)|(_|\b)(wire|cable)(_|$)", "loose": r"belt|hose|tube|ptfe", "slide": r"carriage",
 }
 THREADS = {"metal": "machine_metal", "insert": "heat_set_insert", "plastic": "machine_direct_plastic"}
 WHAT = ("crimp", "solder", "plug", "glue", "insert", "tap", "test", "note")
 LIP = 6.0  # mm: narrower catches are reported as a lip, which tilting the part may clear
 GRIP, SUCK = 110.0, 300.0  # a common gripper's opening in mm, and the flat area a suction cup needs in mm²
+
+# Populated PCBs & COTS electronics modules arrive pre-soldered as one rigid unit (never drop SMT parts one by one).
+_STRUCTURAL_HOST_RE = re.compile(
+    r"(?:^|_|\s)(?:chassis|enclosure|housing|frame|case|cover|lid|base|wall|bracket|plate|spreader|slab|bolster|"
+    r"shroud|deck|shell|spacer|foot|feet|strap|gasket|seal|cork|heater|tim|insulation|rail|gantry|beam|truss|"
+    r"extrusion|tower|arm|link|mount|standoff|panel|door|skirt|bed|carriage|nut|washer|bolt|screw)(?:$|_|\s|\d)",
+    re.I,
+)
+_PCB_HOST_RE = re.compile(
+    r"(?:^|_|\s)(?:pcb|pcba|board|fr4|substrate|breakout|shield|hat|carrier|driver|controller|module|esc|pdb|"
+    r"bms|charger|buck|boost|regulator|mosfet|relay|sensor|mcu|teensy|arduino|esp32|stm32|pico|rpi|skr|pololu|"
+    r"tmp\d+|ip\d+|ina\d+|bme\d+|imu|gps|lidar|radar|switch|toggle|fuse_?holder|battery|pack|display|oled|lcd|tft)(?:$|_|\s|\d)",
+    re.I,
+)
+_SMT_REFDES_RE = re.compile(
+    r"^(?:[A-Za-z0-9_]+[:/.-])?(?:U|IC|R|RN|RP|C|CP|L|FB|D|DZ|DS|LED|Q|FET|J|P|JP|CN|CON|SW|BTN|Y|X|XTAL|"
+    r"F|FU|TP|MH|BT|BZ|SPK|LS|T|K|RLY|RV|VR|TVS|ESD|REG|LDO|ANT)\d+(?:$|[\s_.-])"
+)
+_BOARD_SUB_RE = re.compile(
+    r"(?:^|_|\s)(?:ic\d*|mcu\d*|cpu\d*|soc\d*|fpga\d*|chip\d*|cap\d*|res\d*|inductor\d*|coil\d*|choke\d*|"
+    r"opto\d*|fet\d*|diode\d*|led\d*|xtal\d*|crystal\d*|osc\d*|usb(?:c|_?c)?\d*|jst\d*|qt(?:_[lr])?\d*|"
+    r"stemma\d*|hdr[a-z0-9]*|header\d*|pin_?hdr\d*|pin_?head\d*|term(?:inal)?(?:in|out|\d+)?|screw_?term\d*|"
+    r"prog\d*|bms\d*|lug\d*|bat\d*|blade\d*|smd\d*|smt\d*|conn(?:ector)?\d*|socket\d*|jack\d*|pot\d*|"
+    r"trim(?:mer)?\d*|heatsink\d*|copper\d*|silk(?:screen)?\d*|mask\d*|solder\d*|pad\d+|room)(?:$|_|\s)",
+    re.I,
+)
+_GENERIC_STEMS = frozenset({"ref", "part", "body", "solid", "comp", "assy", "asm", "sub", "left", "right", "top", "bottom", "front", "rear", "upper", "lower"})
+
+
+def _is_structural_name(name: str) -> bool:
+    return bool(_STRUCTURAL_HOST_RE.search(name))
+
+
+def _is_pcb_host_name(name: str) -> bool:
+    return bool(_PCB_HOST_RE.search(name)) and not _is_structural_name(name)
+
+
+def _is_smt_or_sub_name(name: str) -> bool:
+    return (bool(_SMT_REFDES_RE.match(name)) or bool(_BOARD_SUB_RE.search(name))) and not _is_structural_name(name)
+
+
+def _is_pcb_or_module_group(group_name: str, bodies: Sequence[str]) -> bool:
+    """True when a linked/imported multi-body part is a populated PCB or COTS electronics module."""
+    if len(bodies) < 2:
+        return False
+    if _is_pcb_host_name(group_name):
+        return True
+    smt_cnt = sum(1 for b in bodies if _is_smt_or_sub_name(b))
+    if smt_cnt >= 2:
+        return True
+    return smt_cnt >= 1 and any(_is_pcb_host_name(b) for b in bodies)
+
+
+def _module_stems(name: str) -> Set[str]:
+    clean_n = re.sub(r"^(?:Q\d|SCS|Ref|REF)_", "", name)
+    toks = {re.sub(r"\d+$", "", t.lower()) for t in re.split(r"[^A-Za-z0-9]+", clean_n) if t}
+    return {t for t in toks if len(t) >= 3 and t not in _GENERIC_STEMS}
 
 
 # --- The model ------------------------------------------------------------------------------------------------------
@@ -95,12 +152,16 @@ class Model:
         for p in tree:
             own = [b for b in p.get("bodies") or [] if b in self.tri]
             rest = [b for b in own if self.kind[b] not in small]
-            bag = len(rest) < len(own) and (len(rest) != 1)  # a bag of hardware comes apart. A bought part with its own screws doesn't
+            pcb_unit = _is_pcb_or_module_group(str(p.get("name") or ""), own)
+            bag = (not pcb_unit) and len(rest) < len(own) and (len(rest) != 1)  # a bag of hardware comes apart. A bought part or PCB with onboard pins/terminals doesn't
             for b in own:
                 alone = self.kind[b] in ("wire",) or (bag and len(own) - len(rest) > 1) or (self.kind[b] in small and bag)
                 self.unit[b] = b if alone else str(p["name"])
         for b in self.names:
-            self.units.setdefault(self.unit.setdefault(b, b), []).append(b)
+            self.unit.setdefault(b, b)
+        self._coalesce_pcb_units()
+        for b in self.names:
+            self.units.setdefault(self.unit[b], []).append(b)
         self.small = [b for b in self.names if self.kind[b] in small and self.unit[b] == b]
         self.soft = {b for b in self.names if self.kind[b] in ("wire", "loose")}
         self.aside = self.soft | {b for b in self.names if self.kind[b] == "slide"}  # never in a tool's way
@@ -109,6 +170,100 @@ class Model:
         self.data: Dict[str, Any] = {}
         self.took = 0.0
         self._lock = threading.RLock()
+
+    def _coalesce_pcb_units(self) -> None:
+        """Group flat-tree populated PCB substrates and their touching SMT/module sub-bodies into one rigid unit each."""
+        counts: Dict[str, int] = {}
+        for u in self.unit.values():
+            counts[u] = counts.get(u, 0) + 1
+        # Only consider standalone non-structural 'part' bodies (never touch screws/nuts/inserts/wires/linked subassemblies)
+        cands = [
+            b for b in self.names
+            if counts.get(self.unit[b], 0) == 1
+            and self.unit[b] == b
+            and self.kind[b] == "part"
+            and not _is_structural_name(b)
+        ]
+        if len(cands) < 2:
+            return
+
+        is_ref = {b: bool(re.match(r"^ref_", b, re.I)) for b in cands}
+        is_host = {b: _is_pcb_host_name(b) for b in cands}
+        is_smt = {b: _is_smt_or_sub_name(b) for b in cands}
+        stems = {b: _module_stems(b) for b in cands}
+
+        # Detect flat unnamed PCB substrates (thin slab touching >= 2 SMT/RefDes parts)
+        smt_touch_cnt: Dict[str, int] = {b: 0 for b in cands}
+        pairs: List[Tuple[str, str]] = []
+        for i, a in enumerate(cands):
+            for b in cands[i + 1 :]:
+                if self.touch(a, b, 1.2):
+                    pairs.append((a, b))
+                    if is_smt[b] and not is_smt[a]:
+                        smt_touch_cnt[a] += 1
+                    if is_smt[a] and not is_smt[b]:
+                        smt_touch_cnt[b] += 1
+        if not pairs:
+            return
+
+        for b in cands:
+            if not is_host[b] and not is_smt[b] and smt_touch_cnt[b] >= 2:
+                lo, hi = self.box[b]
+                span = np.sort(np.maximum(hi - lo, 1e-3))
+                if span[2] / span[0] >= 3.5:
+                    is_host[b] = True
+
+        parent = {b: b for b in cands}
+
+        def find(x: str) -> str:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def union(x: str, y: str) -> None:
+            rx, ry = find(x), find(y)
+            if rx != ry:
+                parent[ry] = rx
+
+        for a, b in pairs:
+            same_stem = bool(stems[a] & stems[b])
+            host_a, host_b = is_host[a], is_host[b]
+            smt_a, smt_b = is_smt[a], is_smt[b]
+            # Rule 1: PCB/module host + touching SMT/electronic sub-component
+            if (host_a and smt_b and not host_b) or (host_b and smt_a and not host_a):
+                union(a, b)
+            # Rule 2: Same-module Ref_* bodies touching in 3D (e.g. switch+nut+lugs, battery+BMS, board+sub)
+            elif is_ref[a] and is_ref[b] and (same_stem or (smt_a != smt_b)):
+                if not (host_a and host_b and not smt_a and not smt_b and not same_stem):
+                    union(a, b)
+            # Rule 3: Two touching SMT/sub-parts sharing a module stem (e.g. Ref_IP2368_Cap0 + Ref_IP2368_IC)
+            elif smt_a and smt_b and same_stem:
+                union(a, b)
+            # Rule 4: Host + non-SMT body that is explicitly a Ref_* or shares module stem with the host (not two distinct hosts)
+            elif same_stem and ((host_a and not host_b) or (host_b and not host_a)):
+                union(a, b)
+
+        groups: Dict[str, List[str]] = {}
+        for b in cands:
+            groups.setdefault(find(b), []).append(b)
+
+        for comp in groups.values():
+            if len(comp) < 2:
+                continue
+
+            def _host_rank(name: str) -> Tuple[int, int, float]:
+                lo, hi = self.box[name]
+                vol = float(np.prod(np.maximum(hi - lo, 0.1)))
+                return (
+                    1 if not is_smt[name] else 0,
+                    1 if is_host[name] else 0,
+                    vol,
+                )
+
+            canonical = max(comp, key=_host_rank)
+            for b in comp:
+                self.unit[b] = canonical
 
     def cloud(self, names: Iterable[str], step: float) -> List[np.ndarray]:
         with self._lock:
