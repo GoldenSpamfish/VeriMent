@@ -115,3 +115,15 @@ def test_the_copy_follows_the_files(board) -> None:
     f = d / SAVED.name
     f.write_text(f.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     assert not bm.ready(d, v)
+
+
+def test_a_board_may_lie_beside_the_project_in_the_same_repository(tmp_path: Path) -> None:
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    for d in ("repo/machine", "repo/board", "elsewhere"):
+        (tmp_path / d).mkdir()
+    for d in ("repo/board", "elsewhere"):
+        shutil.copy(SAVED, tmp_path / d)
+    at = tmp_path / "repo" / "machine"
+    assert bm.find(at, {"board": f"../board/{SAVED.name}"}) == (tmp_path / "repo" / "board" / SAVED.name).resolve()
+    with pytest.raises((ValueError, FileNotFoundError)):
+        bm.find(at, {"board": f"../../elsewhere/{SAVED.name}"})

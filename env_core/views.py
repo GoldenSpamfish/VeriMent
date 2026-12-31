@@ -93,6 +93,15 @@ def _inside(root: Path, rel: str) -> Optional[Path]:
     return p if p.is_file() else None
 
 
+def _board(root: Path, rel: str) -> Optional[Path]:
+    """A board of this project, or one that lies beside it in the same Git repository."""
+    from cad_adapters.kicad import board_model
+    try:
+        return board_model.find(root, {"board": rel})
+    except (ValueError, OSError):
+        return None
+
+
 def _values(root: Path, vid: str) -> Dict[str, Any]:
     p = _inside(root, f"{DIR}/{vid}.values.json")
     if p is None:
@@ -180,7 +189,7 @@ def read(root: Path, path: Path) -> Dict[str, Any]:
         if not out["nodes"]:
             bad("There is nothing to draw yet: add nodes")
     elif out["kind"] == "board":
-        pcb = _inside(root, _text(d.get("board")))
+        pcb = _board(root, _text(d.get("board")))
         if pcb is None or pcb.suffix != ".kicad_pcb":
             bad("Say which board: `board:` is a .kicad_pcb file in this project")
         else:

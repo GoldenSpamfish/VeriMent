@@ -34,12 +34,20 @@
       error = '';
       try { const r = await bridge.api(path, body); if (path === '/goals') goals = r; else block = await get('/blockouts'); on.changed(); draw(); return true; } catch (e) { error = String((e && e.message) || e).replace(/^Error:\s*/, ''); draw(); return false; }
     }
+    const sent = {}; // answers given on a copy of the page: handed to the chat, because a copy can't write into the project
+    async function answer(q, text, by) {
+      const P = window.__VERIMENT_PASS__;
+      if (!shut || !P) return change('answer', { id: q.id, text });
+      by.disabled = true; let r; try { r = await P.go(`Answer to "${q.ask}": ${text}`, by); } catch (_) { r = { ok: false }; } by.disabled = false;
+      if (r.ok) { sent[q.id] = { text, say: r.copied ? 'Copied. Paste it in the chat.' : r.saved ? 'Kept as a comment. In the chat, say “read my answers”.' : 'Sent to Claude.' }; delete drafts[q.id]; draw(); } else bridge.toast(r.say || 'Not sent. Write it in the chat instead.');
+      return r.ok;
+    }
     const change = (op, a = {}) => send('/goals', { op, ...a });
 
     function answerForm(q) {
       const f = el('form'); const i = el('input'); i.placeholder = 'Your answer'; i.setAttribute('aria-label', `Answer: ${q.ask}`); i.value = drafts[q.id] || ''; i.oninput = () => { drafts[q.id] = i.value; };
       const b = btn('Answer', null, 'bt pri'); b.type = 'submit'; f.append(i, b);
-      f.onsubmit = (e) => { e.preventDefault(); if (i.value.trim()) { const t = i.value.trim(); delete drafts[q.id]; change('answer', { id: q.id, text: t }); } };
+      f.onsubmit = (e) => { e.preventDefault(); if (i.value.trim()) { answer(q, i.value.trim(), b); } };
       return f;
     }
     function reqRow(r) {
@@ -62,7 +70,7 @@
       const open = g.questions.filter((q) => !q.answer); const did = g.questions.filter((q) => q.answer);
       if (open.length) {
         w.append(el('h2', '', open.length === 1 ? 'Your AI has a question' : `Your AI has ${open.length} questions`)); const box = el('div', 'plBox');
-        for (const q of open) { const d = el('div', 'plQ'); d.append(el('b', '', q.ask)); if (q.why) d.append(el('div', 'plN', q.why)); if (q.options.length) { const o = el('div', 'plOpts'); for (const x of q.options) o.append(btn(x, () => change('answer', { id: q.id, text: x }))); d.append(o); } d.append(answerForm(q)); box.append(d); }
+        for (const q of open) { const d = el('div', 'plQ'); d.append(el('b', '', q.ask)); if (q.why) d.append(el('div', 'plN', q.why)); if (q.options.length) { const o = el('div', 'plOpts'); for (const x of q.options) { const b = btn(x, () => answer(q, x, b)); if (sent[q.id] && sent[q.id].text === x) b.setAttribute('aria-pressed', 'true'); o.append(b); } d.append(o); } if (sent[q.id]) { const n = el('div', 'plN', `Your answer: ${sent[q.id].text}. ${sent[q.id].say}`); n.setAttribute('role', 'status'); d.append(n); } d.append(answerForm(q)); box.append(d); }
         w.append(box);
       }
       const wait = g.changes.filter((c) => c.state === 'waiting'); const was = g.changes.filter((c) => c.state !== 'waiting');

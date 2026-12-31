@@ -40,11 +40,19 @@ const ticks={};
 /* Count a large download as it comes in, so the page can say how long is left. */
 let small=null; // the short answers, kept together in one file
 const SIZE=__SIZES__;const loads=window.__VERIMENT_LOADS__={};
-const counted=async(f,u)=>{
-  const r=await real(f);if(!(SIZE[f]>300000)||!r.body||!r.ok)return r;
+const pull=async(f,d)=>{ // a download that stops halfway is asked for again, so nobody waits for ever
+  for(let k=1;;k++){
+    const c=new AbortController();let w=0;const feed=()=>{clearTimeout(w);w=setTimeout(()=>c.abort(),15000*k);};
+    try{feed();const r=await real(f,{signal:c.signal});if(!r.ok||!r.body)return r;const q=r.body.getReader(),all=[];if(d){d.got=0;d.t=performance.now();}
+      for(;;){const x=await q.read();if(x.done)break;feed();all.push(x.value);if(d)d.got+=x.value.length;}
+      if(d)d.done=true;return new Response(new Blob(all),{status:r.status,headers:{'Content-Type':'application/json'}});
+    }catch(e){if(k>2){if(d)d.done=true;return reply({error:'The download stopped. Reload the page to try again.'},504);}}finally{clearTimeout(w);}
+  }
+};
+const counted=(f,u)=>{
+  if(!(SIZE[f]>300000))return pull(f);
   const v=/cad_diff.*[?&]a=([^&]+)&b=([^&]+)/.exec(u);
-  const d=loads[f]={key:v?'diff:'+v[1]+':'+v[2]:u.includes('/assembly')?'plan':u.endsWith('/scene')?'model':f,size:SIZE[f],got:0,t:performance.now(),done:false};
-  return new Response(r.body.pipeThrough(new TransformStream({transform(c,q){d.got+=c.length;q.enqueue(c);},flush(){d.done=true;}})),{status:r.status,headers:r.headers});
+  return pull(f,loads[f]={key:v?'diff:'+v[1]+':'+v[2]:u.includes('/assembly')?'plan':u.endsWith('/scene')?'model':u.includes('/board/')?'board':f,size:SIZE[f],got:0,t:performance.now(),done:false});
 };
 window.fetch=async(u,o={})=>{
   u=String(u&&u.url||u).replace('&peek=1','');
@@ -59,7 +67,7 @@ window.fetch=async(u,o={})=>{
   if(u.endsWith('/progress'))return reply({progress:ticks[u.split('/')[3]]||{}});
   const bare=u.split('?')[0];const MODEL=MODELS[decodeURIComponent(bare.split('/')[3]||'')]||'';
   const f=u.includes('/cad_diff')?FILES[u]:FILES[u]||FILES[bare+'?model='+MODEL]||FILES[bare+'?model=']||FILES[bare];
-  if(f&&f[0]==='#'){small=small||real('data/small.json').then((r)=>r.json());const s=(await small)[f.slice(1)];return new Response(s,{headers:{'Content-Type':'application/json'}});}
+  if(f&&f[0]==='#'){small=small||pull('data/small.json').then((r)=>r.json());const s=(await small)[f.slice(1)];return new Response(s,{headers:{'Content-Type':'application/json'}});}
   return f?counted(f,u):reply({error:u.includes('/cad_diff')?'This pair isn’t in the copy. The live workbench can compare any two.':u.includes('/assembly')?'This copy only has the plan for your own tools. The live workbench checks every kit.':'not in this copy'},404);
 };
 }

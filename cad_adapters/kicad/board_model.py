@@ -633,11 +633,23 @@ def scene(pcb: Path, d: Mapping[str, Any], shape: Mapping[str, Dict[str, Any]], 
 # --- Kept until something changes ---------------------------------------------------------------
 
 
+def shared(project: Path) -> Path:
+    """The Git repository around a project, where a board that several projects use may lie (`board: ../board/x.kicad_pcb`).
+    The project itself when it has no repository of its own around it. Never the home folder or the top of the disk."""
+    root = Path(project).resolve()
+    for q in (root, *root.parents):
+        if q == Path.home().resolve() or q.parent == q:
+            break
+        if (q / ".git").exists():
+            return q
+    return root
+
+
 def find(project: Path, view: Mapping[str, Any]) -> Path:
     root = Path(project).resolve()
     p = (root / str(view.get("board") or "")).resolve()
-    if root not in p.parents or p.suffix != ".kicad_pcb":
-        raise ValueError("This view needs `board:`, a .kicad_pcb file inside the project")
+    if p.suffix != ".kicad_pcb" or not (root in p.parents or shared(root) in p.parents):
+        raise ValueError("This view needs `board:`, a .kicad_pcb file inside the project or beside it in the same Git repository")
     if not p.is_file():
         raise FileNotFoundError(f"{view.get('board')} isn't there")
     return p
