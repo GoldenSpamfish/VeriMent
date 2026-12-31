@@ -13,6 +13,8 @@
 .plV{display:flex;align-items:center;gap:7px;color:var(--ink2);white-space:nowrap}.plV input{width:84px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600}.plV span:last-child{min-width:34px}.plRow.guess{background:var(--warnbg)}
 .plOk{color:var(--ink3);font-size:13px;display:flex;gap:6px;align-items:center}.plOk svg{width:14px;height:14px;color:var(--ok)}.plX{border:0;background:none;color:var(--ink3);cursor:pointer;width:30px;height:30px;border-radius:6px;font-size:17px;line-height:1}.plX:hover{background:var(--raise);color:var(--ink)}
 .plRow.words{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 122px 30px}.plRow.words .plV input{width:100%;text-align:left;font-weight:400}.plG{padding:14px 14px 6px;border-top:1px solid var(--line);font-weight:600;color:var(--ink2);font-size:13px}.plG:first-child{border-top:0}.plG+.plRow{border-top:0}.plAdd.words{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto!important}.plAdd input[hidden]{display:none}.plAdd{display:grid;grid-template-columns:minmax(0,1fr) auto 90px 80px auto;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}.plBox>.plAdd:first-child{border-top:0}
+.plOpts button[aria-pressed=true]{background:var(--pick);border-color:var(--accent,#1f6feb);font-weight:600}
+.plSend{position:sticky;bottom:12px;z-index:3;display:flex;gap:12px;align-items:center;justify-content:space-between;margin:12px 0;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);box-shadow:0 4px 18px rgba(0,0,0,.14)}
 .plQ{padding:14px;border-top:1px solid var(--line)}.plQ:first-child{border-top:0}.plQ b{font-weight:600}.plQ form,.plOpts{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}.plQ form input{flex:1;min-width:160px}
 .plTo{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}.plTo s{color:var(--ink3)}.plFact{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;margin-top:6px}.plFact span{color:var(--ink3)}.plLock{display:flex;align-items:center;gap:14px;margin-top:20px;flex-wrap:wrap}.plLock>div{flex:1;min-width:220px}#plan .bt.pri[disabled]{opacity:.45;cursor:default}#plan details{margin-top:22px}#plan summary{cursor:pointer;color:var(--ink2)}#plan details .plBox{margin-top:10px}.plErr{color:var(--bad);margin:8px 0}
 #plan .plW::after{content:'';display:block;height:80px}#plan.split{left:auto;width:56%;border-left:1px solid var(--line);background:var(--panel)}#plan.split .plW{max-width:none;padding:18px 18px 40px}.modes.planSplit #stage3dMount{right:56%!important;width:44%!important}.modes.planSplit #mdLoad{right:56%}
@@ -34,20 +36,35 @@
       error = '';
       try { const r = await bridge.api(path, body); if (path === '/goals') goals = r; else block = await get('/blockouts'); on.changed(); draw(); return true; } catch (e) { error = String((e && e.message) || e).replace(/^Error:\s*/, ''); draw(); return false; }
     }
-    const sent = {}; // answers given on a copy of the page: handed to the chat, because a copy can't write into the project
-    async function answer(q, text, by) {
-      const P = window.__VERIMENT_PASS__;
-      if (!shut || !P) return change('answer', { id: q.id, text });
-      by.disabled = true; let r; try { r = await P.go(`Answer to "${q.ask}": ${text}`, by); } catch (_) { r = { ok: false }; } by.disabled = false;
-      if (r.ok) { sent[q.id] = { text, say: r.copied ? 'Copied. Paste it in the chat.' : r.saved ? 'Kept as a comment. In the chat, say “read my answers”.' : 'Sent to Claude.' }; delete drafts[q.id]; draw(); } else bridge.toast(r.say || 'Not sent. Write it in the chat instead.');
-      return r.ok;
+    /* A copy of the page can't write into the project. There the person picks all answers first and sends them once: every message to
+       the chat may move them away from the page. What they picked is kept in this browser, so a reload loses nothing. */
+    const KEEP = () => `veriment-answers-${bridge.pid()}`; let kept = null;
+    const mine = () => { if (!kept || kept.pid !== bridge.pid()) { let v = {}; try { v = JSON.parse(localStorage.getItem(KEEP()) || '{}'); } catch (_) { /* private window */ } kept = { pid: bridge.pid(), picked: v.picked || {}, sent: v.sent || {} }; } return kept; };
+    const keep = () => { try { localStorage.setItem(KEEP(), JSON.stringify({ picked: kept.picked, sent: kept.sent })); } catch (_) { /* stays until the page closes */ } };
+    let told = '';
+    async function answer(q, text) {
+      if (!shut || !window.__VERIMENT_PASS__) return change('answer', { id: q.id, text });
+      const m = mine(); told = ''; if (m.picked[q.id] === text) delete m.picked[q.id]; else m.picked[q.id] = text; delete drafts[q.id]; keep(); draw(); return true;
+    }
+    function sendBar(open) {
+      const m = mine(); const ready = open.filter((q) => m.picked[q.id]); const bar = el('div', 'plSend'); if (!ready.length && !told) return null;
+      const say = el('div', '', ready.length ? `${ready.length} of ${open.length} answered` : told); say.setAttribute('role', 'status'); bar.append(say);
+      if (ready.length) {
+        const b = btn(ready.length === 1 ? 'Send 1 answer' : `Send ${ready.length} answers`, async () => {
+          b.disabled = true; b.textContent = 'Sending'; let r; const words = ready.length === 1 ? `Answer to "${ready[0].ask}": ${m.picked[ready[0].id]}` : `Answers:\n${ready.map((q) => `- ${q.ask} ${m.picked[q.id]}`).join('\n')}`;
+          try { r = await window.__VERIMENT_PASS__.go(words, b); } catch (_) { r = { ok: false }; }
+          if (!r.ok) { b.disabled = false; b.textContent = 'Try again'; say.textContent = r.say || 'Not sent. Your answers are still here.'; return; }
+          for (const q of ready) { m.sent[q.id] = m.picked[q.id]; delete m.picked[q.id]; } keep(); told = r.copied ? 'Copied. Paste it in the chat.' : r.saved ? 'Kept as a comment. In the chat, say “read my answers”.' : 'Sent to Claude.'; draw();
+        }, 'bt pri'); bar.append(b);
+      }
+      return bar;
     }
     const change = (op, a = {}) => send('/goals', { op, ...a });
 
     function answerForm(q) {
       const f = el('form'); const i = el('input'); i.placeholder = 'Your answer'; i.setAttribute('aria-label', `Answer: ${q.ask}`); i.value = drafts[q.id] || ''; i.oninput = () => { drafts[q.id] = i.value; };
-      const b = btn('Answer', null, 'bt pri'); b.type = 'submit'; f.append(i, b);
-      f.onsubmit = (e) => { e.preventDefault(); if (i.value.trim()) { answer(q, i.value.trim(), b); } };
+      const b = btn(shut ? 'Use this' : 'Answer', null, shut ? '' : 'bt pri'); b.type = 'submit'; f.append(i, b);
+      f.onsubmit = (e) => { e.preventDefault(); if (i.value.trim()) answer(q, i.value.trim()); };
       return f;
     }
     function reqRow(r) {
@@ -70,8 +87,9 @@
       const open = g.questions.filter((q) => !q.answer); const did = g.questions.filter((q) => q.answer);
       if (open.length) {
         w.append(el('h2', '', open.length === 1 ? 'Your AI has a question' : `Your AI has ${open.length} questions`)); const box = el('div', 'plBox');
-        for (const q of open) { const d = el('div', 'plQ'); d.append(el('b', '', q.ask)); if (q.why) d.append(el('div', 'plN', q.why)); if (q.options.length) { const o = el('div', 'plOpts'); for (const x of q.options) { const b = btn(x, () => answer(q, x, b)); if (sent[q.id] && sent[q.id].text === x) b.setAttribute('aria-pressed', 'true'); o.append(b); } d.append(o); } if (sent[q.id]) { const n = el('div', 'plN', `Your answer: ${sent[q.id].text}. ${sent[q.id].say}`); n.setAttribute('role', 'status'); d.append(n); } d.append(answerForm(q)); box.append(d); }
-        w.append(box);
+        const m = shut ? mine() : { picked: {}, sent: {} };
+        for (const q of open) { const d = el('div', 'plQ'); const pick = m.picked[q.id]; const was = m.sent[q.id]; d.append(el('b', '', q.ask)); if (q.why) d.append(el('div', 'plN', q.why)); if (q.options.length) { const o = el('div', 'plOpts'); for (const x of q.options) { const b = btn(x, () => answer(q, x)); if (shut) b.setAttribute('aria-pressed', String((pick || was) === x)); o.append(b); } d.append(o); } if (pick ? !q.options.includes(pick) : was) d.append(el('div', 'plN', pick ? `Your answer: ${pick}` : `Sent: ${was}`)); d.append(answerForm(q)); box.append(d); }
+        w.append(box); if (shut) { const bar = sendBar(open); if (bar) w.append(bar); }
       }
       const wait = g.changes.filter((c) => c.state === 'waiting'); const was = g.changes.filter((c) => c.state !== 'waiting');
       if (wait.length) {
