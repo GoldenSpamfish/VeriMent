@@ -393,7 +393,7 @@ table{border-collapse:collapse}th,td{text-align:left;padding:6px 14px 6px 0;bord
 BRIDGE = """const _post=(d)=>parent.postMessage(d,'*');window.veriment={onSelect:null,onModel:null,show:(parts)=>_post({veriment:'show',parts:[].concat(parts||[]).map(String)}),paint:(colors)=>_post({veriment:'paint',colors:colors||{}})};
 if(self.ResizeObserver)addEventListener('DOMContentLoaded',()=>new ResizeObserver(()=>_post({veriment:'height',height:Math.ceil(document.body.getBoundingClientRect().height)})).observe(document.body));
 addEventListener('message',(e)=>{if(e.source!==parent||!e.data)return;if(e.data.veriment==='theme')document.documentElement.dataset.theme=e.data.theme;if(e.data.veriment==='select'&&veriment.onSelect)veriment.onSelect(e.data.part);if(e.data.veriment==='model'&&veriment.onModel)veriment.onModel(e.data.parts)});"""
-PAGE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:"
+PAGE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:"
 
 
 def page_html(root: Path, vid: str) -> Optional[str]:
