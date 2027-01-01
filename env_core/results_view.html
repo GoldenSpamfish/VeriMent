@@ -32,7 +32,7 @@ dl{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:0}dt{color:va
 .seg{display:flex;margin-top:4px}.seg button{flex:1;padding:0;border-radius:0;border-right-width:0}.seg button:first-child{border-radius:7px 0 0 7px}.seg button:last-child{border-radius:0 7px 7px 0;border-right-width:1px}
 .seg button[aria-pressed=true]{background:var(--k)}
 #cases{display:grid;gap:6px;margin-top:10px}#cases button{display:grid;grid-template-columns:62px 1fr;gap:1px 10px;text-align:left;padding:8px 12px;align-items:baseline}#cases button[aria-pressed=true]{background:var(--k);border-color:var(--a)}#cases b{font-weight:600}#cases small{font-size:13px;color:var(--i2);grid-column:2}
-.t{overflow-x:auto;margin:0 0 10px}.rv table{border-collapse:collapse;width:100%}.rv th,.rv td{text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--l);vertical-align:top}.rv th{color:var(--i2);font-weight:500}
+.t{overflow-x:auto;margin:0 0 10px}.rv table{border-collapse:collapse;width:100%}.rv td+td{white-space:nowrap}.rv th,.rv td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--l);vertical-align:top}.rv th{color:var(--i2);font-weight:500}
 .rv ul{margin:0 0 10px;padding-left:18px;color:var(--i2)}.rv li{margin:0 0 5px}.rv img{width:100%;border-radius:8px;background:#fff;display:block;margin:0 0 8px}
 details{margin:0 0 4px}summary{cursor:pointer;padding:7px 0;font-weight:500}
 :focus-visible{outline:2px solid var(--a);outline-offset:-2px}[hidden]{display:none!important}
@@ -108,7 +108,7 @@ $('ll').hidden=F.limit==null;$('lt').textContent=F.limit==null?'':'Mark above '+
 async function open(i){if(i===cur)return;const s=R.scenes[i],was=R.scenes[cur];cur=i;document.querySelector('aside').scrollTop=0;[...$('list').children].forEach((b,k)=>b.setAttribute('aria-current',k===i));
 /* Scenes of one `group` keep the view, so before and after can be compared */
 await vp.loadScene(s,{preserveCamera:!!(was&&was.group&&was.group===s.group)});fields=vp.getResultFields();F=null;$('pick').hidden=true;
-$('field').replaceChildren(...fields.map(x=>el('option',{textContent:x.name})));$('lf').hidden=fields.length<2;$('lr').hidden=$('lg').hidden=!fields.length;$('ll').hidden=true;
+$('field').replaceChildren(...fields.map(x=>el('option',{textContent:x.name})));$('lf').hidden=fields.length<2;$('lr').hidden=$('lg').hidden=!fields.length||fields.every(x=>s.flow&&x.name===s.flow.name);$('ll').hidden=true;
 blocks($('note'),[{text:s.note||s.caption}]);
 const [h,...rest]=s.readout||[];$('read').replaceChildren();if(h)$('read').append(el('div',{className:'head',style:'grid-column:1/-1'},...row(h)),...rest.flatMap(row));
 const dm=Math.max(0,...s.bodies.map(b=>b.default_disp_scale||0));$('ld').hidden=!dm;$('disp').max=Math.max(1,dm*2);$('disp').step=Math.max(1,dm*2)/100;$('disp').value=dm;$('dout').textContent=f(dm)+'x';

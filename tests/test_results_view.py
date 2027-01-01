@@ -162,3 +162,16 @@ def test_curves_meet_and_results_become_a_view(tmp_path: Path):
     write_view(tmp_path, "strength", "Strength", [_fea()], summary="Holds.", order=4)
     v = next(q for q in views.load(tmp_path) if q["id"] == "strength")
     assert v["kind"] == "page" and v["folder"] == "analysis" and not v["problems"]
+
+
+def test_board_surface_is_even_closed_and_keeps_its_holes():
+    from shapely.geometry import Point, box
+
+    from env_core import results3d as r3
+
+    plate = trimesh.creation.extrude_polygon(box(0, 0, 40, 20).difference(Point(20, 10).buffer(4)), 1.6)
+    v, t = r3._sheet(np.asarray(plate.vertices) - [0, 0, 1.6], np.asarray(plate.faces), 1.6)
+    m = trimesh.Trimesh(v, t)
+    assert m.is_watertight and m.volume == pytest.approx(plate.volume, rel=0.02) and len(t) < 4000
+    sharp, f = r3.crease(*(lambda b: (b.vertices, b.faces))(trimesh.creation.box([2, 1, 1])))
+    assert len(sharp) == 24 and len(f) == 12

@@ -5,6 +5,7 @@ A script in the project works out the run and records where each part is. The wo
     from env_core.play import Recorder
     r = Recorder()
     r.say(0, "The lift takes a frame")          # a step: what a person reads, and can jump to
+    r.say(4, "The hook catches", look=((60, -90, 40), (0, 0, 10)))     # the camera goes there for this step: show small things close up
     r.pose(["Lift", "Hook"], 0, drawn)          # 4x4, from where the CAD draws the part to where it is now. mm
     r.pose(["Lift", "Hook"], 2.5, raised)       # in between, parts move straight and turn evenly
     r.show(["Frame_2"], 2.5, False)             # parts can come and go
@@ -40,8 +41,12 @@ class Recorder:
         self.tracks: Dict[Tuple[str, ...], List[Tuple[float, np.ndarray]]] = {}
         self.seen: Dict[Tuple[str, ...], List[Tuple[float, bool]]] = {}
 
-    def say(self, t: float, text: str) -> None:
-        self.steps.append({"t": round(float(t), 3), "say": text})
+    def say(self, t: float, text: str, look: Any = None) -> None:
+        """A step. `look`: ((from x, y, z), (at x, y, z)) in mm, where the camera goes for it. Without one it stays where it is."""
+        s = {"t": round(float(t), 3), "say": text}
+        if look is not None:
+            s["look"] = {"from": [round(float(v), 1) for v in look[0]], "at": [round(float(v), 1) for v in look[1]]}
+        self.steps.append(s)
 
     def pose(self, parts: Iterable[str], t: float, m: Any) -> None:
         m = np.asarray(m, float)

@@ -33,8 +33,8 @@ def rgb(c: Any) -> List[float]:
     return [float(v) for v in c]
 
 
-def field(name: str, values: Any, unit: str = "", cmap: str = "inferno", vmin: Optional[float] = None, vmax: Optional[float] = None, limit: Optional[float] = None) -> Dict[str, Any]:
-    """One number per vertex. Colormaps: inferno or viridis for size, coolwarm around zero, flow for moving air."""
+def field(name: str, values: Any, unit: str = "", cmap: str = "warm", vmin: Optional[float] = None, vmax: Optional[float] = None, limit: Optional[float] = None) -> Dict[str, Any]:
+    """One number per vertex. Colormaps: warm for stress and heat on solid parts, viridis for other sizes, inferno for flat maps, coolwarm around zero, flow for moving air."""
     v = np.nan_to_num(np.asarray(values, float).ravel())
     out = {"name": name, "unit": unit, "cmap": cmap, "values_b64": _f32_b64(v),
            "vmin": float(np.min(v) if vmin is None else vmin), "vmax": float(np.max(v) if vmax is None else vmax)}
@@ -103,9 +103,10 @@ def from_vtk(mesh: Any, scale: float = 1.0, arrays: Sequence[str] = (), mirror: 
 
 
 def flow_lines(mesh: Any, seeds: Any, vector: str = "U", unit: str = "m/s", vmin: float = 0.0, vmax: float = 1.0, *, name: str = "Air speed", scale: float = 1000.0, mirror: str = "",
-               both_ways: bool = True, longest: float = 2.0, points: int = 90, cmap: str = "flow", slowest: float = 0.0, within: Any = None) -> Dict[str, Any]:
-    """Paths of the air through a solved volume, with dots that travel along them at the solved speed.
+               both_ways: bool = True, longest: float = 2.0, points: int = 90, cmap: str = "flow", slowest: float = 0.0, within: Any = None, shortest: float = 0.0, width: Optional[float] = None) -> Dict[str, Any]:
+    """Paths of the air through a solved volume, with streaks that run along them at the solved speed.
 
+    A few well placed paths read better than many: 10 to 20 for each stream. `width` is the streaks' radius in mm, `shortest` drops stubs.
     `seeds` are start points in the mesh's own unit, `longest` the longest path in it. `within` ((lo), (hi)) cuts the paths to a box.
     """
     import pyvista as pv
@@ -127,7 +128,7 @@ def flow_lines(mesh: Any, seeds: Any, vector: str = "U", unit: str = "m/s", vmin
         if len(p) < 4:
             continue
         along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
-        if along[-1] <= 0:
+        if along[-1] <= shortest:
             continue
         g = np.linspace(0, along[-1], min(points, max(8, len(p))))
         p, q = np.stack([np.interp(g, along, p[:, k]) for k in range(3)], 1), np.interp(g, along, q)
@@ -136,10 +137,10 @@ def flow_lines(mesh: Any, seeds: Any, vector: str = "U", unit: str = "m/s", vmin
             if sg < 0:
                 w[:, "xyz".index(mirror)] *= -1
             out.append({"points_b64": _f32_b64(w), "scalars_b64": _f32_b64(q), "vmin": vmin, "vmax": vmax, "cmap": cmap})
-    return {"lines": out, "legend": {"name": name, "unit": unit, "vmin": vmin, "vmax": vmax, "cmap": cmap}}
+    return {"lines": out, "legend": {"name": name, "unit": unit, "vmin": vmin, "vmax": vmax, "cmap": cmap, **({"width": width} if width else {})}}
 
 
-def cut(mesh: Any, name: str, axis: str, at: float, array: str, label: str, unit: str, vmin: float, vmax: float, *, cmap: str = "viridis", scale: float = 1000.0, mirror: str = "",
+def cut(mesh: Any, name: str, axis: str, at: float, array: str, label: str, unit: str, vmin: float, vmax: float, *, cmap: str = "flow", scale: float = 1000.0, mirror: str = "",
         box: Any = None, across: int = 130, factor: float = 1.0) -> Dict[str, Any]:
     """A flat cut through a solved volume, standing in the 3D scene at its true place.
 
@@ -217,6 +218,109 @@ def modes(name: str, verts: Any, tris: Any, shapes: Any, *, reach: float = 0.06,
     b["cases_gz_b64"] = [base64.b64encode(gzip.compress(np.round(q * 127).astype(np.int8).tobytes(), 9, mtime=0)).decode() for q in s]
     b["default_disp_scale"] = float(reach * np.ptp(v, axis=0).max())
     return b
+
+
+def crease(verts: Any, tris: Any) -> Tuple[np.ndarray, np.ndarray]:
+    """Points shared only between triangles that face the same way, so that edges of small parts stay sharp."""
+    v, t = np.asarray(verts, float).reshape(-1, 3), np.asarray(tris, int).reshape(-1, 3)
+    n = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+    k = np.round(n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None] * 3).astype(int)
+    key = np.c_[t.ravel(), np.repeat(k, 3, axis=0)]
+    _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    return v[t.ravel()[first]], inv.reshape(-1, 3)
+
+
+def _sheet(v: np.ndarray, t: np.ndarray, thick: float, step: float = 1.6) -> Tuple[np.ndarray, np.ndarray]:
+    """A board's body with evenly spread points on both faces, so that a field on it looks smooth."""
+    from scipy.spatial import Delaunay
+    from shapely import contains_xy
+    from shapely.geometry import Polygon
+    from shapely.geometry.polygon import orient
+    from shapely.ops import unary_union
+
+    up = t[(v[t][:, :, 2] > -1e-6).all(1)]
+    face = unary_union([Polygon(q).buffer(1e-4) for q in v[up][:, :, :2]])
+    rings = [r for g in map(orient, getattr(face, "geoms", [face])) for r in (g.exterior, *g.interiors)]  # walls must face out
+    edge = [np.array([r.interpolate(d).coords[0] for d in np.linspace(0, r.length, max(9, int(r.length / step * 1.6)), endpoint=False)]) for r in rings]
+    x0, y0, x1, y1 = face.bounds
+    G = np.stack(np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step)), -1).reshape(-1, 2)
+    p = np.concatenate([*edge, G[contains_xy(face.buffer(-0.45 * step), G[:, 0], G[:, 1])]])
+    f = Delaunay(p).simplices
+    c = p[f].mean(1)
+    f = f[contains_xy(face, c[:, 0], c[:, 1])]
+    a = p[f]
+    turn = np.cross(np.c_[a[:, 1] - a[:, 0], np.zeros(len(a))], np.c_[a[:, 2] - a[:, 0], np.zeros(len(a))])[:, 2] < 0
+    f[turn] = f[turn][:, ::-1]
+    n = len(p)
+    V, T, at = [np.c_[p, np.zeros(n)], np.c_[p, np.full(n, -thick)]], [f, f[:, ::-1] + n], 2 * n
+    for e in edge:
+        m = len(e)
+        i = np.arange(m)
+        k = (i + 1) % m
+        V += [np.c_[e, np.zeros(m)], np.c_[e, np.full(m, -thick)]]
+        T += [np.c_[i, i + m, k] + at, np.c_[k, i + m, k + m] + at]
+        at += 2 * m
+    return np.concatenate(V), np.concatenate(T)
+
+
+def board(project: Any, pcb: str, maps: Dict[str, Any], label_unit: str, vmin: float, vmax: float, *, move: Any = (0, 0, 0), cmap: str = "warm", limit: Optional[float] = None, own: Optional[Dict[str, Dict[str, float]]] = None,
+          most: int = 120, print_text: bool = True) -> List[Dict[str, Any]]:
+    """A circuit board as it will look, each part in its real shape, colored by what was solved for it: heat, voltage drop, power.
+
+    `pcb` is the path of the .kicad_pcb from the project folder. `maps` is {state: f(xy, side)}: values at points [n, 2] on the "top" or "bottom".
+    A part gets the highest value under it, or its own from `own` {state: {"Q11": 82.0}}. `move` shifts KiCad's place to the project's, top face at z = move[2].
+    `most` is the number of triangles kept for a small part. Big parts are bodies of their own, so a click names them.
+    """
+    import json
+
+    from cad_adapters.kicad import board_model
+
+    d = json.loads(board_model.load(project, {"id": "board", "board": pcb}))
+    sc, thick, shift = d["scene"], float(d["thick"]), np.asarray(move, float)
+    un = lambda x, t: np.frombuffer(gzip.decompress(base64.b64decode(x)), t)
+    side_of = lambda z: np.where(z > -thick / 2, "top", "bottom")
+
+    def at(f: Any, v: np.ndarray, side: np.ndarray) -> np.ndarray:
+        out = np.zeros(len(v))
+        for s in ("top", "bottom"):
+            if (side == s).any():
+                out[side == s] = np.asarray(f(v[side == s][:, :2] + shift[:2], s), float)
+        return out
+
+    out: List[Dict[str, Any]] = []
+    fields = lambda q: [field(n, v, label_unit, cmap, vmin, vmax, limit) for n, v in q.items()]
+    for b in sc["bodies"]:
+        v, t = un(b["positions_gz_b64"], "<f4").reshape(-1, 3).astype(float), un(b["indices_gz_b64"], "<u4").reshape(-1, 3)
+        if b["name"] == "Board":
+            v, t = _sheet(v, t, thick)
+            out.append({**body("Board", v + shift, t, fields=fields({n: at(f, v, side_of(v[:, 2])) for n, f in maps.items()}), edges=False), "result_shade": 0.62})  # darker, so the parts stand out
+        elif b["name"].startswith("Pads") or (print_text and b["name"].startswith("Print")):
+            out.append({**body(b["name"], v + shift, t, color=b["color_rgb"], edges=False, smooth=False), "flat": True})
+    shapes = {}
+    for k, q in sc["shapes"].items():
+        v, t = un(q["pos"], "<f4").reshape(-1, 3).astype(float), un(q["tri"], "<u4").reshape(-1, 3)
+        small = float(np.prod(np.sort(np.ptp(v, axis=0))[1:])) < 5
+        room = most if small else 2500
+        if len(t) > room:
+            v, t, _ = slim(v, t, room)
+        shapes[k] = (*crease(v, t), small)
+    bundle: Dict[str, List[Any]] = {}
+    for ref, k, m in sc["parts"]:
+        v, t, small = shapes[k]
+        M = np.asarray(m, float).reshape(3, 4)
+        w = v @ M[:, :3].T + M[:, 3]
+        if np.linalg.det(M[:, :3]) < 0:
+            t = t[:, ::-1]
+        side = "top" if w[:, 2].mean() > -thick / 2 else "bottom"
+        lo, hi = w.min(0), w.max(0)
+        g = np.stack(np.meshgrid(np.linspace(lo[0], hi[0], 4), np.linspace(lo[1], hi[1], 4)), -1).reshape(-1, 2) + shift[:2]
+        vals = {n: float((own or {}).get(n, {}).get(ref, np.nanmax(np.asarray(f(g, side), float)))) for n, f in maps.items()}
+        bundle.setdefault(f"Small parts, {side}" if small else ref, []).append((w + shift, t, vals))
+    for name, q in bundle.items():
+        n = np.r_[0, np.cumsum([len(a) for a, _, _ in q])]
+        v, t = np.concatenate([a for a, _, _ in q]), np.concatenate([b + n[i] for i, (_, b, _) in enumerate(q)])
+        out.append(body(name, v, t, fields=fields({k: np.concatenate([np.full(len(a), c[k]) for a, _, c in q]) for k in maps}), edges=not name.startswith("Small")))
+    return out
 
 
 def states(name: str, verts: Any, tris: Any, state: Sequence[str], colors: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]]]:
@@ -316,7 +420,7 @@ def demo() -> List[Dict[str, Any]]:
     q0 = meet(fan, 90 * (1 - (fan / 10) ** 2), 2.2 * fan**2)
     out.append(scene("flow", "Flow round a ball", [body("Ball", ball.vertices, ball.faces, fields=[field("Pressure", 60 * (1 - 2.25 * (1 - c**2)), "Pa", "coolwarm", -75, 75)]), cut(g, "Cut", "z", 0.0, "U", "Speed in the cut", "m/s", 0, 15, scale=1)],
                      flow=flow_lines(g, np.c_[np.full(49, -118.0), sy.ravel(), sz.ravel()], "U", "m/s", 0, 15, scale=1, longest=400, both_ways=False), toggles=[{"label": "Cut", "bodies": ["Cut"], "on": False}], view=(0.3, -1, 0.5),
-                     note="Dots travel at the solved speed. A cut can be added.", more=[chart("Air, l/s", "Pressure, Pa", [("Fan", fan, 90 * (1 - (fan / 10) ** 2)), ("Duct", fan, 2.2 * fan**2)], title="Where the fan works", marks=[(*q0, "Works here")])]))
+                     note="Streaks run at the solved speed. A cut can be added, in the same colors.", more=[chart("Air, l/s", "Pressure, Pa", [("Fan", fan, 90 * (1 - (fan / 10) ** 2)), ("Duct", fan, 2.2 * fan**2)], title="Where the fan works", marks=[(*q0, "Works here")])]))
     th, ph = np.arange(0, 181, 6.0), np.arange(0, 360, 6.0)
     G = 20 * np.log10(np.abs(np.sin(np.radians(th)))[:, None] * np.ones(len(ph)) + 0.02) + 2
     out.append(scene("pattern", "Strength in every direction", [pattern("Antenna", th, ph, G, size=80), body("Rod", *(lambda m: (m.vertices, m.faces))(trimesh.creation.cylinder(1.5, 60)))], note="Further out means stronger."))

@@ -14,9 +14,10 @@ env-results --demo demo.html
 |---|---|---|
 | Where is the stress, how far does it bend? | `body(fields=[field(...)], disp=...)`, `peaks()` | Numbered pins on the highest spots. Bending drawn larger, with a slider. `limit` marks what is over in magenta |
 | How does it vibrate? | `modes()` with `scene(cases=[...], swing=True)` | One card for each vibration in plain words: what moves, and whether it matters. Gray stays still, red moves most. Put the response curve beside it: the chosen vibration is marked in it |
-| How does the air or water go? | `flow_lines()` | Dots travel at the solved speed. Start the paths where the flow enters |
+| How does the air or water go? | `flow_lines()` | Streaks run at the solved speed, slow air faint, fast air strong. Few, well placed paths, 10 to 20 for each stream, started where the flow enters. Leave the part plain: pressure on it is a result of its own |
 | How fast is it in one plane? | `cut()` | Stands at its true place. Off at first, with a tick box |
-| How hot is a board or plate? | `tiles()` and parts as `body()` with the same field | Several states as fields of one body: hover, full power, after ten seconds |
+| How hot is a circuit board? | `board()` | The real board: every part in its shape, pads and print, each part in its own temperature. Never a bare colored plane |
+| How hot is a plate or housing? | `tiles()`, or `body()` with a field | Several states as fields of one body: hover, full power, after ten seconds |
 | How well does an antenna, speaker or lamp reach? | `pattern()` | Further out means stronger. Draw the product inside it |
 | What does a contact do? | `states()` | Sticks, slips or lifts off, one color each. Also for which side a face is milled from |
 | Is the new one better? | two scenes with the same `group` | The view stays when you switch. Give both the same color range, or the comparison lies |
@@ -40,5 +41,5 @@ This writes `views/air.html` and `views/air.yaml`, under Analysis. Solver output
 - **Look at it** at 1200 and at 390 px wide, in a light and a dark theme, before you show it.
 
 ## Where these come from
-Quadrinator: numbered stress peaks, exaggerated bending, contact states, the same view before and after, the fan's working point, and the Shaper tab (`modes`). Drone Factory: moving air, antenna patterns, several states on one board.
+Quadrinator: numbered stress peaks, exaggerated bending, contact states, the same view before and after, the fan's working point, and the Shaper tab (`modes`). Drone Factory: streaks of air, antenna patterns, several states on one board.
 When a project makes a new kind of view that took real effort, add it here as a function with an example in `demo()`.

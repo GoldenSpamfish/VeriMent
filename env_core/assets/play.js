@@ -51,6 +51,15 @@
       vp = v; const by = new Map(v._bodyRecords.filter((r) => !r.isPrevGhost).map((r) => [r.name, r])); const of = (x) => ({ count: v._bodyRecords.length, at: 0, keys: x.keys, recs: x.parts.map((p) => by.get(p)).filter(Boolean) });
       tracks = D.tracks.map(of); shown = D.shown.map(of); return true;
     }
+    // The camera goes where a step says, until the person turns the model. A tap on a step hands it back.
+    let mine = false; let seen = null;
+    function look(s) {
+      if (!s.look || mine || !vp || !vp.camera) return;
+      if (seen !== vp.controls) { seen = vp.controls; seen.addEventListener('start', () => { mine = true; }); }
+      const V = vp.camera.position; const to = (a) => V.clone().fromArray(a);
+      const k = Math.max(1, 1.15 / (vp.camera.aspect || 1)); const t = to(s.look.at);
+      vp._camAnim = { fromPos: V.clone(), toPos: to(s.look.from).sub(t).multiplyScalar(k).add(t), fromTgt: vp.controls.target.clone(), toTgt: t, startMs: performance.now(), durMs: 900 };
+    }
     const see = (r, yes) => { if (r.replayVisible !== yes) { r.replayVisible = yes; vp._applyBodyVisualState(r); } };
 
     function seek(t) {
@@ -62,16 +71,16 @@
       if (vp._activeClipPlanes && vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
       seekR.value = now / D.seconds; tell();
       let i = 0; while (i + 1 < D.steps.length && D.steps[i + 1].t <= now + 1e-6) i++;
-      if (i !== step) { step = i; on.step(i); }
+      if (i !== step) { step = i; on.step(i); look(D.steps[i]); }
     }
-    function jump(i) { if (!D) return; const s = D.steps[Math.max(0, Math.min(D.steps.length - 1, i))]; seek(s.t); }
+    function jump(i) { if (!D) return; mine = false; step = -1; const s = D.steps[Math.max(0, Math.min(D.steps.length - 1, i))]; seek(s.t); }
     function stop() { running = false; play.textContent = '▶'; play.title = 'Play'; play.setAttribute('aria-label', 'Play'); }
     function start() { if (running || !D) return; if (now >= D.seconds) seek(0); running = true; last = performance.now(); play.textContent = '⏸'; play.title = 'Pause'; play.setAttribute('aria-label', 'Pause'); requestAnimationFrame(tick); }
     function tick(t) { if (!running) return; const d = Math.min(0.1, Math.max(0, (t - last) / 1000)); last = t; seek(now + d * rate); if (now >= D.seconds) stop(); else requestAnimationFrame(tick); }
 
     return {
       /** Open a run at its start. Again after the model is drawn anew, it goes on from the same moment. */
-      open(d, speed) { const same = d === D; if (!same) { stop(); D = d; now = 0; step = -1; rate = RATES.includes(speed) ? speed : 10; } tracks = []; bar.hidden = false; seek(now); },
+      open(d, speed) { const same = d === D; if (!same) { stop(); D = d; now = 0; step = -1; mine = false; rate = RATES.includes(speed) ? speed : 10; } tracks = []; bar.hidden = false; seek(now); },
       close() {
         if (!D) return; stop(); bar.hidden = true;
         if (vp && vp === bridge.vp()) { for (const x of tracks) for (const r of x.recs) { r.wrapper.position.set(0, 0, 0); r.wrapper.quaternion.set(0, 0, 0, 1); } for (const x of shown) for (const r of x.recs) see(r, true); }

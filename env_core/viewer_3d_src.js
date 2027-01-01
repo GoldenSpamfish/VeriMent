@@ -40,7 +40,6 @@ import {
   Line,
   LineBasicMaterial,
   LineSegments,
-  LinearFilter,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -57,6 +56,7 @@ import {
   ReplaceStencilOp,
   SRGBColorSpace,
   Scene,
+  ShaderMaterial,
   SphereGeometry,
   TorusGeometry,
   Uint32BufferAttribute,
@@ -270,12 +270,19 @@ const COLORMAPS = {
     [0.958, 0.604, 0.484],
     [0.706, 0.016, 0.150],
   ],
-  flow: [ // reads on a light and on a dark ground
-    [0.231, 0.435, 0.878],
-    [0.478, 0.310, 0.847],
-    [0.753, 0.224, 0.624],
-    [0.910, 0.314, 0.227],
-    [0.961, 0.639, 0.102],
+  flow: [ // slow to fast. Keeps clear of the red and blue of pressure, and reads on a light and a dark ground
+    [0.56, 0.60, 0.67],
+    [0.18, 0.61, 0.67],
+    [0.05, 0.65, 0.48],
+    [0.50, 0.70, 0.08],
+    [0.94, 0.58, 0.04],
+  ],
+  warm: [ // for solid parts: light enough that their shape stays readable
+    [0.60, 0.65, 0.70],
+    [0.83, 0.80, 0.60],
+    [0.97, 0.74, 0.26],
+    [0.92, 0.42, 0.14],
+    [0.72, 0.06, 0.10],
   ],
   motion: [ // still, moves, moves most
     [0.49, 0.53, 0.58],
@@ -1485,8 +1492,19 @@ export class VeriMent3DViewport {
     }
   }
 
+  /** Nothing is drawn while a scene is put together, so a half loaded one never shows. */
   async loadScene(sceneData, opts = {}) {
     if (!this.renderer) return;
+    const turn = (this._loadTurn = (this._loadTurn || 0) + 1);
+    this._busy = true;
+    try {
+      return await this._loadScene(sceneData, opts);
+    } finally {
+      if (turn === this._loadTurn) this._busy = false;
+    }
+  }
+
+  async _loadScene(sceneData, opts) {
     const preserveCamera = Boolean(opts.preserveCamera && this.sceneData);
     this.sceneData = sceneData;
     this._flow = null;
@@ -1710,6 +1728,7 @@ export class VeriMent3DViewport {
         const resAlpha = Number(b.result_alpha ?? 1);
         const resMat = new MeshPhongMaterial({
           vertexColors: true,
+          color: new Color().setScalar(Number(b.result_shade ?? 1)),
           transparent: resAlpha < 0.99,
           opacity: resAlpha,
           depthWrite: resAlpha >= 0.5,
@@ -1958,7 +1977,7 @@ export class VeriMent3DViewport {
         const mat = new LineBasicMaterial({ vertexColors: true, transparent: true, clippingPlanes: this._activeClipPlanes });
         const line = new Line(geo, mat);
         this.resultGroup.add(line);
-        flowLines.push({ line, pts, col: colArr, v: scalars });
+        flowLines.push({ line, pts, col: colArr, v: Array.from(scalars), top: vmax });
       } else {
         const mat = new LineBasicMaterial({ color: 0x38bdf8, clippingPlanes: this._activeClipPlanes });
         this.resultGroup.add(new Line(geo, mat));
@@ -2207,7 +2226,7 @@ export class VeriMent3DViewport {
 
     mat.opacity = baseOpacity;
     mat.transparent = baseOpacity < 0.99;
-    mat.depthWrite = true;
+    mat.depthWrite = baseOpacity >= 0.5; // a glassy shell must not hide what flows or sits inside it
 
     const useResultMesh = Boolean(rec.resultMesh && showResult);
     rec.cadMesh.visible = !useResultMesh;
@@ -3007,8 +3026,10 @@ export class VeriMent3DViewport {
     this._annotations.push({ el, worldPos: worldPos.clone(), layer });
   }
 
-  /** Dots that travel along the flow lines at the speed the solver found, all slowed down by the same factor. */
+  /** Streaks that run along the flow lines: a thick head, a thin fading tail. All are slowed down by the same factor. */
   _buildFlow(lines) {
+    const SIDES = 6;
+    const wide = Number((this.sceneData.flow && this.sceneData.flow.width) || this._radius * 0.005);
     for (const l of lines) {
       const n = l.v.length;
       l.t = new Float32Array(n);
@@ -3017,57 +3038,93 @@ export class VeriMent3DViewport {
         const d = Math.hypot(l.pts[k] - l.pts[k - 3], l.pts[k + 1] - l.pts[k - 2], l.pts[k + 2] - l.pts[k - 1]);
         l.t[i] = l.t[i - 1] + d / Math.max(1e-6, (Math.abs(l.v[i]) + Math.abs(l.v[i - 1])) / 2);
       }
+      l.line.visible = false;
     }
     const all = lines.map((l) => l.t[l.t.length - 1]).sort((a, b) => a - b);
-    const slow = Math.max(1e-9, all[Math.floor(all.length / 2)] / 3.5); // a middling line takes 3.5 s
-    const dots = [];
-    const few = this.container.clientWidth < 600 ? 1.1 : 0.55;
+    const slow = Math.max(1e-9, all[Math.floor(all.length / 2)] / 3.2); // a middling path takes 3.2 s
+    const pos = [], nor = [], col = [], time = [], fade = [], idx = [];
+    const a = new Vector3(), b = new Vector3(), dir = new Vector3(), up = new Vector3(), side = new Vector3();
     for (const l of lines) {
-      const T = l.t[l.t.length - 1];
-      const n = Math.max(1, Math.min(14, Math.round(T / slow / few)));
-      for (let i = 0; i < n; i++) dots.push({ l, T, at: ((i + Math.random() * 0.6) / n) * T, i: 0 });
+      const n = l.v.length;
+      const phase = Math.random();
+      const T = l.t[n - 1] / slow;
+      const top = Math.max(...l.v.map(Math.abs), 1e-9);
+      const first = pos.length / 3;
+      up.set(0, 0, 1);
+      for (let i = 0; i < n; i++) {
+        a.fromArray(l.pts, Math.max(0, i - 1) * 3);
+        b.fromArray(l.pts, Math.min(n - 1, i + 1) * 3);
+        dir.subVectors(b, a).normalize();
+        up.addScaledVector(dir, -up.dot(dir));
+        if (up.lengthSq() < 1e-4) up.set(1, 0, 0).addScaledVector(dir, -dir.x);
+        up.normalize();
+        side.crossVectors(dir, up);
+        const t = l.t[i] / slow;
+        const end = Math.min(1, t / 0.35, (T - t) / 0.35);
+        for (let k = 0; k < SIDES; k++) {
+          const w = (k / SIDES) * Math.PI * 2;
+          pos.push(l.pts[i * 3], l.pts[i * 3 + 1], l.pts[i * 3 + 2]);
+          nor.push(up.x * Math.cos(w) + side.x * Math.sin(w), up.y * Math.cos(w) + side.y * Math.sin(w), up.z * Math.cos(w) + side.z * Math.sin(w));
+          col.push(l.col[i * 3], l.col[i * 3 + 1], l.col[i * 3 + 2]);
+          time.push(t, phase);
+          fade.push(end, 0.45 + 0.55 * Math.min(1, Math.abs(l.v[i]) / (l.top || top)));
+          if (i < n - 1) {
+            const p = first + i * SIDES + k;
+            const q = first + i * SIDES + ((k + 1) % SIDES);
+            idx.push(p, q, p + SIDES, q, q + SIDES, p + SIDES);
+          }
+        }
+      }
     }
     const geo = new BufferGeometry();
-    geo.setAttribute('position', new BufferAttribute(new Float32Array(dots.length * 3), 3));
-    geo.setAttribute('color', new BufferAttribute(new Float32Array(dots.length * 3), 3));
-    const c = document.createElement('canvas');
-    c.width = c.height = 32;
-    const g = c.getContext('2d');
-    g.fillStyle = '#fff';
-    g.beginPath();
-    g.arc(16, 16, 14, 0, 7);
-    g.fill();
-    const dot = new CanvasTexture(c);
-    dot.generateMipmaps = false;
-    dot.minFilter = LinearFilter;
-    const pts = new Points(geo, new PointsMaterial({
-      size: 6 * Math.min(window.devicePixelRatio || 1, 2), sizeAttenuation: false, vertexColors: true, map: dot, alphaTest: 0.3, clippingPlanes: this._activeClipPlanes,
-    }));
-    pts.frustumCulled = false;
-    this.resultGroup.add(pts);
-    this._flow = { lines, dots, pts, slow, moving: true };
-    this._stepFlow(0);
+    geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new Float32BufferAttribute(nor, 3));
+    geo.setAttribute('color', new Float32BufferAttribute(col, 3));
+    geo.setAttribute('way', new Float32BufferAttribute(time, 2));
+    geo.setAttribute('fade', new Float32BufferAttribute(fade, 2));
+    geo.setIndex(new Uint32BufferAttribute(idx, 1));
+    const mat = new ShaderMaterial({
+      uniforms: { now: { value: 0 }, wide: { value: wide }, moving: { value: 1 }, half_px: { value: 400 } },
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      side: FrontSide,
+      clipping: true,
+      clippingPlanes: this._activeClipPlanes,
+      vertexShader: `#include <clipping_planes_pars_vertex>
+        attribute vec2 way; attribute vec2 fade; uniform float now; uniform float wide; uniform float moving; uniform float half_px;
+        varying vec3 vC; varying vec3 vN; varying vec3 vE; varying vec2 vWay; varying vec2 vFade;
+        void main() {
+          float behind = fract((now - way.x) / 2.2 + way.y);
+          float body = mix(0.55, 0.2 + 0.8 * pow(1.0 - behind, 1.3), moving);
+          float px = projectionMatrix[1][1] * half_px / max(1.0, -(modelViewMatrix * vec4(position, 1.0)).z); // pixels for a mm
+          vec4 mvPosition = modelViewMatrix * vec4(position + normal * max(wide, 2.1 / px) * body * fade.y, 1.0);
+          vC = color; vN = normalMatrix * normal; vE = -mvPosition.xyz; vWay = way; vFade = fade;
+          gl_Position = projectionMatrix * mvPosition;
+          #include <clipping_planes_vertex>
+        }`,
+      fragmentShader: `#include <clipping_planes_pars_fragment>
+        uniform float now; uniform float moving;
+        varying vec3 vC; varying vec3 vN; varying vec3 vE; varying vec2 vWay; varying vec2 vFade;
+        void main() {
+          #include <clipping_planes_fragment>
+          float behind = fract((now - vWay.x) / 2.2 + vWay.y);
+          float lit = mix(0.9, 0.2 + 0.8 * pow(1.0 - behind, 1.5), moving) * smoothstep(0.0, 1.0, vFade.x) * vFade.y;
+          float round = 0.62 + 0.38 * abs(dot(normalize(vN), normalize(vE)));
+          gl_FragColor = vec4(vC * round, lit);
+        }`,
+    });
+    const mesh = new Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 5;
+    this.resultGroup.add(mesh);
+    this._flow = { mesh, mat, moving: true };
     this.setFlowMoving(!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
   }
 
   _stepFlow(dt) {
-    const F = this._flow;
-    const p = F.pts.geometry.getAttribute('position');
-    const c = F.pts.geometry.getAttribute('color');
-    F.dots.forEach((d, k) => {
-      d.at += dt * F.slow;
-      if (d.at >= d.T) { d.at %= d.T || 1; d.i = 0; }
-      const { t, pts, col } = d.l;
-      while (d.i < t.length - 2 && t[d.i + 1] < d.at) d.i++;
-      const u = Math.min(1, Math.max(0, (d.at - t[d.i]) / Math.max(1e-12, t[d.i + 1] - t[d.i])));
-      for (let a = 0; a < 3; a++) {
-        const j = d.i * 3 + a;
-        p.array[k * 3 + a] = pts[j] + (pts[j + 3] - pts[j]) * u;
-        c.array[k * 3 + a] = col[j];
-      }
-    });
-    p.needsUpdate = true;
-    c.needsUpdate = true;
+    this._flow.mat.uniforms.now.value += dt;
+    this._flow.mat.uniforms.half_px.value = this.container.clientHeight / 2 || 400;
   }
 
   hasFlow() { return Boolean(this._flow); }
@@ -3075,14 +3132,11 @@ export class VeriMent3DViewport {
   setFlowMoving(flag) {
     if (!this._flow) return;
     this._flow.moving = Boolean(flag);
-    this._flow.pts.visible = this._flow.moving;
-    for (const l of this._flow.lines) l.line.material.opacity = this._flow.moving ? 0.4 : 1;
+    this._flow.mat.uniforms.moving.value = flag ? 1 : 0;
   }
 
   setFlowVisible(flag) {
-    if (!this._flow) return;
-    for (const l of this._flow.lines) l.line.visible = Boolean(flag);
-    this._flow.pts.visible = Boolean(flag) && this._flow.moving;
+    if (this._flow) this._flow.mesh.visible = Boolean(flag);
   }
 
   /** Swing the bent shape from side to side, so a vibration shape reads as movement. */
@@ -3370,7 +3424,7 @@ export class VeriMent3DViewport {
       if (u >= 1.0) this._camAnim = null;
     }
     if (this.controls) this.controls.update();
-    if (this.renderer && this.scene && this.camera) {
+    if (this.renderer && this.scene && this.camera && !this._busy) {
       this.renderer.render(this.scene, this.camera);
       this._updateAnnotations();
     }

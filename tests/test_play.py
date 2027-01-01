@@ -70,3 +70,15 @@ def test_the_page_moves_parts_there(tmp_path):
 def test_copies_of_the_workbench_carry_the_player():
     assert "play.js" in SCRIPTS
     assert re.search(r"play\.js", (play.Path(play.__file__).parent / "workbench.html").read_text(encoding="utf-8"))
+
+
+def test_a_step_can_say_where_to_look(tmp_path):
+    from env_core.play import Recorder
+
+    r = Recorder()
+    r.say(0, "Start")
+    r.say(1, "Hook", look=((60, -90, 40), (0, 0, 10)))
+    r.pose(["Hook"], 0, __import__("numpy").eye(4))
+    r.pose(["Hook"], 2, __import__("numpy").eye(4))
+    d = r.data()
+    assert "look" not in d["steps"][0] and d["steps"][1]["look"] == {"from": [60.0, -90.0, 40.0], "at": [0.0, 0.0, 10.0]}
