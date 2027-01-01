@@ -14,6 +14,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
+import numpy as np
+
 from env_core.live_viewer import SCENE_SCHEMA
 
 _HERE = Path(__file__).resolve().parent
@@ -50,6 +52,28 @@ def _shrink(node: Any) -> Any:
     return out
 
 
+def _small(body: Dict[str, Any]) -> Dict[str, Any]:
+    """The same body in the viewer's short formats: 16 bits for each coordinate, two numbers for a direction."""
+    from env_core.cad_surface import _oct
+    from env_core.live_viewer import _pack_q16_soa_gz_b64, _pack_u16_shuf_gz_b64
+
+    b = dict(body)
+    raw = lambda k, t: np.frombuffer(base64.b64decode(b.pop(k)), t)
+    if b.get("positions_b64"):
+        p = raw("positions_b64", "<f4").reshape(-1, 3)
+        b["positions_q16_gz_b64"], b["pos_min"], b["pos_span"] = _pack_q16_soa_gz_b64(p)
+        if b.get("normals_b64"):
+            b["normals_oct_gz_b64"] = _pack_u16_shuf_gz_b64(_oct(raw("normals_b64", "<f4").reshape(-1, 3)).T.ravel())
+        if b.get("indices_b64") and len(p) <= 65535:
+            b["indices_u16_shuf_gz_b64"] = _pack_u16_shuf_gz_b64(raw("indices_b64", "<u4"))
+    for f in b.get("result_fields") or [b["result_field"]] if b.get("result_field") or b.get("result_fields") else []:
+        if f.get("values_b64"):
+            v = np.frombuffer(base64.b64decode(f["values_b64"]), "<f4")
+            step = max(float(np.ptp(v)) / 4000, 1e-30) if len(v) else 1.0
+            f["values_b64"] = base64.b64encode((np.round(v / step) * step).astype("<f4").tobytes()).decode()
+    return b
+
+
 def build_results_html(scenes: Sequence[Dict[str, Any]], *, title: str = "Results", summary: str = "", more: Sequence[Dict[str, Any]] = ()) -> str:
     """Return the page. Raises if there is nothing to show, instead of writing an empty page."""
     good = [s for s in scenes if s.get("schema") == SCENE_SCHEMA and s.get("bodies")]
@@ -59,7 +83,7 @@ def build_results_html(scenes: Sequence[Dict[str, Any]], *, title: str = "Result
     for s in good:
         # `result_fields` repeats `result_field`, so drop the copy
         bodies = [{k: v for k, v in b.items() if not (k == "result_field" and b.get("result_fields"))} for b in s["bodies"]]
-        slim.append(_shrink({**s, "bodies": bodies}))
+        slim.append(_shrink({**s, "bodies": [_small({**b, **({"result_fields": [dict(f) for f in b["result_fields"]]} if b.get("result_fields") else {"result_field": dict(b["result_field"])} if b.get("result_field") else {})}) for b in bodies]}))
     data = json.dumps({"title": title, "summary": summary, "more": list(more), "scenes": slim}, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     viewer = (_HERE / "assets" / "three_viewer.min.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
     page = (_HERE / "results_view.html").read_text(encoding="utf-8")

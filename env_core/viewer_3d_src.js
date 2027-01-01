@@ -3021,9 +3021,10 @@ export class VeriMent3DViewport {
     const all = lines.map((l) => l.t[l.t.length - 1]).sort((a, b) => a - b);
     const slow = Math.max(1e-9, all[Math.floor(all.length / 2)] / 3.5); // a middling line takes 3.5 s
     const dots = [];
+    const few = this.container.clientWidth < 600 ? 1.1 : 0.55;
     for (const l of lines) {
       const T = l.t[l.t.length - 1];
-      const n = Math.max(1, Math.min(14, Math.round(T / slow / 0.55)));
+      const n = Math.max(1, Math.min(14, Math.round(T / slow / few)));
       for (let i = 0; i < n; i++) dots.push({ l, T, at: ((i + Math.random() * 0.6) / n) * T, i: 0 });
     }
     const geo = new BufferGeometry();
@@ -3258,7 +3259,8 @@ export class VeriMent3DViewport {
     const c = box.getCenter(new Vector3());
     const sz = box.getSize(new Vector3());
     const rad = Math.max(25, sz.length() * 0.5);
-    const d = (rad * (isReplay ? 2.45 : 2.95)) / Math.max(0.2, Number((this.sceneData && this.sceneData.view_zoom) || 1));
+    const zoom = Number((this.sceneData && this.sceneData.view_zoom) || 0);
+    const d = rad * (isReplay ? 2.45 : 2.95) * (zoom ? Math.max(1, 1.3 / (this.camera.aspect || 1)) / Math.max(0.2, zoom) : 1);
     const p = new Vector3();
     const customIso = this.sceneData && Array.isArray(this.sceneData.default_view_dir) && this.sceneData.default_view_dir.length === 3
       ? new Vector3(
