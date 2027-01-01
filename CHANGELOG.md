@@ -1,6 +1,7 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **The BOM only says "missing" when something is.** A BOM line can say which drawn parts it pays for (`Covers` column, or `covers.yaml`), and parts can be marked as inside a bought unit, not part of the machine, only drawn, or left out for now. Tap "3 missing" or the harnesses without a price to see them by name. A line shows its parts in 3D, and tells when the BOM and the CAD don't have the same number. Lines "Made by us" give their cost to their parts. `env-price --covers` prints it all. Reading a parts list with 2,000 bodies takes 4 seconds instead of over a minute.
 - **Results you can turn.** Stress, vibrations, moving air, cuts, board heat, antenna patterns, contacts and before/after come as ready 3D methods (`env_core/results3d.py`, guide in `docs/DATAVIS.md`) and go into Analysis with `env-results --view`. `env-results --demo` shows them all. 3D simulations are no longer handed over as pictures.
 - **Views that share a tab have a row of buttons above the drawing.** Every kind of view has it, so you can always get to the others. Before, a diagram in a shared tab had no way back.
 - **A board can lie beside the project,** in the same repository: `board: ../board/x.kicad_pcb`. A machine and its board no longer have to be two projects.

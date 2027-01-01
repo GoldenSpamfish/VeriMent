@@ -13,6 +13,9 @@ Links sit beside it in `buying.yaml`, by part number, so a rewritten BOM keeps t
 `checked` is the day somebody opened that page and compared it with the BOM line: size, length, material, voltage. Never
 fill it in from memory or from a search result. A part with no checked link gets a search at the shops you prefer, and says so.
 
+A line can say which drawn parts it pays for (`Covers`, or `covers.yaml`: see `env_core/covers.py`), so they don't count as
+missing. A line whose supplier is "Made by us" is something you make: its cost goes to its drawn parts.
+
 What a line costs comes from the best source there is: a price somebody put in `prices.yaml` (a quote, an invoice), then a
 checked link's price and pack size, then the BOM's own total. Every cost says which one it is. `env-price` lists and sets them.
 """
@@ -29,6 +32,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from urllib.parse import quote_plus, urlsplit
 
 import yaml
+
+from env_core import covers
 
 FILE = "buying.yaml"
 PRICES = "prices.yaml"
@@ -55,6 +60,9 @@ _COLS = {
     "ref": ("cad ref", "cad", "file"),
     "group": ("category", "group", "type"),
     "note": ("build notes", "notes", "note"),
+    "covers": ("covers", "covers in cad"),
+    "process": ("process", "how made"),
+    "material": ("material",),
 }
 _SKU = re.compile(r"(?=\S*[A-Za-z])(?=\S*\d)[A-Za-z0-9][A-Za-z0-9.\-]*")
 
@@ -110,12 +118,15 @@ def key_of(sku: str, part: str) -> str:
     return m[0] if m else (sku.strip() or part.strip())
 
 
-def _made(root: Path, part: str, sku: str, group: str) -> bool:
-    """A BOM line for something made from the project's own files: sheet metal, machining, circuit boards."""
-    return bool(re.search(r"\.(step|stp|sc|kicad_pcb)\b", part, re.I) or (sku and "/" in sku and (root / sku).exists()) or re.search(r"custom (sheet|cnc|pcb)", group, re.I))
+def _made(root: Path, part: str, sku: str, group: str, shop: str = "") -> bool:
+    """A BOM line for something made from the project's own files: sheet metal, machining, circuit boards, or made by you."""
+    return covers.made_here({"shop": shop}) or bool(re.search(r"\.(step|stp|sc|kicad_pcb)\b", part, re.I) or (sku and "/" in sku and (root / sku).exists()) or re.search(r"custom (sheet|cnc|pcb)", group, re.I))
 
 
-def _lines(root: Path) -> List[Dict[str, str]]:
+number = _num
+
+
+def bom_lines(root: Path) -> List[Dict[str, str]]:
     f = bom_file(root)
     if not f:
         return []
@@ -128,13 +139,13 @@ def _lines(root: Path) -> List[Dict[str, str]]:
 def made_lines(root: Path) -> List[Dict[str, Any]]:
     """The BOM's lines for made parts. `refs` are the file names they mention, to find the part they belong to."""
     out = []
-    for q in _lines(root):
-        if q["part"] and q["qty"] and _made(root, q["part"], q["sku"], q["group"]):
+    for i, q in enumerate(bom_lines(root)):
+        if q["part"] and q["qty"] and _made(root, q["part"], q["sku"], q["group"], q["shop"]):
             refs = [m.lower() for m in re.findall(r"([\w-]+)\.(?:step|stp|sc|kicad_pcb)\b", f"{q['part']} {q['ref']}", re.I)] + [Path(q["sku"]).name.lower()] * ("/" in q["sku"])
             cost = _num(q["cost"])
             if cost is None and _num(q["unit"]) is not None:
                 cost = _num(q["unit"]) * (_num(q["qty"]) or 1)
-            out.append({"part": q["part"], "shop": q["shop"], "group": q["group"], "qty": round(_num(q["qty"]) or 1), "cost": cost, "refs": refs, "note": q["note"][:300]})
+            out.append({"part": q["part"], "shop": q["shop"], "group": q["group"], "qty": round(_num(q["qty"]) or 1), "cost": cost, "refs": refs, "note": q["note"][:300], "line": i, "process": q["process"]})
     return out
 
 
@@ -178,12 +189,37 @@ def cost_of(book: Mapping[str, Any], key: str, bom: Optional[float], links: Sequ
     return {"by": "bom", "total": bom} if bom is not None else None
 
 
+def _covered(book: Mapping[str, Any], r: Dict[str, Any], ents: Sequence[Mapping[str, Any]], mine: Mapping[int, Mapping[str, Any]]) -> Dict[str, Any]:
+    """The cost of drawn parts that the list already knows: their share of a line you make, or a word on where they are paid."""
+    share, names, by = 0.0, [], {"by": "bom"}
+    for i, (_, n) in r["claims"].items():
+        m = mine.get(ents[int(i)]["line"]) if ents[int(i)]["by"] == "line" else None
+        c = m and cost_of(book, m["part"], m["cost"])
+        if c and n:
+            share += (line_total({"cost": c, "qty": m["qty"]}) or 0) * n / max(1, ents[int(i)]["count"])
+            names.append(m["part"])
+            r["key"] = m["part"]  # a price somebody sets is for the line, not for the CAD file
+            if c["by"] == "set":
+                by = {"by": "set", "each": c["price"], "on": c["on"]}
+    if names:
+        return {**by, "total": round(share, 4), "from": ", ".join(names)[:120]}
+    e = ents[int(max(r["claims"], key=lambda i: r["claims"][i][0]))]
+    return {"by": e["by"], "from": e["name"]}
+
+
 def add_costs(root: Path, d: Dict[str, Any], bought: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Put a cost on every line of the parts list. Returns the BOM's made lines that no CAD part or board claims."""
+    from env_core import make
+
     book, left = prices(root), made_lines(root)
+    ents = (d.get("covers") or {}).get("entries") or []
+    mine = {m["line"]: m for m in left}
     for r in [*d.get("boards", []), *d.get("parts", [])]:
         stem = Path(r["file"]).stem.lower()
         r["key"] = r["file"] if r["file"] != "hardware" else str(r.get("body") or r.get("name") or "")
+        if r.get("claims") and not r.get("open"):
+            r["cost"] = _covered(book, r, ents, mine)
+            continue
         hit = next((m for m in left if stem in m["refs"]), None) if r.get("kind") != "buy" else None  # a stand-in shape for something bought
         if hit:
             left.remove(hit)
@@ -196,11 +232,13 @@ def add_costs(root: Path, d: Dict[str, Any], bought: Sequence[Dict[str, Any]]) -
                 r["cost"] = {"by": "spool"}
     for w in d.get("wires", []):
         w["key"] = str(w["id"])
-        w["cost"] = cost_of(book, w["key"], None)
+        w["cost"] = cost_of(book, w["key"], None) or (w.get("claims") and _covered(book, w, ents, {})) or None
+    drawn = {e["line"] for e in ents if e["by"] == "line" and e["bodies"]}
+    left = [m for m in left if m["line"] not in drawn]
     out = []
     for m in left:
-        kind = "boards" if re.search("pcb", m["group"], re.I) else "cnc" if re.search("cnc", m["group"], re.I) else "sheet" if re.search("sheet", m["group"], re.I) else "other"
-        out.append({**{k: v for k, v in m.items() if k != "refs"}, "kind": kind, "key": m["part"], "cost": cost_of(book, m["part"], m["cost"]) and {"from": m["shop"], **(cost_of(book, m["part"], m["cost"]) or {})}})
+        kind = "boards" if re.search("pcb", m["group"], re.I) else "cnc" if re.search("cnc", m["group"], re.I) else "sheet" if re.search("sheet", m["group"], re.I) else make.kind_of(m["process"]).replace("undecided", "other").replace("buy", "other")
+        out.append({**{k: v for k, v in m.items() if k not in ("refs", "line", "process")}, "kind": kind, "key": m["part"], "cost": cost_of(book, m["part"], m["cost"]) and {"from": m["shop"], **(cost_of(book, m["part"], m["cost"]) or {})}})
     return out
 
 
@@ -208,9 +246,9 @@ def rows(root: Path, sets: int = 1) -> List[Dict[str, Any]]:
     """The BOM's bought lines. Parts made from the project's own files (sheet metal, boards) are left out: they're made, not bought."""
     book, set_ = _book(root), prices(root)
     out = []
-    for q in _lines(root):
+    for i, q in enumerate(bom_lines(root)):
         part, sku = q["part"], q["sku"]
-        if not part or not q["qty"] or _made(root, part, sku, q["group"]):
+        if not part or not q["qty"] or _made(root, part, sku, q["group"], q["shop"]):
             continue
         key, wrong, links = key_of(sku, part), (book.get("wrong") or {}), []
         links = _links(book, key)
@@ -218,7 +256,7 @@ def rows(root: Path, sets: int = 1) -> List[Dict[str, Any]]:
         if bom is None and _num(q["unit"]) is not None:
             bom = _num(q["unit"]) * (_num(q["order"]) or _num(q["qty"]) or 1)
         out.append({"part": part, "sku": sku, "key": key, "shop": q["shop"], "group": q["group"], "qty": round((_num(q["qty"]) or 1) * sets), "order": round((_num(q["order"]) or 0) * sets) or None,
-                    "cost": cost_of(set_, key, bom, links), "note": q["note"][:300], "links": links, "wrong": str(wrong.get(key) or "")[:200]})  # fmt: skip
+                    "cost": cost_of(set_, key, bom, links), "note": q["note"][:300], "links": links, "wrong": str(wrong.get(key) or "")[:200], "line": i})  # fmt: skip
     return out
 
 
@@ -271,6 +309,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("key", nargs="?", help="a part number, CAD file, board file or wire, as the list prints it")
     ap.add_argument("each", nargs="?", help="what one piece costs. Leave it out to see the list")
     ap.add_argument("--from", dest="source", default="", help='where the price comes from: "SendCutSend quote 1182"')
+    ap.add_argument("--covers", action="store_true", help="also say which drawn parts each line pays for, and where the counts differ")
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -286,10 +325,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     d = make.ask(root)
     every = [*d["parts"], *d["boards"], *d["wires"], *d["buying"]["rows"], *d["only_bom"]]
     total = sum(line_total(r) or 0 for r in every)
-    none = [r for r in every if not r.get("cost") and not (r.get("kind") == "buy" and d["buying"]["rows"])]
+    none = [r for r in every if not r.get("cost") and not (r.get("kind") == "buy" and d["buying"]["rows"] and not r.get("open"))]
     print(f"About ${total:,.2f} for one machine. {len(none)} lines have no price{':' if none else '.'}")
     for r in none:
-        print(f"  {r['key']}")
+        print(f"  {r['key'] if not r.get('body') else r['body'] + ('' if r['file'] in (r['key'], 'hardware') and r['key'] == r['body'] else ', ' + r['file'])}")
+    if rep := d.get("covers"):
+        print("\n".join(covers.describe(rep) if a.covers else [f"To sort out: {p}" for p in rep["problems"]]))
     return 0
 
 

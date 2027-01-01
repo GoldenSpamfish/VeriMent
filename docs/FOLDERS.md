@@ -61,9 +61,9 @@ A requirement that is only met on paper isn't met yet. An estimate becomes a res
 
 - **Goes in:** Assembly steps, shop drawings, cut files, Gerbers and the shopping list.
 - **Doesn't:** Design changes. Make those in Design, then write the files again.
-- **Files:** `assembly.yaml`, `buying.yaml`, `prices.yaml`, `make/`
+- **Files:** `assembly.yaml`, `buying.yaml`, `covers.yaml`, `prices.yaml`, `make/`
 - **The person decides:** Only the person orders parts or releases a drawing.
-- **Agents:** Write the shop files from the CAD with env-make, never by hand. Open each buy link before you mark it checked. Costs are in the BOM tab. env-price lists the lines with no price, and a price needs a source, such as a quote.
+- **Agents:** Write the shop files from the CAD with env-make, never by hand. Open each buy link before you mark it checked. Costs are in the BOM tab. env-price lists the lines with no price, and a price needs a source, such as a quote. Say which drawn parts each BOM line pays for (a Covers column or covers.yaml), so that only what really has no price is missing.
 
 ## Where a new tab goes
 

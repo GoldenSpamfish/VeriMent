@@ -22,6 +22,9 @@
 | Cut | a cut list, packed onto stock lengths, and STEP |
 | Bought | a shopping list, checked against your inventory |
 
+A BOM line says which drawn parts it pays for with patterns (`env_core/covers.py`). Those are then bought, or made the way the
+line says, and only what no line covers is left to decide.
+
 Boards come with Gerbers, drill files, placement and parts lists, and wires with a drawing for each harness and a cut list.
 """
 
@@ -40,7 +43,7 @@ import zipfile
 
 import yaml
 
-KINDS = {"print": "3D print", "cnc": "Machine", "sheet": "Sheet", "cut": "Cut to length", "other": "Other", "undecided": "Not decided yet", "boards": "Circuit boards", "wires": "Wires", "buy": "Buy"}
+KINDS = {"print": "3D print", "cnc": "Machine", "sheet": "Sheet", "cut": "Cut to length", "other": "Other", "undecided": "Not decided yet", "boards": "Circuit boards", "wires": "Wires", "buy": "Buy", "aside": "Drawn, but not on the bill"}
 _WORDS = {"step": "STEP", "stl": "STL", "3mf": "3MF", "obj": "OBJ", "iges": "IGES", "glb": "GLB", "3dm": "3DM", "usdz": "USDZ"}
 FORMATS = ("step", "stl", "3mf", "obj", "iges", "glb", "3dm", "usdz")
 _KIND = (("print", r"print|fdm|fff|sla|sls|mjf"), ("cnc", r"cnc|mill|lathe|turn|machin"), ("sheet", r"sheet|laser|water ?jet|plasma|bend|bent"), ("cut", r"\bcut\b|saw|extru|tube|stock"), ("buy", r"bought|buy|cots|purchas|off.the.shelf"))
@@ -143,14 +146,14 @@ def screws(root: Path) -> Dict[str, str]:
 
 def plan(root: Path, model: Optional[Path] = None, sets: int = 1) -> Dict[str, Any]:
     """What there is to make and buy. Reads files only, so it's quick."""
-    from env_core import cad_context, harnesses, parts_info, views, workbench_modes
+    from env_core import cad_context, covers, harnesses, parts_info, views, workbench_modes
 
     root = Path(root).resolve()
+    cov, copies = covers.read(root), _copies(root)
     model = model or assembly(root)
     rows: Dict[Tuple[str, str], Dict[str, Any]] = {}
     if model:
-        copies = _copies(root)
-        sized = screws(root)
+        sized = {} if cov else screws(root)  # measuring them takes minutes on a big machine, and the BOM's lines name them
         tree = workbench_modes.product_tree(root, model)
         parts_info.describe(root, tree, {})
         rules = _rules(root)
@@ -175,6 +178,15 @@ def plan(root: Path, model: Optional[Path] = None, sets: int = 1) -> Dict[str, A
                 r["qty"] += sets * copies
                 r["used_as"].append(t["name"])
                 r["bodies"] += t["bodies"] if whole else [b]
+                if cov:
+                    got = cov.find(src.stem, str(at.get("body") or ""), t["name"] if whole else "", b)
+                    if got:
+                        n = r.setdefault("claims", {}).setdefault(got[0], [0, 0])
+                        n[0], n[1] = n[0] + 1, n[1] + got[1]
+                    else:
+                        r["open"] = r.get("open", 0) + sets * copies
+    for r in rows.values():
+        _by_line(r, cov.entries if cov else [])
     parts = sorted(rows.values(), key=lambda r: (list(KINDS).index(r["kind"]), r["body"]))
     boards = []
     for pcb in sorted(root.glob("eda/*/*.kicad_pcb")) + sorted(root.glob("electronics/*/*.kicad_pcb")):
@@ -187,7 +199,27 @@ def plan(root: Path, model: Optional[Path] = None, sets: int = 1) -> Dict[str, A
             continue
         for h in (v.get("harnesses") or []) if isinstance(v, dict) and v.get("kind") == "harness" else []:
             wires.append({k: h.get(k) for k in ("id", "label", "gauge", "length", "colors", "ends", "protection", "pins", "note")} | {"qty": sets})
-    return {"model": model.relative_to(root).as_posix() if model else "", "sets": sets, "parts": parts, "boards": boards, "wires": wires, "sized": bool(model and sized)}
+            if cov and (got := cov.find("wire", str(h.get("id") or ""))):
+                wires[-1]["claims"] = {got[0]: [1, int(got[1])]}
+            elif cov:
+                cov.open.pop()  # harnesses have a list of their own
+    return {**({"covers": cov.report(copies)} if cov else {}), "model": model.relative_to(root).as_posix() if model else "", "sets": sets, "parts": parts, "boards": boards, "wires": wires, "sized": bool(model and sized)}
+
+
+def _by_line(r: Dict[str, Any], ents: Sequence[Mapping[str, Any]]) -> None:
+    """How a part is made, when its BOM line says more than parts.yaml: bought, made this way, or not on the bill at all."""
+    if not r.get("claims") or r.get("open"):
+        return
+    some = [ents[i] for i in sorted(r["claims"], key=lambda i: -r["claims"][i][0])]
+    mine = next((e for e in some if e["by"] == "line" and e["made"]), None)
+    if mine:
+        r["process"], r["material"] = r["process"] or mine["process"], r["material"] or mine["material"]
+        if r["kind"] in ("undecided", "buy"):
+            r["kind"] = {"undecided": "other", "buy": "other"}.get(k := kind_of(mine["process"]), k)
+    elif any(e["by"] == "line" for e in some):
+        r["kind"] = "buy"
+    else:
+        r["kind"] = "aside"
 
 
 # --- Cut lists ------------------------------------------------------------------------------
@@ -319,7 +351,7 @@ def build(root: Path, out: Optional[Path] = None, *, only: Sequence[str] = (), f
 
     tools = machines()
     cuts: Dict[Tuple[str, float], List[Tuple[float, str]]] = {}
-    todo = sorted((r for r in d["parts"] if r["kind"] in want and r["kind"] != "buy"), key=lambda r: r["file"])
+    todo = sorted((r for r in d["parts"] if r["kind"] in want and r["kind"] not in ("buy", "aside")), key=lambda r: r["file"])
     open_: Dict[str, Any] = {}
 
     def cad(file: str) -> Any:  # one CAD session per file, since opening a large one takes seconds
@@ -566,6 +598,10 @@ def ask(root: Path) -> Dict[str, Any]:
         b.update({k: o.get(k) for k in ("files", "problems")})
     buy = buying.ask(root)
     only = buying.add_costs(root, d, buy["rows"])
+    paid = {e["line"]: e for e in (d.get("covers") or {}).get("entries") or [] if e["by"] == "line" and e["bodies"]}
+    for b in buy["rows"]:
+        if e := paid.get(b["line"]):
+            b.update(bodies=e["bodies"], drawn=e["count"], differs=e["differs"], says=e["note"])
     return {**d, "only_bom": only, "kinds": KINDS, "formats": FORMATS, "written": bool(was), "old": was.get("old") or [], "wrote_sets": was.get("sets", 1), "machines": [m["name"] for m in machines()], "format_names": _WORDS, "buying": buy, **{k: f for k, f in (("wire_pdf", "wires/harness_drawings.pdf"), ("wire_csv", "wires/wire_cut_list.csv")) if (root / "make" / f).is_file()}}
 
 
@@ -606,7 +642,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("project")
     ap.add_argument("--out", help="folder to write (default: PROJECT/make)")
     ap.add_argument("--sets", type=int, default=1, help="how many of the whole thing")
-    ap.add_argument("--only", nargs="*", default=[], choices=list(KINDS), help="only these")
+    ap.add_argument("--only", nargs="*", default=[], choices=[k for k in KINDS if k != "aside"], help="only these")
     ap.add_argument("--formats", nargs="*", default=["step"], help=f"CAD formats for every part: {', '.join(FORMATS)}")
     ap.add_argument("--list", action="store_true", help="show what there is, and write nothing")
     ap.add_argument("--zip", action="store_true", help="also put it in one zip")
@@ -623,6 +659,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for r in rows:
                 for q in r.get("problems") or []:
                     print(f"  {r.get('body') or r.get('name')}: {q}")
+    if d.get("covers"):
+        from env_core import covers
+
+        print("\n".join(covers.describe(d["covers"])))
     if not a.list:
         print(f"In {pack(Path(d['out'])) if a.zip else d['out']}")
     return 0

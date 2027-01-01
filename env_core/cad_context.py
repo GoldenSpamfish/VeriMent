@@ -9,6 +9,7 @@ send an agent to edit the wrong thing, so "not found" is the answer in every oth
 
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -63,10 +64,24 @@ def _occurrence_matrices(doc: Dict[str, Any], component: Any) -> List[np.ndarray
     return [world(o) for o in occs if o.get("component") == component] or [np.eye(4)]
 
 
+@lru_cache(maxsize=4)
+def _kept(path: str, _stamp: Tuple[int, int]) -> Dict[str, Any]:
+    return _document(Path(path))
+
+
+def _document_once(sc: Path) -> Dict[str, Any]:
+    """The same, read once while the file stays as it is. Don't change what comes back."""
+    try:
+        st = sc.stat()
+    except OSError:
+        return {}
+    return _kept(str(sc), (st.st_mtime_ns, st.st_size))
+
+
 def find_part(project_root: Path, sc: Path, body: str) -> Optional[Dict[str, Any]]:
     """The file that defines `body`: the linked part file in an assembly, or `sc` itself."""
     root = Path(project_root).resolve()
-    doc = _document(sc)
+    doc = _document_once(Path(sc))
     base, _, copy = body.rpartition(" (")  # SolidCraft names repeats "Name (2)"
     names = [body, base] if base and copy.rstrip(")").isdigit() else [body]
     links = {}
