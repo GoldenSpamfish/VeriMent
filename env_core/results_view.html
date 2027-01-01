@@ -105,7 +105,7 @@ $('fname').textContent=F.name;$('ramp').style.background=V.cssGradientForColorma
 $('clip').textContent=F.max>top*1.001+1e-12&&F.max>F.vmin?'Highest: '+u(F.max,F.unit):''}
 function pickField(n){F=fields.find(x=>x.name===n)||null;$('probe').textContent='';if(!F)return;F.hi=Math.max(F.max,F.vmax);$('range').value=Math.max(2,100*(F.vmax-F.vmin)/Math.max(1e-12,F.hi-F.vmin));
 $('ll').hidden=F.limit==null;$('lt').textContent=F.limit==null?'':'Mark above '+u(F.limit,F.unit)+' in magenta';$('flag').checked=F.limit!=null;paint()}
-async function open(i){if(i===cur)return;const s=R.scenes[i],was=R.scenes[cur];cur=i;[...$('list').children].forEach((b,k)=>b.setAttribute('aria-current',k===i));
+async function open(i){if(i===cur)return;const s=R.scenes[i],was=R.scenes[cur];cur=i;document.querySelector('aside').scrollTop=0;[...$('list').children].forEach((b,k)=>b.setAttribute('aria-current',k===i));
 /* Scenes of one `group` keep the view, so before and after can be compared */
 await vp.loadScene(s,{preserveCamera:!!(was&&was.group&&was.group===s.group)});fields=vp.getResultFields();F=null;$('pick').hidden=true;
 $('field').replaceChildren(...fields.map(x=>el('option',{textContent:x.name})));$('lf').hidden=fields.length<2;$('lr').hidden=$('lg').hidden=!fields.length;$('ll').hidden=true;
