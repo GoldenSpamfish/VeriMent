@@ -67,6 +67,7 @@ Modeled on **OpenFlexure**, **Flipper Docs**, **SolidWorks**, and **Ansys**:
 - Optional single `#141414` dark solver-proof band on product homepages (real CFD, FEA, PCB evidence with 1-line captions). Zero purple/orange AI gradients, zero buzzword icon grids, zero dark-mode toggle switches.
 
 ### E. Verification Plots & Animated GIFs
+- **3D simulations are shown in 3D** (`docs/DATAVIS.md`). The plot rules below are for what has one input, such as time or frequency.
 - **Plots (`env_core.plot_style`):**
   - **Strictly one plot per image** (`4:3` or `1:1` aspect) so it stays readable in narrow side panes and on phones—ban `2×2` / `3×2` subplots in user-facing reviews.
   - **Themes:** Authentic unadorned **Matplotlib light** (default) or **MATLAB R2025a dark** (`#141414` figure, `#1E1E1E` axes). Zero decorative callout boxes or neon card wrappers.

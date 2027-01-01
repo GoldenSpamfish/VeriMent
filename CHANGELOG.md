@@ -1,6 +1,7 @@
 # Changelog — Veriment Hardware Engineering, Inventory & Verification Suite
 
 ## Unreleased
+- **Results you can turn.** Stress, vibrations, moving air, cuts, board heat, antenna patterns, contacts and before/after come as ready 3D methods (`env_core/results3d.py`, guide in `docs/DATAVIS.md`) and go into Analysis with `env-results --view`. `env-results --demo` shows them all. 3D simulations are no longer handed over as pictures.
 - **Views that share a tab have a row of buttons above the drawing.** Every kind of view has it, so you can always get to the others. Before, a diagram in a shared tab had no way back.
 - **A board can lie beside the project,** in the same repository: `board: ../board/x.kicad_pcb`. A machine and its board no longer have to be two projects.
 - **Copies on claude.ai show page views.** They used to be blank there. Answers to your AI's questions go to the chat from a copy, instead of "this is a copy to look at". You pick all your answers first and send them once, because each message can take you away from the page. A reload keeps what you picked. A download that stalls is asked for again.

@@ -106,3 +106,59 @@ def test_flow_scene_carries_readout_and_drag_pins():
         readout=[{"label": "Drag", "value": 1.0, "unit": "N"}],
     )
     assert sc["readout"][0]["label"] == "Drag" and sc["result_overlays"]["hotspots"][0]["label"] == "1 N"
+
+
+def test_demo_page_has_every_method_and_no_pictures(tmp_path: Path):
+    from env_core import results3d as r3
+
+    scenes = r3.demo()
+    assert {"stress", "after", "shape", "flow", "pattern", "heat", "contact"} <= {s["scene_id"] for s in scenes}
+    out = tmp_path / "demo.html"
+    assert main(["--demo", str(out)]) == 0
+    page = out.read_text(encoding="utf-8")
+    assert '"image":' not in page and 'src="http' not in page
+
+
+def test_shapes_are_scaled_and_need_one_vector_per_vertex():
+    import gzip
+
+    from env_core import results3d as r3
+
+    m = trimesh.creation.box([10, 2, 2])
+    s = np.zeros((2, len(m.vertices), 3))
+    s[0, :, 2], s[1, 3, 1] = 0.5, -4.0
+    b = r3.modes("Arm", m.vertices, m.faces, s)
+    q = [np.frombuffer(gzip.decompress(base64.b64decode(c)), np.int8).reshape(-1, 3) for c in b["cases_gz_b64"]]
+    assert (q[0][:, 2] == 127).all() and q[1][3, 1] == -127
+    with pytest.raises(ValueError):
+        r3.modes("Arm", m.vertices, m.faces, s[:, :-1])
+    with pytest.raises(ValueError):
+        r3.body("Arm", m.vertices, m.faces, fields=[r3.field("Stress", [1.0, 2.0], "MPa")])
+
+
+def test_mirrored_half_keeps_values_and_points_outwards():
+    pv = pytest.importorskip("pyvista")
+    from env_core import results3d as r3
+
+    half = pv.Sphere(radius=1.0, theta_resolution=24, phi_resolution=24).clip("-y", origin=(0, 0, 0))
+    half["v"] = np.asarray(half.points)[:, 1]
+    v, t, a = r3.from_vtk(half, 1000, ["v"], "y")
+    assert abs(v[:, 1].min() + v[:, 1].max()) < 1e-3 and np.allclose(a["v"], np.abs(v[:, 1]) / 1000, atol=1e-5)
+    c = v[t].mean(1)
+    n = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+    same = np.sign((n * c).sum(1))
+    assert (same >= 0).all() and same.mean() > 0.9  # a clip leaves a few triangles without area
+
+
+def test_curves_meet_and_results_become_a_view(tmp_path: Path):
+    from env_core import results3d as r3, views
+    from env_core.results_view import write_view
+
+    x = np.linspace(0, 10, 11)
+    assert r3.meet(x, 10 - x, x) == pytest.approx((5, 5))
+    with pytest.raises(ValueError):
+        r3.meet(x, x, x + 1)
+    (tmp_path / "system.yaml").write_text("project: {name: T}\n", encoding="utf-8")
+    write_view(tmp_path, "strength", "Strength", [_fea()], summary="Holds.", order=4)
+    v = next(q for q in views.load(tmp_path) if q["id"] == "strength")
+    assert v["kind"] == "page" and v["folder"] == "analysis" and not v["problems"]

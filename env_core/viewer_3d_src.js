@@ -40,6 +40,7 @@ import {
   Line,
   LineBasicMaterial,
   LineSegments,
+  LinearFilter,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -268,6 +269,18 @@ const COLORMAPS = {
     [0.865, 0.865, 0.865],
     [0.958, 0.604, 0.484],
     [0.706, 0.016, 0.150],
+  ],
+  flow: [ // reads on a light and on a dark ground
+    [0.231, 0.435, 0.878],
+    [0.478, 0.310, 0.847],
+    [0.753, 0.224, 0.624],
+    [0.910, 0.314, 0.227],
+    [0.961, 0.639, 0.102],
+  ],
+  motion: [ // still, moves, moves most
+    [0.49, 0.53, 0.58],
+    [0.85, 0.63, 0.23],
+    [0.88, 0.31, 0.23],
   ],
   viridis: [
     [0.267, 0.005, 0.329],
@@ -1476,6 +1489,8 @@ export class VeriMent3DViewport {
     if (!this.renderer) return;
     const preserveCamera = Boolean(opts.preserveCamera && this.sceneData);
     this.sceneData = sceneData;
+    this._flow = null;
+    this._swing = null;
 
     this._clearGroup(this.setupGroup);
     this._clearGroup(this.resultGroup);
@@ -1548,7 +1563,8 @@ export class VeriMent3DViewport {
       if (!posArr || !posArr.length) continue;
       const nrmArr = await decodeNormalsField(b);
       const idxArr = await decodeIndicesField(b);
-      const dispArr = await decodeFloat32Field(b, 'disp_b64', 'disp_gz_b64');
+      const cases = Array.isArray(b.cases_gz_b64) ? (await Promise.all(b.cases_gz_b64.map(b64GzToBytes))).map((q) => new Int8Array(q.buffer, q.byteOffset, q.byteLength)) : null;
+      const dispArr = cases ? Float32Array.from(cases[0], (q) => q / 127) : await decodeFloat32Field(b, 'disp_b64', 'disp_gz_b64');
       if (dispArr && dispArr.length === posArr.length) {
         maxDispScale = Math.max(maxDispScale, Number(b.default_disp_scale || 15.0));
       }
@@ -1596,7 +1612,7 @@ export class VeriMent3DViewport {
         vertexColors: Boolean(toned),
         transparent: isPrevGhost || alpha < 0.99,
         opacity: alpha,
-        depthWrite: !isPrevGhost,
+        depthWrite: !isPrevGhost && alpha >= 0.5, // what is inside a glassy shell must stay visible
         side: DoubleSide,
         clippingPlanes: this._activeClipPlanes,
         polygonOffset: true,
@@ -1691,11 +1707,15 @@ export class VeriMent3DViewport {
         }
         resGeo.setAttribute('color', new BufferAttribute(colArr, 3));
 
+        const resAlpha = Number(b.result_alpha ?? 1);
         const resMat = new MeshPhongMaterial({
           vertexColors: true,
+          transparent: resAlpha < 0.99,
+          opacity: resAlpha,
+          depthWrite: resAlpha >= 0.5,
           specular: new Color(0x28303c),
           shininess: 28,
-          side: DoubleSide,
+          side: resAlpha < 0.99 ? FrontSide : DoubleSide, // one layer, so a folded glassy surface has no dark patches
           clippingPlanes: this._activeClipPlanes,
           polygonOffset: true,
           polygonOffsetFactor: 1,
@@ -1708,9 +1728,9 @@ export class VeriMent3DViewport {
         if (dispArr && dispArr.length === posArr.length) {
           const ghostMat = new MeshBasicMaterial({
             color: 0x64748b,
-            wireframe: true,
             transparent: true,
-            opacity: 0.18,
+            opacity: 0.16,
+            depthWrite: false,
             clippingPlanes: this._activeClipPlanes,
           });
           ghostMesh = new Mesh(baseGeo, ghostMat);
@@ -1778,6 +1798,7 @@ export class VeriMent3DViewport {
         highlightMeshes,
         basePositions: posArr,
         dispArr,
+        cases,
         resultValues,
         resultName,
         resultUnit,
@@ -1916,6 +1937,7 @@ export class VeriMent3DViewport {
 
     // Result overlays: streamlines + clickable hotspot pins
     const resOv = sceneData.result_overlays || {};
+    const flowLines = [];
     for (const sl of resOv.streamlines || []) {
       const pts = b64ToFloat32(sl.points_b64);
       if (pts.length < 6) continue;
@@ -1929,17 +1951,21 @@ export class VeriMent3DViewport {
         const vmax = Number(sl.vmax ?? 1.4);
         const span = Math.max(1e-9, vmax - vmin);
         for (let i = 0; i < scalars.length; i++) {
-          const c = sampleColormap(sl.cmap || 'turbo', (scalars[i] - vmin) / span);
+          const c = sampleColormap(sl.cmap || 'flow', (scalars[i] - vmin) / span);
           colArr[i * 3] = c[0]; colArr[i * 3 + 1] = c[1]; colArr[i * 3 + 2] = c[2];
         }
         geo.setAttribute('color', new BufferAttribute(colArr, 3));
-        const mat = new LineBasicMaterial({ vertexColors: true, clippingPlanes: this._activeClipPlanes });
-        this.resultGroup.add(new Line(geo, mat));
+        const mat = new LineBasicMaterial({ vertexColors: true, transparent: true, clippingPlanes: this._activeClipPlanes });
+        const line = new Line(geo, mat);
+        this.resultGroup.add(line);
+        flowLines.push({ line, pts, col: colArr, v: scalars });
       } else {
         const mat = new LineBasicMaterial({ color: 0x38bdf8, clippingPlanes: this._activeClipPlanes });
         this.resultGroup.add(new Line(geo, mat));
       }
     }
+
+    if (flowLines.length) this._buildFlow(flowLines);
 
     for (const hs of resOv.hotspots || []) {
       if (!Array.isArray(hs.xyz) || hs.xyz.length < 3) continue;
@@ -2981,6 +3007,109 @@ export class VeriMent3DViewport {
     this._annotations.push({ el, worldPos: worldPos.clone(), layer });
   }
 
+  /** Dots that travel along the flow lines at the speed the solver found, all slowed down by the same factor. */
+  _buildFlow(lines) {
+    for (const l of lines) {
+      const n = l.v.length;
+      l.t = new Float32Array(n);
+      for (let i = 1; i < n; i++) {
+        const k = i * 3;
+        const d = Math.hypot(l.pts[k] - l.pts[k - 3], l.pts[k + 1] - l.pts[k - 2], l.pts[k + 2] - l.pts[k - 1]);
+        l.t[i] = l.t[i - 1] + d / Math.max(1e-6, (Math.abs(l.v[i]) + Math.abs(l.v[i - 1])) / 2);
+      }
+    }
+    const all = lines.map((l) => l.t[l.t.length - 1]).sort((a, b) => a - b);
+    const slow = Math.max(1e-9, all[Math.floor(all.length / 2)] / 3.5); // a middling line takes 3.5 s
+    const dots = [];
+    for (const l of lines) {
+      const T = l.t[l.t.length - 1];
+      const n = Math.max(1, Math.min(14, Math.round(T / slow / 0.55)));
+      for (let i = 0; i < n; i++) dots.push({ l, T, at: ((i + Math.random() * 0.6) / n) * T, i: 0 });
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(dots.length * 3), 3));
+    geo.setAttribute('color', new BufferAttribute(new Float32Array(dots.length * 3), 3));
+    const c = document.createElement('canvas');
+    c.width = c.height = 32;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.beginPath();
+    g.arc(16, 16, 14, 0, 7);
+    g.fill();
+    const dot = new CanvasTexture(c);
+    dot.generateMipmaps = false;
+    dot.minFilter = LinearFilter;
+    const pts = new Points(geo, new PointsMaterial({
+      size: 6 * Math.min(window.devicePixelRatio || 1, 2), sizeAttenuation: false, vertexColors: true, map: dot, alphaTest: 0.3, clippingPlanes: this._activeClipPlanes,
+    }));
+    pts.frustumCulled = false;
+    this.resultGroup.add(pts);
+    this._flow = { lines, dots, pts, slow, moving: true };
+    this._stepFlow(0);
+    this.setFlowMoving(!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
+  }
+
+  _stepFlow(dt) {
+    const F = this._flow;
+    const p = F.pts.geometry.getAttribute('position');
+    const c = F.pts.geometry.getAttribute('color');
+    F.dots.forEach((d, k) => {
+      d.at += dt * F.slow;
+      if (d.at >= d.T) { d.at %= d.T || 1; d.i = 0; }
+      const { t, pts, col } = d.l;
+      while (d.i < t.length - 2 && t[d.i + 1] < d.at) d.i++;
+      const u = Math.min(1, Math.max(0, (d.at - t[d.i]) / Math.max(1e-12, t[d.i + 1] - t[d.i])));
+      for (let a = 0; a < 3; a++) {
+        const j = d.i * 3 + a;
+        p.array[k * 3 + a] = pts[j] + (pts[j + 3] - pts[j]) * u;
+        c.array[k * 3 + a] = col[j];
+      }
+    });
+    p.needsUpdate = true;
+    c.needsUpdate = true;
+  }
+
+  hasFlow() { return Boolean(this._flow); }
+
+  setFlowMoving(flag) {
+    if (!this._flow) return;
+    this._flow.moving = Boolean(flag);
+    this._flow.pts.visible = this._flow.moving;
+    for (const l of this._flow.lines) l.line.material.opacity = this._flow.moving ? 0.4 : 1;
+  }
+
+  setFlowVisible(flag) {
+    if (!this._flow) return;
+    for (const l of this._flow.lines) l.line.visible = Boolean(flag);
+    this._flow.pts.visible = Boolean(flag) && this._flow.moving;
+  }
+
+  /** Swing the bent shape from side to side, so a vibration shape reads as movement. */
+  setSwing(flag, perSecond = 0.8) {
+    if (flag) this._swing = { top: this.dispScale || 1, w: perSecond * 2 * Math.PI, t: 0 };
+    else if (this._swing) { const top = this._swing.top; this._swing = null; this.setDispScale(top); }
+  }
+
+  /** Show shape k of bodies that carry several, such as the vibration shapes of a frame. */
+  setCase(k) {
+    for (const rec of this._bodyRecords) {
+      const c = rec.cases && rec.cases[k];
+      if (!c) continue;
+      const f = rec.resultFields[0];
+      for (let i = 0; i < rec.dispArr.length; i++) rec.dispArr[i] = c[i] / 127;
+      f.min = undefined;
+      for (let i = 0; i < f.values.length; i++) f.values[i] = Math.hypot(rec.dispArr[i * 3], rec.dispArr[i * 3 + 1], rec.dispArr[i * 3 + 2]);
+      this.setResultField(f.name, f.vmin, f.vmax, null);
+    }
+    this._bend(this.dispScale || 0, true);
+  }
+
+  setBackground(css) {
+    const c = new Color(css);
+    if (this.renderer) this.renderer.setClearColor(c, 1);
+    if (this.scene) this.scene.background = c;
+  }
+
   setLayerMode(mode) {
     this.layerMode = mode;
     const showSetup = mode === 'setup' || mode === 'both';
@@ -3057,17 +3186,22 @@ export class VeriMent3DViewport {
 
   setDispScale(scale) {
     this.dispScale = Math.max(0, Number(scale || 0));
+    if (this._swing) this._swing.top = this.dispScale;
+    this._bend(this.dispScale, true);
+  }
+
+  _bend(s, full) {
     for (const rec of this._bodyRecords) {
       if (!rec.resultMesh || !rec.dispArr) continue;
       const posAttr = rec.resultMesh.geometry.getAttribute('position');
       const arr = posAttr.array;
       const base = rec.basePositions;
       const disp = rec.dispArr;
-      const s = this.dispScale;
       for (let i = 0; i < arr.length; i++) {
         arr[i] = base[i] + disp[i] * s;
       }
       posAttr.needsUpdate = true;
+      if (!full) continue;
       rec.resultMesh.geometry.computeVertexNormals();
       rec.resultMesh.geometry.computeBoundingSphere();
       if (rec.ghostMesh) {
@@ -3124,7 +3258,7 @@ export class VeriMent3DViewport {
     const c = box.getCenter(new Vector3());
     const sz = box.getSize(new Vector3());
     const rad = Math.max(25, sz.length() * 0.5);
-    const d = rad * (isReplay ? 2.45 : 2.95);
+    const d = (rad * (isReplay ? 2.45 : 2.95)) / Math.max(0.2, Number((this.sceneData && this.sceneData.view_zoom) || 1));
     const p = new Vector3();
     const customIso = this.sceneData && Array.isArray(this.sceneData.default_view_dir) && this.sceneData.default_view_dir.length === 3
       ? new Vector3(
@@ -3221,6 +3355,10 @@ export class VeriMent3DViewport {
     } else {
       this._lastFrameMs = now;
     }
+    const step = Math.min(0.1, (now - (this._lastMoveMs || now)) / 1000);
+    this._lastMoveMs = now;
+    if (this._flow && this._flow.moving) this._stepFlow(step);
+    if (this._swing) { this._swing.t += step; this._bend(this._swing.top * Math.sin(this._swing.t * this._swing.w), false); }
     // Smooth eased camera pan/zoom glide between discrete steps
     if (this._camAnim && this.camera && this.controls) {
       const u = Math.min(1.0, (now - this._camAnim.startMs) / this._camAnim.durMs);

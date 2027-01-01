@@ -5,59 +5,63 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>__TITLE__</title>
 <style>
-:root{--bg:#141414;--pane:#1e1e1e;--bar:#232323;--line:#2f2f2f;--tx:#e6e6e6;--tx2:#b8b8b8;--tx3:#848484;--sel:#2a3441;--acc:#3b82f6;--fail:#e06c65}
-*{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13px/1.4 "Segoe UI",-apple-system,BlinkMacSystemFont,Roboto,sans-serif;font-variant-numeric:tabular-nums}
-body{display:grid;grid-template:36px 1fr/225px 1fr 285px;height:100dvh;overflow:hidden}
-header{grid-column:1/-1;background:var(--bar);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 12px;font-weight:600}
-nav,aside{background:var(--pane);overflow:auto;min-height:0}
-nav{border-right:1px solid var(--line)}aside{border-left:1px solid var(--line)}
-button,select{font:inherit;color:inherit}
-nav button{display:block;width:100%;text-align:left;background:none;border:0;border-left:2px solid transparent;padding:9px 12px;cursor:pointer}
-nav button small{display:block;color:var(--tx3);font-size:12px}
-nav button small.fail,.fail{color:var(--fail)}
-nav button[aria-current=true]{background:var(--sel);border-left-color:var(--acc)}
-main{position:relative;min-width:0;min-height:0}
-#stage{position:absolute;inset:0}
-#legend{position:absolute;left:12px;bottom:12px;width:min(300px,calc(100% - 24px));background:#1e1e1ee6;border:1px solid var(--line);padding:9px 11px}
-#ramp{height:10px;margin:7px 0 4px}
-.ends{display:flex;justify-content:space-between;color:var(--tx2)}
-#clip{color:var(--tx3);font-size:12px;margin-top:3px}
-section{padding:11px 12px;border-bottom:1px solid var(--line)}
-h2{font-size:12px;font-weight:600;color:var(--tx2);margin:0 0 7px}
-dl{display:grid;grid-template-columns:1fr auto;gap:5px 10px;margin:0}
-dt{color:var(--tx2)}dd{margin:0;text-align:right}dd small{display:block;color:var(--tx3)}
-.head dt{grid-column:1/-1;font-size:12px}.head dd{grid-column:1/-1;text-align:left;font-size:22px;font-weight:600;line-height:1.2}.head dd small{font-size:12px;font-weight:400}
-label{display:block;color:var(--tx2);margin-top:9px}
-label output{float:right;color:var(--tx)}
-input[type=range]{width:100%;accent-color:var(--acc);margin:5px 0 0}
-select{width:100%;margin-top:4px;background:#141414;border:1px solid var(--line);padding:5px}
-.seg{display:flex;margin-top:4px}.seg button{flex:1;background:#141414;border:1px solid var(--line);border-right-width:0;padding:5px 0;cursor:pointer}.seg button:last-child{border-right-width:1px}
-.seg button[aria-pressed=true]{background:var(--sel);box-shadow:inset 0 -2px var(--acc)}
-:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
-[hidden]{display:none!important}
-@media(max-width:820px){body{grid-template:36px auto minmax(240px,52dvh) 1fr/1fr}nav{display:flex;border-right:0;border-bottom:1px solid var(--line)}nav button{width:auto;flex:none;border-left:0;border-bottom:2px solid transparent}nav button[aria-current=true]{border-bottom-color:var(--acc)}aside{border-left:0;border-top:1px solid var(--line)}button,select{min-height:40px}}
+/* Inside the workbench the colors come from its own tokens. On its own the page brings the same ones. */
+:root{color-scheme:light dark}
+.rv{--v:var(--view,light-dark(#e9ecf0,#1c2026));--p:var(--panel,light-dark(#fbfbfc,#1b1c1e));--r:var(--raise,light-dark(#eff1f4,#27292c));--l:var(--line,light-dark(#dcdfe4,#34373b));--i:var(--ink,light-dark(#16181b,#ececec));--i2:var(--ink2,light-dark(#474c54,#bcbfc4));--a:var(--accent,light-dark(#1f66d6,#3b82f6));--k:var(--pick,light-dark(#dfeafc,#25334a));--b:var(--bad,light-dark(#bd2b24,#f28079));--g:var(--glass,light-dark(rgba(255,255,255,.94),rgba(27,28,30,.94)))}
+.rv,.rv *{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%;min-height:0}
+.rv{display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 340px;height:100dvh;overflow:hidden;background:var(--p);color:var(--i);font:14px/1.45 Inter,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.rv h1{font-size:18px;line-height:1.25;margin:0 0 6px;text-wrap:balance}.rv h2{font-size:14px;margin:0 0 6px}.rv p{margin:0 0 10px;color:var(--i2);max-width:70ch}
+#list{grid-column:1/-1;display:flex;gap:4px;padding:8px 10px;overflow-x:auto;border-bottom:1px solid var(--l);background:var(--p)}
+.rv button,.rv select{font:inherit;color:inherit;min-height:34px;border:1px solid var(--l);border-radius:7px;background:var(--p);padding:0 12px;cursor:pointer}
+#list button{flex:none;border-color:transparent;background:none}#list button:hover{background:var(--r)}#list button[aria-current=true]{background:var(--k)}
+#list .fail,.rv .fail{color:var(--b)}
+main{position:relative;min-width:0;min-height:0;background:var(--v)}
+#stage{position:absolute;inset:0;touch-action:none}
+#legend{position:absolute;left:12px;bottom:12px;width:min(290px,calc(100% - 24px));background:var(--g);border:1px solid var(--l);border-radius:9px;padding:9px 12px;display:grid;gap:9px;font-size:13px}
+.ramp{height:9px;border-radius:5px;margin:5px 0 3px}.ends{display:flex;justify-content:space-between;gap:10px;color:var(--i2)}.ends b{font-weight:500;color:var(--i)}
+.cs{--c0:light-dark(#257de0,#338ced);--c1:light-dark(#f47230,#e76624);--c2:light-dark(#00b894,#00a888);--c3:light-dark(#f2a600,#d28e05)}.cs svg{display:block;width:100%;touch-action:pan-y}.cs text{font:12px Inter,"Segoe UI",system-ui,sans-serif;fill:var(--i2);paint-order:stroke;stroke:var(--p);stroke-width:3px}.cs .key{font-size:13px;margin:0 0 4px;color:var(--i2)}.cs .key i{height:3px;width:14px;vertical-align:4px}.cs .at{min-height:20px;font-size:13px;color:var(--i)}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px}.key i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+aside{border-left:1px solid var(--l);overflow:auto;min-height:0;padding:16px 18px 28px}
+aside>section{border-top:1px solid var(--l);padding:14px 0;margin:0}aside>section:first-child{border:0;padding-top:0}
+dl{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:0}dt{color:var(--i2)}dd{margin:0;text-align:right}dd small{display:block;color:var(--i2)}
+.head{margin-bottom:8px}.head dt{grid-column:1/-1}.head dd{grid-column:1/-1;text-align:left;font-size:24px;font-weight:600;line-height:1.2}.head dd small{font-size:13px;font-weight:400}
+#ctl label{display:block;color:var(--i2);margin:0 0 10px}#ctl output{float:right;color:var(--i)}
+.rv input[type=range]{width:100%;accent-color:var(--a);margin:5px 0 0;display:block}.rv input[type=checkbox]{accent-color:var(--a);margin:0 7px 0 0;width:16px;height:16px;vertical-align:-3px}
+.rv select{width:100%;margin-top:4px}
+.seg{display:flex;margin-top:4px}.seg button{flex:1;padding:0;border-radius:0;border-right-width:0}.seg button:first-child{border-radius:7px 0 0 7px}.seg button:last-child{border-radius:0 7px 7px 0;border-right-width:1px}
+.seg button[aria-pressed=true]{background:var(--k)}
+#cases{display:grid;gap:6px;margin-top:10px}#cases button{display:grid;grid-template-columns:62px 1fr;gap:1px 10px;text-align:left;padding:8px 12px;align-items:baseline}#cases button[aria-pressed=true]{background:var(--k);border-color:var(--a)}#cases b{font-weight:600}#cases small{font-size:13px;color:var(--i2);grid-column:2}
+.t{overflow-x:auto;margin:0 0 10px}.rv table{border-collapse:collapse;width:100%}.rv th,.rv td{text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--l);vertical-align:top}.rv th{color:var(--i2);font-weight:500}
+.rv ul{margin:0 0 10px;padding-left:18px;color:var(--i2)}.rv li{margin:0 0 5px}.rv img{width:100%;border-radius:8px;background:#fff;display:block;margin:0 0 8px}
+details{margin:0 0 4px}summary{cursor:pointer;padding:7px 0;font-weight:500}
+:focus-visible{outline:2px solid var(--a);outline-offset:-2px}[hidden]{display:none!important}
+@media(max-width:820px){.rv{grid-template:auto 54dvh minmax(0,1fr)/minmax(0,1fr)}aside{border-left:0;border-top:1px solid var(--l)}#legend{left:8px;bottom:8px;padding:7px 10px;width:min(260px,calc(100% - 16px))}.rv button,.rv select{min-height:42px}}
 </style>
 </head>
 <body>
-<header><span id="ttl"></span></header>
+<div class="rv">
 <nav id="list" aria-label="Results"></nav>
 <main><div id="stage"></div>
-<div id="legend"><div class="ends"><span id="fname"></span><span id="probe"></span></div><div id="ramp"></div><div class="ends"><span id="lo"></span><span id="hi"></span></div><div id="clip"></div></div></main>
+<div id="legend"><div id="lg"><div class="ends"><b id="fname"></b><span id="probe"></span></div><div class="ramp" id="ramp"></div><div class="ends"><span id="lo"></span><span id="hi"></span></div><div class="ends" id="clip"></div></div><div id="fl"><div class="ends"><b id="flname"></b></div><div class="ramp" id="flramp"></div><div class="ends"><span id="fllo"></span><span id="flhi"></span></div></div><div class="key" id="key"></div></div></main>
 <aside>
-<section><dl id="read"></dl></section>
+<section><h1 id="ttl"></h1><p id="sum"></p><div id="note"></div><dl id="read"></dl><div id="cases"></div></section>
 <section id="ctl">
-<label id="lf">Field<select id="field"></select></label>
-<label id="lr">Color range, top<output id="ro"></output><input id="range" type="range" min="2" max="100" step="1"></label>
-<label id="ll"><input id="flag" type="checkbox"> <span id="lt"></span></label>
+<div id="tog"></div>
+<label id="lm"><input id="mov" type="checkbox"><span id="lmt"></span></label>
+<label id="lf">Color shows<select id="field"></select></label>
+<label id="lr">Top of the color scale<output id="ro"></output><input id="range" type="range" min="2" max="100" step="any"></label>
+<label id="ll"><input id="flag" type="checkbox"><span id="lt"></span></label>
 <label id="ld">Exaggerated bending<output id="dout"></output><input id="disp" type="range" min="0" max="200" step="1"></label>
-<label>Show<span class="seg" id="layer"><button data-l="setup">Setup</button><button data-l="result">Result</button><button data-l="both">Both</button></span></label>
-<label id="le">Separate layers<input id="expl" type="range" min="0" max="1" step="0.01" value="0"></label>
-<label>Section<span class="seg" id="axis"><button data-a="off">Off</button><button data-a="x">X</button><button data-a="y">Y</button><button data-a="z">Z</button></span></label>
-<input id="cut" type="range" min="0.02" max="0.98" step="0.01" value="0.5" aria-label="Section position" hidden>
+<label id="la">Show<span class="seg" id="layer"><button data-l="setup">Setup</button><button data-l="result">Result</button><button data-l="both">Both</button></span></label>
+<label id="le">Pull apart<input id="expl" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Cut through<span class="seg" id="axis"><button data-a="off">Off</button><button data-a="x">X</button><button data-a="y">Y</button><button data-a="z">Z</button></span></label>
+<input id="cut" type="range" min="0.02" max="0.98" step="0.01" value="0.5" aria-label="Where to cut" hidden>
 </section>
 <section id="pick" hidden><h2>Selected point</h2><dl id="pd"></dl></section>
+<section id="more"></section>
 </aside>
+</div>
 <script><!--__VIEWER__--></script>
 <script>window.__RESULTS__=<!--__DATA__-->;</script>
 <script>
@@ -65,27 +69,67 @@ const $=i=>document.getElementById(i),R=window.__RESULTS__,V=__VERIMENT_3D__;
 const f=v=>typeof v!=='number'?String(v):v===0?'0':Math.abs(v)>=1000?Math.round(v).toLocaleString('en'):Number(v.toPrecision(3)).toString();
 const u=(v,x)=>f(v)+(x?(x==='x'||x==='%'?'':' ')+x:'');
 const bad=r=>r.ok===false||(r.limit!=null&&typeof r.value==='number'&&(r.sense==='min'?r.value<r.limit:r.value>r.limit));
-let vp,cur=-1,fields=[],F=null;
+let vp,cur=-1,fields=[],F=null,cAx='off';
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
 const press=(id,k,v)=>[...$(id).children].forEach(b=>b.setAttribute('aria-pressed',b.dataset[k]===v));
 function row(r){const d=el('dd',{textContent:u(r.value,r.unit)});if(bad(r))d.className='fail';if(r.limit!=null)d.append(el('small',{textContent:(r.sense==='min'?'needs at least ':'limit ')+u(r.limit,r.unit)}));return[el('dt',{textContent:r.label}),d]}
+/* Text beside the model: {title, text, list, table: {head, rows}, image, alt, fold} */
+function blocks(into,list){into.replaceChildren();for(const b of list||[]){const k=[];
+for(const t of[].concat(b.text||[]))k.push(el('p',{textContent:t}));
+if(b.image&&/^data:image\//.test(b.image))k.push(el('img',{src:b.image,alt:b.alt||''}));
+if(b.chart)k.push(chart(b.chart));
+if(b.list)k.push(el('ul',{},...b.list.map(t=>el('li',{textContent:t}))));
+if(b.table)k.push(el('div',{className:'t'},el('table',{},el('thead',{},el('tr',{},...b.table.head.map(h=>el('th',{textContent:h})))),el('tbody',{},...b.table.rows.map(r=>el('tr',{},...r.map(c=>el('td',{textContent:c}))))))));
+if(b.fold)into.append(el('details',{},el('summary',{textContent:b.title}),...k));else{if(b.title)into.append(el('h2',{textContent:b.title}));into.append(...k)}}}
+/* A line chart: crosshair with the values under it, a good range, limits, and named points */
+function chart(c){const W=304,H=186,L=46,B=34,T=12,Q=10,N='http://www.w3.org/2000/svg',S=c.series,s=document.createElementNS(N,'svg');s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.setAttribute('role','img');s.setAttribute('aria-label',c.y+' against '+c.x);
+const a=(t,o,x)=>{const e=document.createElementNS(N,t);for(const k in o)e.setAttribute(k,o[k]);if(x!=null)e.textContent=x;s.append(e);return e};
+const fl=(v,lg)=>v.filter(q=>Number.isFinite(q)&&(!lg||q>0)),xs=fl(S.flatMap(q=>q.x),c.log_x),ys=fl([...S.flatMap(q=>q.y),...c.limits.map(q=>q[0])],c.log_y);
+const ax=(v,lg,zero)=>{let lo=Math.min(...v),hi=Math.max(...v);if(lg){lo=10**Math.floor(Math.log10(lo)+1e-9);hi=10**Math.ceil(Math.log10(hi)-1e-9);const t=[];for(let q=lo;q<=hi*1.001;q*=10)t.push(q);return{g:q=>Math.log10(Math.max(q,lo)/lo)/Math.log10(hi/lo),t}}
+if(zero&&lo>0)lo=0;const r=(hi-lo)||1,st=[1,2,2.5,5,10].map(k=>k*10**Math.floor(Math.log10(r/4))).find(k=>r/k<=5);if(zero){hi=Math.ceil(hi/st-1e-9)*st;lo=Math.floor(lo/st+1e-9)*st}const t=[];for(let q=Math.ceil(lo/st-1e-9)*st;q<=hi+st*1e-6;q+=st)t.push(+q.toPrecision(10));return{g:q=>(q-lo)/(hi-lo),t}};
+const X=ax(xs,c.log_x),Y=ax(ys,c.log_y,!c.log_y),px=v=>L+X.g(v)*(W-L-Q),py=v=>H-B-Y.g(v)*(H-B-T);
+if(c.band){const[p,q,n]=c.band;a('rect',{x:px(p),y:T,width:px(q)-px(p),height:H-B-T,fill:'var(--k)'});a('text',{x:(px(p)+px(q))/2,y:T+12,'text-anchor':'middle'},n)}
+for(const t of Y.t){a('line',{x1:L,x2:W-Q,y1:py(t),y2:py(t),stroke:'var(--l)'});a('text',{x:L-6,y:py(t)+4,'text-anchor':'end'},f(t))}for(const t of X.t)a('text',{x:px(t),y:H-B+15,'text-anchor':'middle'},f(t));
+a('text',{x:(L+W-Q)/2,y:H-3,'text-anchor':'middle'},c.x);
+S.forEach((q,i)=>a('path',{d:q.x.map((v,k)=>(k?'L':'M')+px(v).toFixed(1)+' '+py(q.y[k]).toFixed(1)).join(''),fill:'none',stroke:`var(--c${i})`,'stroke-width':2,'stroke-linejoin':'round'}));
+if(c.at!=null)a('line',{x1:px(c.at),x2:px(c.at),y1:T,y2:H-B,stroke:'var(--i)','stroke-width':1.5});
+for(const[v,n]of c.limits){a('line',{x1:L,x2:W-Q,y1:py(v),y2:py(v),stroke:'var(--i)','stroke-dasharray':'4 3'});a('text',{x:W-Q,y:py(v)<24?py(v)+14:py(v)-5,'text-anchor':'end'},n)}
+for(const[v,w,n]of c.marks){a('circle',{cx:px(v),cy:py(w),r:4.5,fill:'var(--i)',stroke:'var(--p)','stroke-width':2});const r=px(v)>W*.5;a('text',{x:px(v)+(r?-9:9),y:py(w)-8,'text-anchor':r?'end':'start'},`${n}: ${f(v)}, ${f(w)}`)}
+const hair=a('line',{y1:T,y2:H-B,stroke:'var(--i2)',visibility:'hidden'}),at=el('div',{className:'at',textContent:''});at.textContent=c.y;
+s.onpointermove=e=>{const r=s.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,n=S.map(q=>q.x.reduce((m,v,k)=>Math.abs(px(v)-x)<Math.abs(px(q.x[m])-x)?k:m,0));const v=S[0].x[n[0]];hair.setAttribute('x1',px(v));hair.setAttribute('x2',px(v));hair.setAttribute('visibility','visible');at.textContent='At '+f(v)+': '+S.map((q,i)=>(S.length>1?q.name+' ':'')+f(q.y[n[i]])).join(', ')};
+s.onpointerleave=()=>{hair.setAttribute('visibility','hidden');at.textContent=c.y};
+const w=el('div',{className:'cs'});if(S.length>1)w.append(el('div',{className:'key'},...S.map((q,i)=>{const d=el('i');d.style.background=`var(--c${i})`;return el('span',{},d,q.name)})));w.append(at,s);return w}
 function paint(){if(!F)return;const top=F.vmin+(F.hi-F.vmin)*$('range').value/100,flag=$('flag').checked&&F.limit!=null?F.limit:null;
 vp.setResultField(F.name,F.vmin,top,flag);
 $('fname').textContent=F.name;$('ramp').style.background=V.cssGradientForColormap(F.cmap);$('lo').textContent=u(F.vmin,F.unit);$('hi').textContent=u(top,F.unit);$('ro').textContent=u(top,F.unit);
-$('clip').textContent=F.max>top*1.001+1e-12&&F.max>F.vmin?'Highest on the surface is '+u(F.max,F.unit)+', past the top of this scale':F.min<F.vmin-1e-6?'Lowest is '+u(F.min,F.unit)+', past the bottom of this scale':''}
-function pickField(n){F=fields.find(x=>x.name===n)||null;$('probe').textContent='';if(!F)return;F.hi=Math.max(F.max,F.vmax);$('range').value=Math.max(2,Math.round(100*(F.vmax-F.vmin)/Math.max(1e-12,F.hi-F.vmin)));
+$('clip').textContent=F.max>top*1.001+1e-12&&F.max>F.vmin?'Highest: '+u(F.max,F.unit):''}
+function pickField(n){F=fields.find(x=>x.name===n)||null;$('probe').textContent='';if(!F)return;F.hi=Math.max(F.max,F.vmax);$('range').value=Math.max(2,100*(F.vmax-F.vmin)/Math.max(1e-12,F.hi-F.vmin));
 $('ll').hidden=F.limit==null;$('lt').textContent=F.limit==null?'':'Mark above '+u(F.limit,F.unit)+' in magenta';$('flag').checked=F.limit!=null;paint()}
-async function open(i){if(i===cur)return;cur=i;const s=R.scenes[i];[...$('list').children].forEach((b,k)=>b.setAttribute('aria-current',k===i));
-await vp.loadScene(s);fields=vp.getResultFields();$('pick').hidden=true;
-$('field').replaceChildren(...fields.map(x=>el('option',{textContent:x.name})));$('lf').hidden=fields.length<2;$('lr').hidden=$('legend').hidden=!fields.length;$('ll').hidden=true;
-const [h,...rest]=s.readout||[];$('read').replaceChildren();if(h){const hd=el('div',{className:'head',style:'grid-column:1/-1;margin-bottom:5px'},...row(h));$('read').append(hd,...rest.flatMap(row))}
-const dm=Math.max(0,...s.bodies.map(b=>b.default_disp_scale||0));$('ld').hidden=!dm;$('disp').max=Math.max(1,dm*2);$('disp').value=dm;$('dout').textContent=f(dm)+'x';
-$('le').hidden=s.bodies.length<2;$('expl').value=0;press('layer','l',vp.layerMode);axis('off');if(fields.length)pickField(fields[0].name)}
-function axis(a){press('axis','a',a);$('cut').hidden=a==='off';vp.setSection(a,+$('cut').value);cAx=a}let cAx='off';
-$('ttl').textContent=R.title;document.title=R.title;
-vp=new V.VeriMent3DViewport($('stage'),{onPick:p=>{$('pick').hidden=false;const rows=[['Part',p.body]];if(p.scalar!=null)rows.push([p.scalar_name,u(p.scalar,p.scalar_unit)]);rows.push(['X, Y, Z',p.xyz_mm.map(v=>v.toFixed(1)).join(', ')+' mm']);$('pd').replaceChildren(...rows.flatMap(([a,b])=>[el('dt',{textContent:a}),el('dd',{textContent:b})]));$('probe').textContent=p.scalar!=null?u(p.scalar,p.scalar_unit)+' here':''}});
-R.scenes.forEach((s,i)=>{const h=(s.readout||[])[0],nb=(s.readout||[]).filter(bad).length;const b=el('button',{onclick:()=>open(i)},s.title);if(h)b.append(el('small',{className:nb?'fail':'',textContent:nb?nb+(nb>1?' limits missed':' limit missed'):h.label+' '+u(h.value,h.unit)}));$('list').append(b)});
+async function open(i){if(i===cur)return;const s=R.scenes[i],was=R.scenes[cur];cur=i;[...$('list').children].forEach((b,k)=>b.setAttribute('aria-current',k===i));
+/* Scenes of one `group` keep the view, so before and after can be compared */
+await vp.loadScene(s,{preserveCamera:!!(was&&was.group&&was.group===s.group)});fields=vp.getResultFields();F=null;$('pick').hidden=true;
+$('field').replaceChildren(...fields.map(x=>el('option',{textContent:x.name})));$('lf').hidden=fields.length<2;$('lr').hidden=$('lg').hidden=!fields.length;$('ll').hidden=true;
+blocks($('note'),[{text:s.note||s.caption}]);
+const [h,...rest]=s.readout||[];$('read').replaceChildren();if(h)$('read').append(el('div',{className:'head',style:'grid-column:1/-1'},...row(h)),...rest.flatMap(row));
+const dm=Math.max(0,...s.bodies.map(b=>b.default_disp_scale||0));$('ld').hidden=!dm;$('disp').max=Math.max(1,dm*2);$('disp').step=Math.max(1,dm*2)/100;$('disp').value=dm;$('dout').textContent=f(dm)+'x';
+const fl=s.flow,has=vp.hasFlow();$('fl').hidden=!(has&&fl);if(has&&fl){$('flname').textContent=fl.name;$('flramp').style.background=V.cssGradientForColormap(fl.cmap||'flow');$('fllo').textContent=u(fl.vmin||0,fl.unit);$('flhi').textContent=u(fl.vmax,fl.unit)}
+$('lm').hidden=!(has||(s.swing&&dm));$('lmt').textContent=has?'Moving air, slowed down':'Swing';$('mov').checked=has||!!s.swing;if(!has&&s.swing)vp.setSwing(true);
+$('key').hidden=!s.key;$('key').replaceChildren(...(s.key||[]).map(k=>{const c=el('i');c.style.background=k.color;return el('span',{},c,k.label)}));$('legend').hidden=!fields.length&&$('fl').hidden&&!s.key;
+$('tog').replaceChildren(...(s.toggles||[]).map(t=>{const c=el('input',{type:'checkbox',checked:t.on!==false});const go=()=>{for(const n of t.bodies||[])vp.setBodyVisible(n,c.checked);if(t.flow)vp.setFlowVisible(c.checked)};c.onchange=go;if(!c.checked)go();return el('label',{},c,t.label)}));
+$('le').hidden=s.bodies.length<2||(s.kind==='result'&&!s.pull_apart);$('expl').value=0;$('la').hidden=!(s.setup&&Object.values(s.setup).some(x=>x&&x.length));press('layer','l',vp.layerMode);axis('off');if(fields.length)pickField(fields[0].name);
+$('cases').replaceChildren(...(s.cases||[]).map((c,k)=>el('button',{onclick:()=>pickCase(s,k)},el('b',{textContent:c.big||''}),el('span',{textContent:c.title||''}),el('small',{textContent:c.text||''}))));$('cases').hidden=!s.cases;
+if(s.cases){$('lr').hidden=true;$('lo').textContent='Still';$('hi').textContent='Moves most'}
+pickCase(s,0)}
+function pickCase(s,k){const c=s.cases&&s.cases[k];[...$('cases').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===k));if(c)vp.setCase(k);
+const more=[...(s.more||[]),...(R.more||[])];blocks($('more'),c?more.map(b=>b.chart?{...b,chart:{...b.chart,at:c.x}}:b):more);$('more').hidden=!more.length}
+function axis(a){press('axis','a',a);$('cut').hidden=a==='off';vp.setSection(a,+$('cut').value);cAx=a}
+$('ttl').textContent=R.title;document.title=R.title;$('sum').textContent=R.summary||'';$('sum').hidden=!R.summary;
+vp=new V.VeriMent3DViewport($('stage'),{onPick:p=>{$('pick').hidden=false;const rows=[['Part',p.body]];if(p.scalar!=null)rows.push([p.scalar_name,u(p.scalar,p.scalar_unit)]);rows.push(['X, Y, Z',p.xyz_mm.map(v=>v.toFixed(1)).join(', ')+' mm']);$('pd').replaceChildren(...rows.flatMap(([a,b])=>[el('dt',{textContent:a}),el('dd',{textContent:b})]));$('probe').textContent=p.scalar!=null?u(p.scalar,p.scalar_unit):''}});
+const sky=()=>vp.setBackground(getComputedStyle(document.querySelector('main')).backgroundColor);sky();
+new MutationObserver(sky).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme: dark)').addEventListener('change',sky);
+R.scenes.forEach((s,i)=>{const nb=(s.readout||[]).filter(bad).length;$('list').append(el('button',{onclick:()=>open(i),className:nb?'fail':'',title:nb?'Over a limit':''},s.short||s.title))});$('list').hidden=R.scenes.length<2;
 $('field').onchange=e=>pickField(e.target.value);$('range').oninput=paint;$('flag').onchange=paint;
+$('mov').onchange=e=>vp.hasFlow()?vp.setFlowMoving(e.target.checked):vp.setSwing(e.target.checked);
 $('disp').oninput=e=>{vp.setDispScale(+e.target.value);$('dout').textContent=f(+e.target.value)+'x'};
 $('expl').oninput=e=>vp.setExplode(+e.target.value);
 $('layer').onclick=e=>{const l=e.target.dataset.l;if(l){vp.setLayerMode(l);press('layer','l',l)}};
