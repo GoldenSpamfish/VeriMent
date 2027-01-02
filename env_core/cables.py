@@ -1141,7 +1141,8 @@ def _life_of(leg: Leg, inside: Sequence[Dict[str, Any]], n: float, days: float, 
         if x["strokes"]:
             t = x["strokes"] / y
             low = r0 < x["bend"] - 0.05  # the maker counts only bends as wide as he allows
-            _say(leg, "life", "fail" if t < want else "assumed" if low or not x["life_from"] else "ok", who + f"{n:.0f} times a day, {y:,.0f} a year. Good for {x['strokes']:,.0f}, so {_years(t)}" + (", but the maker doesn't promise it for so tight a bend" if low else ""), value=round(t, 1), limit=want, unit="years", how="formula", fix="A cable for more strokes, or change it in time" if t < want else "")
+            la, lb = copper_life(x["strand"], r0, r1)
+            _say(leg, "life", "fail" if t < want else "assumed" if low or not x["life_from"] else "ok", who + f"{n:.0f} times a day, {y:,.0f} a year. Good for {x['strokes']:,.0f}, so {_years(t)}" + (f", but the maker doesn't promise that for so tight a bend. Rough guess for the copper: {_big(lb)} to {_big(la)} bends, {_years(lb / y)} to {_years(la / y)}" if low else ""), value=round(t, 1), limit=want, unit="years", how="formula", fix="A cable for more strokes, or change it in time" if t < want else "")
             continue
         a, b = copper_life(x["strand"], r0, r1)
         _say(leg, "life", "fail" if a < y * want / 4 else "assumed", who + f"{n:.0f} times a day, {y:,.0f} a year. Rough guess without a data sheet: the copper lasts {_big(b)} to {_big(a)} bends, {_years(b / y)} to {_years(a / y)}", value=round(b / y, 2), unit="years", how="rough")
