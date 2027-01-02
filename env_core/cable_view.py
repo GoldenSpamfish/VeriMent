@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -96,6 +97,16 @@ def _camera(leg: cb.Leg, p: np.ndarray, M: cb.Machine, B: Optional[cb.Bodies], l
     return mid + best[1] * far, mid
 
 
+def _step(leg: Any, checks: List[Dict[str, Any]], verdict: str, told: bool) -> str:
+    """One step as a person reads it: which cable, where, how tight, and whether that is allowed. What it carries is said once."""
+    at = lambda e: str(e["on"]).replace("_", " ") if str(e["on"]) != cb.WORLD else "the frame"
+    what = "" if told else str(leg.cable.get("what") or "")
+    fact = re.sub(r" \([^()]*softer or stiffer\)", "", "; ".join(c["says"] for c in checks[:2])).strip()
+    n = re.fullmatch(r"(?:link ?(\d+)|the frame) to link ?(\d+)", f"{at(leg.a)} to {at(leg.b)}")  # an arm's links: people count its joints
+    where = f"joint {n[2]}" if n and int(n[2]) == int(n[1] or 0) + 1 else f"{at(leg.a)} to {at(leg.b)}"
+    return f"{leg.cable['id']}, {where}: {verdict}. {fact}{'.' if fact and not fact.endswith('.') else ''}" + (f" It carries: {what[0].lower() + what[1:]}." if what else "")
+
+
 def write(root: Path, res: cb.Result, *, title: str = "Cables that move", cameras: bool = True) -> Path:
     root = Path(root)
     M = res.machine
@@ -107,6 +118,7 @@ def write(root: Path, res: cb.Result, *, title: str = "Cables that move", camera
     order = sorted((l for l in res.legs if l.poses and l.kind != "tied"), key=lambda l: (-cb.ORDER.index(cb.worst(c["status"] for c in l.checks if c["id"] not in ("plug", "life", "chain"))), -_use(l)))
     word = {"ok": "good", "assumed": "good, if what is assumed holds", "unknown": "not known", "fail": "fails"}
     t = 0.0
+    told: set = set()
     drawn = [l for l in res.legs if l.poses]
     lim = {id(l): max([float(c["limit"]) for c in l.checks if c["id"] == "bend" and c.get("limit")] or [1.0]) for l in drawn}  # the strictest cable in the bundle
     keys: Dict[int, List[Tuple[float, np.ndarray, np.ndarray]]] = {id(l): [] for l in drawn}
@@ -133,7 +145,8 @@ def write(root: Path, res: cb.Result, *, title: str = "Cables that move", camera
         state = cb.worst(c["status"] for c in leg.checks)
         why = [c for c in leg.checks if c["status"] == "fail"]
         b = next((c for c in leg.checks if c["id"] == "bend"), None)
-        says = f"{leg.cable['id']}, {leg.cable.get('what', '')}, {leg.a['on']} to {leg.b['on']}: {word[state]}. " + ("; ".join(c["says"] for c in why[:2]) if why else b["says"] if b else "")
+        says = _step(leg, why or ([b] if b else []), word[state], str(leg.cable["id"]) in told)
+        told.add(str(leg.cable["id"]))
         p0 = keys[id(leg)][-len(times)][1]
         rec.say(t, says, look=_camera(leg, p0, M, res.bodies if cameras else None, looks[0]))
         t = end + 0.2

@@ -10,7 +10,7 @@
     return OVER;
   }
   const bytes = (b64) => { const s = atob(b64); const a = new Uint8Array(s.length); for (let i = 0; i < a.length; i++) a[i] = s.charCodeAt(i); return a; };
-  const CSS = `.sfKey{position:absolute;right:14px;top:64px;z-index:21;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--ink);font-size:12px;width:210px;pointer-events:none}.sfKey b{display:block;font-weight:600;margin-bottom:6px}.sfKey i{display:block;height:10px;border-radius:5px;position:relative}.sfKey i:after{content:"";position:absolute;left:66.67%;top:-3px;height:16px;width:2px;background:var(--ink)}.sfKey p{display:flex;justify-content:space-between;margin:5px 0 0;color:var(--ink2);font-variant-numeric:tabular-nums}.sfKey p span:nth-child(3){color:var(--ink);font-weight:600}@media(max-width:860px){.sfKey{top:auto;bottom:calc(var(--sheet,0px) + 66px);right:12px;width:180px}}`;
+  const CSS = `.sfKey{position:absolute;left:14px;top:14px;z-index:21;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--ink);font-size:12px;width:210px;pointer-events:none}.sfKey b{display:block;font-weight:600;margin-bottom:6px}.sfKey i{display:block;height:10px;border-radius:5px;position:relative}.sfKey i:after{content:"";position:absolute;left:66.67%;top:-3px;height:16px;width:2px;background:var(--ink)}.sfKey p{display:flex;justify-content:space-between;margin:5px 0 0;color:var(--ink2);font-variant-numeric:tabular-nums}.sfKey p span:nth-child(3){color:var(--ink);font-weight:600}@media(max-width:860px){.sfKey{top:auto;bottom:calc(var(--sheet,0px) + 66px);left:12px;right:auto;width:180px}}`;
 
   /** Points at time t, straight between two frames. */
   function between(s, t) {
