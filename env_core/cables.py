@@ -38,7 +38,7 @@ Kinds of `then`, the piece to the next place:
     loop     hangs free. Its shape is solved as a bending rod with weight, from pose to pose
     flat     the same, kept in one plane by two sides: {length, normal: [0, 1, 0], room: 20}
     chain    drag chain: {length, radius, inner: [width, height], outer: height, pitch, out: [0, 0, 1], unsupported: 800, strokes, part, from}
-    drum     wound on a drum: {radius, length (what the store holds), from}
+    drum     wound on a drum: {radius, length (what the store holds), free: how far from the axis there is room, from}
     wound    lies in turns round the axis and opens and closes as a clock spring: {length, turns, inner, wall}: turns with the axis in the middle, and the radii it has to stay between
     coil     spiral cable: {relaxed, longest, from}
     contacts pins that meet. No cable crosses
@@ -981,6 +981,10 @@ def judge(M: Machine, leg: Leg, B: Optional[Bodies], where: Dict[str, str], rule
         _say(leg, "length", "ok" if room >= need else "fail", f"{need:.0f} mm go on and off the drum, the store holds {room:.0f}", value=round(room - need), limit=0, unit="mm", how="formula")
         bend_say(R, None, None, "formula")
         _say(leg, "twist", "ok", "A drum bends the cable and doesn't twist it", value=0, unit="degrees for each metre", how="formula")
+        out = R + d["thickest"] + 0.5
+        if o.get("free"):
+            left = float(o["free"]) - out
+            _say(leg, "gap", "ok" if left >= 0.5 else "fail", f"The wound cable reaches {out:.1f} mm from the axis, {float(o['free']):.1f} are free", value=round(left, 1), limit=0.5, unit="mm", how="formula", fix="" if left >= 0.5 else "A thinner cable or drum")
         _say(leg, "gap", "assumed" if o.get("room_checked") else "unknown", f"Its room is checked elsewhere: {o['room_checked']}" if o.get("room_checked") else "The loop of a drum isn't solved here, and nobody says who checked its room", how="read", fix="" if o.get("room_checked") else "`room_checked`")
         _life(M, leg, R, math.inf, inside)
         return
@@ -1120,10 +1124,17 @@ def _chain(M: Machine, leg: Leg, rules: Dict[str, Any]) -> None:
 def _life(M: Machine, leg: Leg, r0: float, r1: float, inside: Sequence[Dict[str, Any]]) -> None:
     n, _ = strokes(leg, M)
     days, want = float(M.d.get("days_per_year") or 250), float(M.d.get("years") or 2)
+    start = len(leg.checks)
+    _life_of(leg, inside, n, days, want, r0, r1, bool(M.runs) and any(r.per_day for r in M.runs) and any(p["run"] for p in leg.poses))
+    for c in leg.checks[start:]:
+        c["per_day"] = round(n, 1)
+
+
+def _life_of(leg: Leg, inside: Sequence[Dict[str, Any]], n: float, days: float, want: float, r0: float, r1: float, seen: bool) -> None:
     for x in inside:
         who = f"{x['what']}: " if x["what"] else ""
         if not n:
-            still = bool(M.runs) and any(r.per_day for r in M.runs) and any(p["run"] for p in leg.poses)
+            still = seen
             _say(leg, "life", "ok" if still else "unknown", who + ("It doesn't move in the runs" if still else "Nobody says how often it moves"), how="counted in the runs" if still else "", fix="" if still else "`strokes_per_day`, or `per_day` at the run")
             continue
         y = n * days
