@@ -304,3 +304,16 @@ def test_a_still_cable_is_checked_against_what_moves_past(tmp_path):
     (root / "cables.yaml").write_text(yaml.safe_dump(d))
     r = cb.run(root)
     assert next(q for q in r.cables() if q["id"] == "D1")["status"] == "fail"
+
+
+def test_a_kink_between_two_ties_on_one_part(tmp_path):
+    """Two loops end on the same part, and the cable would have to double back between their ties."""
+    def c(way, at):
+        k = cable()
+        k["path"] = [{"on": "world", "at": [0, 0, 0], "way": [1, 0, 0], "tie": "clip", "plug_slack": 10}, {"on": "world", "at": at, "way": way, "tie": "clip", "plug_slack": 10}]
+        return k
+    for way, at, good in (([1, 0, 0], [40, 0, 0], True), ([0, 0, 1], [40, 0, 40], True), ([-1, 0, 0.1], [40, 0, 0], False)):
+        r = cb.run(project(tmp_path, [c(way, at)]))
+        assert (state(r, "bend") != "fail") is good
+        if at[2]:  # a quarter circle of 40: the curve comes within a tenth of it
+            assert next(q for q in r.legs[0].checks if q["id"] == "bend")["value"] == pytest.approx(40, rel=0.1)

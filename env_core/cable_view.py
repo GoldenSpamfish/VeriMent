@@ -41,7 +41,7 @@ def soft(name: str, t: Sequence[float], points: Sequence[np.ndarray], use: Seque
             "use_b64": base64.b64encode(np.clip(np.round(U / TOP * 255), 0, 255).astype(np.uint8).tobytes()).decode()}
 
 
-def _pick(leg: cb.Leg, first: int, most: int = 26) -> List[int]:
+def _pick(leg: cb.Leg, first: int, most: int = 20) -> List[int]:
     """Poses to show: the whole travel if it was swept, otherwise spread over what the runs do."""
     swept = [i for i, p in enumerate(leg.poses) if not p["run"]]
     use = swept if len(swept) > 2 else list(range(len(leg.poses)))
@@ -53,6 +53,19 @@ def _pick(leg: cb.Leg, first: int, most: int = 26) -> List[int]:
             a = max(0, min(k - most // 2, len(use) - most))
             use = use[a:a + most]
     return use
+
+
+def _then(l: cb.Leg, look: Tuple[int, Any, float], shown: cb.Leg) -> Dict[str, Any]:
+    """The pose of another piece at the same moment of a run, or with its axis at home while another axis goes through its travel."""
+    if look[1] is not None:
+        q = [p for p in l.poses if p["run"] is look[1]]
+        if q:
+            return next((p for p in reversed(q) if p["t"] <= look[2] + 1e-9), q[0])
+        return l.poses[0]
+    v = shown.poses[look[0]]["values"] or {}
+    far = lambda p: sum(abs((p["values"] or {}).get(k, 0.0) - v.get(k, 0.0)) for k in {*(p["values"] or {}), *v} if k in (l.poses[0]["values"] or {}))
+    still = [p for p in l.poses if not p["run"]]
+    return min(still, key=far) if still else l.poses[0]
 
 
 def _camera(leg: cb.Leg, p: np.ndarray, M: cb.Machine, B: Optional[cb.Bodies], look: Tuple[int, Any, float]) -> Tuple[np.ndarray, np.ndarray]:
@@ -94,33 +107,42 @@ def write(root: Path, res: cb.Result, *, title: str = "Cables that move", camera
     order = sorted((l for l in res.legs if l.poses and l.kind != "tied"), key=lambda l: (-cb.ORDER.index(cb.worst(c["status"] for c in l.checks if c["id"] not in ("plug", "life", "chain"))), -_use(l)))
     word = {"ok": "good", "assumed": "good, if what is assumed holds", "unknown": "not known", "fail": "fails"}
     t = 0.0
+    drawn = [l for l in res.legs if l.poses]
+    lim = {id(l): max([float(c["limit"]) for c in l.checks if c["id"] == "bend" and c.get("limit")] or [1.0]) for l in drawn}  # the strictest cable in the bundle
+    keys: Dict[int, List[Tuple[float, np.ndarray, np.ndarray]]] = {id(l): [] for l in drawn}
+    mine: Dict[int, Tuple[float, float]] = {}
     for leg in order:
         bad = [c for c in leg.checks if c["status"] == "fail" and c["pose"] is not None] or [c for c in leg.checks if c["id"] == "bend" and c["pose"] is not None]
         first = bad[0]["pose"] if bad else 0
         show = [first, *_pick(leg, first)]
-        lim = next((float(c["limit"]) for c in leg.checks if c["id"] == "bend" and c.get("limit")), 1.0)
-        times = [t] + [t + 1.6 + i * 0.22 for i in range(len(show) - 1)]
-        pts, use = [], []
-        for when, i in zip(times, show):
-            p = leg.poses[i]
-            pts.append(cb._apply(p["A"], p["points"]))
-            use.append(np.clip(lim / np.maximum(p["radius"], 1e-6), 0, TOP))
+        times = [t] + [t + 1.6 + i * 0.28 for i in range(len(show) - 1)]
         end = times[-1] + 0.4
-        where = {g: cb._where(M, g, [(i, leg.poses[i]["run"] or None, leg.poses[i]["t"] or 0.0) for i in show], leg) for g in parts}
-        for g, T in where.items():
+        looks = [(i, leg.poses[i]["run"] or None, leg.poses[i]["t"] or 0.0) for i in show]
+        for g in parts:
+            T = cb._where(M, g, looks, leg)
             if t > 0:
                 rec.pose(parts[g], t - 0.001, rec.tracks[tuple(parts[g])][-1][1])
             for when, m in zip(times, T):
                 rec.pose(parts[g], when, m)
+        for l in drawn:  # every cable goes along, each in the shape it has at that moment
+            A = cb._where(M, str(l.a["on"]), looks, leg)
+            for when, look, m in zip(times, looks, A):
+                p = leg.poses[look[0]] if l is leg else _then(l, look, leg)
+                keys[id(l)].append((when, cb._apply(m, p["points"]), np.clip(lim[id(l)] / np.maximum(p["radius"], 1e-6), 0, TOP)))
+        mine[id(leg)] = (t, end)
         state = cb.worst(c["status"] for c in leg.checks)
         why = [c for c in leg.checks if c["status"] == "fail"]
         b = next((c for c in leg.checks if c["id"] == "bend"), None)
         says = f"{leg.cable['id']}, {leg.cable.get('what', '')}, {leg.a['on']} to {leg.b['on']}: {word[state]}. " + ("; ".join(c["says"] for c in why[:2]) if why else b["says"] if b else "")
-        look = _camera(leg, pts[0], M, res.bodies if cameras else None, (first, leg.poses[first]["run"] or None, leg.poses[first]["t"] or 0.0))
-        rec.say(t, says, look=look)
-        half = float(leg.opt.get("outer") or leg.data["od"]) / 2
-        tubes.append(soft(leg.name, times, pts, use, half, lim, start=t, end=end))
+        p0 = keys[id(leg)][-len(times)][1]
+        rec.say(t, says, look=_camera(leg, p0, M, res.bodies if cameras else None, looks[0]))
         t = end + 0.2
+    for l in drawn:
+        k = keys[id(l)]
+        same = lambda a, b: np.abs(a[1] - b[1]).max() < 0.05
+        k = [q for i, q in enumerate(k) if i in (0, len(k) - 1) or not (same(q, k[i - 1]) and same(q, k[i + 1]))]
+        start, stop = mine.get(id(l), (-1.0, -1.0))
+        tubes.append(soft(l.name, [q[0] for q in k], [q[1] for q in k], [q[2] for q in k], float((l.opt.get("outer") if l.kind == "chain" else 0) or l.data["od"]) / 2, lim[id(l)], start=start, end=stop, nodes=150 if l.kind == "wound" else 8 if l.kind == "tied" else 36))
     d = rec.data(mm=0.5, deg=0.3)
     d["soft"] = tubes
     files = [cb.FILE]

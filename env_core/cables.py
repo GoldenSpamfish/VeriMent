@@ -954,6 +954,7 @@ def judge(M: Machine, leg: Leg, B: Optional[Bodies], where: Dict[str, str], rule
             _say(leg, "plug", "unknown", f"Nobody says what holds the cable on {p.get('on')}", how="read", fix="`tie`")
     if leg.kind in ("tied", "contacts"):
         _say(leg, "length", "ok", "Pins meet here, no cable crosses" if leg.kind == "contacts" else "Both ends ride on the same part, so it doesn't move itself", how="read")
+        _still_bend(leg)
         if leg.poses and B is not None:
             _gaps(M, leg, B, rules, own=str(leg.a["on"]))
         elif leg.kind == "tied":
@@ -1058,7 +1059,7 @@ def _limits(c: Dict[str, Any], own: Dict[str, Any]) -> Dict[str, Any]:
     d = lambda k: c.get(k) if isinstance(c.get(k), dict) else {"min": c.get(k), "max": c.get(k)} if c.get(k) else {}
     b, t, l = d("bend"), d("twist"), d("life")
     return {"what": str(c.get("what") or "") if own is not c else "", "bend": float(b.get("min") or 0) or 10 * data["thickest"], "bend_from": b.get("from") if b.get("min") else None, "twist": float(t.get("max") or 0) or round(math.degrees(SHEAR / (data["thickest"] / 2)) * 1000), "twist_from": t.get("from") if t.get("max") else None,
-            "strokes": float(l.get("strokes") or 0), "life_from": l.get("from"), "strand": data["strand"] or 0.13, "od": data["thickest"]}
+            "strokes": float(l.get("strokes") or 0), "life_from": l.get("from"), "strand": data["strand"] or 0.13, "copper": bool(data["strand"]) or not _list(own.get("wires")), "od": data["thickest"]}
 
 
 def _wound(leg: Leg, bend_say: Any) -> None:
@@ -1073,6 +1074,29 @@ def _wound(leg: Leg, bend_say: Any) -> None:
         _say(leg, "length", "unknown", "A wound cable needs the radii it has to stay between", how="", fix="`inner` and `wall`")
     bend_say(float(r[lo]), lo, None, "formula")
     _say(leg, "twist", "ok", "It opens and closes as a clock spring, so it bends and hardly twists", value=0, unit="degrees for each metre", how="formula")
+
+
+def _still_bend(leg: Leg) -> None:
+    """Two ties on one part: does the cable get from one to the other without a kink? The smoothest curve between them, by its tightest spot."""
+    a, b, ta, tb = (_vec(leg.a.get("at")), _vec(leg.b.get("at")), _vec(leg.a.get("way")), _vec(leg.b.get("way")))
+    if leg.kind != "tied" or any(v is None for v in (a, b, ta, tb)):
+        return
+    c, L = leg.cable, max(float(np.linalg.norm(b - a)), 0.1)
+    ta, tb = cr.unit(ta), cr.unit(tb)
+    if L < 1.0 and ta @ tb > 0.995:
+        return
+    s = np.linspace(0, 1, 200)[:, None]
+    best = 0.0
+    for m in np.linspace(0.3, 2.5, 23):
+        d1 = 3 * L * ((1 - s) ** 2 * (ta * m / 3) + 2 * s * (1 - s) * ((b - a) / L - (ta + tb) * m / 3) + s**2 * (tb * m / 3))
+        d2 = np.gradient(d1, s[:, 0], axis=0)
+        k = np.linalg.norm(np.cross(d1, d2), axis=1) / np.maximum(np.linalg.norm(d1, axis=1) ** 3, 1e-9)
+        best = max(best, 1 / max(float(k.max()), 1e-6))
+    inside = [_limits({**c, **q, "what": q.get("what") or ""}, q) for q in _list(c.get("parts"))] or [_limits(c, c)]
+    for x in inside:
+        lim = min(x["bend"], 5 * x["od"])  # lying still
+        if best < 1000:
+            _say(leg, "bend", "fail" if best < lim - 0.05 else "assumed", (f"{x['what']}: " if x["what"] else "") + f"Between two ties on {leg.a['on']} it has to bend to {best:.0f} mm, and {lim:.0f} are allowed lying still (five times its thickness, or its own number if that is smaller)", value=round(best, 1), limit=round(lim, 1), unit="mm", how="formula", fix="One saddle for both, or the two ties further apart and turned to each other" if best < lim - 0.05 else "")
 
 
 def _force(leg: Leg) -> None:
@@ -1143,6 +1167,9 @@ def _life_of(leg: Leg, inside: Sequence[Dict[str, Any]], n: float, days: float, 
             low = r0 < x["bend"] - 0.05  # the maker counts only bends as wide as he allows
             la, lb = copper_life(x["strand"], r0, r1)
             _say(leg, "life", "fail" if t < want else "assumed" if low or not x["life_from"] else "ok", who + f"{n:.0f} times a day, {y:,.0f} a year. Good for {x['strokes']:,.0f}, so {_years(t)}" + (f", but the maker doesn't promise that for so tight a bend. Rough guess for the copper: {_big(lb)} to {_big(la)} bends, {_years(lb / y)} to {_years(la / y)}" if low else ""), value=round(t, 1), limit=want, unit="years", how="formula", fix="A cable for more strokes, or change it in time" if t < want else "")
+            continue
+        if not x["copper"]:
+            _say(leg, "life", "assumed", who + f"{n:.0f} times a day, {y:,.0f} a year. No data, and no copper to work it out from: look at it each month", how="")
             continue
         a, b = copper_life(x["strand"], r0, r1)
         _say(leg, "life", "fail" if a < y * want / 4 else "assumed", who + f"{n:.0f} times a day, {y:,.0f} a year. Rough guess without a data sheet: the copper lasts {_big(b)} to {_big(a)} bends, {_years(b / y)} to {_years(a / y)}", value=round(b / y, 2), unit="years", how="rough")
