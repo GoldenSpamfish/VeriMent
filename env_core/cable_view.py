@@ -91,7 +91,7 @@ def write(root: Path, res: cb.Result, *, title: str = "Cables that move", camera
     for b, g in res.where.items():
         if g != cb.WORLD:
             parts.setdefault(g, []).append(b)
-    order = sorted((l for l in res.legs if l.poses), key=lambda l: (-cb.ORDER.index(cb.worst(c["status"] for c in l.checks if c["id"] not in ("plug", "life", "chain"))), -_use(l)))
+    order = sorted((l for l in res.legs if l.poses and l.kind != "tied"), key=lambda l: (-cb.ORDER.index(cb.worst(c["status"] for c in l.checks if c["id"] not in ("plug", "life", "chain"))), -_use(l)))
     word = {"ok": "good", "assumed": "good, if what is assumed holds", "unknown": "not known", "fail": "fails"}
     t = 0.0
     for leg in order:

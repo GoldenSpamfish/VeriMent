@@ -41,7 +41,7 @@ Kinds of `then`, the piece to the next place:
     wound    lies in turns round the axis and opens and closes as a clock spring: {length, turns, inner, outer}: turns with the axis in the middle, radii it has to stay between
     coil     spiral cable: {relaxed, longest, from}
     contacts pins that meet. No cable crosses
-    tied     both ends on the same group: nothing moves. Needs no numbers
+    tied     both ends on the same group. With `at` at both, the straight piece between them is checked against everything that moves past it
 Also for `then`: rests_on: [[x, y, z], [0, 0, 1]] a surface it may lie on (rests_with: the group that carries it). touches: [Part_*] parts it may touch, and why in `touches_why`.
 A place can have `feels: {force: 0.2, moment: 10, what: Force sensor}`: how much the cable's own pull may change there, in N and N mm.
 `stand_ins: [{name, on, box: [[x, y, z], [x, y, z]]}]` are brackets and rooms not drawn in CAD yet. They count as bodies.
@@ -724,7 +724,18 @@ def _angle(R: np.ndarray, w: np.ndarray) -> float:
 
 def solve(M: Machine, leg: Leg) -> None:
     """The shape of the piece in every pose. Shapes are kept in the frame of the end they start from."""
-    if leg.problem or leg.kind in ("tied", "contacts", "drum", "coil"):
+    if leg.problem or leg.kind in ("contacts", "drum", "coil"):
+        return
+    if leg.kind == "tied":
+        a, b, g = _vec(leg.a.get("at")), _vec(leg.b.get("at")), str(leg.a["on"])
+        if a is not None and b is not None and np.linalg.norm(b - a) > 1:
+            still = {"points": a + (b - a) * np.linspace(0, 1, max(4, int(np.linalg.norm(b - a) / 15) + 2))[:, None], "twist": 0.0, "pull": 0.0, "force": np.zeros(3), "moment": np.zeros(3), "off": 0.0, "jumped": 0.0}
+            still["radius"] = np.full(len(still["points"]), 1e6)
+            leg.poses = [{"label": "as drawn", "values": {}, "t": None, "run": "", "A": M.pose(g, {}), "B": M.pose(g, {}), **still}]
+            for r in M.runs:
+                T = M.track(r, g, np.zeros(1))
+                if T is not None:
+                    leg.poses.append({"label": "", "values": None, "t": 0.0, "run": r, "A": T[0], "B": T[0], **still})
         return
     a0, b0 = _vec(leg.a["at"]), _vec(leg.b["at"])
     wa = cr.unit(_vec(leg.a["way"])) if _vec(leg.a.get("way")) is not None else None
@@ -935,7 +946,11 @@ def judge(M: Machine, leg: Leg, B: Optional[Bodies], where: Dict[str, str], rule
         elif not edge and word == "last" and leg.kind != "contacts" and not p.get("tie"):
             _say(leg, "plug", "unknown", f"Nobody says what holds the cable on {p.get('on')}", how="read", fix="`tie`")
     if leg.kind in ("tied", "contacts"):
-        _say(leg, "length", "ok", "Pins meet here, no cable crosses" if leg.kind == "contacts" else "Both ends ride on the same part, so nothing moves", how="read")
+        _say(leg, "length", "ok", "Pins meet here, no cable crosses" if leg.kind == "contacts" else "Both ends ride on the same part, so it doesn't move itself", how="read")
+        if leg.poses and B is not None:
+            _gaps(M, leg, B, rules, own=str(leg.a["on"]))
+        elif leg.kind == "tied":
+            _say(leg, "gap", "assumed", "Nobody gave its route, so nothing says what moves past it", how="", fix="`at` at both ends")
         return
     inside = [_limits({**c, **q, "what": q.get("what") or ""}, q) for q in _list(c.get("parts"))] or [_limits(c, c)]
 
@@ -1161,7 +1176,7 @@ def _where(M: Machine, g: str, looks: List[Tuple[int, Optional[Run], float]], le
     return out
 
 
-def _gaps(M: Machine, leg: Leg, B: Bodies, rules: Dict[str, Any]) -> None:
+def _gaps(M: Machine, leg: Leg, B: Bodies, rules: Dict[str, Any], own: str = "") -> None:
     """Distance to every body in every pose, and two that close on the cable from both sides."""
     P, d = leg.poses, leg.data
     half = (float(leg.opt.get("outer") or 0) or d["od"]) / 2
@@ -1174,8 +1189,8 @@ def _gaps(M: Machine, leg: Leg, B: Bodies, rules: Dict[str, Any]) -> None:
         W = _fine(p["points"], max(3.0, d["od"] / 2))
         s = np.linspace(0, 1, len(W))
         L = float(np.linalg.norm(np.diff(W, axis=0), axis=1).sum())
-        cut = min(0.25, (half + want + 4) / max(L, 1))  # the clamp itself stands right beside the cable
-        local.append(W[(s > cut) & (s < 1 - cut)])
+        cut = 0.0 if own else min(0.25, (half + want + 4) / max(L, 1))  # the clamp itself stands right beside the cable
+        local.append(W[(s >= cut) & (s <= 1 - cut)])
     most = max(len(q) for q in local)
     local = np.array([q[np.round(np.linspace(0, len(q) - 1, most)).astype(int)] for q in local])
     of = np.array([x[0] for x in looks])
@@ -1187,6 +1202,8 @@ def _gaps(M: Machine, leg: Leg, B: Bodies, rules: Dict[str, Any]) -> None:
     best: Optional[Tuple[float, int, str, Any]] = None
     sides: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray, List[str]]] = {}
     for g in B.tri:
+        if own and g == own:  # it is tied to this one
+            continue
         T = _where(M, g, looks, leg)
         c, r = B.ball(g)
         close = np.flatnonzero(np.linalg.norm(np.einsum("lij,j->li", T[:, :3, :3], c) + T[:, :3, 3] - mid, axis=1) < r + far + reach)
@@ -1252,7 +1269,7 @@ def _gaps(M: Machine, leg: Leg, B: Bodies, rules: Dict[str, Any]) -> None:
 
 def _pairs(L: List[Leg], M: Machine, rules: Dict[str, Any]) -> None:
     """Cables against each other, at the same moments of the runs and, for cables on the same axes, over the travel."""
-    use = [l for l in L if l.poses and not l.problem]
+    use = [l for l in L if l.poses and not l.problem and l.kind != "tied"]
     want = float(rules.get("between", 0.0))
     best: Dict[int, Tuple[float, str, int]] = {}
     for r in M.runs + [None]:
@@ -1387,6 +1404,8 @@ def rooms(res: Result, air: float = 3.0) -> List[Dict[str, Any]]:
     out = []
     for l in res.legs:
         if l.poses:
+            if l.kind == "tied":
+                continue
             lo, hi = cr.room_needed([p["points"] for p in l.poses])
             h = (float(l.opt.get("outer") or 0) or l.data["od"]) / 2 + air
             out.append({"name": f"Cable_Room_{re.sub(r'[^A-Za-z0-9]+', '_', l.key)}", "on": l.a["on"], "box": [[round(float(x - h), 1) for x in lo], [round(float(x + h), 1) for x in hi]], "cable": str(l.cable.get("id"))})

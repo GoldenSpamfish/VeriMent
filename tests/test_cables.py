@@ -285,3 +285,22 @@ def test_each_cable_in_a_bundle_has_its_own_limits(tmp_path):
     del c["wires"], c["bend"]
     b = {q["says"].split(":")[0]: q["status"] for q in cb.run(project(tmp_path, [c])).legs[0].checks if q["id"] == "bend"}
     assert b == {"Wires": "ok", "USB": "fail"}
+
+
+def test_a_still_cable_is_checked_against_what_moves_past(tmp_path):
+    """Tied down all the way, and the arm's plate sweeps through it."""
+    c = {"id": "D1", "what": "Duct", "harnesses": ["H2"], "wires": [{"count": 2, "od": 1.5}], "path": [{"on": "world", "at": [0, 100, -50], "tie": "clip", "plug_slack": 10}, {"on": "world", "at": [200, 100, -50], "tie": "clip", "plug_slack": 10}]}
+    plate = [{"name": "Plate", "on": "arm", "box": [[90, -5, -80], [110, 5, -20]]}]
+    root = project(tmp_path, [cable(), c], stand_ins=plate)
+    rec = play.Recorder()
+    rec.say(0, "It turns")
+    for i in range(21):
+        m = np.eye(4)
+        m[:3, :3] = cr._rot(np.array([0, 0, math.radians(8 * i - 80)]))
+        rec.pose(["Arm_Plate"], i, m)
+    rec.save("views/go.play.json", root=root)
+    d = yaml.safe_load((root / "cables.yaml").read_text())
+    d.update(runs=[{"file": "views/go.play.json", "per_day": 1}], groups={"arm": {"axis": "Arm", "part": "Arm_Plate"}})
+    (root / "cables.yaml").write_text(yaml.safe_dump(d))
+    r = cb.run(root)
+    assert next(q for q in r.cables() if q["id"] == "D1")["status"] == "fail"
