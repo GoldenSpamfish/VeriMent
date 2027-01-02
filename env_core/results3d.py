@@ -117,14 +117,32 @@ def flow_lines(mesh: Any, seeds: Any, vector: str = "U", unit: str = "m/s", vmin
     s = m.streamlines_from_source(pv.PolyData(np.asarray(seeds, float)), vectors=vector, integration_direction="both" if both_ways else "forward", max_length=longest, max_steps=4000,
                                   terminal_speed=max(slowest, 1e-9), initial_step_length=0.3, compute_vorticity=False)
     out, at, cells = [], 0, np.asarray(s.lines)
-    P, U = np.asarray(s.points), np.linalg.norm(np.asarray(s.point_data[vector]), axis=1)
+    P, W = np.asarray(s.points), np.asarray(s.point_data[vector])
+    U = np.linalg.norm(W, axis=1)
+    pieces: List[np.ndarray] = []
     while at < len(cells):
         ids = cells[at + 1 : at + 1 + cells[at]]
         at += cells[at] + 1
+        if len(ids) < 2:
+            continue
+        # What was followed upstream from a start point comes out backwards: turned round here, or its streaks would run against the air.
+        if np.einsum("ij,ij->", np.diff(P[ids], axis=0), W[ids][1:] + W[ids][:-1]) < 0:
+            ids = ids[::-1]
+        pieces.append(ids)
+    ends = {tuple(np.round(P[i[-1]], 9)): k for k, i in enumerate(pieces)}
+    for k, ids in enumerate(pieces):  # the way to a start point and the way on from it are one path
+        if not len(ids):
+            continue
+        j = ends.get(tuple(np.round(P[ids[0]], 9)))
+        if j is not None and j != k and len(pieces[j]):
+            pieces[k], pieces[j] = np.r_[pieces[j], ids[1:]], ids[:0]
+    for ids in pieces:
         p, q = P[ids], U[ids]
-        if within is not None:
+        if within is not None and len(p):  # the longest stretch inside the box: a path that leaves and comes back is not joined up
             ok = np.all((p >= np.asarray(within[0])) & (p <= np.asarray(within[1])), 1)
-            p, q = p[ok], q[ok]
+            runs = np.split(np.arange(len(p)), np.flatnonzero(np.diff(ok.astype(int))) + 1)
+            keep = max((r for r in runs if ok[r[0]]), key=len, default=np.arange(0))
+            p, q = p[keep], q[keep]
         if len(p) < 4:
             continue
         along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
@@ -344,18 +362,21 @@ def peaks(points: Any, values: Any, unit: str, *, most: int = 4, apart: float = 
 
 
 def scene(sid: str, title: str, bodies: Sequence[Dict[str, Any]], *, short: str = "", note: str = "", readout: Sequence[Dict[str, Any]] = (), flow: Optional[Dict[str, Any]] = None, pins: Sequence[Dict[str, Any]] = (),
-          group: str = "", swing: bool = False, toggles: Sequence[Dict[str, Any]] = (), key: Sequence[Dict[str, str]] = (), more: Sequence[Dict[str, Any]] = (), cases: Sequence[Dict[str, Any]] = (), view: Any = None, zoom: float = 1.0, kind: str = "result") -> Dict[str, Any]:
+          group: str = "", swing: bool = False, toggles: Sequence[Dict[str, Any]] = (), key: Sequence[Dict[str, str]] = (), more: Sequence[Dict[str, Any]] = (), cases: Sequence[Dict[str, Any]] = (), marks: Optional[Dict[str, Sequence[Tuple[float, str]]]] = None,
+          view: Any = None, zoom: float = 1.0, kind: str = "result") -> Dict[str, Any]:
     """One 3D result with its words.
 
     `toggles` are tick boxes: {"label": "Shell", "bodies": ["Shell"], "on": True}, or {"label": "Air", "flow": True}.
     `group`: scenes of one group keep the same view when you switch, for before and after. Give them the same color range.
     `more`: text beside the model, each {title, text, list, table: {head, rows}, image, alt, chart, fold}.
-    `cases`: a card for each shape of `modes()`: {"big": "43 Hz", "title": "Shakes the camera", "text": "...", "x": 43}. A chart marks the chosen `x`.
+    `cases`: a card for each shape of `modes()`: {"big": "43 Hz", "title": "Shakes the camera", "text": "...", "x": 43, "size": 0.2}. A chart marks the chosen `x`.
+    `size` is the real largest movement in mm, for a cause you name in `note`. With it the scale reads in mm and the slider says how many times larger than real it is drawn. Always give it.
+    `marks`: values that mean something on a scale, {"Stress": [(31, "breaks between layers"), (37, "breaks along them")]}. Every stress gets the strength of its material, from a data sheet.
     `view`: the direction to look from, such as (1, -1, 0.6). `zoom` above 1 starts closer, for long thin parts.
     """
     out: Dict[str, Any] = {"schema": SCENE_SCHEMA, "scene_id": _sanitize_id(sid, "result"), "title": title, "kind": kind, "units": "mm", "up_axis": "Z", "default_layer": "both", "caption": note,
                            "bodies": list(bodies), "setup": {}, "result_overlays": {"streamlines": flow["lines"] if flow else [], "hotspots": list(pins)}, "readout": list(readout)}
-    for k, v in (("short", short), ("note", note), ("group", group), ("swing", swing), ("toggles", list(toggles)), ("key", list(key)), ("more", list(more)), ("cases", list(cases)), ("flow", flow and flow["legend"]), ("view_zoom", zoom if zoom != 1 else None), ("default_view_dir", view and [float(q) for q in view])):
+    for k, v in (("short", short), ("note", note), ("group", group), ("swing", swing), ("toggles", list(toggles)), ("key", list(key)), ("more", list(more)), ("cases", list(cases)), ("marks", {k: [[float(a), b] for a, b in v] for k, v in (marks or {}).items()}), ("flow", flow and flow["legend"]), ("view_zoom", zoom if zoom != 1 else None), ("default_view_dir", view and [float(q) for q in view])):
         if v:
             out[k] = v
     return out

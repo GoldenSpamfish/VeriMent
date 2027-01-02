@@ -19,7 +19,7 @@ html,body{margin:0;padding:0;height:100%;min-height:0}
 main{position:relative;min-width:0;min-height:0;background:var(--v)}
 #stage{position:absolute;inset:0;touch-action:none}
 #legend{position:absolute;left:12px;bottom:12px;width:min(290px,calc(100% - 24px));background:var(--g);border:1px solid var(--l);border-radius:9px;padding:9px 12px;display:grid;gap:9px;font-size:13px}
-.ramp{height:9px;border-radius:5px;margin:5px 0 3px}.ends{display:flex;justify-content:space-between;gap:10px;color:var(--i2)}.ends b{font-weight:500;color:var(--i)}
+.ramp{height:9px;border-radius:5px;margin:5px 0 3px;position:relative}.ramp i{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--i);box-shadow:0 0 0 1px var(--g)}#marks{display:grid;gap:2px;color:var(--i2)}#marks:empty{display:none}#marks b{font-weight:500;color:var(--i)}.ends{display:flex;justify-content:space-between;gap:10px;color:var(--i2)}.ends b{font-weight:500;color:var(--i)}
 .cs{--c0:light-dark(#257de0,#338ced);--c1:light-dark(#f47230,#e76624);--c2:light-dark(#00b894,#00a888);--c3:light-dark(#f2a600,#d28e05)}.cs svg{display:block;width:100%;touch-action:pan-y}.cs text{font:12px Inter,"Segoe UI",system-ui,sans-serif;fill:var(--i2);paint-order:stroke;stroke:var(--p);stroke-width:3px}.cs .key{font-size:13px;margin:0 0 4px;color:var(--i2)}.cs .key i{height:3px;width:14px;vertical-align:4px}.cs .at{min-height:20px;font-size:13px;color:var(--i)}
 .key{display:flex;flex-wrap:wrap;gap:4px 14px}.key i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 aside{border-left:1px solid var(--l);overflow:auto;min-height:0;padding:16px 18px 28px}
@@ -43,7 +43,7 @@ details{margin:0 0 4px}summary{cursor:pointer;padding:7px 0;font-weight:500}
 <div class="rv">
 <nav id="list" aria-label="Results"></nav>
 <main><div id="stage"></div>
-<div id="legend"><div id="lg"><div class="ends"><b id="fname"></b><span id="probe"></span></div><div class="ramp" id="ramp"></div><div class="ends"><span id="lo"></span><span id="hi"></span></div><div class="ends" id="clip"></div></div><div id="fl"><div class="ends"><b id="flname"></b></div><div class="ramp" id="flramp"></div><div class="ends"><span id="fllo"></span><span id="flhi"></span></div></div><div class="key" id="key"></div></div></main>
+<div id="legend"><div id="lg"><div class="ends"><b id="fname"></b><span id="probe"></span></div><div class="ramp" id="ramp"></div><div class="ends"><span id="lo"></span><span id="mid"></span><span id="hi"></span></div><div id="marks"></div><div class="ends" id="clip"></div></div><div id="fl"><div class="ends"><b id="flname"></b></div><div class="ramp" id="flramp"></div><div class="ends"><span id="fllo"></span><span id="flmid"></span><span id="flhi"></span></div></div><div class="key" id="key"></div></div></main>
 <aside>
 <section><h1 id="ttl"></h1><p id="sum"></p><div id="note"></div><dl id="read"></dl><div id="cases"></div></section>
 <section id="ctl">
@@ -52,7 +52,7 @@ details{margin:0 0 4px}summary{cursor:pointer;padding:7px 0;font-weight:500}
 <label id="lf">Color shows<select id="field"></select></label>
 <label id="lr">Top of the color scale<output id="ro"></output><input id="range" type="range" min="2" max="100" step="any"></label>
 <label id="ll"><input id="flag" type="checkbox"><span id="lt"></span></label>
-<label id="ld">Exaggerated bending<output id="dout"></output><input id="disp" type="range" min="0" max="200" step="1"></label>
+<label id="ld">Drawn larger than real<output id="dout"></output><input id="disp" type="range" min="0" max="100" step="1"></label>
 <label id="la">Show<span class="seg" id="layer"><button data-l="setup">Setup</button><button data-l="result">Result</button><button data-l="both">Both</button></span></label>
 <label id="le">Pull apart<input id="expl" type="range" min="0" max="1" step="0.01" value="0"></label>
 <label>Cut through<span class="seg" id="axis"><button data-a="off">Off</button><button data-a="x">X</button><button data-a="y">Y</button><button data-a="z">Z</button></span></label>
@@ -69,7 +69,7 @@ const $=i=>document.getElementById(i),R=window.__RESULTS__,V=__VERIMENT_3D__;
 const f=v=>typeof v!=='number'?String(v):v===0?'0':Math.abs(v)>=1000?Math.round(v).toLocaleString('en'):Number(v.toPrecision(3)).toString();
 const u=(v,x)=>f(v)+(x?(x==='x'||x==='%'?'':' ')+x:'');
 const bad=r=>r.ok===false||(r.limit!=null&&typeof r.value==='number'&&(r.sense==='min'?r.value<r.limit:r.value>r.limit));
-let vp,cur=-1,fields=[],F=null,cAx='off';
+let vp,cur=-1,fields=[],F=null,cAx='off',real=1,mul=1;
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
 const press=(id,k,v)=>[...$(id).children].forEach(b=>b.setAttribute('aria-pressed',b.dataset[k]===v));
 function row(r){const d=el('dd',{textContent:u(r.value,r.unit)});if(bad(r))d.className='fail';if(r.limit!=null)d.append(el('small',{textContent:(r.sense==='min'?'needs at least ':'limit ')+u(r.limit,r.unit)}));return[el('dt',{textContent:r.label}),d]}
@@ -101,36 +101,40 @@ s.onpointerleave=()=>{hair.setAttribute('visibility','hidden');at.textContent=c.
 const w=el('div',{className:'cs'});if(S.length>1)w.append(el('div',{className:'key'},...S.map((q,i)=>{const d=el('i');d.style.background=`var(--c${i})`;return el('span',{},d,q.name)})));w.append(at,s);return w}
 function paint(){if(!F)return;const top=F.vmin+(F.hi-F.vmin)*$('range').value/100,flag=$('flag').checked&&F.limit!=null?F.limit:null;
 vp.setResultField(F.name,F.vmin,top,flag);
-$('fname').textContent=F.name;$('ramp').style.background=V.cssGradientForColormap(F.cmap);$('lo').textContent=u(F.vmin,F.unit);$('hi').textContent=u(top,F.unit);$('ro').textContent=u(top,F.unit);
-$('clip').textContent=F.max>top*1.001+1e-12&&F.max>F.vmin?'Highest: '+u(F.max,F.unit):''}
+$('fname').textContent=F.name;$('ramp').style.background=V.cssGradientForColormap(F.cmap);$('lo').textContent=u(F.vmin*mul,mul===1?F.unit:'mm');$('mid').textContent=u((F.vmin+top)/2*mul,mul===1?F.unit:'mm');$('hi').textContent=u(top*mul,mul===1?F.unit:'mm');$('ro').textContent=u(top,F.unit);
+/* Values that mean something, such as where the material breaks: a tick on the scale, and in words under it */
+const mk=((R.scenes[cur].marks||{})[F.name]||[]);$('ramp').replaceChildren(...mk.filter(m=>m[0]>=F.vmin&&m[0]<=top*1.005).map(m=>{const i=el('i');i.style.left=100*(m[0]-F.vmin)/(top-F.vmin)+'%';return i}));$('marks').replaceChildren(...mk.map(m=>el('span',{},el('b',{textContent:u(m[0],F.unit)}),' '+m[1]+(m[0]>top*1.005?', beyond this scale':''))));
+$('clip').textContent=F.max>top*1.001+1e-12&&F.max>F.vmin?'Highest single point: '+u(F.max,F.unit):''}
 function pickField(n){F=fields.find(x=>x.name===n)||null;$('probe').textContent='';if(!F)return;F.hi=Math.max(F.max,F.vmax);$('range').value=Math.max(2,100*(F.vmax-F.vmin)/Math.max(1e-12,F.hi-F.vmin));
 $('ll').hidden=F.limit==null;$('lt').textContent=F.limit==null?'':'Mark above '+u(F.limit,F.unit)+' in magenta';$('flag').checked=F.limit!=null;paint()}
+/* The slider starts at the real size and grows by factors, because real movements are often a hundredth of what the eye needs */
+let wide=1;const knob=v=>100*Math.log(Math.max(1,v/real))/Math.log(Math.max(1.0001,wide/real)),size=t=>real*(wide/real)**(t/100);
 async function open(i){if(i===cur)return;const s=R.scenes[i],was=R.scenes[cur];cur=i;document.querySelector('aside').scrollTop=0;[...$('list').children].forEach((b,k)=>b.setAttribute('aria-current',k===i));
 /* Scenes of one `group` keep the view, so before and after can be compared */
 await vp.loadScene(s,{preserveCamera:!!(was&&was.group&&was.group===s.group)});fields=vp.getResultFields();F=null;$('pick').hidden=true;
 $('field').replaceChildren(...fields.map(x=>el('option',{textContent:x.name})));$('lf').hidden=fields.length<2;$('lr').hidden=$('lg').hidden=!fields.length||fields.every(x=>s.flow&&x.name===s.flow.name);$('ll').hidden=true;
 blocks($('note'),[{text:s.note||s.caption}]);
 const [h,...rest]=s.readout||[];$('read').replaceChildren();if(h)$('read').append(el('div',{className:'head',style:'grid-column:1/-1'},...row(h)),...rest.flatMap(row));
-const dm=Math.max(0,...s.bodies.map(b=>b.default_disp_scale||0));$('ld').hidden=!dm;$('disp').max=Math.max(1,dm*2);$('disp').step=Math.max(1,dm*2)/100;$('disp').value=dm;$('dout').textContent=f(dm)+'x';
-const fl=s.flow,has=vp.hasFlow();$('fl').hidden=!(has&&fl);if(has&&fl){$('flname').textContent=fl.name;$('flramp').style.background=V.cssGradientForColormap(fl.cmap||'flow');$('fllo').textContent=u(fl.vmin||0,fl.unit);$('flhi').textContent=u(fl.vmax,fl.unit)}
+const dm=Math.max(0,...s.bodies.map(b=>b.default_disp_scale||0));$('ld').hidden=!dm;real=mul=1;wide=Math.max(1,dm*2);$('disp').value=knob(dm);$('dout').textContent=f(dm)+'x';
+const fl=s.flow,has=vp.hasFlow();$('fl').hidden=!(has&&fl);if(has&&fl){$('flname').textContent=fl.name;$('flramp').style.background=V.cssGradientForColormap(fl.cmap||'flow');$('fllo').textContent=u(fl.vmin||0,fl.unit);$('flmid').textContent=u(((fl.vmin||0)+fl.vmax)/2,fl.unit);$('flhi').textContent=u(fl.vmax,fl.unit)}
 $('lm').hidden=!(has||(s.swing&&dm));$('lmt').textContent=has?'Moving air, slowed down':'Swing';$('mov').checked=has||!!s.swing;if(!has&&s.swing)vp.setSwing(true);
 $('key').hidden=!s.key;$('key').replaceChildren(...(s.key||[]).map(k=>{const c=el('i');c.style.background=k.color;return el('span',{},c,k.label)}));$('legend').hidden=!fields.length&&$('fl').hidden&&!s.key;
 $('tog').replaceChildren(...(s.toggles||[]).map(t=>{const c=el('input',{type:'checkbox',checked:t.on!==false});const go=()=>{for(const n of t.bodies||[])vp.setBodyVisible(n,c.checked);if(t.flow)vp.setFlowVisible(c.checked)};c.onchange=go;if(!c.checked)go();return el('label',{},c,t.label)}));
 $('le').hidden=s.bodies.length<2||(s.kind==='result'&&!s.pull_apart);$('expl').value=0;$('la').hidden=!(s.setup&&Object.values(s.setup).some(x=>x&&x.length));press('layer','l',vp.layerMode);axis('off');if(fields.length)pickField(fields[0].name);
 $('cases').replaceChildren(...(s.cases||[]).map((c,k)=>el('button',{onclick:()=>pickCase(s,k)},el('b',{textContent:c.big||''}),el('span',{textContent:c.title||''}),el('small',{textContent:c.text||''}))));$('cases').hidden=!s.cases;
-if(s.cases){$('lr').hidden=true;$('lo').textContent='Still';$('hi').textContent='Moves most'}
+if(s.cases)$('lr').hidden=true;
 pickCase(s,0)}
-function pickCase(s,k){const c=s.cases&&s.cases[k];[...$('cases').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===k));if(c)vp.setCase(k);
+function pickCase(s,k){const c=s.cases&&s.cases[k];[...$('cases').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===k));if(c)vp.setCase(k);if(c&&c.size){const at=vp.dispScale;real=mul=c.size;$('disp').value=knob(at);$('dout').textContent=f(at/real)+'x';if(F)paint()}else if(c){$('lo').textContent='Still';$('mid').textContent='';$('hi').textContent='Moves most'}
 const more=[...(s.more||[]),...(R.more||[])];blocks($('more'),c?more.map(b=>b.chart?{...b,chart:{...b.chart,at:c.x}}:b):more);$('more').hidden=!more.length}
 function axis(a){press('axis','a',a);$('cut').hidden=a==='off';vp.setSection(a,+$('cut').value);cAx=a}
 $('ttl').textContent=R.title;document.title=R.title;$('sum').textContent=R.summary||'';$('sum').hidden=!R.summary;
-vp=new V.VeriMent3DViewport($('stage'),{onPick:p=>{$('pick').hidden=false;const rows=[['Part',p.body]];if(p.scalar!=null)rows.push([p.scalar_name,u(p.scalar,p.scalar_unit)]);rows.push(['X, Y, Z',p.xyz_mm.map(v=>v.toFixed(1)).join(', ')+' mm']);$('pd').replaceChildren(...rows.flatMap(([a,b])=>[el('dt',{textContent:a}),el('dd',{textContent:b})]));$('probe').textContent=p.scalar!=null?u(p.scalar,p.scalar_unit):''}});
+vp=new V.VeriMent3DViewport($('stage'),{onPick:p=>{$('pick').hidden=false;const rows=[['Part',p.body]];if(p.scalar!=null)rows.push([p.scalar_name,u(p.scalar*mul,mul===1?p.scalar_unit:'mm')]);rows.push(['X, Y, Z',p.xyz_mm.map(v=>v.toFixed(1)).join(', ')+' mm']);$('pd').replaceChildren(...rows.flatMap(([a,b])=>[el('dt',{textContent:a}),el('dd',{textContent:b})]));$('probe').textContent=p.scalar!=null?u(p.scalar*mul,mul===1?p.scalar_unit:'mm'):''}});
 const sky=()=>vp.setBackground(getComputedStyle(document.querySelector('main')).backgroundColor);sky();
 new MutationObserver(sky).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme: dark)').addEventListener('change',sky);
 R.scenes.forEach((s,i)=>{const nb=(s.readout||[]).filter(bad).length;$('list').append(el('button',{onclick:()=>open(i),className:nb?'fail':'',title:nb?'Over a limit':''},s.short||s.title))});$('list').hidden=R.scenes.length<2;
 $('field').onchange=e=>pickField(e.target.value);$('range').oninput=paint;$('flag').onchange=paint;
 $('mov').onchange=e=>vp.hasFlow()?vp.setFlowMoving(e.target.checked):vp.setSwing(e.target.checked);
-$('disp').oninput=e=>{vp.setDispScale(+e.target.value);$('dout').textContent=f(+e.target.value)+'x'};
+$('disp').oninput=e=>{const v=size(+e.target.value);vp.setDispScale(v);$('dout').textContent=f(v/real)+'x'};
 $('expl').oninput=e=>vp.setExplode(+e.target.value);
 $('layer').onclick=e=>{const l=e.target.dataset.l;if(l){vp.setLayerMode(l);press('layer','l',l)}};
 $('axis').onclick=e=>{const a=e.target.dataset.a;if(a)axis(a)};$('cut').oninput=()=>vp.setSection(cAx,+$('cut').value);

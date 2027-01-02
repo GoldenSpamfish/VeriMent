@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import pyvista as pv
 import trimesh
 
 from env_core.live_viewer import (
@@ -175,3 +176,19 @@ def test_board_surface_is_even_closed_and_keeps_its_holes():
     assert m.is_watertight and m.volume == pytest.approx(plate.volume, rel=0.02) and len(t) < 4000
     sharp, f = r3.crease(*(lambda b: (b.vertices, b.faces))(trimesh.creation.box([2, 1, 1])))
     assert len(sharp) == 24 and len(f) == 12
+
+
+def test_streaks_run_with_the_air_also_above_the_start_point():
+    import base64
+
+    from env_core import results3d as r3
+
+    g = pv.ImageData(dimensions=(12, 12, 40), spacing=(0.02, 0.02, 0.02))
+    down = np.zeros((g.n_points, 3))
+    down[:, 2] = -3.0
+    down[:, 0] = 0.3
+    g.point_data["U"] = down
+    lines = r3.flow_lines(g, [[0.1, 0.1, 0.4]], longest=2.0, vmax=5)["lines"]
+    assert len(lines) == 1  # upstream and downstream are one path
+    p = np.frombuffer(base64.b64decode(lines[0]["points_b64"]), np.float32).reshape(-1, 3)
+    assert (np.diff(p[:, 2]) < 0).all() and p[0, 2] > 700 and p[-1, 2] < 100
