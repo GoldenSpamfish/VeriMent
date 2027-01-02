@@ -31,6 +31,7 @@ Always lock **global constraints and interfaces** before detailing local geometr
    - **Ground Datum & Positive 6-DOF Capture:** Pick one structural backbone; trace every heavy part (`> 50 g`) and actuator reaction load back to ground through positive bolts/captures (never single-bolt pivots, blind caps, or friction-only slip fits).
    - **Assembly Sequence & Tool Access:** Guarantee `>= 40 mm` straight driver/wrench access to every fastener and < 2-minute access to batteries, fuses, USB/SD ports, and wear parts.
    - **Wire & Hose Corridors:** Reserve explicit 3D routing chases and realistic cable bend radii (`30–50 mm` for 8–12 AWG power wire) BEFORE closing enclosures.
+   - **Cables over moving joints:** list every cable, hose and ribbon that crosses something that moves in `cables.yaml` and draw its room as a stand-in body from the first blockout on. No joint's CAD is done before `env-cables check` is (`docs/CABLES.md`). What nobody wrote down is a finding, never a pass.
    - **CG, Mass & Inertia Budget:** Place heavy items (batteries, PSUs, motors, ballast) deliberately for stability or low moving gantry mass.
    - **Thermal Conduction Path:** Don't trust stagnant internal air in sealed enclosures — plan metallic conduction paths for hot compute/ESCs/regulators early, keeping internal air `>= 15 °C` below plastic HDT.
    - **Zero-Machining COTS Leverage:** Mount custom printed/laser-cut adapters onto existing factory holes/threads on COTS tubes, extrusions, and bulkheads instead of adding secondary machining.

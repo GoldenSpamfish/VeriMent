@@ -22,6 +22,7 @@ env-results --demo demo.html
 | What does a contact do? | `states()` | Sticks, slips or lifts off, one color each. Also for which side a face is milled from |
 | Is the new one better? | two scenes with the same `group` | The view stays when you switch. Give both the same color range, or the comparison lies |
 | Where does the fan work? Where does it resonate? What is the best angle? | `chart()`, `meet()` | Good range as a band, limits as lines, the crossing named |
+| How does a cable move with the machine, where does it bend too tight? | `env-cables view`, or `soft()` in `env_core/cable_view.py` for any run | A tube that bends while the run plays. The color is the allowed radius divided by the one it has, with the limit marked |
 | How does a machine move, what hits what? | `kind: play` (`env_core/play.py`) | Recorded motion of the real parts |
 
 Half models: `from_vtk(..., mirror="y")`, `flow_lines(mirror="y")`. Too many triangles: `slim()`, which keeps the shape and carries the values over. Aim for 50,000 triangles a body and 5 MB a page.

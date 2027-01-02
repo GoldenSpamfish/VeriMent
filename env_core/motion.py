@@ -4,7 +4,7 @@ An axis is either a joint made in SolidCraft, or an entry in `system.yaml` for m
 a rail and its carriage that sit in one linked part:
 
     motion:
-      flexible: ["Wire_*", "Belt_*"]     # bends in reality: stays where it is drawn, and is never checked
+      flexible: ["Wire_*", "Belt_*"]     # bends in reality: stays where it is drawn. Cables are checked on their own, by env-cables
       axes:
         - name: Z
           type: slide                    # or turn, with `point` on its axis and `travel` in degrees

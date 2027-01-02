@@ -16,6 +16,7 @@ gone is reported. A group is everything that moves together.
     devices:                                  # where each thing of the wiring view sits. Every one, or it is listed as not said
       motor_board: world                      # world: stands still
       servos: [link1, link2]                  # several of them, on several groups
+    stays: {T08: Plate and board sit in the same tool}   # a harness that looks as if it crossed, and why it doesn't
     rules: {reserve: 0.1, gap: 3}             # a tenth longer than the farthest pose needs, 3 mm to everything
     cables:
       - id: ARM-1
@@ -26,7 +27,7 @@ gone is reported. A group is everything that moves together.
         cut: {length: 3500, fixed: 1200}      # mm as bought, and what lies still outside the path. Then the sum is checked too
         sleeve: 0.5                           # wall, mm
         bend: {min: 20, from: "igus CF9 page 88, moving 5 x d"}       # mm, in moving use. Without `from` it counts as assumed
-        twist: {max: 90, from: ...}           # degrees for each metre
+        twist: {max: 180, from: ...}          # degrees for each metre
         life: {strokes: 5000000, from: ...}
         path:
           - {on: world, at: [60, 0, 310], way: [0, 0, 1], tie: Clip on the base plate, plug_slack: 15, then: {kind: loop, length: 320, bulge: [1, 0, 0]}}
@@ -38,13 +39,15 @@ Kinds of `then`, the piece to the next place:
     flat     the same, kept in one plane by two sides: {length, normal: [0, 1, 0], room: 20}
     chain    drag chain: {length, radius, inner: [width, height], outer: height, pitch, out: [0, 0, 1], unsupported: 800, strokes, part, from}
     drum     wound on a drum: {radius, length (what the store holds), from}
-    wound    lies in turns round the axis and opens and closes as a clock spring: {length, turns, inner, outer}: turns with the axis in the middle, radii it has to stay between
+    wound    lies in turns round the axis and opens and closes as a clock spring: {length, turns, inner, wall}: turns with the axis in the middle, and the radii it has to stay between
     coil     spiral cable: {relaxed, longest, from}
     contacts pins that meet. No cable crosses
     tied     both ends on the same group. With `at` at both, the straight piece between them is checked against everything that moves past it
 Also for `then`: rests_on: [[x, y, z], [0, 0, 1]] a surface it may lie on (rests_with: the group that carries it). touches: [Part_*] parts it may touch, and why in `touches_why`.
 A place can have `feels: {force: 0.2, moment: 10, what: Force sensor}`: how much the cable's own pull may change there, in N and N mm.
 `stand_ins: [{name, on, box: [[x, y, z], [x, y, z]]}]` are brackets and rooms not drawn in CAD yet. They count as bodies.
+
+`gone: [names]` are axes of `system.yaml` whose parts no longer exist, with `gone_why`. `same_as: [names]` in a group: the axes it stands for.
 
 What is never passed in silence: a moving part with something electric on it and no entry, a device nobody placed, an entry with a number missing.
 """
@@ -69,6 +72,7 @@ from env_core import cable_rod as cr
 
 FILE = "cables.yaml"
 WORLD = "world"
+SHEAR = 0.005  # of the jacket, where no data sheet says how far a cable may twist: 104 degrees for each metre at 5.5 mm, 380 at 1.5
 KINDS = ("loop", "flat", "chain", "drum", "wound", "coil", "contacts", "tied")
 POWERED = re.compile(r"(servo|stepper|motor|switch|sensor|camera|cam_|_cam$|oak|light_?bar|lamp|led_|_led|laser|fan_|_fan|pump|solenoid|valve|heater|barrier|encoder|load_?cell|gauge|xl330|xl430|nema|contact_)", re.I)
 ORDER = ("ok", "assumed", "unknown", "fail")
@@ -188,6 +192,7 @@ def groups(root: Path, d: Dict[str, Any]) -> Dict[str, Group]:
         for x in _list(g.get("same_as")):
             used.add(str(x))
         out[q.name] = q
+    used |= {str(x) for x in _list(d.get("gone"))}
     for name in axes:
         if name not in used and name not in out:
             a = axes[name]
@@ -402,6 +407,7 @@ def forgotten(root: Path, d: Dict[str, Any], G: Dict[str, Group], bodies: Iterab
         for g in gs:
             if g != WORLD and g not in G:
                 say(dev, f"{dev} sits on {g}, which is not a group", "Add the group")
+    stays = {str(k): str(v) for k, v in (d.get("stays") or {}).items() if v} if isinstance(d.get("stays"), dict) else {}
     for h in H:
         hid = str(h["id"])
         ends = [(s, x) for s in "ab" for x in _ends(h, s)]
@@ -410,12 +416,12 @@ def forgotten(root: Path, d: Dict[str, Any], G: Dict[str, Group], bodies: Iterab
                 say(hid, f"The wiring view doesn't say where {hid}, {h.get('label', '')}, goes, so nobody knows whether it moves", f"Give its pins, or list it under `still:` in {FILE}")
             continue
         where = {g for _, x in ends for g in place.get(x, []) if g in G or g == WORLD}
-        for s in "ab":  # the same kind of thing on several groups, joined to each other
-            pass
         moving = {g for g in where if g != WORLD}
         if len(where) < 2:
             continue
         for g in sorted(moving):
+            if stays.get(hid):
+                continue
             if not any(g in on and len(on) > 1 for on in covers.get(hid, [])):
                 say(f"{hid} to {g}", f"Nobody has said how {hid}, {h.get('label', '')}, moves at {g}", "Add it under `cables:` with where it is tied and what loop it has")
     for g in G.values():
@@ -1043,7 +1049,7 @@ def _limits(c: Dict[str, Any], own: Dict[str, Any]) -> Dict[str, Any]:
     data = bundle({**own, "id": c.get("id")})
     d = lambda k: c.get(k) if isinstance(c.get(k), dict) else {"min": c.get(k), "max": c.get(k)} if c.get(k) else {}
     b, t, l = d("bend"), d("twist"), d("life")
-    return {"what": str(c.get("what") or "") if own is not c else "", "bend": float(b.get("min") or 0) or 10 * data["thickest"], "bend_from": b.get("from") if b.get("min") else None, "twist": float(t.get("max") or 0) or 90.0, "twist_from": t.get("from") if t.get("max") else None,
+    return {"what": str(c.get("what") or "") if own is not c else "", "bend": float(b.get("min") or 0) or 10 * data["thickest"], "bend_from": b.get("from") if b.get("min") else None, "twist": float(t.get("max") or 0) or round(math.degrees(SHEAR / (data["thickest"] / 2)) * 1000), "twist_from": t.get("from") if t.get("max") else None,
             "strokes": float(l.get("strokes") or 0), "life_from": l.get("from"), "strand": data["strand"] or 0.13}
 
 
@@ -1051,12 +1057,12 @@ def _wound(leg: Leg, bend_say: Any) -> None:
     P, od = leg.poses, leg.data["od"]
     r = np.array([p["radius"][0] for p in P])
     lo, hi = int(np.argmin(r)), int(np.argmax(r))
-    a, b = float(leg.opt.get("inner") or 0), float(leg.opt.get("outer") or 0)
+    a, b = float(leg.opt.get("inner") or 0), float(leg.opt.get("wall") or 0)
     if a and b:
         ok = r[lo] >= a + od / 2 and r[hi] <= b - od / 2
         _say(leg, "length", "ok" if ok else "fail", f"{float(leg.opt['length']):.0f} mm in {P[lo]['turns']:.1f} to {P[hi]['turns']:.1f} turns: radius {r[lo]:.0f} to {r[hi]:.0f} mm. Room from {a:.0f} to {b:.0f}", value=round(min(r[lo] - a - od / 2, b - od / 2 - r[hi]), 1), limit=0, unit="mm", pose=lo if r[lo] < a + od / 2 else hi, how="formula", fix="" if ok else "Another length or number of turns")
     else:
-        _say(leg, "length", "unknown", "A wound cable needs the radii it has to stay between", how="", fix="`inner` and `outer`")
+        _say(leg, "length", "unknown", "A wound cable needs the radii it has to stay between", how="", fix="`inner` and `wall`")
     bend_say(float(r[lo]), lo, None, "formula")
     _say(leg, "twist", "ok", "It opens and closes as a clock spring, so it bends and hardly twists", value=0, unit="degrees for each metre", how="formula")
 
@@ -1356,13 +1362,13 @@ class Result:
         c = self.cables()
         n = lambda s: sum(q["status"] == s for q in c)
         return {"schema": 1, "cables": c, "missing": self.missing, "problems": self.problems, "counts": {"cables": len(c), **{s: n(s) for s in ORDER}, "forgotten": len(self.missing)},
-                "looked_at": {"model": self.scene, "runs": [r.name for r in self.machine.runs], "poses": sum(len(l.poses) for l in self.legs)}, "how": HOW}
+                "said_to_stay": self.machine.d.get("stays") or {}, "looked_at": {"model": self.scene, "runs": [r.name for r in self.machine.runs], "poses": sum(len(l.poses) for l in self.legs)}, "how": HOW}
 
 
 HOW = {
     "solved": "The shape of a free or flat loop: bending, twist, weight and length of a rod between its two clips, followed from pose to pose",
     "formula": "Drag chains, drums, spiral cables, how full a chain is, years from strokes",
-    "assumed": "Where no data sheet is named: bend radius ten times the thickest wire, 90 degrees of twist for each metre, stiffness from sliding strands and insulation",
+    "assumed": "Where no data sheet is named: bend radius ten times the thickest wire, as much twist as shears the jacket by half a percent, stiffness from sliding strands and insulation",
     "not_checked": "Friction, wires that take a set, loops that swing when the machine brakes, what a hand does to a cable, and a cable that starts inside a solid part",
 }
 

@@ -269,13 +269,13 @@ def test_a_route_follows_the_named_part(tmp_path):
 
 
 def test_wound_round_an_axis(tmp_path):
-    c = cable(path=[{"on": "world", "at": [80, 0, 0], "tie": "clip", "plug_slack": 20, "then": {"kind": "wound", "length": 1645, "turns": 3, "inner": 70, "outer": 110}}, {"on": "arm", "at": [80, 0, 40], "tie": "clip", "plug_slack": 20}], cut={"length": 2500, "fixed": 400})
+    c = cable(path=[{"on": "world", "at": [80, 0, 0], "tie": "clip", "plug_slack": 20, "then": {"kind": "wound", "length": 1645, "turns": 3, "inner": 70, "wall": 110}}, {"on": "arm", "at": [80, 0, 40], "tie": "clip", "plug_slack": 20}], cut={"length": 2500, "fixed": 400})
     r = cb.run(project(tmp_path, [c]))
     assert state(r, "length") == "ok" and state(r, "bend") == "ok" and state(r, "cut") == "ok"
     p = [x["radius"][0] for x in r.legs[0].poses]
     assert min(p) == pytest.approx(1645 / 2 / math.pi / 3.25, rel=1e-3) and max(p) == pytest.approx(1645 / 2 / math.pi / 2.75, rel=1e-3)
     c["cut"]["fixed"] = 900
-    c["path"][0]["then"]["outer"] = 90
+    c["path"][0]["then"]["wall"] = 90
     r = cb.run(project(tmp_path, [c]))
     assert state(r, "length") == "fail" and state(r, "cut") == "fail"
 
