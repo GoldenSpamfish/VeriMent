@@ -616,6 +616,7 @@ class Leg:
     poses: List[Dict[str, Any]] = field(default_factory=list)   # {label, t, values, A, B (4x4), points (in A's frame), radius, ...}
     checks: List[Dict[str, Any]] = field(default_factory=list)
     problem: str = ""
+    rod: Any = None                                             # rod(pose, how many times as stiff): the cable with what it rests on
 
     @property
     def name(self) -> str:
@@ -832,6 +833,14 @@ def solve(M: Machine, leg: Leg) -> None:
             T = M.track(r, carrier, np.array([p["t"] for p in ix])) if ix else None
             for i, p in enumerate(ix):
                 p["S"] = T[i] if T is not None else M.pose(carrier, {})
+
+    def rod_at(p: Dict[str, Any], soft: float) -> Any:
+        """The cable in this pose, with what it rests on, `soft` times as stiff as we think."""
+        R, S = p["A"][:3, :3].T, p.get("S", I4)
+        on = None if not rest else (_apply(np.linalg.inv(p["A"]) @ S, np.asarray(rest[0], float)), R @ S[:3, :3] @ np.asarray(rest[1], float))
+        return cr.Rod(L, d["ei"] * soft, d["weight"], gj=d["ei"] * soft * float(leg.cable.get("twist_stiffness") or 0.5), od=d["od"], down=R @ cr.DOWN, flat=flat, rests_on=on)
+
+    leg.rod = rod_at
     bulge = _vec(leg.opt.get("bulge"))
     done: Dict[Any, Any] = {}
     shape, prev = None, None
@@ -843,15 +852,14 @@ def solve(M: Machine, leg: Leg) -> None:
         if key in done and p["run"]:
             shape = done[key]
         else:
-            rod = cr.Rod(L, d["ei"], d["weight"], gj=d["ei"] * float(leg.cable.get("twist_stiffness") or 0.5), od=d["od"], down=down, flat=flat,
-                         rests_on=None if not rest else (_apply(np.linalg.inv(p["A"]) @ p.get("S", I4), np.asarray(rest[0], float)), p["A"][:3, :3].T @ p.get("S", I4)[:3, :3] @ np.asarray(rest[1], float)))
+            rod = leg.rod(p, 1.0)
             if shape is None:
                 shape = rod.start(a0, wa, b, tb, bulge=bulge)
                 u0, v0 = shape.sides[0], X[:3, :3].T @ shape.sides[1]  # marks that ride on the two groups
             else:
                 shape = rod.follow(shape, a0, wa, b, tb, (u0, X[:3, :3] @ v0))
             done[key] = shape
-        p.update(points=shape.points, radius=shape.radius, twist=shape.twist_deg, pull=shape.pull, force=p["A"][:3, :3] @ shape.force_b, moment=p["A"][:3, :3] @ shape.moment_b, off=shape.left, jumped=shape.jumped)
+        p.update(points=shape.points, radius=shape.radius, twist=shape.twist_deg, pull=shape.pull, force=p["A"][:3, :3] @ shape.force_b, moment=p["A"][:3, :3] @ shape.moment_b, off=shape.left, jumped=shape.jumped, shape=shape)
     leg.poses = todo
 
 
@@ -1356,16 +1364,13 @@ def _pairs(L: List[Leg], M: Machine, rules: Dict[str, Any]) -> None:
 def _sense(M: Machine, leg: Leg) -> None:
     """How much the answer hangs on a stiffness nobody measured: the worst pose again, two and a half times softer and stiffer."""
     k = next((c["pose"] for c in leg.checks if c["id"] == "bend" and c["pose"] is not None), None)
-    if leg.kind not in ("loop", "flat") or k is None or leg.cable.get("ei") or not leg.poses:
+    if leg.kind not in ("loop", "flat") or k is None or leg.cable.get("ei") or not leg.poses or "shape" not in leg.poses[k]:
         return
     p = leg.poses[k]
-    X = np.linalg.inv(p["A"]) @ p["B"]
-    wa, wb = cr.unit(_vec(leg.a["way"])), X[:3, :3] @ cr.unit(_vec(leg.b["way"]))
     got = []
     for f in (0.4, 2.5):
-        r = cr.Rod(float(leg.opt["length"]), leg.data["ei"] * f, leg.data["weight"], gj=0, od=leg.data["od"], down=p["A"][:3, :3].T @ cr.DOWN)
-        s = cr.Shape(p["points"], (_vec(leg.a["at"]), wa, _apply(X, _vec(leg.b["at"])), wb), (cr.across(wa), cr.across(wb)), p["radius"], 0, 0, np.zeros(3), np.zeros(3), 0, 0)
-        got.append(float(r.follow(s, *s.ends, s.sides).radius.min()))
+        s = p["shape"]
+        got.append(float(leg.rod(p, f).follow(s, *s.ends, s.sides).radius.min()))
     for c in leg.checks:
         if c["id"] == "bend" and c["pose"] == k:
             lo, hi = min(got), max(got)

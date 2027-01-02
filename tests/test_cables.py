@@ -317,3 +317,12 @@ def test_a_kink_between_two_ties_on_one_part(tmp_path):
         assert (state(r, "bend") != "fail") is good
         if at[2]:  # a quarter circle of 40: the curve comes within a tenth of it
             assert next(q for q in r.legs[0].checks if q["id"] == "bend")["value"] == pytest.approx(40, rel=0.1)
+
+
+def test_softer_or_stiffer_keeps_what_the_loop_rests_on(tmp_path):
+    """The retry with another stiffness has the same floor under the loop, so a light cable keeps nearly the same bend."""
+    k = cable(length=300.0)
+    k["path"][0]["then"].update(rests_on=[[0, 0, -75], [0, 0, 1]], touches=["Table"], touches_why="it lies on a tray")
+    c = next(q for q in cb.run(project(tmp_path, [k])).legs[0].checks if q["id"] == "bend")
+    lo, hi = c["range"]
+    assert lo - 1 <= c["value"] <= hi + 1 and hi < 1.15 * lo
