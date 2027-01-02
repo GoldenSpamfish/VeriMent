@@ -44,6 +44,7 @@ Kinds of `then`, the piece to the next place:
     contacts pins that meet. No cable crosses
     tied     both ends on the same group. With `at` at both, the straight piece between them is checked against everything that moves past it
 Also for `then`: rests_on: [[x, y, z], [0, 0, 1]] a surface it may lie on (rests_with: the group that carries it). touches: [Part_*] parts it may touch, and why in `touches_why`.
+bend: {times: 5, from: ...} the smallest bend of this piece as a multiple of each cable's diameter, where it hardly moves and the sheet has a number for cables that lie still.
 A place can have `feels: {force: 0.2, moment: 10, what: Force sensor}`: how much the cable's own pull may change there, in N and N mm.
 `stand_ins: [{name, on, box: [[x, y, z], [x, y, z]]}]` are brackets and rooms not drawn in CAD yet. They count as bodies.
 
@@ -959,6 +960,9 @@ def judge(M: Machine, leg: Leg, B: Optional[Bodies], where: Dict[str, str], rule
             _say(leg, "gap", "assumed", "Nobody gave its route, so nothing says what moves past it", how="", fix="`at` at both ends")
         return
     inside = [_limits({**c, **q, "what": q.get("what") or ""}, q) for q in _list(c.get("parts"))] or [_limits(c, c)]
+    lies = o.get("bend") if isinstance(o.get("bend"), dict) else {}
+    if lies.get("times"):
+        inside = [{**x, "bend": float(lies["times"]) * x["od"], "bend_from": lies.get("from")} if float(lies["times"]) * x["od"] < x["bend"] else x for x in inside]
 
     def bend_say(r: float, k: Optional[int], at: Any, how: str) -> None:
         for x in inside:
@@ -1050,7 +1054,7 @@ def _limits(c: Dict[str, Any], own: Dict[str, Any]) -> Dict[str, Any]:
     d = lambda k: c.get(k) if isinstance(c.get(k), dict) else {"min": c.get(k), "max": c.get(k)} if c.get(k) else {}
     b, t, l = d("bend"), d("twist"), d("life")
     return {"what": str(c.get("what") or "") if own is not c else "", "bend": float(b.get("min") or 0) or 10 * data["thickest"], "bend_from": b.get("from") if b.get("min") else None, "twist": float(t.get("max") or 0) or round(math.degrees(SHEAR / (data["thickest"] / 2)) * 1000), "twist_from": t.get("from") if t.get("max") else None,
-            "strokes": float(l.get("strokes") or 0), "life_from": l.get("from"), "strand": data["strand"] or 0.13}
+            "strokes": float(l.get("strokes") or 0), "life_from": l.get("from"), "strand": data["strand"] or 0.13, "od": data["thickest"]}
 
 
 def _wound(leg: Leg, bend_say: Any) -> None:
