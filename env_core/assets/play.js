@@ -43,6 +43,8 @@
     bar.append(btn('⏮', 'Step before', () => jump(step - (now > D.steps[step].t + rate ? 0 : 1))), play, btn('⏭', 'Next step', () => jump(step + 1)), seekR, time, fast);
     bridge.host.append(bar);
     let D = null; let vp = null; let tracks = []; let shown = []; let now = 0; let rate = 10; let running = false; let last = 0; let step = -1;
+    let soft = null; // cables that bend with the run: soft.js
+    const bendy = (v) => { const S = window.__VERIMENT_SOFT__; if (soft && soft.vp !== v) { soft.it.remove(); soft = null; } if (!soft && S && D.soft && D.soft.length) soft = { vp: v, it: S.attach(v, D.soft, bridge.host) }; };
 
     function tell() { fast.textContent = `${rate}×`; if (D) time.textContent = `${clock(now)} / ${clock(D.seconds)}`; }
     function find() {
@@ -64,9 +66,11 @@
 
     function seek(t) {
       if (!D || !find()) return;
+      bendy(vp);
       now = Math.max(0, Math.min(D.seconds, t));
       for (const x of tracks) { x.at = at(x.keys, now, x.at); const m = pose(x.keys, now, x.at); for (const r of x.recs) { r.wrapper.position.set(m[0], m[1], m[2]); r.wrapper.quaternion.set(m[3], m[4], m[5], m[6]); } }
       for (const x of shown) { x.at = at(x.keys, now, x.at); const yes = now < x.keys[0][0] ? true : !!x.keys[x.at][1]; for (const r of x.recs) see(r, yes); }
+      if (soft) soft.it.seek(now);
       if (vp._selectedMarker) vp._selectedMarker.visible = false;
       if (vp._activeClipPlanes && vp._activeClipPlanes.length) vp._syncSectionCapAndStencils();
       seekR.value = now / D.seconds; tell();
@@ -80,9 +84,9 @@
 
     return {
       /** Open a run at its start. Again after the model is drawn anew, it goes on from the same moment. */
-      open(d, speed) { const same = d === D; if (!same) { stop(); D = d; now = 0; step = -1; mine = false; rate = RATES.includes(speed) ? speed : 10; } tracks = []; bar.hidden = false; seek(now); },
+      open(d, speed) { const same = d === D; if (!same) { stop(); if (soft) { soft.it.remove(); soft = null; } D = d; now = 0; step = -1; mine = false; rate = RATES.includes(speed) ? speed : 10; } tracks = []; bar.hidden = false; seek(now); },
       close() {
-        if (!D) return; stop(); bar.hidden = true;
+        if (!D) return; stop(); bar.hidden = true; if (soft) { soft.it.remove(); soft = null; }
         if (vp && vp === bridge.vp()) { for (const x of tracks) for (const r of x.recs) { r.wrapper.position.set(0, 0, 0); r.wrapper.quaternion.set(0, 0, 0, 1); } for (const x of shown) for (const r of x.recs) see(r, true); }
         D = null; tracks = []; shown = []; step = -1;
       },

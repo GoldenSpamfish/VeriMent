@@ -74,6 +74,15 @@ _BUILTIN_SOLVERS: Tuple[Tuple[str, str, Tuple[str, ...], Tier, Optional[str], bo
         "Computes harness voltage drop, wire heating, ampacity margins, and fuse coordination from CAD wire lengths.",
     ),
     (
+        "moving_cables",
+        "solvers.moving_cables",
+        ("mech.moving_cables",),
+        Tier.T1_LIVE_GEOM,
+        None,
+        False,
+        "Shape, bend, twist, pull, room and life of every cable that crosses a moving joint, and which ones nobody wrote down.",
+    ),
+    (
         "requirements_integrity",
         "solvers.integrity_audit",
         ("sys.requirements_integrity",),

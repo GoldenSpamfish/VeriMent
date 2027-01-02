@@ -149,7 +149,7 @@ details.mdFold2>summary{padding:14px 18px;cursor:pointer;color:var(--ink2);borde
   const PLAIN = {
     'sys.requirements_integrity': 'Requirements locked', 'sys.independent_adversarial_critic': 'Independent review', 'sys.artifact_provenance_and_consistency': 'Reports match the design',
     'sys.adversarial_stress_suite': 'Worst-case combinations', 'mech.retention_graph': 'Parts held in place', 'mech.thin_wall_sharp_edges': 'Thin walls and sharp edges',
-    'mech.sketch_hygiene': 'Sketches fully defined', 'mech.fillets': 'Fillets and corners', 'mech.dfm_lint': 'Printable as drawn', 'mech.mate_continuity': 'Fasteners line up', 'mech.assembly_sequence': 'Can be put together',
+    'mech.sketch_hygiene': 'Sketches fully defined', 'mech.fillets': 'Fillets and corners', 'mech.dfm_lint': 'Printable as drawn', 'mech.mate_continuity': 'Fasteners line up', 'mech.moving_cables': 'Cables that move', 'mech.assembly_sequence': 'Can be put together',
     'mech.tolerance_stackup': 'Fits with real tolerances', 'mech.fea_static_contact': 'Strength under load', 'mech.fea_heavy_modal': 'Vibration', 'mech.parametric_adapt': 'Survives size changes',
     'mech.seam_protrusion_and_macro_audit': 'Seams and protrusions', 'elec.kicad_erc_drc': 'Schematic and board rules', 'elec.conducted_emi_spice': 'Power noise and surges',
     'elec.harness_power_flow': 'Harness current and fuses', 'elec.pcb_3d_em_si': 'Board signal quality', 'elec.pcb_power_thermal': 'Board heat and voltage drop', 'elec.pcb_mechanical_envelope': 'Boards fit the CAD',

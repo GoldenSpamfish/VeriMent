@@ -198,6 +198,8 @@ class SolverRegistry:
         lock_fp = design.manifest_path.parent / "requirements.lock.json"
         if lock_fp.exists():
             tracked_files.append(lock_fp)
+        # Wiring, recorded runs and the cable list decide mech.moving_cables
+        tracked_files += [design.project_root / "cables.yaml", *sorted((design.project_root / "views").glob("*.yaml")), *sorted((design.project_root / "views").glob("*.play.json"))]
         mech = design.mechanical or {}
         if "assembly_sc" in mech:
             tracked_files.append(design.resolve_path(mech["assembly_sc"]))

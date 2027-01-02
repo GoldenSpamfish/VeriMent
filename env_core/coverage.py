@@ -191,6 +191,17 @@ def load_design_blueprint(design: DesignIR) -> List[Dict[str, Any]]:
                 "rationale": "Verifies thrust, efficiency, cavitation margin, blade/pin stress, and Blevins submerged added-mass resonance.",
             }])
 
+    # Anything that moves and has wires needs its cables checked, whatever else the project grades
+    from env_core import cables
+
+    try:
+        moves = cables.moves_anything(design.project_root)
+    except cables.CableError:
+        moves = True
+    if moves:
+        _merge([{"id": "mech.moving_cables", "title": "Cables that move: long enough, not bent, twisted, pulled or pinched, and none forgotten", "discipline": "assembly", "tier": 1, "gate": "gate1_cdr", "required": True,
+                 "rationale": "A cable that crosses a moving joint breaks, catches or pulls its plug out. Nobody has said how the cables of this machine move: env-cables draft"}])
+
     # Promote seam_audit & geometry-extracted PCB physics/EM checks when explicitly configured
     if (design.mechanical or {}).get("seam_audit") and "mech.seam_protrusion_and_macro_audit" in checks:
         checks["mech.seam_protrusion_and_macro_audit"] = {**checks["mech.seam_protrusion_and_macro_audit"], "required": True}
