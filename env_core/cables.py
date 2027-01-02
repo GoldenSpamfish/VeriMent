@@ -1334,6 +1334,8 @@ def _sense(M: Machine, leg: Leg) -> None:
             c["says"] += f" ({lo:.0f} to {hi:.0f} if it is 2.5 times softer or stiffer)"
             if c["status"] == "ok" and lo < float(c["limit"]) - 0.05:
                 c["status"] = "assumed"
+            if lo > 1.5 * float(c["value"]):
+                c["says"] += ". It can lie in two shapes here, and this is the tighter one: say with `bulge` which way the loop goes, and make a clip that decides it"
 
 
 # --- All of it ---------------------------------------------------------------------------------------
