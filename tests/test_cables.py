@@ -259,3 +259,29 @@ def test_draft_asks_and_rooms_are_boxes(tmp_path):
     project(tmp_path, [cable()])
     q = cb.rooms(cb.run(root))[0]
     assert q["on"] == "world" and q["box"][0][2] < -60
+
+
+def test_a_route_follows_the_named_part(tmp_path):
+    """Places given on a part move with its drawing, and a part that is gone is said."""
+    d = {"cables": [{"id": "K", "path": [{"on": "world", "at": {"part": "Plate", "spot": [1, 0.5, 0], "off": [2, 0, 0]}}, {"on": "world", "at": {"part": "Door"}}]}]}
+    lost = cb.places(d, {"Plate": (np.zeros(3), np.array([10.0, 20, 30]))})
+    assert d["cables"][0]["path"][0]["at"] == [12, 10, 0] and len(lost) == 1 and "Door" in lost[0]
+
+
+def test_wound_round_an_axis(tmp_path):
+    c = cable(path=[{"on": "world", "at": [80, 0, 0], "tie": "clip", "plug_slack": 20, "then": {"kind": "wound", "length": 1645, "turns": 3, "inner": 70, "outer": 110}}, {"on": "arm", "at": [80, 0, 40], "tie": "clip", "plug_slack": 20}], cut={"length": 2500, "fixed": 400})
+    r = cb.run(project(tmp_path, [c]))
+    assert state(r, "length") == "ok" and state(r, "bend") == "ok" and state(r, "cut") == "ok"
+    p = [x["radius"][0] for x in r.legs[0].poses]
+    assert min(p) == pytest.approx(1645 / 2 / math.pi / 3.25, rel=1e-3) and max(p) == pytest.approx(1645 / 2 / math.pi / 2.75, rel=1e-3)
+    c["cut"]["fixed"] = 900
+    c["path"][0]["then"]["outer"] = 90
+    r = cb.run(project(tmp_path, [c]))
+    assert state(r, "length") == "fail" and state(r, "cut") == "fail"
+
+
+def test_each_cable_in_a_bundle_has_its_own_limits(tmp_path):
+    c = cable(parts=[{"what": "Wires", "wires": [{"count": 2, "od": 1.4, "gauge": "22 AWG"}], "bend": {"min": 10, "from": "sheet"}}, {"what": "USB", "od": 5.5, "bend": {"min": 69, "from": "sheet"}}])
+    del c["wires"], c["bend"]
+    b = {q["says"].split(":")[0]: q["status"] for q in cb.run(project(tmp_path, [c])).legs[0].checks if q["id"] == "bend"}
+    assert b == {"Wires": "ok", "USB": "fail"}

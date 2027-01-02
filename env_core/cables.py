@@ -1,7 +1,9 @@
 """Cables, hoses and ribbons that cross something that moves: `cables.yaml`, beside `system.yaml`.
 
 It has its own file because it is long, the person who wires the machine edits it, and `system.yaml` holds what the machine must do.
-Places are in mm on the drawn assembly. A group is everything that moves together.
+Places are in mm on the drawn assembly. Better than numbers: `at: {part: Base_Plate, spot: [1, 0.5, 1], off: [5, 0, 0]}`, a spot of a
+named part's box (0 is its low side, 1 its high side) and mm from there. Then the route follows when the part is drawn anew, and a part that is
+gone is reported. A group is everything that moves together.
 
     runs:                                     # recorded runs the machine really makes (env_core/play.py)
       - {file: views/build.play.json, per_day: 24}
@@ -20,6 +22,8 @@ Places are in mm on the drawn assembly. A group is everything that moves togethe
         what: Motor power and bus
         harnesses: [T01, T02]                 # from the wiring view
         wires: [{count: 4, od: 1.42, gauge: 22 AWG, jacket: FEP}]     # or od, weight_g_m and ei (N mm2) of the whole cable
+        parts: [{what: USB cable, od: 5.5, bend: {...}, twist: {...}, life: {...}}]   # several cables in one bundle, each with its own limits
+        cut: {length: 3500, fixed: 1200}      # mm as bought, and what lies still outside the path. Then the sum is checked too
         sleeve: 0.5                           # wall, mm
         bend: {min: 20, from: "igus CF9 page 88, moving 5 x d"}       # mm, in moving use. Without `from` it counts as assumed
         twist: {max: 90, from: ...}           # degrees for each metre
@@ -34,10 +38,11 @@ Kinds of `then`, the piece to the next place:
     flat     the same, kept in one plane by two sides: {length, normal: [0, 1, 0], room: 20}
     chain    drag chain: {length, radius, inner: [width, height], outer: height, pitch, out: [0, 0, 1], unsupported: 800, strokes, part, from}
     drum     wound on a drum: {radius, length (what the store holds), from}
+    wound    lies in turns round the axis and opens and closes as a clock spring: {length, turns, inner, outer}: turns with the axis in the middle, radii it has to stay between
     coil     spiral cable: {relaxed, longest, from}
     contacts pins that meet. No cable crosses
     tied     both ends on the same group: nothing moves. Needs no numbers
-Also for `then`: rests_on: [[x, y, z], [0, 0, 1]] a surface it may lie on. touches: [Part_*] parts it may touch, and why in `touches_why`.
+Also for `then`: rests_on: [[x, y, z], [0, 0, 1]] a surface it may lie on (rests_with: the group that carries it). touches: [Part_*] parts it may touch, and why in `touches_why`.
 A place can have `feels: {force: 0.2, moment: 10, what: Force sensor}`: how much the cable's own pull may change there, in N and N mm.
 `stand_ins: [{name, on, box: [[x, y, z], [x, y, z]]}]` are brackets and rooms not drawn in CAD yet. They count as bodies.
 
@@ -64,7 +69,7 @@ from env_core import cable_rod as cr
 
 FILE = "cables.yaml"
 WORLD = "world"
-KINDS = ("loop", "flat", "chain", "drum", "coil", "contacts", "tied")
+KINDS = ("loop", "flat", "chain", "drum", "wound", "coil", "contacts", "tied")
 POWERED = re.compile(r"(servo|stepper|motor|switch|sensor|camera|cam_|_cam$|oak|light_?bar|lamp|led_|_led|laser|fan_|_fan|pump|solenoid|valve|heater|barrier|encoder|load_?cell|gauge|xl330|xl430|nema|contact_)", re.I)
 ORDER = ("ok", "assumed", "unknown", "fail")
 # Young's modulus in MPa and weight in g/cm3. Typical values, so every stiffness made from them is an estimate
@@ -117,6 +122,40 @@ class Group:
     carried: str = ""
     nothing: str = ""
     problems: List[str] = field(default_factory=list)
+
+
+def places(d: Dict[str, Any], boxes: Dict[str, Tuple[np.ndarray, np.ndarray]]) -> List[str]:
+    """Turn every `{part, spot, off}` into numbers, from the box of the drawn part. -> what could not be found"""
+    lost: List[str] = []
+
+    def put(v: Any, where: str) -> Any:
+        if not isinstance(v, dict) or "part" not in v:
+            return v
+        b = boxes.get(str(v["part"]))
+        if b is None:
+            lost.append(f"{where} sits on {v['part']}, and no part is called that")
+            return None
+        spot, off = _vec(v.get("spot") or [0.5, 0.5, 0.5]), _vec(v.get("off") or [0, 0, 0])
+        if spot is None or off is None:
+            lost.append(f"{where}: `spot` and `off` are three numbers each")
+            return None
+        return [round(float(x), 2) for x in b[0] + (b[1] - b[0]) * spot + off]
+
+    for c in _list(d.get("cables")):
+        for p in _list(c.get("path")) if isinstance(c, dict) else []:
+            if isinstance(p, dict):
+                p["at"] = put(p.get("at"), str(c.get("id")))
+                t = p.get("then")
+                if isinstance(t, dict):
+                    for k in ("middle",):
+                        if k in t:
+                            t[k] = put(t[k], str(c.get("id")))
+                    if isinstance(t.get("rests_on"), list) and t["rests_on"]:
+                        t["rests_on"] = [put(t["rests_on"][0], str(c.get("id"))), *t["rests_on"][1:]]
+    for s in _list(d.get("stand_ins")):
+        if isinstance(s, dict) and isinstance(s.get("box"), list):
+            s["box"] = [put(v, str(s.get("name"))) for v in s["box"]]
+    return list(dict.fromkeys(lost))
 
 
 def groups(root: Path, d: Dict[str, Any]) -> Dict[str, Group]:
@@ -179,6 +218,11 @@ def _gauge(v: Any) -> Optional[int]:
 
 def bundle(c: Dict[str, Any]) -> Dict[str, Any]:
     """Diameter, weight and stiffness of a cable, and what of it is an estimate."""
+    if _list(c.get("parts")):
+        q = [bundle({**p, "id": c.get("id")}) for p in c["parts"]]
+        od = float(c.get("od") or 0) or (q[0]["od"] if len(q) == 1 else 1.15 * math.sqrt(sum(x["od"] ** 2 for x in q) / 0.78)) + 2 * float(c.get("sleeve") or 0)
+        return {"od": od, "weight": sum(x["weight"] for x in q) * (1.1 if c.get("sleeve") else 1), "g_m": sum(x["g_m"] for x in q), "ei": float(c.get("ei") or 0) or sum(x["ei"] for x in q) * (1.2 if c.get("sleeve") else 1),
+                "guess": list(dict.fromkeys(g for x in q for g in x["guess"])), "strand": max(x["strand"] for x in q), "thickest": max(x["od"] for x in q)}
     od, area, mass, stiff, thickest, guess, strand = float(c.get("od") or 0), 0.0, 0.0, 0.0, 0.0, [], 0.0
     for w in _list(c.get("wires")):
         n, d = int(w.get("count") or 1), float(w.get("od") or 0)
@@ -200,7 +244,7 @@ def bundle(c: Dict[str, Any]) -> Dict[str, Any]:
     if od <= 0:
         raise CableError(f"{c.get('id')}: give its `wires` or its `od`")
     w = float(c["weight_g_m"]) / 1000 if c.get("weight_g_m") else mass * (1.1 if c.get("sleeve") else 1.0) or 1.6 * math.pi / 4 * od * od * 1e-3
-    ei = float(c["ei"]) if c.get("ei") else stiff * (1.5 if c.get("sleeve") else 1.0) or 30 * math.pi / 64 * od**4 * 3
+    ei = float(c["ei"]) if c.get("ei") else stiff * (1.5 if c.get("sleeve") else 1.0) or 20 * math.pi / 64 * od**4 * 2  # a soft jacket, and as much again from what is in it
     if not c.get("ei"):
         guess.append("its stiffness is estimated from strands that slide and the insulation")
     return {"od": od, "weight": w * 1e-3 * cr.G, "g_m": w * 1000, "ei": ei, "guess": guess, "strand": strand, "thickest": thickest or od}
@@ -514,6 +558,10 @@ def scene_file(root: Path, d: Dict[str, Any]) -> Optional[Path]:
     return None
 
 
+def _box(t: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    return t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)
+
+
 def read_bodies(M: Machine, scene: Optional[Path]) -> Tuple[Bodies, List[str], Dict[str, str]]:
     """Every drawn body in the group that moves it. -> bodies, all names, {body: group}"""
     from env_core.motion import _triangles
@@ -531,11 +579,16 @@ def read_bodies(M: Machine, scene: Optional[Path]) -> Tuple[Bodies, List[str], D
         for b, i in r.parts.items():
             where.setdefault(b, lead.get(i, f"run:{i}"))
     hide = [str(x) for x in _list(M.d.get("not_there"))]
+    boxes = {}
     for b in data:
+        t = _triangles(b)
+        if len(t):
+            boxes[b["name"]] = _box(t)
         if not any(fnmatchcase(b["name"], q) for q in hide):
-            B.add(where.get(b["name"], WORLD), b["name"], _triangles(b))
+            B.add(where.get(b["name"], WORLD), b["name"], t)
+    M.problems += places(M.d, boxes)
     for s in _list(M.d.get("stand_ins")):
-        if isinstance(s, dict) and isinstance(s.get("box"), list):
+        if isinstance(s, dict) and isinstance(s.get("box"), list) and all(_vec(v) is not None for v in s["box"]):
             B.add(str(s.get("on") or WORLD), str(s.get("name")), box_tri(*s["box"]))
             names.append(str(s.get("name")))
     return B, names, where
@@ -665,6 +718,10 @@ def _u_shape(a: np.ndarray, b: np.ndarray, way: np.ndarray, out: np.ndarray, L: 
     return np.array(p), float(left)
 
 
+def _angle(R: np.ndarray, w: np.ndarray) -> float:
+    return math.atan2(float(np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]]) @ w) / 2, (float(np.trace(R)) - 1) / 2)
+
+
 def solve(M: Machine, leg: Leg) -> None:
     """The shape of the piece in every pose. Shapes are kept in the frame of the end they start from."""
     if leg.problem or leg.kind in ("tied", "contacts", "drum", "coil"):
@@ -715,6 +772,31 @@ def solve(M: Machine, leg: Leg) -> None:
             p.update(twist=0.0, pull=0.0, force=np.zeros(3), moment=np.zeros(3), off=0.0, jumped=0.0)
         leg.poses = todo
         return
+    if leg.kind == "wound":
+        ax = [x for x in M.axes(gb) + M.axes(ga) if (x in M.axes(gb)) != (x in M.axes(ga))]
+        n, Lw = float(leg.opt.get("turns") or 0), L
+        if len(ax) != 1 or M.G[ax[0]].joint["kind"] != "turn" or not n or not Lw:
+            leg.problem = "a wound cable needs `length` and `turns`, and one axis that turns between its ends"
+            return
+        j = M.G[ax[0]].joint
+        w, c, (lo, hi) = j["way"], j["at"], j["travel"]
+        sign = -1.0 if leg.opt.get("back") else 1.0
+        for p in todo:
+            X = np.linalg.inv(p["A"]) @ p["B"]
+            v = math.degrees(_angle(X[:3, :3], w)) if p["run"] else p["values"][ax[0]]
+            v = min((v + k * 360 for k in (-1, 0, 1)), key=lambda q: max(lo - q, q - hi, 0))
+            turns = n + sign * (v - (lo + hi) / 2) / 360
+            r = Lw / (2 * math.pi * turns)
+            b = _apply(X, b0)
+            u0 = a0 - c - w * ((a0 - c) @ w)
+            u0 = u0 / max(np.linalg.norm(u0), 1e-9)
+            f = np.linspace(0, 1, 90)[:, None]
+            a = 2 * math.pi * turns * f * sign
+            p["points"] = c + w * ((a0 - c) @ w + ((b - a0) @ w) * f) + r * (np.cos(a) * u0 + np.sin(a) * np.cross(w, u0))
+            p["radius"] = np.full(90, r)
+            p.update(twist=0.0, pull=0.0, force=np.zeros(3), moment=np.zeros(3), off=0.0, jumped=0.0, turns=turns)
+        leg.poses = todo
+        return
     d = leg.data
     rest, flat = leg.opt.get("rests_on"), None
     if leg.kind == "flat":
@@ -723,6 +805,15 @@ def solve(M: Machine, leg: Leg) -> None:
             leg.problem = "a flat loop needs `normal`, the way across its plane"
             return
         flat = (_vec(leg.opt.get("middle")) if _vec(leg.opt.get("middle")) is not None else a0, n, max(0.0, float(leg.opt.get("room") or d["od"]) / 2 - d["od"] / 2))
+    carrier = str(leg.opt.get("rests_with") or WORLD)
+    if rest and carrier != WORLD:
+        for p in todo:
+            p["S"] = M.pose(carrier, p["values"] or {})
+        for r in M.runs:
+            ix = [p for p in todo if p["run"] is r]
+            T = M.track(r, carrier, np.array([p["t"] for p in ix])) if ix else None
+            for i, p in enumerate(ix):
+                p["S"] = T[i] if T is not None else M.pose(carrier, {})
     bulge = _vec(leg.opt.get("bulge"))
     done: Dict[Any, Any] = {}
     shape, prev = None, None
@@ -735,7 +826,7 @@ def solve(M: Machine, leg: Leg) -> None:
             shape = done[key]
         else:
             rod = cr.Rod(L, d["ei"], d["weight"], gj=d["ei"] * float(leg.cable.get("twist_stiffness") or 0.5), od=d["od"], down=down, flat=flat,
-                         rests_on=None if not rest else (_apply(np.linalg.inv(p["A"]), np.asarray(rest[0], float)), p["A"][:3, :3].T @ np.asarray(rest[1], float)))
+                         rests_on=None if not rest else (_apply(np.linalg.inv(p["A"]) @ p.get("S", I4), np.asarray(rest[0], float)), p["A"][:3, :3].T @ p.get("S", I4)[:3, :3] @ np.asarray(rest[1], float)))
             if shape is None:
                 shape = rod.start(a0, wa, b, tb, bulge=bulge)
                 u0, v0 = shape.sides[0], X[:3, :3].T @ shape.sides[1]  # marks that ride on the two groups
@@ -760,7 +851,27 @@ def _say(leg: Leg, cid: str, status: str, says: str, *, value: Any = None, limit
     leg.checks.append({"id": cid, "status": status, "says": says, "value": value, "limit": limit, "unit": unit, "pose": pose, "when": _label(leg.poses[pose]) if pose is not None and leg.poses else "", "at": None if at is None else [round(float(x), 1) for x in at], "how": how, "fix": fix})
 
 
-NAMES = {"entry": "Written down", "length": "Long enough", "loop": "Loop stays clear", "bend": "Bend", "twist": "Twist", "plug": "No pull at the plugs", "gap": "Room to everything", "pinch": "Nothing closes on it", "chain": "Drag chain", "life": "Life", "force": "Push on what feels it", "cables": "Room to other cables"}
+def _cut(L: List[Leg]) -> None:
+    """Is the cable as bought long enough for its whole way: loops, pieces that are tied down, both plugs, and what lies still elsewhere?"""
+    by: Dict[int, List[Leg]] = {}
+    for l in L:
+        by.setdefault(id(l.cable), []).append(l)
+    for ls in by.values():
+        cut = ls[0].cable.get("cut")
+        cuts = [cut] if isinstance(cut, dict) else _list(cut)
+        if not cuts or any(l.problem for l in ls):
+            continue
+        need = sum(float(p.get("plug_slack") or 0) for p in (ls[0].a, ls[-1].b))
+        for l in ls:
+            a, b = _vec(l.a.get("at")), _vec(l.b.get("at"))
+            need += float(l.opt.get("length") or 0) or (1.1 * float(np.linalg.norm(a - b)) if a is not None and b is not None else 0)
+        for q in cuts:
+            have, still = float(q.get("length") or 0), float(q.get("fixed") or 0)
+            ok = have >= need + still
+            _say(ls[0], "cut", ("assumed" if q.get("assumed") else "ok") if ok else "fail", (f"{q['what']}: " if q.get("what") else "") + f"{have:.0f} mm as bought. {need:.0f} on the moving way and {still:.0f} that lie still" + (f": {have - need - still:.0f} left" if ok else f": {need + still - have:.0f} too short"), value=round(have - need - still), limit=0, unit="mm", how="added up", fix="" if ok else f"At least {math.ceil((need + still) / 100) * 100} mm")
+
+
+NAMES = {"cut": "Length as bought", "entry": "Written down", "length": "Long enough", "loop": "Loop stays clear", "bend": "Bend", "twist": "Twist", "plug": "No pull at the plugs", "gap": "Room to everything", "pinch": "Nothing closes on it", "chain": "Drag chain", "life": "Life", "force": "Push on what feels it", "cables": "Room to other cables"}
 
 
 def strokes(leg: Leg, M: Machine) -> Tuple[float, str]:
@@ -826,16 +937,13 @@ def judge(M: Machine, leg: Leg, B: Optional[Bodies], where: Dict[str, str], rule
     if leg.kind in ("tied", "contacts"):
         _say(leg, "length", "ok", "Pins meet here, no cable crosses" if leg.kind == "contacts" else "Both ends ride on the same part, so nothing moves", how="read")
         return
-    bend = c.get("bend") if isinstance(c.get("bend"), dict) else {"min": c.get("bend")} if c.get("bend") else {}
-    lim = float(bend.get("min") or 0)
-    sure = "ok" if bend.get("from") else "assumed"
-    if not lim:
-        lim, sure = 10 * d["thickest"], "assumed"
-    limsay = f"{lim:.0f} mm allowed" + ("" if bend.get("from") else ", assumed: no data sheet")
+    inside = [_limits({**c, **q, "what": q.get("what") or ""}, q) for q in _list(c.get("parts"))] or [_limits(c, c)]
 
     def bend_say(r: float, k: Optional[int], at: Any, how: str) -> None:
-        _say(leg, "bend", "fail" if r < lim - 0.05 else sure, f"Tightest bend {min(r, 9999):.0f} mm, {limsay}", value=round(min(r, 9999.0), 1), limit=round(lim, 1), unit="mm", pose=k, at=at, how=how,
-             fix="A longer loop, a wider bend at the clip, or a cable for tighter bends" if r < lim else "")
+        for x in inside:
+            lim, src = x["bend"], x["bend_from"]
+            _say(leg, "bend", "fail" if r < lim - 0.05 else "ok" if src else "assumed", (f"{x['what']}: " if x["what"] else "") + f"Tightest bend {min(r, 9999):.0f} mm, {lim:.0f} mm allowed" + ("" if src else ", assumed: no data sheet"), value=round(min(r, 9999.0), 1), limit=round(lim, 1), unit="mm", pose=k, at=at, how=how,
+                 fix="A longer loop, a wider bend at the clip, or a cable for tighter bends" if r < lim - 0.05 else "")
 
     if leg.kind == "drum":
         R, room = float(o.get("radius") or 0), float(o.get("length") or 0)
@@ -849,7 +957,14 @@ def judge(M: Machine, leg: Leg, B: Optional[Bodies], where: Dict[str, str], rule
         bend_say(R, None, None, "formula")
         _say(leg, "twist", "ok", "A drum bends the cable and doesn't twist it", value=0, unit="degrees for each metre", how="formula")
         _say(leg, "gap", "assumed" if o.get("room_checked") else "unknown", f"Its room is checked elsewhere: {o['room_checked']}" if o.get("room_checked") else "The loop of a drum isn't solved here, and nobody says who checked its room", how="read", fix="" if o.get("room_checked") else "`room_checked`")
-        _life(M, leg, R, math.inf)
+        _life(M, leg, R, math.inf, inside)
+        return
+    if leg.kind == "wound":
+        _wound(leg, bend_say)
+        if B is not None:
+            _gaps(M, leg, B, rules)
+        r = np.array([p["radius"][0] for p in leg.poses])
+        _life(M, leg, float(r.min()), float(r.max()), inside)
         return
     if leg.kind == "coil":
         rel, longest = float(o.get("relaxed") or 0), float(o.get("longest") or 0)
@@ -862,13 +977,13 @@ def judge(M: Machine, leg: Leg, B: Optional[Bodies], where: Dict[str, str], rule
         use = float(rules.get("reserve", 0.1))
         _say(leg, "length", "ok" if far[1] <= longest * (1 - use) else "fail", f"Pulled to {far[1]:.0f} mm at most, {longest:.0f} allowed ({far[0]})", value=round(longest - far[1]), limit=round(longest * use), unit="mm", how="formula")
         _say(leg, "gap", "unknown", "How a spiral cable sags isn't solved", how="", fix="Look at it in the built machine")
-        _life(M, leg, lim, math.inf)
+        _life(M, leg, max(x["bend"] for x in inside), math.inf, inside)
         return
     P = leg.poses
     A0, B0 = _vec(leg.a["at"]), _vec(leg.b["at"])
     L = float(o.get("length"))
     if leg.kind == "chain":
-        _chain(M, leg, lim, rules)
+        _chain(M, leg, rules)
         bend_say(float(o["radius"]), None, None, "formula")
         _say(leg, "twist", "ok", "A chain bends the cable and doesn't twist it", value=0, unit="degrees for each metre", how="formula")
     else:
@@ -888,14 +1003,12 @@ def judge(M: Machine, leg: Leg, B: Optional[Bodies], where: Dict[str, str], rule
         jump = int(np.argmax([p["jumped"] for p in P]))
         if P[jump]["jumped"] > 0.12 * L:
             _say(leg, "loop", "assumed", f"The loop flips over by about {P[jump]['jumped']:.0f} mm in one pose", pose=jump, how="solved", fix="A clip that turns it, or a stiffer sleeve, keeps it on one side")
-        tw = c.get("twist") if isinstance(c.get("twist"), dict) else {}
-        tl, ts = float(tw.get("max") or 0), "ok" if tw.get("from") else "assumed"
-        if not tl:
-            tl, ts = 90.0, "assumed"
         q = np.array([abs(p["twist"]) / (L / 1000) for p in P])
         k = int(np.argmax(q))
-        _say(leg, "twist", "fail" if q[k] > tl else ts, f"Twisted by {abs(P[k]['twist']):.0f} degrees over {L:.0f} mm, {q[k]:.0f} for each metre. {tl:.0f} allowed" + ("" if tw.get("from") else ", assumed"), value=round(float(q[k])), limit=round(tl), unit="degrees for each metre", pose=k, how="solved",
-             fix="Longer, or wound on a drum, or the clips turned so that it starts half way" if q[k] > tl else "")
+        for x in inside:
+            tl, src = x["twist"], x["twist_from"]
+            _say(leg, "twist", "fail" if q[k] > tl else "ok" if src else "assumed", (f"{x['what']}: " if x["what"] else "") + f"Twisted by {abs(P[k]['twist']):.0f} degrees over {L:.0f} mm, {q[k]:.0f} for each metre. {tl:.0f} allowed" + ("" if src else ", assumed"), value=round(float(q[k])), limit=round(tl), unit="degrees for each metre", pose=k, how="solved",
+                 fix="Longer, or wound round the axis, or the clips turned so that it starts half way" if q[k] > tl else "")
         pull = np.array([p["pull"] for p in P])
         k = int(np.argmax(pull))
         most = float(rules.get("pull", 5.0))
@@ -907,7 +1020,30 @@ def judge(M: Machine, leg: Leg, B: Optional[Bodies], where: Dict[str, str], rule
     else:
         _say(leg, "gap", "unknown", "No drawn model to measure against", how="", fix="Open the workbench once, or name the file under `scene:`")
     rr = np.array([[p["radius"].min()] for p in P]) if leg.kind != "chain" else np.array([[float(o["radius"])]])
-    _life(M, leg, float(rr.min()), float(rr.max()) if leg.kind != "chain" else math.inf)
+    _life(M, leg, float(rr.min()), float(rr.max()) if leg.kind != "chain" else math.inf, inside)
+
+
+def _limits(c: Dict[str, Any], own: Dict[str, Any]) -> Dict[str, Any]:
+    """Smallest bend, twist and life of one cable, with where each comes from. Without a source it counts as assumed."""
+    data = bundle({**own, "id": c.get("id")})
+    d = lambda k: c.get(k) if isinstance(c.get(k), dict) else {"min": c.get(k), "max": c.get(k)} if c.get(k) else {}
+    b, t, l = d("bend"), d("twist"), d("life")
+    return {"what": str(c.get("what") or "") if own is not c else "", "bend": float(b.get("min") or 0) or 10 * data["thickest"], "bend_from": b.get("from") if b.get("min") else None, "twist": float(t.get("max") or 0) or 90.0, "twist_from": t.get("from") if t.get("max") else None,
+            "strokes": float(l.get("strokes") or 0), "life_from": l.get("from"), "strand": data["strand"] or 0.13}
+
+
+def _wound(leg: Leg, bend_say: Any) -> None:
+    P, od = leg.poses, leg.data["od"]
+    r = np.array([p["radius"][0] for p in P])
+    lo, hi = int(np.argmin(r)), int(np.argmax(r))
+    a, b = float(leg.opt.get("inner") or 0), float(leg.opt.get("outer") or 0)
+    if a and b:
+        ok = r[lo] >= a + od / 2 and r[hi] <= b - od / 2
+        _say(leg, "length", "ok" if ok else "fail", f"{float(leg.opt['length']):.0f} mm in {P[lo]['turns']:.1f} to {P[hi]['turns']:.1f} turns: radius {r[lo]:.0f} to {r[hi]:.0f} mm. Room from {a:.0f} to {b:.0f}", value=round(min(r[lo] - a - od / 2, b - od / 2 - r[hi]), 1), limit=0, unit="mm", pose=lo if r[lo] < a + od / 2 else hi, how="formula", fix="" if ok else "Another length or number of turns")
+    else:
+        _say(leg, "length", "unknown", "A wound cable needs the radii it has to stay between", how="", fix="`inner` and `outer`")
+    bend_say(float(r[lo]), lo, None, "formula")
+    _say(leg, "twist", "ok", "It opens and closes as a clock spring, so it bends and hardly twists", value=0, unit="degrees for each metre", how="formula")
 
 
 def _force(leg: Leg) -> None:
@@ -927,7 +1063,7 @@ def _force(leg: Leg) -> None:
              fix="A longer, softer loop, tied the same way each time" if bad else "")
 
 
-def _chain(M: Machine, leg: Leg, lim: float, rules: Dict[str, Any]) -> None:
+def _chain(M: Machine, leg: Leg, rules: Dict[str, Any]) -> None:
     o, d, P = leg.opt, leg.data, leg.poses
     R, L = float(o["radius"]), float(o["length"])
     left = np.array([p["left"] for p in P])
@@ -956,22 +1092,23 @@ def _chain(M: Machine, leg: Leg, lim: float, rules: Dict[str, Any]) -> None:
         _say(leg, "chain", "unknown", "Nobody says what holds the two ends of the chain", how="read", fix="`brackets`")
 
 
-def _life(M: Machine, leg: Leg, r0: float, r1: float) -> None:
-    n, how = strokes(leg, M)
-    days = float(M.d.get("days_per_year") or 250)
-    life = leg.cable.get("life") if isinstance(leg.cable.get("life"), dict) else {}
-    if not n:
-        _say(leg, "life", "unknown" if not life else "assumed", "Nobody says how often it moves", how="", fix="`strokes_per_day`, or `per_day` at the run")
-        return
-    y = n * days
-    if life.get("strokes"):
-        t = float(life["strokes"]) / y
-        want = float(M.d.get("years") or 2)
-        _say(leg, "life", ("ok" if life.get("from") else "assumed") if t >= want else "fail", f"{n:.0f} times a day, {y:,.0f} a year. Good for {float(life['strokes']):,.0f}: {t:.0f} years", value=round(t, 1), limit=want, unit="years", how="formula")
-        return
-    s = leg.data.get("strand") or 0.13
-    a, b = copper_life(s, r0, r1)
-    _say(leg, "life", "fail" if b < 0.5 * n * 30 else "assumed", f"{n:.0f} times a day, {y:,.0f} a year. Rough guess without a data sheet: the copper lasts {_big(b)} to {_big(a)} bends, {_years(b / y)} to {_years(a / y)}", value=round(b / y, 2), unit="years", how="rough")
+def _life(M: Machine, leg: Leg, r0: float, r1: float, inside: Sequence[Dict[str, Any]]) -> None:
+    n, _ = strokes(leg, M)
+    days, want = float(M.d.get("days_per_year") or 250), float(M.d.get("years") or 2)
+    for x in inside:
+        who = f"{x['what']}: " if x["what"] else ""
+        if not n:
+            still = bool(M.runs) and any(r.per_day for r in M.runs) and any(p["run"] for p in leg.poses)
+            _say(leg, "life", "ok" if still else "unknown", who + ("It doesn't move in the runs" if still else "Nobody says how often it moves"), how="counted in the runs" if still else "", fix="" if still else "`strokes_per_day`, or `per_day` at the run")
+            continue
+        y = n * days
+        if x["strokes"]:
+            t = x["strokes"] / y
+            low = r0 < x["bend"] - 0.05  # the maker counts only bends as wide as he allows
+            _say(leg, "life", "fail" if t < want else "assumed" if low or not x["life_from"] else "ok", who + f"{n:.0f} times a day, {y:,.0f} a year. Good for {x['strokes']:,.0f}, so {_years(t)}" + (", but the maker doesn't promise it for so tight a bend" if low else ""), value=round(t, 1), limit=want, unit="years", how="formula", fix="A cable for more strokes, or change it in time" if t < want else "")
+            continue
+        a, b = copper_life(x["strand"], r0, r1)
+        _say(leg, "life", "fail" if a < y * want / 4 else "assumed", who + f"{n:.0f} times a day, {y:,.0f} a year. Rough guess without a data sheet: the copper lasts {_big(b)} to {_big(a)} bends, {_years(b / y)} to {_years(a / y)}", value=round(b / y, 2), unit="years", how="rough")
 
 
 def _big(n: float) -> str:
@@ -1231,6 +1368,7 @@ def run(root: Path, *, scene: Optional[Path] = None, only: Sequence[str] = (), l
         if log:
             log(f"{l.key:10} {l.name:44} {len(l.poses):4} poses  {worst(c['status'] for c in l.checks)}")
     _pairs(L, M, rules)
+    _cut(L)
     return Result(L, [] if only else forgotten(root, d, M.G, names), M.problems, M, B, where, str(sc or ""))
 
 
